@@ -454,6 +454,105 @@ fn test_issue_176_complex_span_json() {
 }
 
 #[test]
+fn test_nested_level_field_in_second_variant() {
+    let variant = |name: &str, level: Level, value: &str| settings::RawLevelFieldVariant {
+        names: vec![name.to_owned()],
+        values: [(level.into(), vec![value.to_owned()])].into_iter().collect(),
+        level: None,
+    };
+    let fields = || FieldOptions {
+        settings: Fields {
+            predefined: settings::PredefinedFields {
+                level: settings::LevelField {
+                    variants: vec![
+                        variant("level", Level::Info, "info"),
+                        variant("log.level", Level::Warning, "warn"),
+                        variant("log.context.level", Level::Warning, "warn"),
+                    ],
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    for (data, expected) in [
+        (
+            r#"{"message":"test","log":{"level":"warn","x":1}}"#,
+            "|WRN| test log={ x=1 }\n",
+        ),
+        (r#"message=test log.level=warn log.x=1"#, "|WRN| test log.x=1\n"),
+        (
+            r#"{"message":"test","log":{"level":"unmapped","x":1}}"#,
+            "test log={ level=unmapped x=1 }\n",
+        ),
+        (
+            r#"message=test log.level=unmapped log.x=1"#,
+            "test log.level=unmapped log.x=1\n",
+        ),
+        (
+            r#"{"message":"test","log":{"level":"warn","x":1},"level":"info"}"#,
+            "|INF| test log={ level=warn x=1 }\n",
+        ),
+        (
+            r#"message=test log.level=warn log.x=1 level=info"#,
+            "|INF| test log.level=warn log.x=1\n",
+        ),
+        (
+            r#"message=test level=info log.level=warn log.x=1"#,
+            "|INF| test log.level=warn log.x=1\n",
+        ),
+        (r#"{"message":"test","log":{"level":"warn"}}"#, "|WRN| test\n"),
+        (
+            r#"{"message":"test","log":{"level":"warn"},"other":{"level":"warn"}}"#,
+            "|WRN| test other={ level=warn }\n",
+        ),
+        (
+            r#"{"message":"test","log":{"level":"WARN","level":"warn"}}"#,
+            "|WRN| test log={ level=WARN }\n",
+        ),
+        (
+            r#"{"message":"test","log":{"context":{"level":"warn"}}}"#,
+            "|WRN| test\n",
+        ),
+    ] {
+        let mut output = Vec::new();
+        let app = App::new(options().with_expansion(ExpansionMode::Never).with_fields(fields()));
+        app.run(vec![input(format!("{data}\n"))], &mut output).unwrap();
+        assert_eq!(std::str::from_utf8(&output).unwrap(), expected, "{data}");
+    }
+
+    let mut ignored = fields();
+    ignored.settings.ignore.push("log.level".to_owned());
+    let app = App::new(options().with_expansion(ExpansionMode::Never).with_fields(ignored));
+    let mut output = Vec::new();
+    app.run(vec![input("message=test log.level=warn log.x=1\n")], &mut output)
+        .unwrap();
+    assert_eq!(std::str::from_utf8(&output).unwrap(), "|WRN| test log.x=1\n");
+
+    let app = App::new(
+        options()
+            .with_expansion(ExpansionMode::Never)
+            .with_fields(fields())
+            .with_raw_fields(true),
+    );
+    let mut output = Vec::new();
+    app.run(
+        vec![input(concat!(
+            r#"{"message":"test","log":{"level":"warn","x":1}}"#,
+            "\nmessage=test log.level=warn log.x=1\n",
+        ))],
+        &mut output,
+    )
+    .unwrap();
+    assert_eq!(
+        std::str::from_utf8(&output).unwrap(),
+        concat!(r#"|WRN| test log={"level":"warn","x":1}"#, "\n|WRN| test log.x=1\n"),
+    );
+}
+
+#[test]
 fn test_issue_176_complex_span_logfmt() {
     let input = input(concat!(
         r#"message=test span.name=main span.source=main.rs:12 span.extra=included"#,

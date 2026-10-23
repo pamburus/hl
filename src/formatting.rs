@@ -977,16 +977,17 @@ impl<'a> FieldFormatter<'a> {
             return FieldFormatResult::ExpansionNeeded;
         }
 
-        // For objects with hide_empty_fields or predefined_filter, track buffer position to rollback if empty
-        let has_predefined_filter = predefined_filter.is_some();
-        let rollback_pos =
-            if (self.rf.hide_empty_fields || has_predefined_filter) && matches!(value, RawValue::Object(_)) {
+        // The object may be empty after hiding predefined or empty fields.
+        let rollback_pos = match value {
+            RawValue::Object(object)
+                if self.rf.hide_empty_fields || predefined_filter.is_some() || fs.rec.contains_nested_level(object) =>
+            {
                 let mut pos = 0;
                 s.batch(|buf| pos = buf.len());
                 Some(pos)
-            } else {
-                None
-            };
+            }
+            _ => None,
+        };
 
         let ffv = self.begin(s, key, value, fs);
 
@@ -1074,7 +1075,10 @@ impl<'a> FieldFormatter<'a> {
                 }
                 let mut some_fields_hidden_by_user = false;
                 let mut any_fields_formatted = false;
-                for (k, v) in item.fields.iter() {
+                for (index, (k, v)) in item.fields.iter().enumerate() {
+                    if fs.rec.is_nested_level(value, index) {
+                        continue;
+                    }
                     if !self.rf.hide_empty_fields || !v.is_empty() {
                         match self.format(s, k, *v, fs, filter, setting, predefined_filter, predefined_setting) {
                             FieldFormatResult::Ok => {
