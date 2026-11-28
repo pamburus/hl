@@ -2,7 +2,7 @@
 use std::path::PathBuf;
 
 // third-party imports
-
+use rust_embed::RustEmbed;
 use yaml::serde as yaml;
 
 // local imports
@@ -22,12 +22,41 @@ pub(crate) fn dirs() -> AppDirs {
     }
 }
 
-pub(crate) fn theme(name: &str) -> Theme {
-    Theme::load(&dirs(), name).unwrap()
+/// The theme fixtures, embedded at compile time.
+#[derive(RustEmbed)]
+#[folder = "src/testing/assets/fixtures/themes/"]
+struct Fixtures;
+
+/// Loads the theme fixture `name` and resolves it the way a theme loaded by name is resolved: merged on top of the base theme unless it is a base or an overlay theme itself.
+pub(crate) fn load_theme(name: &str) -> Result<Theme> {
+    load_raw_theme(name)?.with_base().resolve()
 }
 
+pub(crate) fn theme(name: &str) -> Theme {
+    load_theme(name).unwrap()
+}
+
+/// Loads the theme fixture `name`, which exists but fails to load, and returns the error.
+pub(crate) fn load_error(name: &str) -> Error {
+    expect_load_error(name, load_theme(name))
+}
+
+/// Loads the theme fixture `name` without merging or resolving it, expecting it to exist but fail to load, and returns the error.
+pub(crate) fn load_raw_error(name: &str) -> Error {
+    expect_load_error(name, load_raw_theme(name))
+}
+
+fn expect_load_error<T>(name: &str, result: Result<T>) -> Error {
+    match result {
+        Ok(_) => panic!("theme fixture {name} loaded without an error"),
+        Err(Error::ThemeNotFound { .. }) => panic!("theme fixture {name} is missing"),
+        Err(e) => e,
+    }
+}
+
+/// Loads the theme fixture `name` without merging or resolving it.
 pub(crate) fn load_raw_theme(name: &str) -> Result<RawTheme> {
-    Theme::load_raw(&dirs(), name)
+    Theme::load_embedded::<Fixtures>(name)
 }
 
 pub(crate) fn raw_theme(name: &str) -> RawTheme {
