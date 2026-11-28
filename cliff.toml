@@ -73,7 +73,8 @@ body = """
 {% endmacro -%}
 
 {#- A commit with a `Regressed-by: #N` footer, where pull request N is in this release, is listed on the line of
-    pull request N. A fix gets no line of its own; any other commit keeps its line, so that its change is not lost. -#}
+    pull request N. A fix gets no line of its own; any other commit keeps its line, so that its change is not lost.
+    That includes the other commits of a fix pull request landed as a merge commit. -#}
 {%- set_global release_prs = [] -%}
 {%- for commit in commits -%}
     {%- set pr_num = self::pr_of(message=commit.message) -%}
@@ -91,7 +92,7 @@ body = """
             {%- if footer.token == "Regressed-by" and cause in release_prs -%}
                 {%- set_global regressions = regressions | concat(with=cause ~ ">" ~ fix_pr) -%}
                 {%- if commit.group is containing("Fixed") -%}
-                    {%- set_global regression_fixes = regression_fixes | concat(with=fix_pr) -%}
+                    {%- set_global regression_fixes = regression_fixes | concat(with=commit.id) -%}
                 {%- endif -%}
             {%- endif -%}
         {%- endfor -%}
@@ -99,8 +100,7 @@ body = """
 {%- endfor -%}
 {%- set_global listed_commits = [] -%}
 {%- for commit in commits -%}
-    {%- set pr_num = self::pr_of(message=commit.message) -%}
-    {%- if pr_num == "" or pr_num not in regression_fixes -%}
+    {%- if commit.id not in regression_fixes -%}
         {%- set_global listed_commits = listed_commits | concat(with=[commit]) -%}
     {%- endif -%}
 {%- endfor -%}
@@ -242,6 +242,8 @@ conventional_commits = true
 filter_unconventional = false
 split_commits = false
 commit_preprocessors = [
+  # Give the commits of a pull request landed as a merge commit its number, as a squashed commit has it
+  { pattern = '.*', replace_command = '"$(git rev-parse --show-toplevel)/scripts/cliff-merged-pr.sh"' },
   { pattern = '^(.*) \((#[0-9]+)\)', replace = "${1} by @{AUTHOR} in ${2}" },
   { pattern = '^([a-z]+)(\([a-zA-Z0-9\-]+\))?: [Aa]dd (.*)$', replace = "${1}${2}: added ${3}" },
   { pattern = '^([a-z]+)(\([a-zA-Z0-9\-]+\))?: [Ff]ix (.*)$', replace = "${1}${2}: fixed ${3}" },
@@ -251,6 +253,8 @@ commit_preprocessors = [
   { pattern = "z0*([0-9]{8})", replace = "z${1}" },
 ]
 commit_parsers = [
+  # Skip merge commits, their pull request is listed with the commits it brought in
+  { field = "merge_commit", pattern = "^true$", skip = true },
   # Features - things that add new functionality
   { message = '^feat(\(.+\))?: add', group = "<!-- 0 -->Added" },
   # Changes - improvements, updates to existing functionality
