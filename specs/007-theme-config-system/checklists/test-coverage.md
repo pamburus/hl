@@ -203,4 +203,4 @@
 - **BUG-002 FIXED**: V0 themes now properly reject `-` mode prefix with helpful error message
 - **BUG-003 FIXED**: V0 themes now properly ignore styles section from file; only deduced styles are created
 - **Intentionally malformed test files**: `malformed.{yaml,toml,json}` are designed to fail parsing and will show diagnostics - this is expected behavior for FR-029 testing
-- Malformed files are excluded from linters via `.taplo.toml` and `tombi.toml`; the exclusion in `.yamllint` still points to an old path (#1837)
+- The malformed YAML and TOML files are excluded from linters via `.yamllint`, `.taplo.toml`, and `tombi.toml`
