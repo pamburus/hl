@@ -448,9 +448,11 @@ impl Input {
                 r = i.start;
             }
 
+            // A partial match that ends the block would end the next block where this one ends, and read it again.
             if r != 0
                 && pos != 0
                 && let Some(i) = searcher.partial_match_r(&buf[..r])
+                && i != bn
             {
                 pos += i as u64;
             }
