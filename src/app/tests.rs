@@ -3096,7 +3096,7 @@ fn test_merge_segments_text_stays_with_record_before_it() {
     app.merge_segments(&badges, rxo, &mut output, 1).unwrap();
 
     let result = String::from_utf8(output).unwrap();
-    assert_eq!(result, "SSline-A\nSStrace\nSSline-B\nSSline-C\n");
+    assert_eq!(result, "SSline-A\n  trace\nSSline-B\nSSline-C\n");
 }
 
 #[test]
@@ -3229,7 +3229,7 @@ fn test_merge_segments_trailing_gap_with_source_history() {
 
     let result = String::from_utf8(output).unwrap();
     // The trailing gap is sorted by line-B (ts=200), the record right before it.
-    assert_eq!(result, "SSline-A\nSSline-B\nSStrailing-gap\n");
+    assert_eq!(result, "SSline-A\nSSline-B\n  trailing-gap\n");
 }
 
 #[test]
@@ -3274,7 +3274,7 @@ fn test_follow_merges_inputs_by_time() {
         record_block(0, 0, "  rec-a", 100),
         part_block(0, 2, "yy", PartialPlacement::Next),
     ],
-    "SSrec-a\nSSxxyyzz\n",
+    "SSrec-a\n  xxyyzz\n",
 )]
 #[case::sorted_after_record_before(
     vec![
@@ -3283,7 +3283,7 @@ fn test_follow_merges_inputs_by_time() {
         part_block(0, 2, "yy", PartialPlacement::Last),
         record_block(1, 0, "  rec-b", 200),
     ],
-    "SSrec-b\nSSrec-a\nSSxxyy\n",
+    "SSrec-b\nSSrec-a\n  xxyy\n",
 )]
 #[case::ended_by_next_block(
     vec![
@@ -3298,7 +3298,7 @@ fn test_follow_merges_inputs_by_time() {
         record_block(0, 0, "  rec-a", 100),
         part_block(0, 1, "  xx", PartialPlacement::First),
     ],
-    "SSrec-a\nSSxx\n",
+    "SSrec-a\n  xx\n",
 )]
 #[case::written_as_they_come_without_timestamp(
     vec![
@@ -3325,8 +3325,8 @@ fn test_merge_segments_long_entry(#[case] messages: Vec<Processed>, #[case] expe
 }
 
 #[rstest]
-#[case::rest("yy", "SSrec-a\nSSxx\nSSrec-b\n  yy\n")]
-#[case::empty_rest("", "SSrec-a\nSSxx\nSSrec-b\n")]
+#[case::rest("yy", "SSrec-a\n  xx\nSSrec-b\n  yy\n")]
+#[case::empty_rest("", "SSrec-a\n  xx\nSSrec-b\n")]
 fn test_merge_segments_long_entry_ended_when_rest_is_late(#[case] rest: &str, #[case] expected: &str) {
     // With a zero sync interval, the rest of the entry is late at once,
     // so the entry is ended and the record of the other input is written.
@@ -3350,7 +3350,7 @@ fn test_merge_segments_long_entry_kept_when_rest_is_late_and_nothing_else_is_due
         part_block(0, 2, "yy", PartialPlacement::Next),
         part_block(0, 3, "zz", PartialPlacement::Last),
     ];
-    assert_eq!(merge(Duration::ZERO, messages), "SSrec-a\nSSxxyyzz\n");
+    assert_eq!(merge(Duration::ZERO, messages), "SSrec-a\n  xxyyzz\n");
 }
 
 #[test]

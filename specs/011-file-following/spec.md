@@ -2,11 +2,13 @@
 
 **Feature Branch**: `011-file-following`
 **Created**: 2026-06-08
-**Updated**: 2026-11-28 (issue #1775: records with no timestamp to be ordered by)
+**Updated**: 2026-11-28 (issue #1775: records with no timestamp to be ordered by), 2026-11-28 (issue #1815: sync indicator of entries with no timestamp)
 **Status**: Draft
 **Input**: User description: "Replicate GNU `tail -F` follow behavior in hl: use OS-native filesystem notifications when they are reliable, and automatically fall back to polling when notifications are unreliable (network drives, FUSE mounts, or any filesystem whose reliability cannot be confirmed). All watcher/engine-selection/classification/platform logic must live in a new reusable standalone workspace crate with a simple, default-driven interface."
 
 **Amendment input** (issue #1775): "Several input specs say that in following mode, lines that are not records, empty lines and records with unrecognized timestamps are discarded, the same as in sorting mode. Follow mode on `develop` shows all of them, so the specs and the code disagree. [...] Following mode: the follow mode spec."
+
+**Amendment input** (issue #1815): "In follow mode, text that is not a record gets the sync indicator, and can show `!` (out of sync). FR-028 says text that is not a record starts with a blank placeholder instead. Records with no timestamp to be ordered by (missing or not recognized) get the indicator too. They can show `!` even though they have no timestamp to be out of order. FR-028 doesn't say what they should start with."
 
 ## Clarifications
 
@@ -17,6 +19,7 @@
 - Q: How is a file followed whose size stays zero while it has content, such as one in procfs or sysfs? → A: It is polled, as such files change with no notification, and read again from its start once per poll interval. This differs from `tail -F`, which shows it twice and then never again with native notifications, and reads it again and again with no pause when polling.
 - Q: Is a missing file given by a bare name, which is in the current directory, waited for with native notifications? → A: Yes, as is any path on a file system confirmed local (FR-010).
 - Q: Where are records with no timestamp to be ordered by, such as records whose timestamp is missing or not recognized, shown in follow mode? → A: Where text that is not a record is shown: before the first record of their input that has a timestamp to be ordered by they are shown without waiting, and after it right after the entry before them in their input, so a run of them stays after the last record with a timestamp before it (FR-027, FR-029). Unlike such text, they are records: filters apply to them as to any record, and `--input-format` hides them only when they are not of the format it sets. The input format specs leave what follow mode does with raw content and with such records to this spec (issue #1775).
+- Q: What does a record with no timestamp to be ordered by start with in follow mode? → A: With the blank placeholder, as text that is not a record does, wherever it is shown, since it has no timestamp to be in order or out of order. So does an entry longer than the maximum message size, which is shown as such text. The sync indicator of a record compares its timestamp with that of the last record shown before it that has one, as entries with no timestamp do not take part in it (FR-028, issue #1815).
 
 ### Session 2026-11-27
 
@@ -254,7 +257,12 @@ A user follows the logs of several services at once and reads them as one stream
 These requirements apply to hl in follow mode, which reads the content delivered by the component, splits it into entries and shows the entries of all inputs as one stream. How text that is not a record is recognized is defined by the input format specs ([JSON](../004-json-input-format/spec.md), [logfmt](../005-logfmt-input-format/spec.md)); what follow mode does with it is defined here.
 
 - **FR-027**: hl MUST show the entries of all followed inputs ordered by timestamp within the sync interval (`--sync-interval-ms`, default 100 ms): each entry is held for up to the sync interval after it is read, and the held entry with the earliest timestamp is shown first. Entries with equal timestamps MUST all be shown, in the order of their inputs and then of their position. An entry with no timestamp to be ordered by that comes before the first record of its input that has one, such as text or a record whose timestamp is missing or not recognized, is shown without waiting; one that comes after such a record is shown after the entry before it (FR-029).
-- **FR-028**: Each record MUST start with the sync indicator, showing whether its timestamp is in order with the record shown before it. Text that is not a record, and the rest of an entry that was ended early, start with a blank placeholder of the same width instead. When badges are shown, the indicator or placeholder is followed by the input's badge.
+- **FR-028**: Each record with a timestamp to be ordered by MUST start with the sync indicator, showing whether its timestamp is in order with that of the last such record shown before it. The following MUST start with a blank placeholder of the same width instead, wherever ordering by timestamp places them (FR-027, FR-029):
+  - text that is not a record, including an entry longer than the maximum message size;
+  - a record with no timestamp to be ordered by;
+  - the rest of an entry that was ended early.
+
+  When badges are shown, the indicator or placeholder is followed by the input's badge.
 - **FR-029**: Text that is not a record, such as a stack trace, and a record with no timestamp to be ordered by MUST be shown right after the entry before it in its input: it goes wherever ordering by timestamp (FR-027) places that entry, even when that puts it after entries of other inputs that came after it. The entry before it is the last one before it in its input that is shown: an entry hidden by a filter is skipped, and if none is shown, it is placed as one that comes before the first record of its input (FR-027). Such an entry that comes after entries of other inputs have already been shown is shown after them, as what is shown is never reordered, and, like any entry, is held for no longer than the sync interval (FR-027). Text before the first record of an input MUST be ended by the output delimiter. When a filter is applied or `--input-format` is set to a format other than `auto`, text that is not a record MUST be hidden, as without follow mode; a record with no timestamp to be ordered by is filtered as any other record.
 - **FR-030**: A record that reaches a followed file in several writes MUST be shown as one formatted entry once its delimiter arrives, also when the first write carries enough complete records to reach the maximum message size.
 - **FR-031**: An entry longer than the maximum message size MUST be shown in its place as one entry, part by part as it is read, with no entries of other inputs in between, also when the timestamps of its input are out of order, except in the cases listed under the **Partial trailing entry** edge case. When a filter or `--input-format` is set, such an entry MUST be hidden.
