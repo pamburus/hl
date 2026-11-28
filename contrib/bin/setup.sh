@@ -328,6 +328,9 @@ while [ $# -gt 0 ]; do
         bat)
             setup_bat
             ;;
+        jq)
+            setup_jq
+            ;;
         markdown-lint)
             setup_markdownlint
             ;;
