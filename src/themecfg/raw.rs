@@ -3,6 +3,7 @@ use std::sync::{Arc, LazyLock};
 
 // third-party imports
 use derive_more::{Deref, DerefMut};
+use enumset_ext::EnumSetExt;
 
 use crate::themecfg::Merge;
 
@@ -39,6 +40,18 @@ impl RawTheme {
     /// The base theme provides default styles for all elements.
     pub fn base() -> &'static RawTheme {
         &BASE
+    }
+
+    /// Merges the theme on top of the base theme, unless it is tagged as a base or an overlay theme itself.
+    pub(super) fn with_base(self) -> Self {
+        let name = self.info.name.clone();
+        if self.tags.intersects(Tag::Base | Tag::Overlay) {
+            log::trace!("theme '{name}' has base or overlay tag, skipping @base merge");
+            self
+        } else {
+            log::debug!("merging theme '{name}' with @base");
+            Self::base().clone().merged(self)
+        }
     }
 
     /// Resolve the theme to a fully resolved [`Theme`].

@@ -5,7 +5,7 @@ use crate::level::Level;
 use super::super::{
     Color, Element, Merge, MergeFlags, MergeOptions, MergeWithOptions, Mode, ModeSetDiff, PlainColor, RGB, RawStyle,
     RawTheme, Role, StyleBase, Version,
-    tests::{dirs, modes, raw_theme},
+    tests::{load_theme, modes, raw_theme},
     v1,
 };
 
@@ -148,9 +148,7 @@ fn test_v1_multiple_inheritance() {
 
 #[test]
 fn test_v1_style_recursion_limit_error() {
-    let app_dirs = dirs();
-
-    let result = super::super::Theme::load(&app_dirs, "v1-recursion-circular");
+    let result = load_theme("v1-recursion-circular");
     assert!(result.is_err());
 
     let err = result.unwrap_err();

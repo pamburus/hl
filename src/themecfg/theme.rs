@@ -11,7 +11,6 @@ use std::{
 // third-party imports
 use enum_map::Enum;
 use enumset::{EnumSet, EnumSetType};
-use enumset_ext::EnumSetExt;
 use rust_embed::RustEmbed;
 use serde::Deserialize;
 use strum::{Display, EnumIter, IntoEnumIterator};
@@ -122,18 +121,9 @@ impl Theme {
     /// Error messages include context about which theme (main or overlay) failed.
     pub fn load_with_overlays(dirs: &AppDirs, name: &str, overlays: &[impl AsRef<str>]) -> Result<Self> {
         log::debug!("loading theme: {}", name);
-        let theme = Self::load_raw(dirs, name)?;
-
-        let theme = if theme.tags.intersects(Tag::Base | Tag::Overlay) {
-            log::trace!("theme '{}' has base or overlay tag, skipping @base merge", name);
-            theme
-        } else {
-            log::debug!("merging theme '{}' with @base", name);
-            RawTheme::base().clone().merged(theme)
-        };
+        let mut theme = Self::load_raw(dirs, name)?.with_base();
 
         // Apply overlays in order
-        let mut theme = theme;
         for name in overlays {
             let name = name.as_ref();
             log::debug!("loading overlay theme: {}", name);
@@ -266,7 +256,7 @@ impl Theme {
             }
         }
 
-        let suggestions = Suggestions::new(name, Self::embedded_names());
+        let suggestions = Suggestions::new(name, Self::names_in::<S>());
 
         Err(Error::ThemeNotFound {
             name: name.into(),
@@ -355,7 +345,12 @@ impl Theme {
     }
 
     pub(super) fn embedded_names() -> impl IntoIterator<Item = Arc<str>> {
-        Assets::iter().filter_map(|a| Self::strip_known_extension(&a).map(|n| n.into()))
+        Self::names_in::<Assets>()
+    }
+
+    /// Lists the names of the themes in the embedded set `S`.
+    fn names_in<S: RustEmbed>() -> impl IntoIterator<Item = Arc<str>> {
+        S::iter().filter_map(|a| Self::strip_known_extension(&a).map(|n| n.into()))
     }
 
     pub(super) fn custom_names(app_dirs: &AppDirs) -> Result<impl IntoIterator<Item = Result<Arc<str>>> + use<>> {
