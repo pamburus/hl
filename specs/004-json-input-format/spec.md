@@ -169,7 +169,7 @@ Timestamp field detection and parsing is handled by the Structured Logs Processi
 3. The prefix is stored with the JSON record
 4. The JSON portion (from `{` onwards) is parsed for field extraction
 5. When the record is formatted for output, the prefix is prepended to the formatted message
-6. If the remaining content cannot be parsed as valid JSON, no prefix extraction occurs and the full line is attempted with other formats
+6. If the remaining content cannot be parsed as valid JSON, no prefix extraction occurs; with `--input-format` set to `auto`, the full line is attempted with other formats, and with `--input-format json`, it is raw content
 
 **Important Constraints:**
 - Prefix extraction is conditional on successful JSON parsing of the remainder
