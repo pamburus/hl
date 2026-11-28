@@ -661,3 +661,102 @@ fn test_input_holder_of_stdin_has_no_metadata_and_no_file() {
     assert!(holder.file().is_none());
     assert!(holder.into_file().is_err());
 }
+
+// A whitespace-only line is an entry of its own wherever it is in the file, also past the first block read from its end
+// (spec 006, Auto-Detection).
+#[rstest::rstest]
+#[case::small(0)]
+#[case::large(100_000)]
+fn test_input_tail_with_auto_delimiter_and_whitespace_only_line(#[case] prefix: usize) {
+    let mut data = b"msg=x\n".repeat(prefix / 6);
+    data.extend_from_slice(b"msg=a\n   \nmsg=b\n");
+    let input = Input::new(InputReference::Stdin, Stream::RandomAccess(Box::new(Cursor::new(data))));
+
+    let input = input.tail(2, Delimiter::PrettyCompatible).unwrap();
+    let mut buf = Vec::new();
+    input.stream.into_sequential().read_to_end(&mut buf).unwrap();
+
+    assert_eq!(buf, b"   \nmsg=b\n");
+}
+
+// A block read from the end of the file can start in the indentation of a line that continues an entry,
+// which then must not count as a whitespace-only line of its own (spec 006, Auto-Detection).
+#[test]
+fn test_input_tail_with_auto_delimiter_and_block_starting_in_indentation() {
+    const BLOCK: usize = Input::TAIL_BLOCK_SIZE;
+    let head = b"msg=p\n{\n ";
+    let mut block = b"  \"k\": 1\n}\nmsg=xxxxxx\n".to_vec();
+    let lines = (BLOCK - block.len()) / 6;
+    block.extend_from_slice(&b"msg=x\n".repeat(lines));
+    assert_eq!(block.len(), BLOCK);
+    let data = [&head[..], &block].concat();
+    let input = Input::new(
+        InputReference::Stdin,
+        Stream::RandomAccess(Box::new(Cursor::new(data.clone()))),
+    );
+
+    let input = input.tail(lines as u64 + 2, Delimiter::PrettyCompatible).unwrap();
+    let mut buf = Vec::new();
+    input.stream.into_sequential().read_to_end(&mut buf).unwrap();
+
+    assert_eq!(buf, &data[6..]);
+}
+
+// A block read from the end of the file can start in the whitespace between objects in an array,
+// which then must not count as a boundary between two JSON entries, so that the last `--tail` entries are
+// whole entries (spec 011, FR-008).
+#[test]
+fn test_input_tail_with_json_delimiter_and_block_starting_in_array() {
+    const BLOCK: usize = Input::TAIL_BLOCK_SIZE;
+    let head = br#"{"a":[{"x":1},"#;
+    let entry = b"{\"m\":1}\n";
+    let object = |pad: usize| format!("\n{{\"y\":\"{}\"}}]}}\n", "z".repeat(pad)).into_bytes();
+    let mut block = object((BLOCK - object(0).len()) % entry.len());
+    let entries = (BLOCK - block.len()) / entry.len();
+    block.extend_from_slice(&entry.repeat(entries));
+    assert_eq!(block.len(), BLOCK);
+    let data = [&head[..], &block].concat();
+    let input = Input::new(
+        InputReference::Stdin,
+        Stream::RandomAccess(Box::new(Cursor::new(data.clone()))),
+    );
+
+    let input = input.tail(entries as u64 + 1, Delimiter::Json).unwrap();
+    let mut buf = Vec::new();
+    input.stream.into_sequential().read_to_end(&mut buf).unwrap();
+
+    assert_eq!(buf, data);
+}
+
+// A gap between two JSON entries holding a blank line is one boundary between them, wherever it is in the file.
+// The last `--tail` entries are counted by these boundaries (spec 011, FR-008).
+#[rstest::rstest]
+#[case::small(10, false)]
+#[case::large(20_000, false)]
+#[case::small_trailing_blank_line(10, true)]
+#[case::large_trailing_blank_line(20_000, true)]
+fn test_input_tail_with_json_delimiter_and_blank_lines(#[case] entries: usize, #[case] trailing_blank_line: bool) {
+    let mut data = Vec::new();
+    for i in 0..entries {
+        if i != 0 {
+            data.extend_from_slice(b"\n\n");
+        }
+        data.extend_from_slice(format!("{{\"i\":{i:06}}}").as_bytes());
+    }
+    data.extend_from_slice(if trailing_blank_line { b"\n\n" } else { b"\n" });
+    let input = Input::new(
+        InputReference::Stdin,
+        Stream::RandomAccess(Box::new(Cursor::new(data.clone()))),
+    );
+
+    let input = input.tail(3, Delimiter::Json).unwrap();
+    let mut buf = Vec::new();
+    input.stream.into_sequential().read_to_end(&mut buf).unwrap();
+
+    let n = entries - 3;
+    let expected = format!("{{\"i\":{n:06}}}\n\n{{\"i\":{:06}}}\n\n{{\"i\":{:06}}}", n + 1, n + 2);
+    assert_eq!(
+        String::from_utf8(buf).unwrap(),
+        expected + if trailing_blank_line { "\n\n" } else { "\n" }
+    );
+}

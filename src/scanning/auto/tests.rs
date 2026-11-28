@@ -1,11 +1,11 @@
 // Comprehensive rstest-based tests for AutoDelimitSearcher
 //
 // The AutoDelimitSearcher is responsible for finding newline delimiters while skipping
-// continuation lines (lines starting with '}', ' ', or '\t').
+// continuation lines (lines starting with '}', ' ', or '\t', except lines holding only whitespace).
 //
 // Test coverage includes:
 // 1. Basic delimiter detection (LF and CRLF)
-// 2. Continuation character detection and skipping ('}', ' ', '\t')
+// 2. Continuation character detection and skipping ('}', ' ', '\t'), and whitespace-only lines
 // 3. Edge mode handling (delimiters at buffer boundaries)
 // 4. Partial match semantics (cross-boundary delimiter detection)
 // 5. Empty buffers and buffers without delimiters
@@ -42,7 +42,7 @@ fn test_auto_search_r_valid_delimiters(
 #[case(b"line1\n\t", false, None)]
 #[case(b"line1\nline2\n}", false, Some(5..6))]
 #[case(b"a\n}\nb", false, Some(3..4))]
-#[case(b"x\n \n\ty\nz", false, Some(6..7))]
+#[case(b"x\n w\n\ty\nz", false, Some(7..8))]
 fn test_auto_search_r_skip_continuations(
     #[case] input: &[u8],
     #[case] edge: bool,
@@ -65,6 +65,7 @@ fn test_auto_search_r_edge_cases(#[case] input: &[u8], #[case] edge: bool, #[cas
 
 #[rstest]
 #[case(b"a\n}", true, None)]
+#[case(b"a\n x", true, None)]
 #[case(b"a\n ", true, None)]
 #[case(b"line\n", true, Some(4..5))]
 fn test_auto_search_r_edge_mode_at_buffer_end(
@@ -97,7 +98,7 @@ fn test_auto_search_l_valid_delimiters(
 #[case(b"line1\n\t", false, None)]
 #[case(b"line1\n}line2\nline3", false, Some(12..13))]
 #[case(b"a\n}\nb", false, Some(3..4))]
-#[case(b"x\n \n\ty\nz", false, Some(6..7))]
+#[case(b"x\n w\n\ty\nz", false, Some(7..8))]
 fn test_auto_search_l_skip_continuations(
     #[case] input: &[u8],
     #[case] edge: bool,
@@ -194,6 +195,8 @@ fn test_auto_multiple_newlines(#[case] input: &[u8], #[case] edge: bool, #[case]
 #[case(b"x\n}y\nz", vec![&b"x\n}y"[..], &b"z"[..]])]
 #[case(b"x\n y\nz", vec![&b"x\n y"[..], &b"z"[..]])]
 #[case(b"x\n\ty\nz", vec![&b"x\n\ty"[..], &b"z"[..]])]
+#[case(b"x\n  \ny", vec![&b"x"[..], &b"  "[..], &b"y"[..]])]
+#[case(b"x\r\n\t\r\ny", vec![&b"x"[..], &b"\t"[..], &b"y"[..]])]
 #[case(b"no_delim", vec![&b"no_delim"[..]])]
 fn test_auto_split_combinations(#[case] input: &[u8], #[case] expected: Vec<&[u8]>) {
     let searcher = PrettyCompatibleSearcher;
@@ -221,6 +224,56 @@ fn test_auto_cross_boundary_scenarios(#[case] left: &[u8], #[case] right: &[u8],
     } else {
         assert!(combined_result.is_some(), "Should find delimiter across boundary");
     }
+}
+
+// A line holding only whitespace is an empty line, which does not continue the previous one,
+// unless the whitespace runs up to the end of the buffer, after which the line may go on,
+// even at the edge, which a reader also reaches once it has read all the data available so far.
+#[rstest]
+#[case(b"a\n \n }", false, Some(1..2))]
+#[case(b"a\n\t \r\n }", false, Some(1..2))]
+#[case(b"a\r\n  \n }", false, Some(1..3))]
+#[case(b"a\n \rb\n }", false, None)]
+#[case(b"a\n  ", false, None)]
+#[case(b"a\n  ", true, None)]
+#[case(b"a\n  \r", false, None)]
+#[case(b"a\n  \r", true, None)]
+#[case(b"a\r\n \t", true, None)]
+fn test_auto_search_r_whitespace_only_line(
+    #[case] input: &[u8],
+    #[case] edge: bool,
+    #[case] expected: Option<Range<usize>>,
+) {
+    let searcher = PrettyCompatibleSearcher;
+    assert_eq!(searcher.search_r(input, edge), expected);
+}
+
+// Whitespace that runs up to the end of the buffer is a whitespace-only line once the line is known to end there.
+#[rstest]
+#[case::open_end(b"a\n  ", false, None)]
+#[case::spaces(b"a\n  ", true, Some(1..2))]
+#[case::spaces_cr(b"a\n  \r", true, Some(1..2))]
+#[case::crlf_tab(b"a\r\n \t", true, Some(1..3))]
+#[case::text(b"a\n b", true, None)]
+fn test_auto_search_r_within_whitespace_only_line(
+    #[case] input: &[u8],
+    #[case] end: bool,
+    #[case] expected: Option<Range<usize>>,
+) {
+    let searcher = PrettyCompatibleSearcher;
+    assert_eq!(searcher.search_r_within(input, false, end), expected);
+}
+
+#[rstest]
+#[case(b"a\n \nb", Some(1..2))]
+#[case(b"a\n\t \r\nb", Some(1..2))]
+#[case(b"a\r\n  \nb", Some(1..3))]
+#[case(b"a\n \rb\nc", Some(5..6))]
+#[case(b"a\n  ", None)]
+#[case(b"a\n  \r", None)]
+fn test_auto_search_l_whitespace_only_line(#[case] input: &[u8], #[case] expected: Option<Range<usize>>) {
+    let searcher = PrettyCompatibleSearcher;
+    assert_eq!(searcher.search_l(input, true), expected);
 }
 
 // Test all continuation characters systematically
@@ -279,18 +332,18 @@ fn test_auto_mixed_line_endings_search_l(#[case] input: &[u8], #[case] edge: boo
 
 // Test sequences of all continuations followed by valid delimiter
 #[rstest]
-#[case(b"a\n}\n \n\tb\nc", Some(8..9))]
+#[case(b"a\n}\n x\n\tb\nc", Some(9..10))]
 #[case(b"a\n}\n}\n}b\nc", Some(8..9))]
-#[case(b"x\n \n\t\n}y\nz", Some(8..9))]
+#[case(b"x\n a\n\tb\n}y\nz", Some(10..11))]
 fn test_auto_continuation_sequences_search_r(#[case] input: &[u8], #[case] expected: Option<Range<usize>>) {
     let searcher = PrettyCompatibleSearcher;
     assert_eq!(searcher.search_r(input, false), expected);
 }
 
 #[rstest]
-#[case(b"a\n}\n \n\tb\nc", Some(8..9))]
+#[case(b"a\n}\n x\n\tb\nc", Some(9..10))]
 #[case(b"a\n}\n}\n}b\nc", Some(8..9))]
-#[case(b"x\n \n\t\n}y\nz", Some(8..9))]
+#[case(b"x\n a\n\tb\n}y\nz", Some(10..11))]
 fn test_auto_continuation_sequences_search_l(#[case] input: &[u8], #[case] expected: Option<Range<usize>>) {
     let searcher = PrettyCompatibleSearcher;
     assert_eq!(searcher.search_l(input, false), expected);

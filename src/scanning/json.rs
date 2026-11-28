@@ -25,18 +25,20 @@ pub struct JsonDelimitSearcher;
 impl Search for JsonDelimitSearcher {
     #[inline]
     fn search_r(&self, buf: &[u8], edge: bool) -> Option<Range<usize>> {
-        for i in memrchr2_iter(b'{', b'}', buf) {
-            if let Some(range) = resolve_delimiter(buf, i, edge) {
-                return Some(range);
-            }
-        }
-        None
+        search_r(buf, edge, edge)
+    }
+
+    /// A boundary after a `}` needs the next object to start after it, as the delimiter found before is only a part
+    /// of the whitespace between two objects, so `end` does not decide it.
+    #[inline]
+    fn search_r_within(&self, buf: &[u8], start: bool, _end: bool) -> Option<Range<usize>> {
+        search_r(buf, start, false)
     }
 
     #[inline]
     fn search_l(&self, buf: &[u8], edge: bool) -> Option<Range<usize>> {
         for i in memchr2_iter(b'{', b'}', buf) {
-            if let Some(range) = resolve_delimiter(buf, i, edge) {
+            if let Some(range) = resolve_delimiter(buf, i, edge, edge) {
                 return Some(range);
             }
         }
@@ -62,6 +64,16 @@ impl Search for JsonDelimitSearcher {
         }
         None
     }
+}
+
+#[inline]
+fn search_r(buf: &[u8], start: bool, end: bool) -> Option<Range<usize>> {
+    for i in memrchr2_iter(b'{', b'}', buf) {
+        if let Some(range) = resolve_delimiter(buf, i, start, end) {
+            return Some(range);
+        }
+    }
+    None
 }
 
 #[inline]
@@ -110,14 +122,16 @@ fn find_right_boundary_end(s: &[u8], edge: bool) -> Option<usize> {
     if edge { first_newline } else { None }
 }
 
+/// Resolves the delimiter at the brace at `i`, where `start` and `end` tell that `buf` starts at the start of the data
+/// and ends at the end of the data.
 #[inline]
-fn resolve_delimiter(buf: &[u8], i: usize, edge: bool) -> Option<Range<usize>> {
+fn resolve_delimiter(buf: &[u8], i: usize, start: bool, end: bool) -> Option<Range<usize>> {
     let c = buf[i];
     match c {
         b'}' => {
             let i = i + 1;
             if i < buf.len()
-                && let Some(j) = find_right_boundary_end(&buf[i..], edge)
+                && let Some(j) = find_right_boundary_end(&buf[i..], end)
             {
                 let j = i + j;
                 return Some(i..j);
@@ -125,7 +139,7 @@ fn resolve_delimiter(buf: &[u8], i: usize, edge: bool) -> Option<Range<usize>> {
         }
         b'{' => {
             if i != 0
-                && let Some(j) = find_left_boundary_begin(&buf[..i], edge)
+                && let Some(j) = find_left_boundary_begin(&buf[..i], start)
             {
                 return Some(j..i);
             }

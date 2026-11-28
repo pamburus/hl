@@ -3700,3 +3700,51 @@ fn test_sort_passes_record_origin_across_blocks() {
     ranges.sort_by_key(|x| x.start);
     assert_eq!(ranges, (0..4).map(|i| i * (n + 1)..i * (n + 1) + n).collect_vec());
 }
+
+// A whitespace-only line is an empty line, which is raw content of its own, and does not
+// make the logfmt record before it raw content too, also in follow mode (spec 005, Empty Records and Whitespace-Only
+// Lines; spec 006, Empty Messages).
+#[rstest]
+#[case::spaces_auto("msg=a\n   \nmsg=b\n", None, "a\n   \nb\n")]
+#[case::tab_crlf_auto("msg=a\r\n \t\r\nmsg=b\r\n", None, "a\n \t\nb\n")]
+#[case::spaces_logfmt("msg=a\n   \nmsg=b\n", Some(InputFormat::Logfmt), "a\nb\n")]
+#[case::tab_crlf_logfmt("msg=a\r\n \t\r\nmsg=b\r\n", Some(InputFormat::Logfmt), "a\nb\n")]
+fn test_whitespace_only_line_after_logfmt_record(
+    #[case] data: &str,
+    #[case] input_format: Option<InputFormat>,
+    #[case] expected: &str,
+    #[values(false, true)] follow: bool,
+) {
+    let mut output = Vec::new();
+    let app = App::new(Options {
+        delimiter: Delimiter::PrettyCompatible,
+        input_format,
+        follow,
+        ..options()
+    });
+    app.run(vec![input(data)], &mut output).unwrap();
+    assert_eq!(std::str::from_utf8(&output).unwrap(), expected);
+}
+
+// With a filter, the whitespace-only line is discarded as raw content, and the records before and after it are kept
+// (spec 005, Empty Records and Whitespace-Only Lines).
+#[test]
+fn test_whitespace_only_line_after_logfmt_record_with_filter() {
+    let mut output = Vec::new();
+    let app = App::new(
+        Options {
+            delimiter: Delimiter::PrettyCompatible,
+            ..options()
+        }
+        .with_filter(
+            Filter {
+                level: Some(Level::Info),
+                ..Default::default()
+            }
+            .into(),
+        ),
+    );
+    app.run(vec![input("level=info msg=a\n   \nlevel=info msg=b\n")], &mut output)
+        .unwrap();
+    assert_eq!(std::str::from_utf8(&output).unwrap(), "|INF| a\n|INF| b\n");
+}

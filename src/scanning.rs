@@ -259,8 +259,25 @@ impl Delimit for Newline {
 /// Defines a token delimiter search algorithm.
 pub trait Search {
     /// Searches for the delimiter in the buffer from the right.
+    ///
+    /// The `edge` flag tells that the buffer ends at the end of the data, and, for a searcher that looks at the start
+    /// of the buffer too, that it starts at the start of the data, see [`Search::search_r_within`].
     #[must_use]
     fn search_r(&self, buf: &[u8], edge: bool) -> Option<Range<usize>>;
+
+    /// Searches for the delimiter in the buffer from the right, telling apart what is known about each edge of it.
+    ///
+    /// The `start` flag tells that the buffer starts at the start of the data.
+    /// The `end` flag tells that nothing after the buffer belongs to the line it ends with, as the buffer ends at the
+    /// end of the data, or right before a delimiter this searcher found before. Unlike `edge`, which a reader also
+    /// passes once it has read all the data available so far, it means that the line ends there.
+    /// A searcher that does not need one of the flags to decide a delimiter may ignore it.
+    #[must_use]
+    #[inline]
+    fn search_r_within(&self, buf: &[u8], start: bool, end: bool) -> Option<Range<usize>> {
+        _ = start;
+        self.search_r(buf, end)
+    }
 
     /// Searches for the delimiter in the buffer from the left.
     #[must_use]
@@ -321,6 +338,11 @@ impl Search for Box<dyn Search> {
     }
 
     #[inline(always)]
+    fn search_r_within(&self, buf: &[u8], start: bool, end: bool) -> Option<Range<usize>> {
+        self.as_ref().search_r_within(buf, start, end)
+    }
+
+    #[inline(always)]
     fn search_l(&self, buf: &[u8], edge: bool) -> Option<Range<usize>> {
         self.as_ref().search_l(buf, edge)
     }
@@ -340,6 +362,11 @@ impl Search for Arc<dyn Search> {
     #[inline(always)]
     fn search_r(&self, buf: &[u8], edge: bool) -> Option<Range<usize>> {
         self.as_ref().search_r(buf, edge)
+    }
+
+    #[inline(always)]
+    fn search_r_within(&self, buf: &[u8], start: bool, end: bool) -> Option<Range<usize>> {
+        self.as_ref().search_r_within(buf, start, end)
     }
 
     #[inline(always)]

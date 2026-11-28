@@ -351,6 +351,9 @@ pub struct Input {
 }
 
 impl Input {
+    /// The size of the blocks the end of a file is read in to find its last entries.
+    const TAIL_BLOCK_SIZE: usize = 64 * 1024;
+
     fn new(reference: InputReference, stream: Stream) -> Self {
         Self {
             reference: reference.clone(),
@@ -415,14 +418,13 @@ impl Input {
 
     /// Returns the position of the last `entries` entries of `stream`, found by reading it backwards from its end.
     fn tail_position<S: Read + Seek>(stream: &mut S, entries: u64, delimiter: Delimiter) -> io::Result<u64> {
-        const BUF_SIZE: usize = 64 * 1024;
         let searcher = delimiter.into_searcher();
-        let mut scratch = [0; BUF_SIZE];
+        let mut scratch = [0; Self::TAIL_BLOCK_SIZE];
         let mut count: u64 = 0;
         let mut pos = stream.seek(SeekFrom::End(0))?;
         let file_size = pos;
         while pos != 0 {
-            let n = min(BUF_SIZE as u64, pos);
+            let n = min(Self::TAIL_BLOCK_SIZE as u64, pos);
             pos -= n;
             pos = stream.seek(SeekFrom::Start(pos))?;
             let bn = n as usize;
@@ -431,7 +433,9 @@ impl Input {
             stream.read_exact(buf)?;
 
             let mut r = bn;
-            while let Some(i) = searcher.search_r(&buf[..r], pos == 0) {
+            // The slice ends right before a delimiter, or at the end of the block, which is the end of the file
+            // or is followed by more data.
+            while let Some(i) = searcher.search_r_within(&buf[..r], pos == 0, r != bn || pos + n == file_size) {
                 // Skip trailing delimiter at EOF
                 if pos + i.end as u64 == file_size {
                     r = i.start;

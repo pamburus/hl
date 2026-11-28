@@ -3,11 +3,13 @@
 **Feature Name:** Input Message Delimiter  
 **Feature ID:** 006-input-message-delimiter  
 **Status:** Existing Implementation (Documented)  
-**Last Updated:** 2025-11-02, 2026-11-28 (issue #1775: raw content in following mode and with `--input-format`)  
+**Last Updated:** 2025-11-02, 2026-11-28 (issue #1775: raw content in following mode and with `--input-format`), 2026-11-28 (issue #1816: whitespace-only lines are not continuation lines)  
 
 **Amendment input** (issue #1775): "Several input specs say that in following mode, lines that are not records, empty lines and records with unrecognized timestamps are discarded, the same as in sorting mode. Follow mode on `develop` shows all of them, so the specs and the code disagree. [...] So in follow mode the rule depends on filters and on the input format, as in concatenation mode, and not on the mode the way it does when sorting. [...] Following mode: the follow mode spec. That spec is not on `develop` yet, so until it lands, the fix can state the follow mode rule above in the input specs, and the follow mode work then moves it into its spec."
 
 **Amendment input** (issue #1775, maintainer): "With `--input-format json`, concatenation mode also drops lines that are not records and empty lines, and so does follow mode. No spec describes that yet. [...] Can we fix this?"
+
+**Amendment input** (issue #1816): "A line holding only whitespace is joined to the logfmt record before it, so that record is not parsed. [...] Record `a` is formatted, and the whitespace-only line is raw content of its own."
 
 ## Clarifications
 
@@ -141,6 +143,8 @@ This feature operates at the input layer before any parsing, allowing flexibilit
 - CRLF sequences are handled by treating LF as the delimiter and ignoring the preceding CR
 - This ensures deterministic, predictable behavior when input contains mixed line endings
 - The handling is transparent to the user; all common newline formats (LF, CR, CRLF) are processed correctly
+- A line that starts with `}`, a space or a tab continues the message before it, so that pretty-printed JSON objects are read as one message
+- A line holding only spaces and tabs is an empty message, as a completely blank line is, and does not continue the message before it; this also ends a pretty-printed JSON object that contains such a line
 
 ### Processing Pipeline
 
