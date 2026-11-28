@@ -7,7 +7,6 @@ use std::{
 
 // third-party imports
 use serde::{Deserialize, Deserializer, Serialize, de::Visitor};
-use static_assertions::const_assert;
 
 use crate::themecfg::MergeOptions;
 
@@ -43,7 +42,17 @@ impl Version {
     pub const V1_1: Self = Self::new(1, 1);
 
     /// Current supported version
-    pub const CURRENT: Self = Self::V1_1;
+    pub const CURRENT: Self = {
+        let current = Self::V1_1;
+        // Build-time check to ensure the current version matches the schema version.
+        // It lives here rather than in a free `const _` item, because the dead code analysis
+        // of the minimum supported Rust version ignores uses inside such items.
+        assert!(
+            current.equals(&Self::must_parse(env!("HL_BUILD_THEME_VERSION"))),
+            "Version::CURRENT does not match the version of the theme schema"
+        );
+        current
+    };
 
     /// Check if this version is compatible with a supported version
     pub fn is_compatible_with(&self, supported: &Version) -> bool {
@@ -193,11 +202,8 @@ impl<'de> Deserialize<'de> for Version {
     }
 }
 
-// Build-time check to ensure CURRENT version matches the schema version
-const CURRENT_VERSION: Version = Version::must_parse(env!("HL_BUILD_THEME_VERSION"));
-
-// Ensure that the CURRENT version matches the parsed schema version at compile time
-const_assert!(Version::CURRENT.equals(&CURRENT_VERSION));
+// Evaluates Version::CURRENT, and so its check against the schema version, in `cargo check` too
+const _: Version = Version::CURRENT;
 
 #[cfg(test)]
 pub(crate) mod tests;

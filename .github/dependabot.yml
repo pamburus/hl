@@ -109,8 +109,6 @@ updates:
         update-types: ["version-update:semver-minor"]
       - dependency-name: "snap"
         update-types: ["version-update:semver-minor"]
-      - dependency-name: "static_assertions"
-        update-types: ["version-update:semver-minor"]
       - dependency-name: "thiserror"
         update-types: ["version-update:semver-minor"]
       - dependency-name: "titlecase"
