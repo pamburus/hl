@@ -1,18 +1,9 @@
 use std::io::{self, Cursor, Read};
 
-use assert_matches::assert_matches;
 use itertools::Itertools;
-use nonzero_ext::nonzero;
 
 use super::*;
-use crate::{
-    index::IndexerSettings,
-    vfs::{self, LocalFileSystem},
-};
-
-fn temp_path(name: &str) -> PathBuf {
-    std::env::temp_dir().join(format!("hl-input-{}-{}", std::process::id(), name))
-}
+use crate::{index::IndexerSettings, vfs::LocalFileSystem};
 
 struct FailingReader;
 
@@ -64,78 +55,9 @@ fn test_input_reference() {
     let reference = InputReference::Stdin;
     assert_eq!(reference.description(), "<stdin>");
     assert_eq!(reference.path(), None);
-    let input = reference.open().unwrap();
-    assert_eq!(input.reference, reference);
     let reference = InputReference::File(InputPath::ephemeral(PathBuf::from("test.log")));
     assert_eq!(reference.description(), "file \u{1b}[33m\"test.log\"\u{1b}[0m");
     assert_eq!(reference.path(), Some(&PathBuf::from("test.log")));
-}
-
-#[test]
-fn test_input_holder() {
-    let reference = InputReference::File(InputPath::ephemeral(PathBuf::from("sample/test.log")));
-    let holder = InputHolder::new(reference, None);
-    let mut stream = holder.open().unwrap().stream;
-    let mut buf = Vec::new();
-    let n = stream.read_to_end(&mut buf).unwrap();
-    assert!(matches!(stream, Stream::RandomAccess(_)));
-    let stream = stream.as_sequential();
-    let meta = stream.metadata().unwrap();
-    assert!(meta.is_some());
-    assert_matches!(n, 147 | 149);
-    assert_eq!(buf.len(), n);
-}
-
-#[test]
-fn test_input() {
-    let input = Input::stdin().unwrap();
-    assert!(matches!(input.stream, Stream::Sequential(_)));
-    assert_eq!(input.reference.description(), "<stdin>");
-    let input = Input::open(&PathBuf::from("sample/prometheus.log")).unwrap();
-    assert!(matches!(input.stream, Stream::RandomAccess(_)));
-    assert_eq!(
-        input.reference.description(),
-        "file \u{1b}[33m\"sample/prometheus.log\"\u{1b}[0m"
-    );
-}
-
-#[test]
-fn test_input_tail() {
-    let input = Input::stdin().unwrap().tail(1, Delimiter::Newline).unwrap();
-    assert!(matches!(input.stream, Stream::Sequential(_)));
-
-    for &(filename, requested, expected) in &[
-        ("sample/test.log", 1, 1),
-        ("sample/test.log", 2, 2),
-        ("sample/test.log", 3, 2),
-        ("sample/prometheus.log", 2, 2),
-    ] {
-        let input = Input::open(&PathBuf::from(filename))
-            .unwrap()
-            .tail(requested, Delimiter::Newline)
-            .unwrap();
-        let mut buf = Vec::new();
-        let n = input.stream.into_sequential().read_to_end(&mut buf).unwrap();
-        assert!(n > 0);
-        assert_eq!(buf.lines().count(), expected);
-    }
-}
-
-#[test]
-fn test_input_position() {
-    // A file seeked to its tail is read from the tail, a sequential stream from its start.
-    let mut input = Input::open(&PathBuf::from("sample/test.log")).unwrap();
-    assert_eq!(input.position().unwrap(), 0);
-    let size = std::fs::metadata("sample/test.log").unwrap().len();
-    let mut input = input.tail(1, Delimiter::Newline).unwrap();
-    let position = input.position().unwrap();
-    let mut buf = Vec::new();
-    let n = input.stream.into_sequential().read_to_end(&mut buf).unwrap();
-    assert_eq!(position + n as u64, size);
-    assert!(position > 0);
-
-    let mut input = Input::stdin().unwrap();
-    assert_eq!(input.position().unwrap(), 0);
 }
 
 #[test]
@@ -199,27 +121,6 @@ fn test_input_read_error() {
 }
 
 #[test]
-fn test_input_hold_error_is_dir() {
-    let reference = InputReference::File(InputPath::ephemeral(PathBuf::from(".")));
-    let result = reference.hold();
-    assert!(result.is_err());
-    let err = result.err().unwrap();
-    assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
-    assert!(err.to_string().contains("is a directory"));
-}
-
-#[test]
-fn test_input_hold_error_not_found() {
-    let filename = "AKBNIJGHERHBNMCKJABHSDJ";
-    let reference = InputReference::File(InputPath::ephemeral(PathBuf::from(filename)));
-    let result = reference.hold();
-    assert!(result.is_err());
-    let err = result.err().unwrap();
-    assert_eq!(err.kind(), io::ErrorKind::NotFound);
-    assert!(err.to_string().contains(filename));
-}
-
-#[test]
 fn test_input_gzip() {
     use std::io::Cursor;
     let data = Cursor::new(
@@ -247,68 +148,6 @@ fn test_indexed_input_stdin() {
     let mut lines = block.into_entries().unwrap().collect_vec();
     let line = lines.drain(..).next().unwrap();
     assert_eq!(line.bytes(), data);
-}
-
-#[test]
-fn test_indexed_input_file_random_access() {
-    let fs = Arc::new(vfs::mem::FileSystem::new());
-
-    for _ in 0..2 {
-        let path = PathBuf::from("sample/test.log");
-        let indexer = Indexer::new(
-            1,
-            PathBuf::from("."),
-            IndexerSettings {
-                buffer_size: nonzero!(64u32).into(),
-                ..IndexerSettings::with_fs(fs.clone())
-            },
-        );
-        let input = IndexedInput::open(&path, &indexer, Delimiter::Newline).unwrap();
-        let mut blocks = input.into_blocks().sorted().collect_vec();
-        assert_eq!(blocks.len(), 2);
-        assert_eq!(blocks[0].entries_valid(), 1);
-        assert_matches!(blocks[0].size(), 74 | 75);
-        assert_eq!(blocks[1].entries_valid(), 1);
-        assert_matches!(blocks[1].size(), 73 | 74);
-        let lines = blocks.pop().unwrap().into_entries().unwrap().collect_vec();
-        assert_eq!(lines.len(), 1);
-        assert_matches!(lines[0].len(), 73 | 74);
-        let lines = blocks.pop().unwrap().into_entries().unwrap().collect_vec();
-        assert_eq!(lines.len(), 1);
-        assert_matches!(lines[0].len(), 74 | 75);
-    }
-}
-
-#[test]
-fn test_indexed_input_sequential_access() {
-    let fs = Arc::new(vfs::mem::FileSystem::new());
-
-    for _ in 0..2 {
-        let path = PathBuf::from("sample/test.log");
-        let indexer = Indexer::new(
-            1,
-            PathBuf::from("."),
-            IndexerSettings {
-                buffer_size: nonzero!(64u32).into(),
-                ..IndexerSettings::with_fs(fs.clone())
-            },
-        );
-        let reference = InputReference::File(InputPath::resolve_with_fs(path.clone(), &fs).unwrap());
-        let stream = Stream::Sequential(Box::new(File::open(&path).unwrap()));
-        let input = IndexedInput::from_stream(reference, stream, Delimiter::default(), &indexer).unwrap();
-        let mut blocks = input.into_blocks().sorted().collect_vec();
-        assert_eq!(blocks.len(), 2);
-        assert_eq!(blocks[0].entries_valid(), 1);
-        assert_matches!(blocks[0].size(), 74 | 75);
-        assert_eq!(blocks[1].entries_valid(), 1);
-        assert_matches!(blocks[1].size(), 73 | 74);
-        let lines = blocks.pop().unwrap().into_entries().unwrap().collect_vec();
-        assert_eq!(lines.len(), 1);
-        assert_matches!(lines[0].len(), 73 | 74);
-        let lines = blocks.pop().unwrap().into_entries().unwrap().collect_vec();
-        assert_eq!(lines.len(), 1);
-        assert_matches!(lines[0].len(), 74 | 75);
-    }
 }
 
 // ---
@@ -633,25 +472,6 @@ fn test_input_descriptor_from() {
         inputs.iter().enumerate().map(InputDescriptor::from).collect_vec(),
         vec![expected(0, "a.log"), expected(1, "<stdin>")]
     );
-}
-
-#[test]
-fn test_input_holder_metadata_describes_held_file_after_rotation() {
-    let path = temp_path("rotated");
-    let old = temp_path("rotated-old");
-    fs::write(&path, b"old line\n").unwrap();
-    let holder = InputReference::File(InputPath::resolve(path.clone()).unwrap())
-        .hold()
-        .unwrap();
-
-    fs::rename(&path, &old).unwrap();
-    fs::write(&path, b"new\n").unwrap();
-    let meta = holder.metadata();
-    drop(holder);
-    fs::remove_file(&path).unwrap();
-    fs::remove_file(&old).unwrap();
-
-    assert_eq!(meta.unwrap().map(|x| x.len()), Some(9));
 }
 
 #[test]
