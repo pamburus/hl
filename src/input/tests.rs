@@ -50,6 +50,36 @@ impl<R> Meta for UnseekableReader<R> {
     }
 }
 
+/// Fails reads once they have returned more than `limit` bytes in all, so that code that reads the same data over and
+/// over fails instead of hanging.
+struct LimitedReader<R> {
+    inner: R,
+    limit: usize,
+}
+
+impl<R: Read> Read for LimitedReader<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        self.limit = self
+            .limit
+            .checked_sub(n)
+            .ok_or_else(|| io::Error::other("read limit exceeded"))?;
+        Ok(n)
+    }
+}
+
+impl<R: Seek> Seek for LimitedReader<R> {
+    fn seek(&mut self, from: SeekFrom) -> io::Result<u64> {
+        self.inner.seek(from)
+    }
+}
+
+impl<R> Meta for LimitedReader<R> {
+    fn metadata(&self) -> io::Result<Option<Metadata>> {
+        Ok(None)
+    }
+}
+
 #[test]
 fn test_input_reference() {
     let reference = InputReference::Stdin;
@@ -579,4 +609,32 @@ fn test_input_tail_with_json_delimiter_and_blank_lines(#[case] entries: usize, #
         String::from_utf8(buf).unwrap(),
         expected + if trailing_blank_line { "\n\n" } else { "\n" }
     );
+}
+
+// A JSON entry larger than a block read from the end of the file is found whole, so that `--tail` shows it, and the
+// entry before it, instead of reading the same block over and over (spec 011, FR-008).
+#[rstest::rstest]
+#[case::no_newline("")]
+#[case::newline("\n")]
+#[case::spaces_and_newline("  \n")]
+fn test_input_tail_with_json_delimiter_and_entry_larger_than_block(#[case] suffix: &str, #[values(1, 2)] entries: u64) {
+    let first = b"{\"m\":0}\n";
+    let mut large = b"{\"a\":[".to_vec();
+    while large.len() <= Input::TAIL_BLOCK_SIZE {
+        large.extend_from_slice(b"{\"b\":1},");
+    }
+    large.extend_from_slice(b"{\"b\":1}]}");
+    large.extend_from_slice(suffix.as_bytes());
+    let data = [&first[..], &large].concat();
+
+    let reader = LimitedReader {
+        inner: Cursor::new(data.clone()),
+        limit: 4 * data.len(),
+    };
+    let input = Input::new(InputReference::Stdin, Stream::RandomAccess(Box::new(reader)));
+    let input = input.tail(entries, Delimiter::Json).unwrap();
+    let mut buf = Vec::new();
+    input.stream.into_sequential().read_to_end(&mut buf).unwrap();
+
+    assert_eq!(buf, if entries == 1 { large } else { data });
 }
