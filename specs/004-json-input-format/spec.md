@@ -212,9 +212,9 @@ Line → Prefix Extraction (optional) → Format Detection → JSON Parsing → 
 ### Error Handling
 
 **Parsing Failures:**
-- If a line cannot be parsed as JSON, an error is reported (or line is skipped depending on configuration)
-- Parsing errors typically include line number and error details
-- Invalid JSON may trigger fallback to logfmt parsing
+- With `--input-format` set to `auto`, a line that cannot be parsed as JSON is attempted as logfmt, and if that fails too, it is treated as raw content
+- With `--input-format json`, a line that cannot be parsed as JSON is raw content
+- No parsing error is reported; raw content is handled as described under **Unknown Formats (Raw Line Handling)** below
 
 **Type Handling in Filtering:**
 - Field filtering (`-f` option): Comparisons are performed on string representations of field values (exact match, substring, wildcard, regex). No type coercion occurs; all values are treated as strings.

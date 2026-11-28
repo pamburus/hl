@@ -186,16 +186,16 @@ Line → Format Detection → Logfmt Parsing → Record Fields → Downstream Fe
 ### Error Handling
 
 **Parsing Failures:**
-- If a line cannot be parsed as logfmt, the line is attempted with remaining supported formats
-- If all formats fail, the line is treated as raw content, as described below
-- Parsing errors typically include line number and error details
+- With `--input-format` set to `auto`, a line that cannot be parsed as logfmt is attempted with the remaining supported formats, and if all of them fail, it is treated as raw content
+- With `--input-format logfmt`, a line that cannot be parsed as logfmt is raw content
+- No parsing error is reported
 - Raw lines are handled as in [JSON Input Format Support](../004-json-input-format/spec.md#error-handling) (**Unknown Formats (Raw Line Handling)**): discarded, with no error, when `--input-format` is set to a format other than `auto`, when filters are applied, or in sorting mode; otherwise passed through in concatenation mode and in following mode, as defined in [Robust File Following](../011-file-following/spec.md) (FR-027, FR-029)
 - With `--input-format logfmt`, every line that is not a logfmt record is raw content, including empty lines and JSON records
 
 **Empty Records and Whitespace-Only Lines:**
 - Empty lines (completely blank or containing only whitespace) are treated as raw content
 - They follow the same fallback strategy as unparseable lines: pass through unfiltered in concatenation and following modes, discard if filters are applied, if `--input-format` is set to a format other than `auto`, or in sorting mode
-- This ensures no data loss in concatenation and following modes while maintaining consistent filtering behavior
+- This ensures no data loss in concatenation and following modes when no filter is applied and no input format is forced, while maintaining consistent filtering behavior
 
 **Type Inference:**
 - Logfmt format itself defines all values as strings (no type system)
