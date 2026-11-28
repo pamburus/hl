@@ -40,6 +40,7 @@ mod serdex;
 mod signal_common;
 mod tee;
 mod vfs;
+mod workarounds;
 mod xerr;
 
 // test utilities
