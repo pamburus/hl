@@ -5,7 +5,7 @@
 extends: default
 
 ignore: |
-  src/testing/assets/themes/malformed.yaml
+  src/testing/assets/fixtures/themes/malformed.yaml
 
 rules:
   line-length:
