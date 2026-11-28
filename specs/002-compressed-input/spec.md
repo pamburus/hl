@@ -3,7 +3,11 @@
 **Feature Name:** Compressed Input Support
 **Feature ID:** 002-compressed-input
 **Status:** Existing Implementation (Documented)
-**Last Updated:** 2025-11-02
+**Last Updated:** 2025-11-02, 2026-11-28 (issue #1775: raw content in following mode and with `--input-format`)
+
+**Amendment input** (issue #1775): "Several input specs say that in following mode, lines that are not records, empty lines and records with unrecognized timestamps are discarded, the same as in sorting mode. Follow mode on `develop` shows all of them, so the specs and the code disagree. [...] So in follow mode the rule depends on filters and on the input format, as in concatenation mode, and not on the mode the way it does when sorting. [...] Following mode: the follow mode spec. That spec is not on `develop` yet, so until it lands, the fix can state the follow mode rule above in the input specs, and the follow mode work then moves it into its spec."
+
+**Amendment input** (issue #1775, maintainer): "With `--input-format json`, concatenation mode also drops lines that are not records and empty lines, and so does follow mode. No spec describes that yet. [...] Can we fix this?"
 
 ## Clarifications
 
@@ -12,10 +16,13 @@
 - Q: When decompression fails for a file, should hl halt the entire operation or continue processing remaining files? → A: Halt on first decompression failure with exit code 1. This is consistent with file validation strategy and prevents partial or corrupted output.
 - Q: What is an acceptable time to process large (1-10 GB) compressed log files? → A: No specific absolute time targets. Decompression overhead should not exceed 50% compared to processing uncompressed files. Performance is determined by the underlying compression algorithm and hardware capabilities.
 - Q: Should decompression buffer size be the same as input processing buffer (256 KiB from concatenation)? → A: Yes, unified buffer size across all features. Default is 256 KiB, but buffer size is configurable. Single configuration point for consistent memory behavior across the system.
-- Q: For unrecognized (non-JSON, non-logfmt, uncompressed) files in sorting/following modes, should they error or skip gracefully? → A: Unrecognized formats are discarded in sorting and following modes. In concatenation mode, they pass through transparently. This preserves the concatenation feature's pass-through philosophy while preventing errors in structured-data modes.
+- Q: For unrecognized (non-JSON, non-logfmt, uncompressed) files in sorting/following modes, should they error or skip gracefully? → A: Unrecognized formats are discarded in sorting mode. In concatenation and following modes, they pass through transparently (see Session 2026-11-28). This preserves the concatenation feature's pass-through philosophy while preventing errors in structured-data modes.
+
+### Session 2026-11-28
+
+- Q: What happens to raw content (lines that are not records, empty lines) and to records with no usable timestamp in following mode, and when `--input-format` is set? → A: In following mode, the same as in concatenation mode: raw content passes through unless filters are applied or `--input-format` is set to a format other than `auto`, and records with no usable timestamp are kept and filtered as any other record. Where following mode shows them is defined in [Robust File Following](../011-file-following/spec.md) (FR-027, FR-029). Sorting mode discards both. What a forced input format discards is defined by the raw content fallback strategy of [JSON Input Format Support](../004-json-input-format/spec.md#error-handling). The earlier answers, which grouped following mode with sorting mode, did not describe the implemented behavior (issue #1775).
 
 ## Overview
-</parameter>
 
 The compressed input support feature enables `hl` to transparently handle log files in compressed formats. When an input file is detected to be compressed, it is automatically decompressed before processing, allowing users to work with archived logs without manual decompression steps.
 
@@ -111,7 +118,8 @@ This feature works with any input source that supports compression detection and
 - When I run `hl unknown.log` (in concatenation mode)
 - Then the file is treated as uncompressed and passed through transparently
 - And the raw content is included in the output
-- And if other features (sorting, following) are enabled, unrecognized formats may be ignored or cause errors depending on those features
+- And in following mode (`hl -F unknown.log`), the raw content is included in the output as well, as defined in [Robust File Following](../011-file-following/spec.md) (FR-029)
+- And in sorting mode (`hl -s unknown.log`), with filters, or with `--input-format` set to a format other than `auto`, the raw content is discarded, as defined by the raw content fallback strategy of [JSON Input Format Support](../004-json-input-format/spec.md#error-handling)
 
 ### US-9: Streaming Decompression
 **As a** a user with very large compressed logs
@@ -180,9 +188,10 @@ Compressed File → Content Detection → Decompression (if needed) → Segment 
 
 **Unknown/Invalid Formats:**
 - Files that are not recognized as any supported compression format are treated as uncompressed
-- In concatenation mode, they are passed through transparently to the output
-- In sorting and following modes, unrecognized/unstructured formats are discarded from processing
-- This allows mixed input sets where some files may not be structured logs; only processable files contribute to output
+- Their content that is not a structured log is treated as raw content, see the raw content fallback strategy in [JSON Input Format Support](../004-json-input-format/spec.md#error-handling)
+- In concatenation and following modes, raw content is passed through transparently to the output, unless filters are applied or `--input-format` is set to a format other than `auto`
+- In sorting mode, raw content is discarded from processing
+- This allows mixed input sets where some files may not be structured logs; in sorting mode only processable files contribute to output
 
 ## Configuration & CLI
 

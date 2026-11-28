@@ -3,16 +3,24 @@
 **Feature Name:** Input Message Delimiter  
 **Feature ID:** 006-input-message-delimiter  
 **Status:** Existing Implementation (Documented)  
-**Last Updated:** 2025-11-02  
+**Last Updated:** 2025-11-02, 2026-11-28 (issue #1775: raw content in following mode and with `--input-format`)  
+
+**Amendment input** (issue #1775): "Several input specs say that in following mode, lines that are not records, empty lines and records with unrecognized timestamps are discarded, the same as in sorting mode. Follow mode on `develop` shows all of them, so the specs and the code disagree. [...] So in follow mode the rule depends on filters and on the input format, as in concatenation mode, and not on the mode the way it does when sorting. [...] Following mode: the follow mode spec. That spec is not on `develop` yet, so until it lands, the fix can state the follow mode rule above in the input specs, and the follow mode work then moves it into its spec."
+
+**Amendment input** (issue #1775, maintainer): "With `--input-format json`, concatenation mode also drops lines that are not records and empty lines, and so does follow mode. No spec describes that yet. [...] Can we fix this?"
 
 ## Clarifications
 
 ### Session 2025-11-02
 
 - Q: When auto-detecting with mixed line endings (LF, CR, CRLF), which should be the delimiter? → A: LF is the canonical delimiter in auto-detection mode. When scanning input, LF is treated as the primary line ending. If CRLF is encountered, it is processed as LF (the CR is treated as part of the previous message/content and ignored as a delimiter). This ensures deterministic behavior and handles most real-world mixed line-ending cases.
-- Q: How should empty messages (consecutive delimiters) be handled? → A: Empty messages are passed through to the downstream parsing layer as valid (but empty) records. The parsing layer then decides the fate: in concatenation mode, empty records pass through unaltered; in filtering/sorting mode, empty records are discarded during parsing/filtering.
+- Q: How should empty messages (consecutive delimiters) be handled? → A: Empty messages are passed through to the downstream parsing layer as valid (but empty) records. The parsing layer then decides the fate: in concatenation and following modes, empty records pass through unaltered (see Session 2026-11-28); with filters, with `--input-format` set to a format other than `auto`, or in sorting mode, empty records are discarded during parsing/filtering.
 - Q: When CRLF is the delimiter, how should orphaned CR or LF characters be handled? → A: Orphaned CR or LF characters are treated as regular message content, not delimiters. Only the complete CRLF sequence (`\r\n`) triggers a message split. This ensures strict CRLF matching and deterministic behavior when input contains mixed or partial line endings.
 - Q: When a specified delimiter is not found in the input, should this be an error or silent operation? → A: Silent operation. If the specified delimiter is not found, the entire input is treated as a single message. This is normal behavior, not an error condition. No warning is issued. This provides flexibility and aligns with Unix philosophy where absence of a delimiter is a valid input state.
+
+### Session 2026-11-28
+
+- Q: What happens to raw content (lines that are not records, empty lines) and to records with no usable timestamp in following mode, and when `--input-format` is set? → A: In following mode, the same as in concatenation mode: raw content passes through unless filters are applied or `--input-format` is set to a format other than `auto`, and records with no usable timestamp are kept and filtered as any other record. Where following mode shows them is defined in [Robust File Following](../011-file-following/spec.md) (FR-027, FR-029). Sorting mode discards both. What a forced input format discards is defined by the raw content fallback strategy of [JSON Input Format Support](../004-json-input-format/spec.md#error-handling). The earlier answers, which grouped following mode with sorting mode, did not describe the implemented behavior (issue #1775).
 
 ## Overview
 
@@ -161,7 +169,8 @@ Input Stream → Delimiter-Based Message Splitting → Individual Messages → P
 - When consecutive delimiters occur (producing empty message content), the empty message is passed through to the downstream parsing layer
 - The parsing layer decides the outcome:
   - In concatenation mode: empty records pass through unaltered as blank lines
-  - In filtering/sorting/following mode: empty records are discarded during parsing or filtering
+  - In following mode: empty records pass through as blank lines, shown as defined in [Robust File Following](../011-file-following/spec.md) (FR-028, FR-029)
+  - When filters are applied, when `--input-format` is set to a format other than `auto`, or in sorting mode: empty records are discarded during parsing or filtering
 - This behavior is consistent with the raw content fallback strategy used by input format features
 
 **Parsing of Delimited Messages:**

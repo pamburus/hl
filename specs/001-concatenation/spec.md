@@ -3,7 +3,11 @@
 **Feature Name:** Multiple Log File Concatenation
 **Branch:** 001-concatenation
 **Status:** Existing Implementation (Documented)
-**Last Updated:** 2025-11-02
+**Last Updated:** 2025-11-02, 2026-11-28 (issue #1775: raw content in following mode and with `--input-format`)
+
+**Amendment input** (issue #1775): "Several input specs say that in following mode, lines that are not records, empty lines and records with unrecognized timestamps are discarded, the same as in sorting mode. Follow mode on `develop` shows all of them, so the specs and the code disagree. [...] So in follow mode the rule depends on filters and on the input format, as in concatenation mode, and not on the mode the way it does when sorting. [...] Following mode: the follow mode spec. That spec is not on `develop` yet, so until it lands, the fix can state the follow mode rule above in the input specs, and the follow mode work then moves it into its spec."
+
+**Amendment input** (issue #1775, maintainer): "With `--input-format json`, concatenation mode also drops lines that are not records and empty lines, and so does follow mode. No spec describes that yet. [...] Can we fix this?"
 
 ## Clarifications
 
@@ -13,6 +17,10 @@
 - Q: Are there limits on the number of files or total size for concatenation? → A: No arbitrary hard limits. The system is constrained only by available file descriptors and system memory. Users can concatenate as many files as the system can handle.
 - Q: What are the performance/latency targets for concatenation? → A: Focus on streaming latency - output begins as soon as data is available. No specific throughput targets; let underlying infrastructure determine throughput.
 - Q: Should hl detect or deduplicate identical log entries across different input files? → A: No deduplication. Concatenation is a transparent pass-through operation; all entries are included as-is. Deduplication is left to downstream tools or manual post-processing.
+
+### Session 2026-11-28
+
+- Q: What happens to raw content (lines that are not records, empty lines) and to records with no usable timestamp in following mode, and when `--input-format` is set? → A: In following mode, the same as in concatenation mode: raw content passes through unless filters are applied or `--input-format` is set to a format other than `auto`, and records with no usable timestamp are kept and filtered as any other record. Where following mode shows them is defined in [Robust File Following](../011-file-following/spec.md) (FR-027, FR-029). Sorting mode discards both. What a forced input format discards is defined by the raw content fallback strategy of [JSON Input Format Support](../004-json-input-format/spec.md#error-handling). The earlier answers, which grouped following mode with sorting mode, did not describe the implemented behavior (issue #1775).
 
 ## Overview
 
@@ -196,10 +204,11 @@ max_message_size = "64 MiB"
 - Compression format detection is transparent to concatenation
 
 **Unknown Formats:**
-- Concatenation mode uniquely passes unrecognized formats through transparently
+- Concatenation mode passes unrecognized formats through transparently
 - Files that are not recognized as any compression format and are not valid structured logs are still included in the output
 - This allows concatenation to process mixed or non-standard content without filtering
-- Note: Other modes (sorting, following) may handle unknown formats differently
+- Content that is not a record is discarded instead when filters are applied, or when `--input-format` is set to a format other than `auto`, see the raw content fallback strategy in [JSON Input Format Support](../004-json-input-format/spec.md#error-handling)
+- Note: Following mode handles unknown formats the same way, see [Robust File Following](../011-file-following/spec.md) (FR-029), while sorting mode discards them
 
 ## Implementation Notes
 

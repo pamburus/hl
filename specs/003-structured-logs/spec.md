@@ -3,16 +3,24 @@
 **Feature Name:** Structured Logs Processing
 **Feature ID:** 003-structured-logs
 **Status:** Existing Implementation (Documented)
-**Last Updated:** 2025-11-02
+**Last Updated:** 2025-11-02, 2026-11-28 (issue #1775: raw content in following mode and with `--input-format`)
+
+**Amendment input** (issue #1775): "Several input specs say that in following mode, lines that are not records, empty lines and records with unrecognized timestamps are discarded, the same as in sorting mode. Follow mode on `develop` shows all of them, so the specs and the code disagree. [...] So in follow mode the rule depends on filters and on the input format, as in concatenation mode, and not on the mode the way it does when sorting. [...] Following mode: the follow mode spec. That spec is not on `develop` yet, so until it lands, the fix can state the follow mode rule above in the input specs, and the follow mode work then moves it into its spec."
+
+**Amendment input** (issue #1775, maintainer): "With `--input-format json`, concatenation mode also drops lines that are not records and empty lines, and so does follow mode. No spec describes that yet. [...] Can we fix this?"
 
 ## Clarifications
 
 ### Session 2025-11-02
 
 - Q: How should missing/null predefined fields be represented in the output record? → A: Missing predefined fields are omitted from the record entirely. However, the configuration file (`fields.predefined.time.show` and `fields.predefined.level.show`) controls rendering behavior for specific fields in output. Some fields like timestamp and level may be rendered with special placeholders when missing, as configured in the configuration file.
-- Q: What happens when a timestamp field value doesn't match any recognized format? → A: Unknown timestamp formats are treated as string literals and output as-is, but truncated to match the output width specified by `--time-format` option. In sorting or following modes that require timestamp-based operations, records with unrecognized timestamps are discarded from those operations. Note: `--time-format` affects output rendering and `--since`/`--until` filtering, NOT input timestamp parsing.
+- Q: What happens when a timestamp field value doesn't match any recognized format? → A: Unknown timestamp formats are treated as string literals and output as-is, but truncated to match the output width specified by `--time-format` option. In sorting mode, which requires timestamp-based operations, records with unrecognized timestamps are discarded. In following mode, they are kept, as in concatenation mode (see Session 2026-11-28). Note: `--time-format` affects output rendering and `--since`/`--until` filtering, NOT input timestamp parsing.
 - Q: How are caller field components (name, file, line) parsed and displayed? → A: All caller components are parsed. When displaying, they are output in order: caller name, then `punctuation.caller-name-file-separator`, then file, then colon, then line. The entire block is preceded by `punctuation.source-location-separator`. If any component is missing, only non-empty components are displayed with appropriate separators.
 - Q: How are unknown/unrecognized level values handled? → A: Behavior depends on `fields.predefined.level.show` configuration: (1) If set to "never" or "auto", unknown levels are not treated as predefined fields; they appear as regular custom fields. (2) If set to "always", unknown level values are replaced with "(?)" placeholder in output. (3) In filtering: if level-based filtering is applied and the level cannot be recognized, the record is discarded.
+
+### Session 2026-11-28
+
+- Q: What happens to raw content (lines that are not records, empty lines) and to records with no usable timestamp in following mode, and when `--input-format` is set? → A: In following mode, the same as in concatenation mode: raw content passes through unless filters are applied or `--input-format` is set to a format other than `auto`, and records with no usable timestamp are kept and filtered as any other record. Where following mode shows them is defined in [Robust File Following](../011-file-following/spec.md) (FR-027, FR-029). Sorting mode discards both. What a forced input format discards is defined by the raw content fallback strategy of [JSON Input Format Support](../004-json-input-format/spec.md#error-handling). The earlier answers, which grouped following mode with sorting mode, did not describe the implemented behavior (issue #1775).
 
 ## Overview
 
@@ -242,8 +250,8 @@ names = ["caller", "CALLER", "Caller"]
 - Unknown timestamp values are output as-is but truncated to the width of the output time format (as determined by `--time-format` in the output rendering, not input parsing)
 - In concatenation mode: unrecognized timestamps are displayed as string literals with truncation to output width
 - In sorting mode: records with unrecognized timestamps are discarded from sorting and excluded from output
-- In following mode: records with unrecognized timestamps are discarded from following operations and excluded from output
-- This behavior ensures consistent time-based operations while preserving data in concatenation mode
+- In following mode: records with unrecognized timestamps are displayed as in concatenation mode; having no timestamp to be ordered by, they are placed as defined in [Robust File Following](../011-file-following/spec.md) (FR-027, FR-029)
+- This behavior ensures consistent time-based operations while preserving data in concatenation and following modes
 
 **Unix Timestamp Unit Detection:**
 When a numeric timestamp is detected, the unit (seconds, milliseconds, microseconds, nanoseconds) can be:

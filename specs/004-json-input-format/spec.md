@@ -3,16 +3,24 @@
 **Feature Name:** JSON Input Format Support  
 **Feature ID:** 004-json-input-format
 **Status:** Existing Implementation (Documented)
-**Last Updated:** 2025-11-02
+**Last Updated:** 2025-11-02, 2026-11-28 (issue #1775: raw content in following mode and with `--input-format`)
+
+**Amendment input** (issue #1775): "Several input specs say that in following mode, lines that are not records, empty lines and records with unrecognized timestamps are discarded, the same as in sorting mode. Follow mode on `develop` shows all of them, so the specs and the code disagree. [...] So in follow mode the rule depends on filters and on the input format, as in concatenation mode, and not on the mode the way it does when sorting. [...] Following mode: the follow mode spec. That spec is not on `develop` yet, so until it lands, the fix can state the follow mode rule above in the input specs, and the follow mode work then moves it into its spec."
+
+**Amendment input** (issue #1775, maintainer): "With `--input-format json`, concatenation mode also drops lines that are not records and empty lines, and so does follow mode. No spec describes that yet. [...] Can we fix this?"
 
 ## Clarifications
 
 ### Session 2025-11-02
 
 - Q: When a JSON object contains duplicate field names, which value should be preserved? → A: Duplicate keys are NOT collapsed. Each key/value pair is treated as an independent field in the output, displayed in the same order they appear in the input. When filters apply to a key that appears multiple times, OR logic is used: if ANY of the key/value pairs with that key match the filter, the entire message passes the filter.
-- Q: When JSON parsing fails in auto-detect mode, what should happen? → A: Try all remaining supported input formats sequentially (e.g., logfmt). If none match, process the line as raw content: pass through unfiltered in concatenation mode, or discard it if any filters are applied or if sorting/following mode is enabled.
+- Q: When JSON parsing fails in auto-detect mode, what should happen? → A: Try all remaining supported input formats sequentially (e.g., logfmt). If none match, process the line as raw content: pass through unfiltered in concatenation and following modes, or discard it if any filters are applied or if sorting mode is enabled (see Session 2026-11-28).
 - Q: How and when is prefix extraction performed relative to format detection? → A: Prefix extraction occurs simultaneously with JSON parsing (not before). When `--allow-prefix` is enabled: search for first `{` character; if remaining content parses as valid JSON, everything before `{` is the prefix. Prefix cannot contain `{`. If JSON parsing with prefix fails, try remaining formats as-is (without prefix extraction). Raw lines are processed per fallback strategy.
 - Q: How do type mismatches affect field filtering and comparisons? → A: Field filtering (`-f` option) uses string-based matching (exact, substring, wildcard, regex). Query filtering (`-q`) with numeric operators (=, !=, >, <, >=, <=) requires type coercion: the field value is parsed as a number; if parsing fails, the record does not pass the filter (is discarded).
+
+### Session 2026-11-28
+
+- Q: What happens to raw content (lines that are not records, empty lines) and to records with no usable timestamp in following mode, and when `--input-format` is set? → A: In following mode, the same as in concatenation mode: raw content passes through unless filters are applied or `--input-format` is set to a format other than `auto`, and records with no usable timestamp are kept and filtered as any other record. Where following mode shows them is defined in [Robust File Following](../011-file-following/spec.md) (FR-027, FR-029). Sorting mode discards both. When `--input-format` is set to a format other than `auto`, every line that is not a record of that format, including empty lines and records of other formats, is raw content and is discarded in every mode, with no error. The earlier answers, which grouped following mode with sorting mode, and the acceptance criteria that expected parsing errors for content that does not match a forced format, did not describe the implemented behavior (issue #1775).
 
 ## Overview
 
@@ -65,7 +73,7 @@ This feature works with line-delimited JSON (NDJSON/JSONL) where each line is a 
 - Given a log file
 - When I run `hl --input-format json logfile.log`
 - Then the file is forcibly parsed as JSON
-- And non-JSON content results in parsing errors
+- And lines that are not JSON records, including empty lines and logfmt records, are discarded in every mode, with no error
 
 ### US-5: Extraction of Predefined Fields (via Structured Logs Feature)
 **As a** a user with structured logs
@@ -161,7 +169,7 @@ Timestamp field detection and parsing is handled by the Structured Logs Processi
 3. The prefix is stored with the JSON record
 4. The JSON portion (from `{` onwards) is parsed for field extraction
 5. When the record is formatted for output, the prefix is prepended to the formatted message
-6. If the remaining content cannot be parsed as valid JSON, no prefix extraction occurs and the full line is attempted with other formats
+6. If the remaining content cannot be parsed as valid JSON, no prefix extraction occurs; with `--input-format` set to `auto`, the full line is attempted with other formats, and with `--input-format json`, it is raw content
 
 **Important Constraints:**
 - Prefix extraction is conditional on successful JSON parsing of the remainder
@@ -179,10 +187,7 @@ Timestamp field detection and parsing is handled by the Structured Logs Processi
 2. Otherwise, if line starts with `{`, try JSON parsing without prefix
 3. If JSON fails (or no `{` found), try logfmt parsing
 4. If logfmt fails, try remaining supported input formats
-5. If no format matches, process as raw line:
-   - In concatenation mode (no filters, no sorting/following): pass through unfiltered
-   - If any filters are applied: discard the line
-   - In sorting or following mode: discard the line
+5. If no format matches, process as raw line, see **Unknown Formats (Raw Line Handling)** under [Error Handling](#error-handling)
 
 **Prefix Extraction Behavior:**
 - Prefix extraction is attempted only during JSON parsing when `--allow-prefix` is enabled
@@ -207,9 +212,9 @@ Line → Prefix Extraction (optional) → Format Detection → JSON Parsing → 
 ### Error Handling
 
 **Parsing Failures:**
-- If a line cannot be parsed as JSON, an error is reported (or line is skipped depending on configuration)
-- Parsing errors typically include line number and error details
-- Invalid JSON may trigger fallback to logfmt parsing
+- With `--input-format` set to `auto`, a line that cannot be parsed as JSON is attempted as logfmt, and if that fails too, it is treated as raw content
+- With `--input-format json`, a line that cannot be parsed as JSON is raw content
+- No parsing error is reported; raw content is handled as described under **Unknown Formats (Raw Line Handling)** below
 
 **Type Handling in Filtering:**
 - Field filtering (`-f` option): Comparisons are performed on string representations of field values (exact match, substring, wildcard, regex). No type coercion occurs; all values are treated as strings.
@@ -218,10 +223,15 @@ Line → Prefix Extraction (optional) → Format Detection → JSON Parsing → 
 
 **Unknown Formats (Raw Line Handling):**
 - Lines that don't match any supported format are treated as raw content
-- In concatenation mode without filters: raw lines pass through unfiltered
-- In filtering mode: raw lines are discarded
-- In sorting or following mode: raw lines are discarded
-- This ensures predictable behavior: data is preserved in concatenation, filtered in structured modes
+- With `--input-format` set to a format other than `auto`, every line that is not a record of that format is raw content, including empty lines and records of other formats
+- Raw lines are discarded, with no error, in each of these cases:
+  - `--input-format` is set to a format other than `auto`, in every mode
+  - Any filters are applied, in every mode
+  - In sorting mode
+- Otherwise, raw lines pass through unfiltered:
+  - In concatenation mode, see [Multiple Log File Concatenation](../001-concatenation/spec.md)
+  - In following mode, where they are shown as defined in [Robust File Following](../011-file-following/spec.md) (FR-027, FR-029)
+- This ensures predictable behavior: data is preserved in concatenation and following, and filtered when an input format is forced, when filters are applied and in sorting
 
 **Query Filtering Type Requirements:**
 - Numeric comparisons (>, <, >=, <=, =, !=) require the field to be numeric. If the field cannot be parsed as a number, the record fails the filter.
@@ -230,7 +240,7 @@ Line → Prefix Extraction (optional) → Format Detection → JSON Parsing → 
 ## Configuration & CLI
 
 **CLI Flags:**
-- `--input-format json` — Force JSON parsing regardless of content
+- `--input-format json` — Force JSON parsing regardless of content; lines that are not JSON records are discarded
 - `--allow-prefix` — Enable recognition and preservation of non-JSON prefix before JSON content
 
 **Environment Variables:**
