@@ -10,3 +10,4 @@ mod follow;
 mod input;
 
 mod config;
+mod query;
