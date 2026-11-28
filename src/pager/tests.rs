@@ -9,22 +9,23 @@ use super::config::{
 use super::selection::{EnvProvider, Error, ExeChecker, PagerSelector, SelectedPager};
 use crate::condition::{ModeCondition, OsCondition};
 use crate::output::OutputDelimiter;
+use crate::testing::assets;
 
 // ---
 // Test data files embedded at compile time
 // ---
 
-const SINGLE_PROFILE: &str = include_str!("../testing/assets/pagers/single-profile.toml");
-const PROFILE_WITH_ENV: &str = include_str!("../testing/assets/pagers/profile-with-env.toml");
-const PRIORITY_LIST: &str = include_str!("../testing/assets/pagers/priority-list.toml");
-const FOLLOW_ENABLED: &str = include_str!("../testing/assets/pagers/follow-enabled.toml");
-const FOLLOW_ENABLED_NO_ENV: &str = include_str!("../testing/assets/pagers/follow-enabled-no-env.toml");
-const MINIMAL_PROFILE: &str = include_str!("../testing/assets/pagers/minimal-profile.toml");
-const PROFILE_WITH_VIEW_ARGS: &str = include_str!("../testing/assets/pagers/profile-with-view-args.toml");
-const EMPTY_PRIORITY: &str = include_str!("../testing/assets/pagers/empty-priority.toml");
-const UNAVAILABLE_FIRST: &str = include_str!("../testing/assets/pagers/unavailable-first.toml");
-const CONDITIONAL_ARGS: &str = include_str!("../testing/assets/pagers/conditional-args.toml");
-const CANDIDATE_WITH_IF: &str = include_str!("../testing/assets/pagers/candidate-with-if.toml");
+const SINGLE_PROFILE: &str = assets::str!("pagers/single-profile.toml");
+const PROFILE_WITH_ENV: &str = assets::str!("pagers/profile-with-env.toml");
+const PRIORITY_LIST: &str = assets::str!("pagers/priority-list.toml");
+const FOLLOW_ENABLED: &str = assets::str!("pagers/follow-enabled.toml");
+const FOLLOW_ENABLED_NO_ENV: &str = assets::str!("pagers/follow-enabled-no-env.toml");
+const MINIMAL_PROFILE: &str = assets::str!("pagers/minimal-profile.toml");
+const PROFILE_WITH_VIEW_ARGS: &str = assets::str!("pagers/profile-with-view-args.toml");
+const EMPTY_PRIORITY: &str = assets::str!("pagers/empty-priority.toml");
+const UNAVAILABLE_FIRST: &str = assets::str!("pagers/unavailable-first.toml");
+const CONDITIONAL_ARGS: &str = assets::str!("pagers/conditional-args.toml");
+const CANDIDATE_WITH_IF: &str = assets::str!("pagers/candidate-with-if.toml");
 
 // ---
 // Helper types and functions

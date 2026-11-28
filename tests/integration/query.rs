@@ -9,11 +9,11 @@ use hl::{Query, error::Error};
 use rstest::rstest;
 use tempfile::TempDir;
 
-use crate::support::{hl::Hl, repo::repo_file};
+use crate::support::{assets, hl::Hl};
 
-/// The path of the query set file `name` in the repository.
+/// The path of the query set file `name` in the test assets.
 fn set_file(name: &str) -> PathBuf {
-    repo_file(&format!("src/testing/assets/query/{name}"))
+    assets::file(&format!("query/{name}"))
 }
 
 /// A query of whether field `v` is `in` or `not in` the set loaded from `path`.

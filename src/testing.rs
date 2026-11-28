@@ -1,5 +1,7 @@
 //! Testing utilities for internal use.
 
+pub(crate) mod assets;
+
 /// Trait that provides a method to generate a sample instance.
 ///
 /// Types implementing this trait can create representative examples
