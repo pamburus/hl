@@ -71,7 +71,7 @@ impl<'a> MergeWindow<'a> {
     pub fn pop_due(&mut self, now: Instant, all: bool) -> Option<Due> {
         if let Some((i, block, since)) = self.open {
             if let Some(entry) = self.take_part(i, block, now) {
-                return Some(Due::Entry(None, entry));
+                return Some(Due::Entry(entry));
             }
             let passed = self.order.passed(i, block);
             // A late rest is waited for until something else is due, as nothing can be written before it.
@@ -106,7 +106,7 @@ impl<'a> MergeWindow<'a> {
         if entry.continues() {
             return Some(Due::Resumed(key.input, entry));
         }
-        Some(Due::Entry(key.ts, entry))
+        Some(Due::Entry(entry))
     }
 
     /// Returns how long, as of `now`, until something is due.
@@ -141,7 +141,7 @@ impl<'a> MergeWindow<'a> {
         let ended = self.ended.get_mut(i).is_some_and(std::mem::take);
 
         if let Some(part) = index.part {
-            let entry = Entry::new(&buf, 0..buf.len(), now, Some(part));
+            let entry = Entry::new(&buf, 0..buf.len(), now, Some(part), None);
             if entry.continues() && ended {
                 // Without a timestamp, the rest is sorted first and is due right away.
                 // An empty rest adds nothing to the entry already ended, so it is dropped.
@@ -162,7 +162,7 @@ impl<'a> MergeWindow<'a> {
             start = record.location.end + self.delim.len();
             ts = Some(record.ts);
             let key = Key::new(ts, i, index.block, record.location.start);
-            self.push(key, Entry::new(&buf, record.location, now, None));
+            self.push(key, Entry::new(&buf, record.location, now, None, ts));
         }
         self.push_text(ts, i, index.block, &buf, start..buf.len(), now);
 
@@ -213,7 +213,7 @@ impl<'a> MergeWindow<'a> {
         }
         self.push(
             Key::new(ts, i, block, start),
-            Entry::new(buf, start..trimmed, now, None),
+            Entry::new(buf, start..trimmed, now, None, None),
         );
     }
 
@@ -227,8 +227,8 @@ impl<'a> MergeWindow<'a> {
 
 /// What the window gives out next.
 pub(super) enum Due {
-    /// An entry to be written, with the timestamp it was sorted by, if any.
-    Entry(Option<Timestamp>, Entry),
+    /// An entry to be written.
+    Entry(Entry),
     /// The next part of a split entry of input `i` ended before it came, which starts a new line.
     Resumed(usize, Entry),
     /// The end of a split entry, whose rest will not come.
@@ -309,15 +309,27 @@ pub(super) struct Entry {
     location: Range<usize>,
     received: Instant,
     part: Option<PartialPlacement>,
+    /// The timestamp of the entry, which only a record that has one to be ordered by has.
+    ///
+    /// Text that is not a record, a record with no timestamp and the parts of a split entry have none,
+    /// though they are sorted by the timestamp of the record before them.
+    ts: Option<Timestamp>,
 }
 
 impl Entry {
-    fn new(buf: &Rc<OutputBuf>, location: Range<usize>, received: Instant, part: Option<PartialPlacement>) -> Self {
+    fn new(
+        buf: &Rc<OutputBuf>,
+        location: Range<usize>,
+        received: Instant,
+        part: Option<PartialPlacement>,
+        ts: Option<Timestamp>,
+    ) -> Self {
         Self {
             buf: buf.clone(),
             location,
             received,
             part,
+            ts,
         }
     }
 
@@ -354,16 +366,16 @@ impl<'a> MergeWriter<'a> {
         }
     }
 
-    /// Writes `entry` with timestamp `ts`.
+    /// Writes `entry`.
     ///
     /// An entry starts with a placeholder for the sync indicator, unless it continues a split entry.
-    /// The placeholder is kept for an entry without a timestamp. A split entry is ended
-    /// after its last part, or by [`MergeWriter::end_split`].
-    pub fn write(&mut self, output: &mut impl Write, ts: Option<Timestamp>, entry: &Entry) -> Result<()> {
+    /// The placeholder is replaced by the sync indicator for an entry with a timestamp, and kept for others.
+    /// A split entry is ended after its last part, or by [`MergeWriter::end_split`].
+    pub fn write(&mut self, output: &mut impl Write, entry: &Entry) -> Result<()> {
         let data = entry.data();
         let si = &self.badges.si;
-        match ts {
-            Some(ts) if !entry.continues() => {
+        match entry.ts {
+            Some(ts) => {
                 let sync_indicator = if self.prev_ts.map(|prev| prev <= ts).unwrap_or(true) {
                     &si.synced
                 } else {
@@ -373,7 +385,7 @@ impl<'a> MergeWriter<'a> {
                 output.write_all(sync_indicator.as_bytes())?;
                 output.write_all(&data[si.width..])?;
             }
-            _ => output.write_all(data)?,
+            None => output.write_all(data)?,
         }
         self.end(output, entry)
     }

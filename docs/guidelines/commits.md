@@ -11,6 +11,7 @@ Before every commit, run `just ci`, which executes:
 * `fmt-check`: Code formatting verification
 * `check-schema`: JSON schema validation
 * `stress-test`: CPU time and memory growth checks on a release build, see [stress-test.py](../../scripts/README.md#stress-testpy)
+* `test-release-notes`: The release notes that git-cliff makes for each way a change can land, see [cliff-merged-pr.sh and test-release-notes.sh](../../scripts/README.md#cliff-merged-prsh-and-test-release-notessh)
 
 All reported issues MUST be resolved before committing.
 
@@ -80,7 +81,9 @@ Closes: #M
 
 The release notes then list the pull request of the fix on the line of pull request N instead of on a line of its own, because users of releases never saw the regression. If N is not part of the same release, the fix gets its own line as usual.
 
-Because the fix gets no line of its own, a commit with a `Regressed-by` footer MUST contain only the fix of that regression. Other changes go to their own pull requests. A commit of another type than `fix` with the footer, which breaks this rule, keeps its own line in the release notes as well.
+When the introducing commit came through nested pull requests, such as a pull request merged into a feature branch that another pull request then landed, N is the innermost one: the pull request the commit was first merged or squashed into. The release notes give the commit that number, so the outer pull request matches only if it has commits of its own.
+
+Because the fix gets no line of its own, a commit with a `Regressed-by` footer MUST contain only the fix of that regression. Other changes go to their own pull requests. A commit of another type than `fix` with the footer, which breaks this rule, keeps its own line in the release notes as well. So does every other commit of a pull request landed as a merge commit, which the release notes list one by one.
 
 Until the release, the `resolved` label marks open issues that commits on a release line close. To keep it accurate:
 

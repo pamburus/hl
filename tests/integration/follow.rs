@@ -595,6 +595,27 @@ fn test_shows_text_after_record_before_it() {
     }
 }
 
+/// FR-028: text that is not a record and a record with no timestamp start with a blank placeholder,
+/// not with the sync indicator, also when they are shown after a later record of another input.
+#[rstest]
+#[case::text("at stack.frame")]
+#[case::record_without_timestamp(r#"{"msg":"no-timestamp"}"#)]
+fn test_marks_entry_without_timestamp_by_placeholder(#[case] line: &str) {
+    let (_dir, files) = files(["a", "b"]);
+    // Without colors, the theme has no sync indicator.
+    let mut hl = follow(&files, &["--color", "always"]);
+
+    append(&files[0], record("2026-07-06T10:00:01Z", "a-record"));
+    assert!(hl.wait_entry("a-record", TIMEOUT).is_some(), "a-record was not shown");
+    append(&files[1], record("2026-07-06T10:00:02Z", "b-record"));
+    assert!(hl.wait_entry("b-record", TIMEOUT).is_some(), "b-record was not shown");
+
+    append(&files[0], format!("{line}\n"));
+    let entry = hl.next_entries(1, TIMEOUT).pop().expect("the entry was not shown");
+    let entry = anstream::adapter::strip_str(&entry).to_string();
+    assert!(entry.starts_with(" #0 "), "expected a blank placeholder: {entry:?}");
+}
+
 /// FR-031: an entry longer than the maximum message size is shown whole, as one entry in its place,
 /// also when it is written in parts and when the timestamps of its input are out of order.
 #[rstest]

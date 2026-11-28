@@ -214,3 +214,24 @@ This tool is designed to be part of your development workflow:
 - **Safe Operation**: No risk of losing uncommitted changes or getting into detached HEAD state
 - **Interactive Development**: Perfect for iterative development and testing
 - **Fast Analysis**: Uses current coverage data without rebuilding/retesting
+
+## cliff-merged-pr.sh and test-release-notes.sh
+
+The release notes are made by git-cliff with [`cliff.toml`](../cliff.toml). [`cliff-merged-pr.sh`](cliff-merged-pr.sh) is its commit preprocessor: it gives each commit of a pull request landed as a merge commit the number of that pull request, as a squashed commit has it. The commits of a pull request landed with rebase and merge keep no number, because nothing in the history names it.
+
+[`test-release-notes.sh`](test-release-notes.sh) builds a repository with each way a change can land, renders its release notes and compares them with the expected ones kept in the script. It is part of `just ci`, and the `release-notes` job of the CI workflow runs it with the version of git-cliff that the release workflow uses.
+
+```bash
+just test-release-notes
+
+# Print the notes, to update the expected ones after a deliberate change
+scripts/test-release-notes.sh --print
+```
+
+To render the notes of a range that does not end at HEAD, pass its end to `just changes`, which also passes it to the preprocessor. The start defaults to the latest release before the end, and the heading is the release tag at the end, or the current version:
+
+```bash
+just changes v0.36.3 v0.36.4
+```
+
+Requires git-cliff, bash, and git 2.34 or later with ssh-keygen, to sign a test merge. `just` installs git-cliff when it is missing; where the package manager has none, it installs the version CI uses.

@@ -861,7 +861,7 @@ impl App {
             // between, so the rest of the window is flushed right away.
             while let Some(due) = window.pop_due(now, disconnected) {
                 match due {
-                    Due::Entry(ts, entry) => writer.write(&mut output, ts, &entry)?,
+                    Due::Entry(entry) => writer.write(&mut output, &entry)?,
                     Due::Resumed(i, entry) => writer.resume(&mut output, i, &entry)?,
                     Due::SplitEnd => writer.end_split(&mut output)?,
                 }

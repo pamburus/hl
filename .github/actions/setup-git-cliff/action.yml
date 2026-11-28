@@ -1,0 +1,14 @@
+name: Setup git-cliff
+description: Installs the version of git-cliff in the version file next to this action, which renders the release notes, on Linux x86_64
+
+runs:
+  using: composite
+  steps:
+    - name: Install git-cliff
+      shell: bash
+      run: |
+        set -euo pipefail
+        CLIFF_VERSION=$(cat "${GITHUB_ACTION_PATH}/version")
+        curl -sSfL "https://github.com/orhun/git-cliff/releases/download/v${CLIFF_VERSION}/git-cliff-${CLIFF_VERSION}-x86_64-unknown-linux-gnu.tar.gz" | tar -xz -C "${RUNNER_TEMP}"
+        sudo mv "${RUNNER_TEMP}/git-cliff-${CLIFF_VERSION}/git-cliff" /usr/local/bin/
+        git-cliff --version
