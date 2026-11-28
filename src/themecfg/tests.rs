@@ -38,11 +38,7 @@ pub(crate) fn raw_theme(name: &str) -> RawTheme {
 /// embedded at compile time.
 macro_rules! yaml_fixture {
     ($path:literal) => {
-        $crate::themecfg::tests::parse_yaml_fixture(include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/src/testing/assets/fixtures/",
-            $path
-        )))
+        $crate::themecfg::tests::parse_yaml_fixture($crate::testing::assets::str!(concat!("fixtures/", $path)))
     };
 }
 pub(crate) use yaml_fixture;

@@ -2,7 +2,7 @@
 
 use hl::config;
 
-use crate::support::repo::repo_file;
+use crate::support::{assets, repo::repo_file};
 
 #[test]
 fn test_load_toml_file() {
@@ -15,7 +15,7 @@ fn test_load_toml_file() {
 
 #[test]
 fn test_load_yaml_file() {
-    let settings = config::at([repo_file("src/testing/assets/configs/issue-288.yaml")])
+    let settings = config::at([assets::file("configs/issue-288.yaml")])
         .no_default(true)
         .load()
         .unwrap();

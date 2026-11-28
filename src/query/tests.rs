@@ -1,5 +1,6 @@
 use super::*;
 use crate::model::{Parser as RecordParser, ParserSettings, RawRecord};
+use crate::testing::assets;
 use rstest::rstest;
 
 fn parse(s: &str) -> Record<'_> {
@@ -256,13 +257,13 @@ fn test_query_json_in_int() {
 
 #[test]
 fn test_read_string_set_valid() {
-    let set = read_string_set(include_bytes!("../testing/assets/query/set-valid").as_slice()).unwrap();
+    let set = read_string_set(assets::bytes!("query/set-valid").as_slice()).unwrap();
     assert_eq!(set, ["line1", "line2", "line3"]);
 }
 
 #[test]
 fn test_read_string_set_invalid() {
-    let err = read_string_set(include_bytes!("../testing/assets/query/set-invalid").as_slice()).unwrap_err();
+    let err = read_string_set(assets::bytes!("query/set-invalid").as_slice()).unwrap_err();
     if let Error::FailedToParseJsonLine { line, source } = &err {
         assert_eq!(line, &2);
         assert!(source.is_eof());

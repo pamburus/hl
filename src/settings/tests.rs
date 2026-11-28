@@ -2,8 +2,10 @@ use super::*;
 
 use maplit::hashmap;
 
+use crate::testing::assets;
+
 const K8S_CONFIG: &str = include_str!("../../etc/defaults/config-k8s.toml");
-const ISSUE_288_CONFIG: &str = include_str!("../testing/assets/configs/issue-288.yaml");
+const ISSUE_288_CONFIG: &str = assets::str!("configs/issue-288.yaml");
 
 #[test]
 fn test_default_settings() {
