@@ -1194,7 +1194,7 @@ checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
 
 [[package]]
 name = "hl"
-version = "0.37.0-alpha.30"
+version = "0.37.0-alpha.31"
 dependencies = [
  "anstream",
  "anyhow",
@@ -1274,7 +1274,6 @@ dependencies = [
  "shellwords",
  "signal-hook",
  "snap",
- "static_assertions",
  "stats_alloc",
  "strsim",
  "strum",
@@ -2756,12 +2755,6 @@ dependencies = [
  "psm",
  "windows-sys 0.61.2",
 ]
-
-[[package]]
-name = "static_assertions"
-version = "1.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 
 [[package]]
 name = "stats_alloc"
