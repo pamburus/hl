@@ -3,15 +3,15 @@
 **Purpose**: Track test implementation progress for all functional requirements
 **Created**: 2025-01-08
 **Feature**: [spec.md](../spec.md)
-**Test Files**: 
-- `src/themecfg/tests.rs` - Theme configuration unit tests
+**Test Files**:
+- `src/themecfg/tests.rs` and the `tests.rs` files of the `src/themecfg/` submodules - Theme configuration unit tests
 - `src/theme/tests.rs` - Theme rendering and deduction tests
+- `tests/integration/theme.rs` - Integration tests of theme lookup in the configuration directories (Constitution Principle V)
 
 ## Test Statistics
 
-- **Total Tests**: 71 (all passing)
 - **Coverage**: 100% of functional requirements + comprehensive merge logic coverage
-- **Test Assets**: 15 external theme files in `src/testing/assets/themes/`
+- **Test Assets**: External theme files in `src/testing/assets/fixtures/themes/`
 
 ## Phase 1: Critical Missing Tests (6/6) ✅
 
@@ -77,7 +77,7 @@
 - `@base.yaml` - Custom @base theme for priority testing
 - `v0-with-styles-section.yaml` - V0 theme with v1 styles section
 - `v0-invalid-mode-prefix.yaml` - V0 theme with +/- mode prefixes
-- `empty-v0.yaml` - Completely empty v0 theme file
+- `v0-empty.yaml` - Completely empty v0 theme file
 
 ### Phase 2 Priority 1 Assets (4 files)
 - `v0-invalid-element-case.yaml` - Wrong-case element names
@@ -92,7 +92,7 @@
 - `malformed.toml` - Malformed TOML for parse error test
 - `malformed.json` - Malformed JSON for parse error test
 
-### Phase 2 Priority 3 Assets (2 files)
+### Phase 2 Priority 3 Assets (4 files)
 - `dedup-test.yaml` - YAML version for deduplication test
 - `dedup-test.toml` - TOML version for deduplication test
 - `universal.yaml` - Custom universal theme for priority test
@@ -154,8 +154,9 @@
 ## Test Conventions
 
 ### File Organization
-- External test data in `src/testing/assets/themes/` (Constitution Principle VII)
-- Test functions in `src/themecfg/tests.rs` and `src/theme/tests.rs`
+- External test data in `src/testing/assets/fixtures/themes/` (Constitution Principle VII), embedded at compile time in unit tests
+- Unit test functions in `src/themecfg/tests.rs`, the `tests.rs` files of its submodules, and `src/theme/tests.rs`
+- Tests that look up theme files in the configuration directories are integration tests in `tests/integration/theme.rs`, as they read the file system (Constitution Principle V)
 - Known failures marked with `#[ignore]` attribute
 
 ### Naming Convention
@@ -202,4 +203,4 @@
 - **BUG-002 FIXED**: V0 themes now properly reject `-` mode prefix with helpful error message
 - **BUG-003 FIXED**: V0 themes now properly ignore styles section from file; only deduced styles are created
 - **Intentionally malformed test files**: `malformed.{yaml,toml,json}` are designed to fail parsing and will show diagnostics - this is expected behavior for FR-029 testing
-- Malformed files are excluded from linters via `.yamllint`, `.taplo.toml`, and `tombi.toml`
+- Malformed files are excluded from linters via `.taplo.toml` and `tombi.toml`; the exclusion in `.yamllint` still points to an old path (#1837)
