@@ -76,6 +76,17 @@ fn test_live_scanner_returns_entry_before_reading_more(
     assert_eq!(first.data(), data);
 }
 
+/// A record that reaches a live stream in several reads is one entry once its delimiter arrives, also when a read ends
+/// inside the indentation of a continuation line (spec 011, FR-030).
+#[test]
+fn test_live_scanner_joins_record_split_inside_indentation() {
+    let scanner = Scanner::new(Arc::new(SegmentBufFactory::new(1024)), Delimiter::PrettyCompatible);
+    let mut stream = Cursor::new(&b"{\n  "[..]).chain(Cursor::new(&b"\"a\":1\n}\n"[..]));
+
+    let first = scanner.items(&mut stream).live().next().unwrap().unwrap();
+    assert_eq!(first.data(), b"{\n  \"a\":1\n}\n");
+}
+
 /// A live stream is not split where a read fills the buffer, as more of the record may follow at once.
 #[test]
 fn test_live_scanner_does_not_split_at_full_buffer() {
@@ -111,6 +122,7 @@ fn test_arc_searcher_partial_match_l() {
 /// A boxed searcher finds what the searcher in it finds.
 #[rstest]
 #[case::search_r(|s: &dyn Search, buf: &[u8]| s.search_r(buf, false).map(|r| r.start), b"{\"a\":1}\n{\"b\":2}\n{", Some(15))]
+#[case::search_r_within(|s: &dyn Search, buf: &[u8]| s.search_r_within(buf, false, true).map(|r| r.start), b"{\"a\":1}\n{\"b\":2}", Some(7))]
 #[case::search_l(|s: &dyn Search, buf: &[u8]| s.search_l(buf, false).map(|r| r.start), b"{\"a\":1}\n{\"b\":2}", Some(7))]
 #[case::partial_match_r(|s: &dyn Search, buf: &[u8]| s.partial_match_r(buf), b"}  ", Some(1))]
 #[case::partial_match_l(|s: &dyn Search, buf: &[u8]| s.partial_match_l(buf), b"  {", Some(2))]

@@ -644,6 +644,32 @@ fn test_indexer_long_entry_ending_on_buffer_boundary() {
     assert_eq!(index.source.stat.entries_invalid, 2);
 }
 
+// A whitespace-only line does not join the logfmt record before it, so both records are indexed as valid
+// (spec 006, Auto-Detection). Indexes cached before this rule miss the first record, so the index version changed.
+#[test]
+fn test_indexer_whitespace_only_line_after_logfmt_record() {
+    use crate::scanning::Delimiter;
+
+    let fs = vfs::mem::FileSystem::new();
+
+    let mut file = fs.create(&PathBuf::from("test.log")).unwrap();
+    file.write_all(b"ts=2024-01-01T00:00:00Z level=info msg=a\n   \nts=2024-01-01T00:00:01Z level=info msg=b\n")
+        .unwrap();
+
+    let indexer = Indexer::new(
+        1,
+        PathBuf::from("/tmp/cache"),
+        IndexerSettings {
+            delimiter: Delimiter::PrettyCompatible,
+            ..IndexerSettings::with_fs(fs)
+        },
+    );
+
+    let index = indexer.index(&PathBuf::from("test.log")).unwrap();
+
+    assert_eq!(index.source.stat.entries_valid, 2);
+}
+
 #[test]
 fn test_chronology_bitmap_structure() {
     use crate::scanning::Delimiter;

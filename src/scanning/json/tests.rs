@@ -420,3 +420,19 @@ fn test_json_scanner_simulation() {
         assert_eq!(result2, Some(3..4));
     }
 }
+
+// The start of the buffer decides on a boundary before a `{`, and a boundary after a `}` needs the next object.
+#[rstest]
+#[case::start_edge_before_open(b"\n{}", true, false, Some(0..1))]
+#[case::start_inside_before_open(b"\n{}", false, true, None)]
+#[case::end_edge_after_close(b"{}\n", true, true, None)]
+#[case::end_edge_after_close_blank_line(b"{}\n\n", true, true, None)]
+#[case::both_inside_between(b"{}\n{}", false, false, Some(2..3))]
+fn test_json_search_r_within(
+    #[case] input: &[u8],
+    #[case] start: bool,
+    #[case] end: bool,
+    #[case] expected: Option<Range<usize>>,
+) {
+    assert_eq!(JsonDelimitSearcher.search_r_within(input, start, end), expected);
+}
