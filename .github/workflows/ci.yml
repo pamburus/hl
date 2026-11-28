@@ -138,6 +138,22 @@ jobs:
       - name: Run Check
         run: cargo +${{ steps.msrv.outputs.version }} check --locked --workspace --all-targets --all-features
 
+  # Checks the release notes with the version of git-cliff that the release workflow uses, see
+  # scripts/test-release-notes.sh.
+  release-notes:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup git-cliff
+        uses: ./.github/actions/setup-git-cliff
+
+      - name: Check release notes
+        timeout-minutes: 2
+        run: scripts/test-release-notes.sh
+
   stress-test:
     runs-on: ubuntu-latest
 

@@ -74,20 +74,29 @@ jobs:
           VERSION=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "${{ github.event.repository.name }}") | .version')
           echo "version=${VERSION?}" >> $GITHUB_OUTPUT
 
-      - name: Install git-cliff
-        run: |
-          # Install git-cliff for generating release notes
-          CLIFF_VERSION="2.12.0"
-          curl -sSfL "https://github.com/orhun/git-cliff/releases/download/v${CLIFF_VERSION}/git-cliff-${CLIFF_VERSION}-x86_64-unknown-linux-gnu.tar.gz" | tar -xz
-          sudo mv git-cliff-*/git-cliff /usr/local/bin/
-          git-cliff --version
+      - name: Setup git-cliff
+        uses: ./.github/actions/setup-git-cliff
 
       - name: Generate release notes
         id: release-notes
         run: |
           VERSION=${{ steps.update-version.outputs.version }}
-          PREVIOUS_TAG=$(git tag -l "v*.*.*" --merged HEAD --sort=-version:refname | head -1 || echo "")
-          git-cliff --tag "v${VERSION:?}" --output RELEASE_NOTES.md --verbose "${PREVIOUS_TAG:?}..HEAD"
+          PREVIOUS_TAG=$(git -c versionsort.suffix=- tag -l "v*.*.*" --merged HEAD --sort=-version:refname | head -1 || echo "")
+          git-cliff --tag "v${VERSION:?}" --output RELEASE_NOTES.md --verbose "${PREVIOUS_TAG:?}..HEAD" 2> cliff.log || {
+            cat cliff.log >&2
+            exit 1
+          }
+          cat cliff.log >&2
+          # git-cliff does not fail when its preprocessor does: the preprocessor leaves a commit unchanged with a warning,
+          # and git-cliff drops a commit whose preprocessor cannot run at all
+          if grep -F 'cliff-merged-pr:' cliff.log; then
+            echo "::error::The pull request numbers of some commits could not be found"
+            exit 1
+          fi
+          if ! grep -q '^- ' RELEASE_NOTES.md; then
+            echo "::error::The release notes list no changes"
+            exit 1
+          fi
         env:
           GITHUB_REPO: ${{ github.repository }}
           GITHUB_TOKEN: ${{ github.token }}

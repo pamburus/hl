@@ -231,19 +231,26 @@ setup_gh() {
     fi
 }
 
+# Installs the version of git-cliff that CI and the release workflow use, which the release notes test expects.
+install_git_cliff_binary() {
+    local version
+    version=$(cat "$(dirname "$0")/../../.github/actions/setup-git-cliff/version")
+    setup_cargo_binstall
+    cargo binstall "git-cliff@${version:?}" --locked --no-confirm
+}
+
 setup_git_cliff() {
     if [ ! -x "$(command -v git-cliff)" ]; then
         if [ -x "$(command -v brew)" ]; then
             brew install git-cliff
         elif [ -x "$(command -v apt-get)" ]; then
-            sudo apt-get install git-cliff
+            sudo apt-get install git-cliff || install_git_cliff_binary
         elif [ -x "$(command -v yum)" ]; then
-            sudo yum install git-cliff
+            sudo yum install git-cliff || install_git_cliff_binary
         elif [ -x "$(command -v pacman)" ]; then
             sudo pacman -S git-cliff
         else
-            setup_cargo_binstall
-            cargo binstall git-cliff --locked
+            install_git_cliff_binary
         fi
     fi
 }

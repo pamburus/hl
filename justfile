@@ -19,7 +19,7 @@ nix-docker := nix-docker-base + nix-docker-image + " "
 nix-result := ".build/nix"
 
 # Previous version tag
-previous-tag := shell("git tag -l \"v*.*.*\" --merged HEAD --sort=-version:refname | head -1")
+previous-tag := shell("git -c versionsort.suffix=- tag -l \"v*.*.*\" --merged HEAD --sort=-version:refname | head -1")
 
 # Repository state, needed for build metadata in the resulting version
 repository-state := shell('git rev-parse HEAD') / if shell('git status --porcelain') == '' { 'clean' } else { 'dirty' }
@@ -124,8 +124,12 @@ clean:
     @rm -f result*
 
 [doc('Run all CI checks locally')]
-ci: check test lint audit fmt-check check-schema stress-test
+ci: check test lint audit fmt-check check-schema stress-test test-release-notes
     @echo "✅ All local CI checks passed"
+
+[doc('Check the release notes that git-cliff makes for each way a change can land')]
+test-release-notes: (setup "git-cliff")
+    @scripts/test-release-notes.sh
 
 [doc('Generate code coverage')]
 coverage: (setup "coverage")
@@ -195,15 +199,28 @@ version:
 bump type="alpha": (setup "cargo-edit")
     cargo set-version --package hl --bump {{ type }}
 
-[doc('List changes since the previous release')]
+[doc('List changes since the previous release, or in a range, example: `just changes v0.36.3 v0.36.4`')]
 [script]
-changes since="auto": (setup "git-cliff" "bat" "gh")
+changes since="auto" until="HEAD": (setup "git-cliff" "bat" "gh")
     set -euo pipefail
-    since={{ if since == 'auto' { previous-tag } else { since } }}
-    version=$(cargo metadata --format-version 1 | jq -r '.packages[] | select(.name == "hl") | .version')
+    until="{{ until }}"
+    since="{{ since }}"
+    if [[ ${since} == auto ]]; then
+        since=$(git -c versionsort.suffix=- tag -l "v*.*.*" --merged "${until}" --no-contains "${until}" --sort=-version:refname | head -1)
+    fi
+    # The release the range ends at, or the version at its end, of the working tree for HEAD
+    tag=$(git -c versionsort.suffix=- tag -l "v*.*.*" --points-at "${until}" --sort=-version:refname | head -1)
+    if [[ -z ${tag} && ${until} == HEAD ]]; then
+        version=$(cargo metadata --format-version 1 | jq -r '.packages[] | select(.name == "hl") | .version')
+        tag=v${version:?}
+    elif [[ -z ${tag} ]]; then
+        version=$(git show "${until}:Cargo.toml" | sed -n '/^\[workspace\.package\]/,/^\[/s/^version = "\(.*\)"$/\1/p')
+        tag=v${version:?}
+    fi
     GITHUB_REPO=pamburus/hl \
     GITHUB_TOKEN=$(gh auth token) \
-        git-cliff --tag "v${version:?}" "${since:?}..HEAD" \
+    CLIFF_TIP="${until}" \
+        git-cliff --tag "${tag:?}" "${since:?}..${until}" \
         | bat -l md --paging=never
 
 [doc('Show previous release tag')]
