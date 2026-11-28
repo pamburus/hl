@@ -528,10 +528,3 @@ fn selected_pager_from_profile(profile: &PagerProfile, name: &str, role: PagerRo
 }
 
 // ---
-
-/// Checks if an executable is available in PATH.
-pub fn is_available(executable: &str) -> bool {
-    which::which(executable).is_ok()
-}
-
-// ---

@@ -1065,13 +1065,3 @@ fn selector_candidate_if_matches_selects_profile() {
     let selected = selector.select(PagerRole::View).expect("select failed");
     assert!(matches!(selected, SelectedPager::Pager { .. }));
 }
-
-#[test]
-fn is_available_returns_true_for_existing_binary() {
-    assert!(super::selection::is_available("cat"));
-}
-
-#[test]
-fn is_available_returns_false_for_nonexistent_binary() {
-    assert!(!super::selection::is_available("_nonexistent_binary_xyz_abc_123"));
-}
