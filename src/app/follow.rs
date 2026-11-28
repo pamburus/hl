@@ -3,13 +3,14 @@
 // std imports
 use std::{
     collections::{BTreeMap, HashMap},
+    io::Write,
     ops::Range,
     rc::Rc,
     time::{Duration, Instant},
 };
 
 // local imports
-use super::{FollowBadges, Output, TimestampIndex, flush_wait};
+use super::{FollowBadges, TimestampIndex, flush_wait};
 use crate::{error::*, index::Timestamp, output::OutputBuf, scanning::PartialPlacement};
 
 // ---
@@ -358,7 +359,7 @@ impl<'a> MergeWriter<'a> {
     /// An entry starts with a placeholder for the sync indicator, unless it continues a split entry.
     /// The placeholder is kept for an entry without a timestamp. A split entry is ended
     /// after its last part, or by [`MergeWriter::end_split`].
-    pub fn write(&mut self, output: &mut Output, ts: Option<Timestamp>, entry: &Entry) -> Result<()> {
+    pub fn write(&mut self, output: &mut impl Write, ts: Option<Timestamp>, entry: &Entry) -> Result<()> {
         let data = entry.data();
         let si = &self.badges.si;
         match ts {
@@ -379,20 +380,20 @@ impl<'a> MergeWriter<'a> {
 
     /// Writes `entry`, the next part of a split entry of input `i` ended before it came,
     /// on a new line that starts like other entries of the input.
-    pub fn resume(&mut self, output: &mut Output, i: usize, entry: &Entry) -> Result<()> {
+    pub fn resume(&mut self, output: &mut impl Write, i: usize, entry: &Entry) -> Result<()> {
         output.write_all(self.badges.prefix(i).as_bytes())?;
         output.write_all(entry.data())?;
         self.end(output, entry)
     }
 
     /// Ends a split entry whose rest will not come.
-    pub fn end_split(&mut self, output: &mut Output) -> Result<()> {
+    pub fn end_split(&mut self, output: &mut impl Write) -> Result<()> {
         output.write_all(self.delim)?;
         Ok(())
     }
 
     /// Ends the line of `entry`, unless the split entry it is a part of is continued.
-    fn end(&self, output: &mut Output, entry: &Entry) -> Result<()> {
+    fn end(&self, output: &mut impl Write, entry: &Entry) -> Result<()> {
         if !entry.continued() {
             output.write_all(self.delim)?;
         }

@@ -850,6 +850,9 @@ impl App {
         let mut window = MergeWindow::new(delim, mem_limit, self.options.sync_interval);
         let mut writer = MergeWriter::new(badges, delim);
         let mut disconnected = false;
+        // Entries are written one by one, so they are buffered, as the standard output would otherwise make a system
+        // call for each of them.
+        let mut output = BufWriter::new(output);
 
         loop {
             let now = Instant::now();
@@ -858,15 +861,14 @@ impl App {
             // between, so the rest of the window is flushed right away.
             while let Some(due) = window.pop_due(now, disconnected) {
                 match due {
-                    Due::Entry(ts, entry) => writer.write(output, ts, &entry)?,
-                    Due::Resumed(i, entry) => writer.resume(output, i, &entry)?,
-                    Due::SplitEnd => writer.end_split(output)?,
+                    Due::Entry(ts, entry) => writer.write(&mut output, ts, &entry)?,
+                    Due::Resumed(i, entry) => writer.resume(&mut output, i, &entry)?,
+                    Due::SplitEnd => writer.end_split(&mut output)?,
                 }
                 written = true;
             }
 
-            // Stdout flushes by itself only at a newline, so records ending with
-            // another delimiter are flushed here, before waiting for more input.
+            // The output is buffered, so what was written is flushed here, before waiting for more input.
             if written {
                 output.flush()?;
             }

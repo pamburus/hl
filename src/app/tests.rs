@@ -136,6 +136,23 @@ impl Write for FlushProbe {
     }
 }
 
+/// Keeps each write it is given separately, to show how the output is split into writes.
+#[derive(Default)]
+struct WriteProbe {
+    writes: Vec<Vec<u8>>,
+}
+
+impl Write for WriteProbe {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.writes.push(buf.to_vec());
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 fn input<S: Into<String>>(s: S) -> InputHolder {
     InputHolder::new(InputReference::Stdin, Some(Box::new(Cursor::new(s.into()))))
 }
@@ -3007,6 +3024,35 @@ fn test_merge_segments_multiple_lines_per_segment() {
     let result = String::from_utf8(output).unwrap();
     // BTreeMap sorts by timestamp, so ts=100 (line-B) comes first
     assert_eq!(result, "SSline-B\nSSline-A\n");
+}
+
+/// The entries shown together are written to the output at once, rather than one by one, which would make a system
+/// call for each of them when writing to the standard output.
+#[test]
+fn test_merge_segments_writes_entries_together() {
+    let app = App::new(options());
+    let badges = test_badges(2);
+    let (txo, rxo) = channel::bounded(10);
+
+    let buf = b"  line-A\n  line-B\n  line-C".to_vec();
+    let index = TimestampIndex {
+        block: 0,
+        part: None,
+        lines: [(0..8, 100), (9..17, 200), (18..26, 300)]
+            .into_iter()
+            .map(|(location, sec)| TimestampIndexLine {
+                location,
+                ts: ts(sec, 0),
+            })
+            .collect(),
+    };
+    txo.send((0, buf.into(), index)).unwrap();
+    drop(txo);
+
+    let mut output = WriteProbe::default();
+    app.merge_segments(&badges, rxo, &mut output, 1).unwrap();
+
+    assert_eq!(output.writes, [b"SSline-A\nSSline-B\nSSline-C\n".to_vec()]);
 }
 
 #[test]
