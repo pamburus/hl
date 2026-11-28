@@ -201,27 +201,9 @@ bump type="alpha": (setup "cargo-edit")
 
 [doc('List changes since the previous release, or in a range, example: `just changes v0.36.3 v0.36.4`')]
 [script]
-changes since="auto" until="HEAD": (setup "git-cliff" "bat" "gh")
+changes since="auto" until="HEAD": (setup "git-cliff" "bat" "gh" "jq")
     set -euo pipefail
-    until="{{ until }}"
-    since="{{ since }}"
-    if [[ ${since} == auto ]]; then
-        since=$(git -c versionsort.suffix=- tag -l "v*.*.*" --merged "${until}" --no-contains "${until}" --sort=-version:refname | head -1)
-    fi
-    # The release the range ends at, or the version at its end, of the working tree for HEAD
-    tag=$(git -c versionsort.suffix=- tag -l "v*.*.*" --points-at "${until}" --sort=-version:refname | head -1)
-    if [[ -z ${tag} && ${until} == HEAD ]]; then
-        version=$(cargo metadata --format-version 1 | jq -r '.packages[] | select(.name == "hl") | .version')
-        tag=v${version:?}
-    elif [[ -z ${tag} ]]; then
-        version=$(git show "${until}:Cargo.toml" | sed -n '/^\[workspace\.package\]/,/^\[/s/^version = "\(.*\)"$/\1/p')
-        tag=v${version:?}
-    fi
-    GITHUB_REPO=pamburus/hl \
-    GITHUB_TOKEN=$(gh auth token) \
-    CLIFF_TIP="${until}" \
-        git-cliff --tag "${tag:?}" "${since:?}..${until}" \
-        | bat -l md --paging=never
+    scripts/cliff-changes.sh "{{ since }}" "{{ until }}" | bat -l md --paging=never
 
 [doc('Show previous release tag')]
 previous-tag:

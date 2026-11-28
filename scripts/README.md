@@ -228,10 +228,12 @@ just test-release-notes
 scripts/test-release-notes.sh --print
 ```
 
-To render the notes of a range that does not end at HEAD, pass its end to `just changes`, which also passes it to the preprocessor. The start defaults to the latest release before the end, and the heading is the release tag at the end, or the current version:
+To render the notes of a range that does not end at HEAD, pass its end to `just changes`, which runs [`cliff-changes.sh`](cliff-changes.sh) and passes the end to the preprocessor as well. The start defaults to the latest release before the end, and the heading is the release tag at the end, or the current version:
 
 ```bash
 just changes v0.36.3 v0.36.4
 ```
 
-Requires git-cliff, bash, and git 2.34 or later with ssh-keygen, to sign a test merge. `just` installs git-cliff when it is missing; where the package manager has none, it installs the version CI uses.
+git-cliff reads the authors from GitHub, starting at the end of the range, so the end must be pushed. For a HEAD that is not pushed, `just changes` warns, and the changes since the last release on `master` show `by @` with no author; for another commit that is not pushed, it stops with an error.
+
+Requires git-cliff, bash, and git 2.34 or later with ssh-keygen, to sign a test merge. `just changes` also needs cargo, jq and gh with a login. `just` installs git-cliff when it is missing; where the package manager has none, it installs the version CI uses.

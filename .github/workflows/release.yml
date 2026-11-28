@@ -82,7 +82,12 @@ jobs:
         run: |
           VERSION=${{ steps.update-version.outputs.version }}
           PREVIOUS_TAG=$(git -c versionsort.suffix=- tag -l "v*.*.*" --merged HEAD --sort=-version:refname | head -1 || echo "")
-          git-cliff --tag "v${VERSION:?}" --output RELEASE_NOTES.md --verbose "${PREVIOUS_TAG:?}..HEAD" 2> cliff.log || {
+          # git-cliff reads the authors from the GitHub commit list that starts at the end of the range. For a range ending
+          # at HEAD it reads the list of the default branch instead, and master holds only releases. So the range ends at
+          # the commit hash, which GitHub has, since nothing is committed yet. The preprocessor gets the same end.
+          CLIFF_TIP=$(git rev-parse HEAD)
+          export CLIFF_TIP
+          git-cliff --tag "v${VERSION:?}" --output RELEASE_NOTES.md --verbose "${PREVIOUS_TAG:?}..${CLIFF_TIP:?}" 2> cliff.log || {
             cat cliff.log >&2
             exit 1
           }
@@ -92,6 +97,10 @@ jobs:
           if grep -F 'cliff-merged-pr:' cliff.log; then
             echo "::error::The pull request numbers of some commits could not be found"
             exit 1
+          fi
+          # A commit whose email GitHub links to no account has no author either, so this only warns
+          if grep -F ' by @ in ' RELEASE_NOTES.md; then
+            echo "::warning::Some changes in the release notes list no author"
           fi
           if ! grep -q '^- ' RELEASE_NOTES.md; then
             echo "::error::The release notes list no changes"
