@@ -1,16 +1,4 @@
-use std::io::IsTerminal;
-
 use super::*;
-
-#[test]
-fn test_formatter_new() {
-    let output = std::io::stdout();
-    let is_terminal = output.is_terminal();
-    let formatter = Formatter::new(output);
-    if !is_terminal {
-        assert!(formatter.width.is_none());
-    }
-}
 
 #[test]
 fn test_format_grouped_list() {
