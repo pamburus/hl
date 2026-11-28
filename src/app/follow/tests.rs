@@ -40,9 +40,16 @@ fn part(n: usize, text: &str, part: PartialPlacement) -> (Vec<u8>, TimestampInde
     (text.as_bytes().to_vec(), index)
 }
 
+/// Returns an entry with no timestamp, such as text that is not a record, or a part of a split entry.
 fn entry(text: &str, part: Option<PartialPlacement>) -> Entry {
     let buf = Rc::new(text.as_bytes().to_vec().into());
-    Entry::new(&buf, 0..buf.len(), Instant::now(), part)
+    Entry::new(&buf, 0..buf.len(), Instant::now(), part, None)
+}
+
+/// Returns a record with timestamp `sec`.
+fn timed(sec: i64, text: &str) -> Entry {
+    let buf = Rc::new(text.as_bytes().to_vec().into());
+    Entry::new(&buf, 0..buf.len(), Instant::now(), None, Some(ts(sec)))
 }
 
 fn window(mem_limit: usize) -> MergeWindow<'static> {
@@ -53,13 +60,23 @@ fn insert(window: &mut MergeWindow, (buf, index): (Vec<u8>, TimestampIndex), now
     window.insert(0, buf.into(), index, now)
 }
 
+fn text_of(entry: &Entry) -> String {
+    String::from_utf8(entry.data().to_vec()).unwrap()
+}
+
+/// Returns what is due, as it is given out.
+fn drain_due(window: &mut MergeWindow, now: Instant, all: bool) -> Vec<Due> {
+    std::iter::from_fn(|| window.pop_due(now, all)).collect()
+}
+
 /// Returns what is due, with the end of a split entry shown as `|`, and a part of a split entry
 /// that starts a new line, as the entry was ended before the part came, marked by `+`.
 fn drain(window: &mut MergeWindow, now: Instant, all: bool) -> Vec<String> {
-    std::iter::from_fn(|| window.pop_due(now, all))
+    drain_due(window, now, all)
+        .iter()
         .map(|due| match due {
-            Due::Entry(_, entry) => String::from_utf8(entry.data().to_vec()).unwrap(),
-            Due::Resumed(_, entry) => format!("+{}", String::from_utf8(entry.data().to_vec()).unwrap()),
+            Due::Entry(entry) => text_of(entry),
+            Due::Resumed(_, entry) => format!("+{}", text_of(entry)),
             Due::SplitEnd => "|".into(),
         })
         .collect()
@@ -164,6 +181,42 @@ fn test_merge_window_sorts_text_with_record_before_it(
     }
     insert(&mut window, (last.as_bytes().to_vec(), index), now);
     assert_eq!(drain(&mut window, now, true), expected);
+}
+
+/// FR-028: only records with a timestamp get the sync indicator, so only they are given out with a timestamp,
+/// though text that is not a record and a split entry are sorted by the one of the record before them.
+/// A record with no timestamp is not indexed, so it comes to the window as such text.
+#[test]
+fn test_merge_window_gives_out_timestamps_of_records_only() {
+    let mut window = window(usize::MAX);
+    let now = Instant::now();
+    for b in [
+        block(0, &[2]),
+        text(1, "trace\n"),
+        part(2, "  xx", PartialPlacement::First),
+        part(3, "yy", PartialPlacement::Last),
+    ] {
+        insert(&mut window, b, now);
+    }
+    let (buf, index) = block(0, &[3]);
+    window.insert(1, buf.into(), index, now);
+
+    assert_eq!(
+        drain_due(&mut window, now, true)
+            .iter()
+            .map(|due| match due {
+                Due::Entry(entry) => (entry.ts.map(|ts| ts.sec), text_of(entry)),
+                _ => panic!("expected only entries"),
+            })
+            .collect::<Vec<_>>(),
+        [
+            (Some(2), "  2".into()),
+            (None, "trace".into()),
+            (None, "  xx".into()),
+            (None, "yy".into()),
+            (Some(3), "  3".into()),
+        ]
+    );
 }
 
 #[test]
@@ -420,10 +473,24 @@ fn test_merge_writer_marks_entries_out_of_time_order() {
     let mut writer = MergeWriter::new(&badges, b"\n");
     let mut output = Vec::new();
     for (sec, text) in [(2, "  a"), (1, "  b"), (1, "  c"), (3, "  d")] {
-        writer.write(&mut output, Some(ts(sec)), &entry(text, None)).unwrap();
+        writer.write(&mut output, &timed(sec, text)).unwrap();
     }
 
     assert_eq!(String::from_utf8(output).unwrap(), "S a\nF b\nS c\nS d\n");
+}
+
+/// FR-028: an entry with no timestamp keeps the blank placeholder, and the next record is compared
+/// with the last record shown before it that has a timestamp.
+#[test]
+fn test_merge_writer_compares_with_last_record_with_timestamp() {
+    let badges = badges(None);
+    let mut writer = MergeWriter::new(&badges, b"\n");
+    let mut output = Vec::new();
+    writer.write(&mut output, &timed(3, "  a")).unwrap();
+    writer.write(&mut output, &entry("  trace", None)).unwrap();
+    writer.write(&mut output, &timed(2, "  b")).unwrap();
+
+    assert_eq!(String::from_utf8(output).unwrap(), "S a\n  trace\nF b\n");
 }
 
 #[test]
@@ -431,22 +498,23 @@ fn test_merge_writer_writes_split_entries() {
     let badges = badges(None);
     let mut writer = MergeWriter::new(&badges, b"\n");
     let mut output = Vec::new();
-    writer.write(&mut output, None, &entry("  text", None)).unwrap();
+    writer.write(&mut output, &timed(1, "  a")).unwrap();
+    writer.write(&mut output, &entry("  text", None)).unwrap();
     writer
-        .write(&mut output, Some(ts(1)), &entry("  xx", Some(PartialPlacement::First)))
+        .write(&mut output, &entry("  xx", Some(PartialPlacement::First)))
         .unwrap();
     writer
-        .write(&mut output, Some(ts(1)), &entry("yy", Some(PartialPlacement::Next)))
+        .write(&mut output, &entry("yy", Some(PartialPlacement::Next)))
         .unwrap();
     writer
-        .write(&mut output, Some(ts(1)), &entry("zz", Some(PartialPlacement::Last)))
+        .write(&mut output, &entry("zz", Some(PartialPlacement::Last)))
         .unwrap();
     writer
-        .write(&mut output, None, &entry("  aa", Some(PartialPlacement::First)))
+        .write(&mut output, &entry("  aa", Some(PartialPlacement::First)))
         .unwrap();
     writer.end_split(&mut output).unwrap();
 
-    assert_eq!(String::from_utf8(output).unwrap(), "  text\nS xxyyzz\n  aa\n");
+    assert_eq!(String::from_utf8(output).unwrap(), "S a\n  text\n  xxyyzz\n  aa\n");
 }
 
 #[test]
@@ -455,19 +523,15 @@ fn test_merge_writer_resumes_split_entry_with_input_badge() {
     let mut writer = MergeWriter::new(&badges, b"\n");
     let mut output = Vec::new();
     writer
-        .write(
-            &mut output,
-            Some(ts(1)),
-            &entry("  #1 xx", Some(PartialPlacement::First)),
-        )
+        .write(&mut output, &entry("  #1 xx", Some(PartialPlacement::First)))
         .unwrap();
     writer.end_split(&mut output).unwrap();
     writer
         .resume(&mut output, 1, &entry("yy", Some(PartialPlacement::Next)))
         .unwrap();
     writer
-        .write(&mut output, None, &entry("zz", Some(PartialPlacement::Last)))
+        .write(&mut output, &entry("zz", Some(PartialPlacement::Last)))
         .unwrap();
 
-    assert_eq!(String::from_utf8(output).unwrap(), "S #1 xx\n  #1 yyzz\n");
+    assert_eq!(String::from_utf8(output).unwrap(), "  #1 xx\n  #1 yyzz\n");
 }
