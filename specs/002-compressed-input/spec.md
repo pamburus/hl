@@ -3,11 +3,13 @@
 **Feature Name:** Compressed Input Support
 **Feature ID:** 002-compressed-input
 **Status:** Existing Implementation (Documented)
-**Last Updated:** 2025-11-02, 2026-11-28 (issue #1775: raw content in following mode and with `--input-format`)
+**Last Updated:** 2025-11-02, 2026-11-28 (issue #1775: raw content in following mode and with `--input-format`), 2026-11-28 (issue #1805: a short first entry of a live input is shown at once)
 
 **Amendment input** (issue #1775): "Several input specs say that in following mode, lines that are not records, empty lines and records with unrecognized timestamps are discarded, the same as in sorting mode. Follow mode on `develop` shows all of them, so the specs and the code disagree. [...] So in follow mode the rule depends on filters and on the input format, as in concatenation mode, and not on the mode the way it does when sorting. [...] Following mode: the follow mode spec. That spec is not on `develop` yet, so until it lands, the fix can state the follow mode rule above in the input specs, and the follow mode work then moves it into its spec."
 
 **Amendment input** (issue #1775, maintainer): "With `--input-format json`, concatenation mode also drops lines that are not records and empty lines, and so does follow mode. No spec describes that yet. [...] Can we fix this?"
+
+**Amendment input** (issue #1805): "A log entry shorter than 6 bytes at the start of an input is not shown until more data comes or the input ends. With `--follow`, it can stay hidden indefinitely. [...] What has been read is shown without waiting for more, as `tail -f` does."
 
 ## Clarifications
 
@@ -142,6 +144,7 @@ This feature works with any input source that supports compression detection and
 - **bzip2** (.bz2) — Burrows-Wheeler transform compression; older standard
 - **xz** (.xz) — LZMA2-based compression; efficient compression ratio
 - **zstandard** (.zst) — Modern real-time compression algorithm; high speed
+- **zlib** (.zz) — Deflate-based compression with a 2-byte zlib header (RFC 1950); detected from its header, as it has no fixed signature
 - **Uncompressed** — Files are read as-is
 
 ### Detection Mechanism
@@ -150,6 +153,7 @@ This feature works with any input source that supports compression detection and
 - Compression format is detected from file magic bytes (file header signatures), not file extensions
 - This allows processing of files with non-standard or missing extensions
 - Unknown formats are treated as uncompressed and passed through as-is
+- Detection waits for no more bytes than it needs: once the bytes read so far rule out every supported format, the input is treated as uncompressed, so a short first entry of an input that stays open with no more data, such as a pipe or a followed file, is shown at once; an input whose first bytes match a signature or a zlib header still waits for 6 bytes, the length of the longest signature, or for the input to end
 
 **Process:**
 1. Open file and read initial bytes
@@ -221,6 +225,7 @@ Compression detection and decompression occurs before any other processing. All 
 - Large file: Multi-gigabyte compressed file processes without memory issues
 - Piped input: `gzip -dc archive.log.gz | hl` works correctly
 - Mix of stdin and files: `hl file1.log - file2.log.gz` with stdin as compressed data
+- Live input: a first entry shorter than the longest signature that matches no signature and no zlib header, written to a pipe that stays open, is shown at once, also with `--follow`
 
 ### Edge Cases
 - Empty compressed file

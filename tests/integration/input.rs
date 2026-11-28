@@ -255,3 +255,34 @@ fn test_indexed_input_of_file(#[case] sequential: bool) {
         }
     }
 }
+
+/// An entry at the start of an input that is shorter than the longest magic bytes of a compression format is shown
+/// once its writes rule out every format, while the input stays open with no more data, also when it is followed.
+#[rstest::rstest]
+#[case::one_write(&["ok\n"], "ok")]
+#[case::prefix_of_magic_first(&["BZ", "\n"], "BZ")]
+fn test_shows_short_first_entry_of_live_input(
+    #[case] writes: &[&str],
+    #[case] entry: &str,
+    #[values(false, true)] follow: bool,
+) {
+    use std::io::Write;
+
+    let args: &[&str] = if follow { &["--follow"] } else { &[] };
+    let (mut hl, mut stdin) = Hl::spawn_with_stdin(args);
+    for (i, data) in writes.iter().enumerate() {
+        if i != 0 {
+            // A pause, so that the writes reach hl in separate reads.
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        stdin.write_all(data.as_bytes()).unwrap();
+        stdin.flush().unwrap();
+    }
+
+    // The input is kept open while the entry is waited for.
+    assert_eq!(
+        hl.wait_entry(entry, Duration::from_secs(5)).as_deref(),
+        Some(entry),
+        "the entry was not shown while the input was open"
+    );
+}

@@ -74,7 +74,8 @@ criterion = "0.8"
 crossbeam-channel = "0.5"
 crossbeam-queue = "0.3"
 crossbeam-utils = "0.8"
-deko = "0.6"
+# Exact while src/workarounds/deko.rs copies its format detection; back to "0.6" once that module is removed.
+deko = "=0.6.0"
 derive-where = "1"
 derive_more = { version = "2", features = ["deref", "deref_mut", "display", "eq", "from", "into", "into_iterator"] }
 digest-io = "0.1"
@@ -154,7 +155,7 @@ wyhash = "0.6"
 yaml = { package = "yaml-peg", version = "1" }
 
 [workspace.package]
-version = "0.37.0-alpha.37"
+version = "0.37.0-alpha.38"
 edition = "2024"
 repository = "https://github.com/pamburus/hl"
 license = "MIT"

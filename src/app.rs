@@ -16,13 +16,15 @@ use std::{
 use closure::closure;
 use crossbeam_channel::{self as channel, Receiver, RecvTimeoutError, Sender};
 use crossbeam_utils::thread;
-use deko::bufread::AnyDecoder;
 use enumset::{EnumSet, enum_set};
 use enumset_ext::EnumSetExt;
 use itertools::{Itertools, izip};
 use serde::{Deserialize, Serialize};
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
+
+// Replaced by `deko::bufread::AnyDecoder` once a release of deko has the fix, see the module.
+use crate::workarounds::deko::AnyDecoder;
 
 // local imports
 use crate::{
