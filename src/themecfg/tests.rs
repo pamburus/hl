@@ -1,26 +1,11 @@
-// std imports
-use std::path::PathBuf;
-
 // third-party imports
 use rust_embed::RustEmbed;
 use yaml::serde as yaml;
-
-// local imports
-use crate::appdirs::AppDirs;
 
 // relative imports
 use super::*;
 
 // ---
-
-// Helper function to create test AppDirs
-pub(crate) fn dirs() -> AppDirs {
-    AppDirs {
-        config_dir: PathBuf::from("src/testing/assets/fixtures"),
-        cache_dir: Default::default(),
-        system_config_dirs: Default::default(),
-    }
-}
 
 /// The theme fixtures, embedded at compile time.
 #[derive(RustEmbed)]
