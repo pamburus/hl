@@ -20,7 +20,7 @@ use crate::{
     filtering::MatchOptions,
     level::{InfallibleLevel, Level},
     model::{FieldFilterSet, RecordWithSource},
-    output::{BufFactory, OutputBuf},
+    output::{BufFactory, Chunk},
     scanning::{PartialPlacement, Segment, SegmentBuf, SegmentBufFactory},
     settings::{self, AsciiMode, DisplayVariant, ExpansionMode, MessageFormat, MessageFormatting},
     syntax::*,
@@ -211,7 +211,7 @@ fn ts(sec: i64, nsec: u32) -> Timestamp {
 }
 
 /// A message from a follow mode worker to the merger.
-type Processed = (usize, OutputBuf, TimestampIndex);
+type Processed = (usize, Chunk, TimestampIndex);
 
 /// Returns a worker message for a block holding a single record with timestamp `sec`.
 fn record_block(input: usize, block: usize, text: &str, sec: i64) -> Processed {
@@ -835,7 +835,9 @@ fn test_overlong_line_buffers_reused(
     #[values(1, 4)] concurrency: usize,
     #[values(false, true)] follow: bool,
 ) {
-    // The line is shown part by part, so the number of buffers it takes at once should not grow with its length.
+    // The line is shown part by part, so neither the number of buffers it takes at once nor the number it takes in all
+    // should grow with its length. A buffer taken for each part is freed again soon, but the allocator may keep its
+    // memory, which then grows with the line, see #1820.
     const PARTS: usize = 256;
     let line = "x".repeat(COUNTED_BUFFER_SIZE * PARTS);
     let expected = format!("a\n{line}\n");
@@ -854,9 +856,12 @@ fn test_overlong_line_buffers_reused(
     let mut output = Vec::with_capacity(expected.len());
     let _guard = BUFFER_COUNTING.lock().unwrap_or_else(|e| e.into_inner());
     let baseline = BUFFERS.reset_peak();
+    let before = BUFFERS.total();
     app.run(vec![input], &mut output).unwrap();
     let peak = BUFFERS.peak() - baseline;
+    let taken = BUFFERS.total() - before;
     assert!(peak < 32, "{peak} buffers alive at once for a line of {PARTS} parts");
+    assert!(taken < 32, "{taken} buffers taken for a line of {PARTS} parts");
     assert!(
         output == expected.as_bytes(),
         "unexpected output of {} bytes",
@@ -2136,7 +2141,7 @@ fn test_process_segments() {
 
     if let Ok((input_idx, buf, index)) = result {
         assert_eq!(input_idx, 0);
-        assert!(!buf.is_empty());
+        assert!(!buf.data().is_empty());
         assert_eq!(index.block, 0);
     }
 }
@@ -2196,10 +2201,10 @@ fn test_process_segments_incomplete(
     assert_eq!(index.block, 3);
     assert!(index.lines.is_empty());
     if input_format.is_none() {
-        assert_eq!(std::str::from_utf8(&buf).unwrap(), expected);
+        assert_eq!(std::str::from_utf8(buf.data()).unwrap(), expected);
         assert_eq!(index.part, Some(part));
     } else {
-        assert!(buf.is_empty());
+        assert!(buf.data().is_empty());
         assert_eq!(index.part, None);
     }
 }
@@ -2218,13 +2223,18 @@ fn test_split_entry_part(#[case] input: &[u8], #[case] n: usize, #[case] expecte
     };
     let at = segment.data().as_ptr();
 
-    let buf = split_entry_part(segment, part, delimiter, "> ");
+    let chunk = split_entry_part(segment, part, delimiter, "> ");
 
-    assert_eq!(std::str::from_utf8(&buf).unwrap(), expected);
+    assert_eq!(std::str::from_utf8(chunk.data()).unwrap(), expected);
     // A part sent in its own buffer is not copied, and any other is copied into a buffer of its size.
-    assert_eq!(buf.as_ptr() == at, in_own_buffer);
-    if !in_own_buffer {
-        assert_eq!(buf.capacity(), buf.len());
+    assert_eq!(chunk.data().as_ptr() == at, in_own_buffer);
+    match chunk {
+        // The buffer stays a segment of its pool, to be read into again once the part is written.
+        Chunk::Segment(_) => assert!(in_own_buffer, "copied part sent as a segment"),
+        Chunk::Output(buf) => {
+            assert!(!in_own_buffer, "part in its own buffer taken out of its pool");
+            assert_eq!(buf.capacity(), buf.len());
+        }
     }
 }
 
@@ -2926,7 +2936,7 @@ fn test_merge_segments_out_of_order_shows_failed() {
 fn test_merge_segments_empty_channel() {
     let app = App::new(options());
     let badges = test_badges(2);
-    let (txo, rxo) = channel::bounded::<(usize, OutputBuf, TimestampIndex)>(10);
+    let (txo, rxo) = channel::bounded::<(usize, Chunk, TimestampIndex)>(10);
     drop(txo);
 
     let mut output = Vec::new();

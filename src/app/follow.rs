@@ -14,7 +14,7 @@ use crossbeam_channel::{self as channel, Receiver, Sender};
 
 // local imports
 use super::{FollowBadges, TimestampIndex, flush_wait};
-use crate::{error::*, index::Timestamp, output::OutputBuf, scanning::PartialPlacement};
+use crate::{error::*, index::Timestamp, output::Chunk, scanning::PartialPlacement};
 
 // ---
 
@@ -62,7 +62,7 @@ impl<'a> MergeWindow<'a> {
     ///
     /// Workers finish blocks in any order, so the blocks of each input are taken in order.
     /// A block that comes before the block before it waits for it, and is not taken yet.
-    pub fn insert(&mut self, i: usize, buf: OutputBuf, index: TimestampIndex, now: Instant) -> usize {
+    pub fn insert(&mut self, i: usize, buf: Chunk, index: TimestampIndex, now: Instant) -> usize {
         self.order.push(i, buf, index);
         let mut taken = 0;
         while let Some((buf, index)) = self.order.pop(i) {
@@ -140,7 +140,7 @@ impl<'a> MergeWindow<'a> {
     /// Text that is not a record is sorted together with the record before it in its input,
     /// so that, for example, a stack trace stays right after the record it belongs to.
     /// So are the parts of a log entry too large to be read at once.
-    fn insert_block(&mut self, i: usize, buf: OutputBuf, index: TimestampIndex, now: Instant) {
+    fn insert_block(&mut self, i: usize, buf: Chunk, index: TimestampIndex, now: Instant) {
         let buf = Rc::new(buf);
         let mut ts = self.last_ts.get(&i).copied();
 
@@ -148,7 +148,7 @@ impl<'a> MergeWindow<'a> {
         let ended = self.ended.get_mut(i).is_some_and(std::mem::take);
 
         if let Some(part) = index.part {
-            let entry = Entry::new(&buf, 0..buf.len(), now, Some(part), None);
+            let entry = Entry::new(&buf, 0..buf.data().len(), now, Some(part), None);
             if entry.continues() && ended {
                 // Without a timestamp, the rest is sorted first and is due right away.
                 // An empty rest adds nothing to the entry already ended, so it is dropped.
@@ -171,7 +171,7 @@ impl<'a> MergeWindow<'a> {
             let key = Key::new(ts, i, index.block, record.location.start);
             self.push(key, Entry::new(&buf, record.location, now, None, ts));
         }
-        self.push_text(ts, i, index.block, &buf, start..buf.len(), now);
+        self.push_text(ts, i, index.block, &buf, start..buf.data().len(), now);
 
         if let Some(ts) = ts {
             self.last_ts.insert(i, ts);
@@ -202,7 +202,7 @@ impl<'a> MergeWindow<'a> {
         ts: Option<Timestamp>,
         i: usize,
         block: usize,
-        buf: &Rc<OutputBuf>,
+        buf: &Rc<Chunk>,
         location: Range<usize>,
         now: Instant,
     ) {
@@ -210,7 +210,7 @@ impl<'a> MergeWindow<'a> {
         if start >= end {
             return;
         }
-        let trimmed = if buf[start..end].ends_with(self.delim) {
+        let trimmed = if buf.data()[start..end].ends_with(self.delim) {
             end - self.delim.len()
         } else {
             end
@@ -251,7 +251,7 @@ struct BlockOrder {
 }
 
 impl BlockOrder {
-    fn push(&mut self, i: usize, buf: OutputBuf, index: TimestampIndex) {
+    fn push(&mut self, i: usize, buf: Chunk, index: TimestampIndex) {
         if self.inputs.len() <= i {
             self.inputs.resize_with(i + 1, Default::default);
         }
@@ -259,7 +259,7 @@ impl BlockOrder {
     }
 
     /// Removes and returns the next block of input `i` if it came.
-    fn pop(&mut self, i: usize) -> Option<(OutputBuf, TimestampIndex)> {
+    fn pop(&mut self, i: usize) -> Option<(Chunk, TimestampIndex)> {
         let input = self.inputs.get_mut(i)?;
         let block = input.early.remove(&input.next)?;
         input.next += 1;
@@ -276,7 +276,7 @@ impl BlockOrder {
 #[derive(Default)]
 struct InputBlocks {
     next: usize,
-    early: HashMap<usize, (OutputBuf, TimestampIndex)>,
+    early: HashMap<usize, (Chunk, TimestampIndex)>,
 }
 
 // ---
@@ -406,7 +406,7 @@ impl Key {
 ///
 /// It is stored as where it is in its block's buffer, without the final delimiter, and when it was received.
 pub(super) struct Entry {
-    buf: Rc<OutputBuf>,
+    buf: Rc<Chunk>,
     location: Range<usize>,
     received: Instant,
     part: Option<PartialPlacement>,
@@ -419,7 +419,7 @@ pub(super) struct Entry {
 
 impl Entry {
     fn new(
-        buf: &Rc<OutputBuf>,
+        buf: &Rc<Chunk>,
         location: Range<usize>,
         received: Instant,
         part: Option<PartialPlacement>,
@@ -435,7 +435,7 @@ impl Entry {
     }
 
     pub fn data(&self) -> &[u8] {
-        &self.buf[self.location.clone()]
+        &self.buf.data()[self.location.clone()]
     }
 
     /// Returns whether the entry continues a split entry.

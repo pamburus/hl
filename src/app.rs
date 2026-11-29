@@ -41,7 +41,7 @@ use crate::{
     index::{Indexer, IndexerSettings, Timestamp},
     input::{BlockEntry, InputDescriptor, InputHolder, InputReference, Stream, TaggedStream},
     model::{Filter, Origin, Parser, ParserSettings, RawRecord, Record, RecordFilter, RecordWithSourceConstructor},
-    output::{BufFactory, Chunk, OutputBuf},
+    output::{BufFactory, Chunk},
     query::Query,
     scanning::{
         Delimit, Delimiter, Newline, PartialPlacement, Scanner, SearchExt, Segment, SegmentBuf, SegmentBufFactory,
@@ -812,7 +812,7 @@ impl App {
         badges: &FollowBadges,
         inputs: &[InputDescriptor],
         rxi: Receiver<(usize, usize, u64, Segment)>,
-        txo: Sender<(usize, OutputBuf, TimestampIndex)>,
+        txo: Sender<(usize, Chunk, TimestampIndex)>,
     ) {
         let mut processor = self.new_segment_processor(parser);
         for (i, j, offset, segment) in rxi.iter() {
@@ -826,7 +826,7 @@ impl App {
                     let origin = Origin::new(&inputs[i], offset, segment.data().len());
                     processor.process(segment.data(), &mut buf, origin, prefix, None, &mut index_builder);
                     drop(segment);
-                    if txo.send((i, buf, index_builder.result)).is_err() {
+                    if txo.send((i, Chunk::Output(buf), index_builder.result)).is_err() {
                         return;
                     };
                 }
@@ -837,7 +837,7 @@ impl App {
                     let mut index = TimestampIndex::new(j);
                     let buf = if !self.allow_unparsed_data() {
                         drop(segment);
-                        Vec::new().into()
+                        Chunk::from(Vec::new())
                     } else {
                         index.part = Some(part);
                         split_entry_part(segment, part, delimiter, prefix)
@@ -853,7 +853,7 @@ impl App {
     fn merge_segments(
         &self,
         badges: &FollowBadges,
-        rxo: Receiver<(usize, OutputBuf, TimestampIndex)>,
+        rxo: Receiver<(usize, Chunk, TimestampIndex)>,
         output: &mut Output,
         concurrency: usize,
         credits: BlockCredits,
@@ -1342,11 +1342,13 @@ fn flush_wait(received: Instant, now: Instant, sync_interval: Duration) -> Durat
 /// Returns the data of `segment`, a part of a log entry too large to be read at once, to be sent to the follow mode merger.
 ///
 /// The merger counts only the data toward its memory limit, so a part is sent in its own buffer only if it fills most of it,
-/// as a part in the middle usually does. Any other part is copied into a buffer of its size: the first part, which also gets
-/// `prefix`, and the last part, which loses its trailing `delimiter` and a line break before it, see [`last_part_len`].
-fn split_entry_part(segment: SegmentBuf, part: PartialPlacement, delimiter: usize, prefix: &str) -> OutputBuf {
+/// as a part in the middle usually does. That buffer stays in its pool, to be read into again once the part is written, so
+/// following a long entry does not allocate a buffer for each part. Any other part is copied into a buffer of its size: the
+/// first part, which also gets `prefix`, and the last part, which loses its trailing `delimiter` and a line break before it,
+/// see [`last_part_len`].
+fn split_entry_part(segment: SegmentBuf, part: PartialPlacement, delimiter: usize, prefix: &str) -> Chunk {
     if part == PartialPlacement::Next && segment.len() * 2 >= segment.capacity() {
-        return segment.into_data().into();
+        return Chunk::Segment(segment);
     }
     let mut data = segment.data();
     let prefix = if part == PartialPlacement::First { prefix } else { "" };

@@ -82,13 +82,6 @@ impl<R: Recycler> Pooled<R> {
     pub fn detached(item: R::Item) -> Self {
         Self { item, pool: None }
     }
-
-    /// Moves the item out, which unlinks it from its pool.
-    #[inline]
-    pub fn into_inner(mut self) -> R::Item {
-        self.pool = None;
-        std::mem::take(&mut self.item)
-    }
 }
 
 impl<R: Recycler> Deref for Pooled<R> {

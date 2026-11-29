@@ -723,16 +723,6 @@ impl SegmentBuf {
         self.size = end;
     }
 
-    /// Transforms the SegmentBuf into inner Vec<u8> holding only the data.
-    /// The buffer no longer returns to its pool.
-    #[inline]
-    pub fn into_data(self) -> Vec<u8> {
-        let size = self.size;
-        let mut buf = self.buf.into_inner();
-        buf.truncate(size);
-        buf
-    }
-
     #[inline]
     fn zero() -> Self {
         Self {
