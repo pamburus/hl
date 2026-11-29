@@ -92,9 +92,8 @@ impl Version {
         }
 
         // Dot is mandatory
-        let dot_pos = match dot_pos {
-            Some(pos) => pos,
-            None => return None,
+        let Some(dot_pos) = dot_pos else {
+            return None;
         };
 
         // Helper function to parse a number segment
@@ -121,14 +120,12 @@ impl Version {
         }
 
         // Parse major and minor
-        let major = match parse_segment(bytes, 0, dot_pos) {
-            Some(v) => v,
-            None => return None,
+        let Some(major) = parse_segment(bytes, 0, dot_pos) else {
+            return None;
         };
 
-        let minor = match parse_segment(bytes, dot_pos + 1, len) {
-            Some(v) => v,
-            None => return None,
+        let Some(minor) = parse_segment(bytes, dot_pos + 1, len) else {
+            return None;
         };
 
         Some(Self::new(major, minor))
