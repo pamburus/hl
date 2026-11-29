@@ -85,6 +85,18 @@ impl Hl {
         hl.read(stdout, delimiter)
     }
 
+    /// Starts `hl` with `args`, as [`Hl::spawn`] does, with the environment variables `vars` set.
+    pub fn spawn_with_env<I, S>(args: I, vars: &[(&str, &str)]) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<OsStr>,
+    {
+        let (hl, stdout) = Self::spawn_unread_with(args, |command| {
+            command.envs(vars.iter().copied());
+        });
+        hl.read(stdout, b'\n')
+    }
+
     /// Reads the entries of `stdout`, split at `delimiter`, from a thread of its own.
     fn read(mut self, stdout: ChildStdout, delimiter: u8) -> Self {
         let mut stdout = BufReader::new(stdout);
