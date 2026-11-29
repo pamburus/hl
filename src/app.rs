@@ -61,7 +61,7 @@ use crate::testing::Sample;
 
 mod follow;
 
-use follow::{Due, MergeWindow, MergeWriter};
+use follow::{BlockCredits, Due, InputCredits, MergeWindow, MergeWriter};
 
 // ---
 
@@ -650,6 +650,11 @@ impl App {
         let bfo = Arc::new(BufFactory::new(self.options.buffer_size.into()));
         let follow = fsmon::Follow::new(fsmon::FollowOptions::default())?;
         let stopper = follow.stopper();
+        // The inputs can be ahead of the merger by as many blocks as can be processed at once, and as many more, so
+        // that the workers can go on with later blocks while one of them is still busy with the block before them.
+        // Each input can also be ahead by one block with a credit of its own, and each reader waiting for a credit holds
+        // one block it has read.
+        let (credits, input_credits) = BlockCredits::new(2 * n, m);
 
         thread::scope(|scope| -> Result<()> {
             // prepare receive/transmit channels for input data
@@ -658,10 +663,10 @@ impl App {
             let (txo, rxo) = channel::bounded(1);
             // spawn reader threads
             let mut readers = Vec::with_capacity(m);
-            for (i, holder) in inputs.into_iter().enumerate() {
+            for (i, (holder, credits)) in inputs.into_iter().zip(input_credits).enumerate() {
                 let reader = scope.spawn(
                     closure!(clone sfi, clone txi, ref follow, ref stopper, |_| -> Result<()> {
-                        let result = self.follow_input(follow, holder, &sfi, i, &txi);
+                        let result = self.follow_input(follow, holder, &sfi, i, &txi, credits);
                         // An error ends following, as a read error does with `tail -F`, while one opening a file is
                         // waited out in the input itself. It is reported only once all the inputs end, so the others
                         // are stopped.
@@ -689,7 +694,8 @@ impl App {
 
             // spawn merger thread
             let merger = scope.spawn(|_| -> Result<()> {
-                let result = self.merge_segments(&badges, rxo, output, n);
+                // The credits are dropped as the merger ends, so that the readers stop waiting for them.
+                let result = self.merge_segments(&badges, rxo, output, n, credits);
                 // Nothing more can be shown, so the inputs are not followed any further.
                 stopper.stop();
                 result
@@ -712,6 +718,9 @@ impl App {
 
     /// Reads the input `i` of a follow, sending its segments to `txi`, until it ends or the follow stops.
     ///
+    /// It takes one of the `credits` for each segment it sends, see [`BlockCredits`], and sends no more
+    /// once they are disconnected, as the merger ends.
+    ///
     /// A followed file delivers a stream per file that appears at its path, the first one from its tail, and each of
     /// the others from its start. A compressed file is decoded, and so are the standard input and a FIFO, as when they
     /// are not followed.
@@ -722,10 +731,11 @@ impl App {
         sfi: &Arc<SegmentBufFactory>,
         i: usize,
         txi: &Sender<(usize, usize, u64, Segment)>,
+        credits: InputCredits,
     ) -> Result<()> {
         let delimiter = &self.options.delimiter;
         let scanner = Scanner::new(sfi.clone(), delimiter.clone());
-        let mut blocks = BlockScanner::new(&scanner, self.options.max_message_size.into());
+        let mut blocks = BlockScanner::new(&scanner, self.options.max_message_size.into(), credits);
         let reference = holder.reference.clone();
         let context =
             |e: io::Error| io::Error::new(e.kind(), format!("failed to follow {}: {e}", reference.description()));
@@ -846,6 +856,7 @@ impl App {
         rxo: Receiver<(usize, OutputBuf, TimestampIndex)>,
         output: &mut Output,
         concurrency: usize,
+        credits: BlockCredits,
     ) -> Result<()> {
         let delim = self.options.output_delimiter.as_bytes();
         let mem_limit = concurrency * usize::from(self.options.buffer_size);
@@ -880,7 +891,7 @@ impl App {
             }
 
             match rxo.recv_timeout(window.wait(now)) {
-                Ok((i, buf, index)) => window.insert(i, buf, index, Instant::now()),
+                Ok((i, buf, index)) => credits.give(i, window.insert(i, buf, index, Instant::now())),
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => disconnected = true,
             }
@@ -1268,18 +1279,22 @@ impl RecordObserver for RecordIgnorer {
 ///
 /// Each segment is also sent with its byte offset in the stream, which keeps
 /// counting until [`BlockScanner::start`] starts a new stream.
+///
+/// A credit is taken from `credits` for each segment sent, see [`BlockCredits`].
 struct BlockScanner<'a, D> {
     scanner: &'a Scanner<D>,
     max_segment_size: usize,
+    credits: InputCredits,
     block: usize,
     offset: u64,
 }
 
 impl<'a, D: Delimit> BlockScanner<'a, D> {
-    fn new(scanner: &'a Scanner<D>, max_segment_size: usize) -> Self {
+    fn new(scanner: &'a Scanner<D>, max_segment_size: usize, credits: InputCredits) -> Self {
         Self {
             scanner,
             max_segment_size,
+            credits,
             block: 0,
             offset: 0,
         }
@@ -1295,7 +1310,8 @@ impl<'a, D: Delimit> BlockScanner<'a, D> {
     /// Scans `stream` up to its end, sending all its data, including an unterminated entry at its end, and each entry
     /// as soon as it is read, as the stream is still written to.
     ///
-    /// It stops early, without an error, once the receiver is gone.
+    /// Before it sends a segment, it waits for a credit to send it.
+    /// It stops early, without an error, once the receiver or the credits are gone.
     fn scan(&mut self, stream: &mut dyn Read, i: usize, txi: &Sender<(usize, usize, u64, Segment)>) -> Result<()> {
         let items = self
             .scanner
@@ -1305,7 +1321,7 @@ impl<'a, D: Delimit> BlockScanner<'a, D> {
         for item in items {
             let segment = item?;
             let len = segment.data().len();
-            if txi.send((i, self.block, self.offset, segment)).is_err() {
+            if !self.credits.take() || txi.send((i, self.block, self.offset, segment)).is_err() {
                 break;
             }
             self.block += 1;
