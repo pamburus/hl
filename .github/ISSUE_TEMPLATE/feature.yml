@@ -39,7 +39,7 @@ body:
       placeholder: |
         # Example command
         hl --new-feature input.log
-        
+
         # Example output
         ...
       render: shell

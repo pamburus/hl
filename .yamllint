@@ -1,15 +1,22 @@
 ---
 # YAML Lint Configuration
-# Excludes intentionally malformed test files from validation
 
 extends: default
 
+# Theme fixtures that are invalid YAML on purpose, to test the errors of loading them
 ignore: |
   src/testing/assets/fixtures/themes/malformed.yaml
+  src/testing/assets/fixtures/themes/v0-undefined-anchor.yaml
 
 rules:
-  line-length:
-    max: 120
+  # Lines are not wrapped to a fixed width, as in Markdown.
+  line-length: disable
   indentation:
     spaces: 2
   document-start: disable
+  # Dependabot writes the version after a pinned action with one space.
+  comments:
+    min-spaces-from-content: 1
+  # The `on` key of GitHub workflows.
+  truthy:
+    check-keys: false
