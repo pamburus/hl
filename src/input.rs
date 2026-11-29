@@ -555,7 +555,7 @@ impl Input {
 // ---
 
 /// Stream of input data.
-/// It can be either sequential or supporing random access.
+/// It can be either sequential or supporting random access.
 pub enum Stream {
     Sequential(SequentialStream),
     RandomAccess(RandomAccessStream),

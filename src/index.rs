@@ -322,7 +322,7 @@ where
         self.build_index_from_stream(&mut stream, &source_path, &meta, &index_path, index)
     }
 
-    /// Builds index for the given file represended by a stream.
+    /// Builds index for the given file represented by a stream.
     ///
     /// The stream may be an uncompressed representation of the file.
     /// The source_path parameter must be the canonical path of the file.

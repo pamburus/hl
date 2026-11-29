@@ -675,7 +675,7 @@ static CHAR_GROUPS: [Mask; 256] = {
     const DD: Mask = mask!(Flag::Digit); // Decimal digit, 0x30..0x39
     const CL: Mask = mask!(Flag::Colon); // Colon, 0x3A
     const TL: Mask = mask!(Flag::Tilde); // Tilde, 0x7E
-    const PA: Mask = mask!(Flag::Parantheses); // 0x28, 0x29
+    const PA: Mask = mask!(Flag::Parentheses); // 0x28, 0x29
     const BK: Mask = mask!(Flag::Brackets); // 0x5B, 0x5D
     const BR: Mask = mask!(Flag::Braces); // 0x7B, 0x7D
     const AB: Mask = mask!(Flag::AngleBrackets); // 0x3C, 0x3E
@@ -717,7 +717,7 @@ pub enum Flag {
     Dot,
     Colon,
     Tilde,
-    Parantheses,
+    Parentheses,
     Brackets,
     Braces,
     AngleBrackets,
