@@ -82,6 +82,14 @@ impl Chunk {
     }
 }
 
+impl From<Vec<u8>> for Chunk {
+    /// Returns a chunk in an output buffer that does not belong to any pool.
+    #[inline]
+    fn from(buf: Vec<u8>) -> Self {
+        Self::Output(buf.into())
+    }
+}
+
 /// Creates the buffers of a [`BufFactory`] and decides which returned ones it keeps.
 ///
 /// Only buffers from the configured size up to [`OUTPUT_BUF_KEEP_FACTOR`] times larger are kept, so a buffer grown by

@@ -1,8 +1,13 @@
 use super::*;
 
+use std::sync::Arc;
+
 use rstest::rstest;
 
-use crate::app::{SyncIndicator, TimestampIndexLine};
+use crate::{
+    app::{SyncIndicator, TimestampIndexLine},
+    scanning::SegmentBufFactory,
+};
 
 const INTERVAL: Duration = Duration::from_millis(100);
 
@@ -43,13 +48,13 @@ fn part(n: usize, text: &str, part: PartialPlacement) -> (Vec<u8>, TimestampInde
 /// Returns an entry with no timestamp, such as text that is not a record, or a part of a split entry.
 fn entry(text: &str, part: Option<PartialPlacement>) -> Entry {
     let buf = Rc::new(text.as_bytes().to_vec().into());
-    Entry::new(&buf, 0..buf.len(), Instant::now(), part, None)
+    Entry::new(&buf, 0..text.len(), Instant::now(), part, None)
 }
 
 /// Returns a record with timestamp `sec`.
 fn timed(sec: i64, text: &str) -> Entry {
     let buf = Rc::new(text.as_bytes().to_vec().into());
-    Entry::new(&buf, 0..buf.len(), Instant::now(), None, Some(ts(sec)))
+    Entry::new(&buf, 0..text.len(), Instant::now(), None, Some(ts(sec)))
 }
 
 fn window(mem_limit: usize) -> MergeWindow<'static> {
@@ -389,6 +394,24 @@ fn test_merge_window_wait_while_split_entry_is_open() {
         window.wait(now + INTERVAL + Duration::from_millis(30)),
         Duration::from_millis(70)
     );
+}
+
+#[test]
+fn test_merge_window_takes_part_in_buffer_it_was_read_into() {
+    // The part fills only some of the buffer it was read into, so only its data is given out and counted toward the
+    // memory limit.
+    let sf = Arc::new(SegmentBufFactory::new(8));
+    let mut segment = sf.new_segment();
+    segment.extend_from_slice(b"yy");
+    let mut window = window(usize::MAX);
+    let now = Instant::now();
+    insert(&mut window, part(0, "  xx", PartialPlacement::First), now);
+    assert_eq!(drain(&mut window, now, false), ["  xx"]);
+
+    let (_, index) = part(1, "", PartialPlacement::Next);
+    window.insert(0, Chunk::Segment(segment), index, now);
+    assert_eq!(window.mem_usage, 2);
+    assert_eq!(drain(&mut window, now, false), ["yy"]);
 }
 
 #[test]

@@ -583,8 +583,7 @@ fn test_segment_buf_from_vec_keeps_the_allocation() {
     let ptr = data.as_ptr();
     let buf = SegmentBuf::from(data);
     assert_eq!(buf.data(), b"abcdefg\n");
-    let data = buf.into_data();
-    assert_eq!(data.as_ptr(), ptr);
+    assert_eq!(buf.data().as_ptr(), ptr);
 }
 
 #[test]
@@ -592,8 +591,7 @@ fn test_segment_buf_from_slice_copies() {
     let data = b"abcdefg\n".to_vec();
     let buf = SegmentBuf::from(data.as_slice());
     assert_eq!(buf.data(), b"abcdefg\n");
-    let copy = buf.into_data();
-    assert_ne!(copy.as_ptr(), data.as_ptr());
+    assert_ne!(buf.data().as_ptr(), data.as_ptr());
 }
 
 #[test]
@@ -608,12 +606,12 @@ fn test_jumbo_joined_entry_is_sized_exactly() {
         .unwrap()
         .into_iter();
     let joined = match tokens.next() {
-        Some(Segment::Complete(joined)) => joined.into_data(),
+        Some(Segment::Complete(joined)) => joined,
         other => panic!("expected a complete segment, got {:?}", other),
     };
-    assert_eq!(joined, b"abcdefg\n");
+    assert_eq!(joined.data(), b"abcdefg\n");
     // The Vec itself, not SegmentBuf::capacity (the buffer's length): allocated once at its exact size.
-    assert_eq!(joined.capacity(), joined.len());
+    assert_eq!(joined.buf.capacity(), joined.len());
     assert_eq!(tokens.next(), Some(Segment::Complete(b"x\n".into())));
 }
 

@@ -68,16 +68,6 @@ fn test_detached_item_does_not_return() {
 }
 
 #[test]
-fn test_into_inner_unlinks_item() {
-    let pool = pool(8);
-    let mut item = pool.take();
-    item.extend_from_slice(b"abc");
-    let inner = item.into_inner();
-    assert_eq!(inner, b"abc");
-    assert_eq!(pool.recycled.len(), 0);
-}
-
-#[test]
 fn test_item_outlives_pool_handle() {
     let pool = pool(8);
     let item = pool.take();
