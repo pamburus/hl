@@ -173,6 +173,7 @@ dbg_macro = "warn"
 implicit_clone = "warn"
 manual_let_else = "warn"
 todo = "warn"
+unchecked_time_subtraction = "warn"
 unimplemented = "warn"
 
 [[bench]]
