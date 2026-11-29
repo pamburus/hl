@@ -1,6 +1,9 @@
 // std imports
 use std::ops::Range;
 
+// third-party imports
+use memchr::{memmem, memrchr};
+
 // relative imports
 use super::Lookahead as AnyLookahead;
 use super::{Delimit, NewlineSearcher, Search};
@@ -24,9 +27,37 @@ pub struct PrettyCompatibleSearcher;
 impl Search for PrettyCompatibleSearcher {
     /// Whitespace that runs up to the end of the buffer continues the line before it, also with `edge`, which a reader
     /// passes once it has read all the data available so far, as the line may still go on after that.
+    ///
+    /// A line break that ends the buffer is a delimiter at once, so that an entry is not held back until the next line
+    /// arrives, unless the line before it shows by its layout that a pretty-printed JSON object goes on: it is the
+    /// opening line of an object, see [`opens_object`], or an indented line of a message whose first line is one and
+    /// no line of which starts with `}`. A line that starts with `}` closes the object, as the content of a
+    /// pretty-printed object is indented.
     #[inline]
     fn search_r(&self, buf: &[u8], _edge: bool) -> Option<Range<usize>> {
-        search_r(buf, buf.len(), true, Lookahead::MORE)
+        if buf.last() != Some(&b'\n') {
+            return search_r(buf, buf.len(), true, Lookahead::MORE);
+        }
+        let last = NewlineSearcher.search_r(buf, false)?;
+        let start = memrchr(b'\n', &buf[..last.start]).map_or(0, |i| i + 1);
+        // The search before the line starts at the line break that ends the line before it, which it finds at once.
+        let before = || search_r(buf, start, true, Lookahead::MORE);
+        match &buf[start..last.start] {
+            [b' ' | b'\t', ..] => {
+                let delimiter = before();
+                let message = &buf[delimiter.as_ref().map_or(0, |range| range.end)..start];
+                let end = NewlineSearcher
+                    .search_l(message, true)
+                    .map_or(message.len(), |range| range.start);
+                // A line of the message that starts with `}` has closed the object already.
+                if opens_object(&message[..end]) && memmem::find(&message[end..], b"\n}").is_none() {
+                    return delimiter;
+                }
+            }
+            line if opens_object(line) => return before(),
+            _ => {}
+        }
+        Some(last)
     }
 
     /// The `\r` of a `\r\n` may be at the end of the buffer before, so a `\n` that starts the buffer is left to it,
@@ -99,6 +130,13 @@ impl Search for PrettyCompatibleSearcher {
     fn partial_match_l(&self, buf: &[u8]) -> Option<usize> {
         NewlineSearcher.partial_match_l(buf)
     }
+}
+
+/// Tells whether `line`, without its line ending, is the opening line of a pretty-printed JSON object: it starts and
+/// ends with `{`, so the object goes on in the lines after it. A JSON-L record, which ends with `}`, is not one.
+#[inline]
+fn opens_object(line: &[u8]) -> bool {
+    matches!(line, [b'{'] | [b'{', .., b'{'])
 }
 
 /// Searches for the delimiter from the right in `buf[..r]`, where `after` describes the data after `buf`, see

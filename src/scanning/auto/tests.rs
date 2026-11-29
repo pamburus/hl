@@ -77,6 +77,39 @@ fn test_auto_search_r_edge_mode_at_buffer_end(
     assert_eq!(searcher.search_r(input, edge), expected);
 }
 
+/// A line break that ends the buffer is a delimiter at once, unless the layout of the line before it shows that a
+/// pretty-printed JSON object goes on, see spec 006, Auto-Detection.
+#[rstest]
+#[case::open_line(b"{\n", None)]
+#[case::open_line_crlf(b"{\r\n", None)]
+#[case::open_line_with_field(b"{\"a\": {\n", None)]
+#[case::open_line_after_entry(b"x\n{\n", Some(1..2))]
+#[case::field(b"{\n  \"a\": 1\n", None)]
+#[case::field_crlf(b"{\r\n  \"a\": 1\r\n", None)]
+#[case::field_after_entry(b"x\n{\n  \"a\": 1\n", Some(1..2))]
+#[case::nested_close(b"{\n  \"b\": {\n  }\n", None)]
+#[case::field_after_open_line_with_field(b"{\"a\": {\n    \"b\": 1\n", None)]
+#[case::json_line_with_indented_text(b"{\"a\":1}\n  at foo()\n", Some(18..19))]
+#[case::json_line_with_indented_text_crlf(b"{\"a\":1}\r\n  at foo()\r\n", Some(19..21))]
+#[case::json_line(b"{\"a\":1}\n", Some(7..8))]
+#[case::closed_object(b"{\n  \"a\": 1\n}\n", Some(12..13))]
+#[case::closed_object_with_indented_text(b"{\n  \"a\": 1\n}\n  at foo()\n", Some(23..24))]
+#[case::whitespace_only_line(b"{\n  \n", Some(4..5))]
+#[case::indented_text(b"Error\n  at foo()\n", Some(16..17))]
+#[case::indented_text_crlf(b"Error\r\n  at foo()\r\n", Some(17..19))]
+#[case::indented_brace(b" {\n", Some(2..3))]
+#[case::text_ending_with_brace(b"fn main() {\n", Some(11..12))]
+#[case::text(b"line\n", Some(4..5))]
+#[case::empty_line(b"x\n\n", Some(2..3))]
+#[case::only_newline(b"\n", Some(0..1))]
+fn test_auto_search_r_newline_at_buffer_end(
+    #[case] input: &[u8],
+    #[case] expected: Option<Range<usize>>,
+    #[values(false, true)] edge: bool,
+) {
+    assert_eq!(PrettyCompatibleSearcher.search_r(input, edge), expected);
+}
+
 // search_l tests
 #[rstest]
 #[case(b"line1\nline2", false, Some(5..6))]
