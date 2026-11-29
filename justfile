@@ -160,7 +160,7 @@ stress-test profile="quick" *args: build-release
 perf-gate base="origin/develop" *args:
     @scripts/perf-gate.py --base {{ base }} {{ args }}
 
-[doc('Check schema validation')]
+[doc('Validate files against their schemas')]
 check-schema: (setup "schema")
     tombi lint
     taplo check

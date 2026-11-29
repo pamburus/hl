@@ -211,7 +211,7 @@ just bench
 ## Code Style
 
 - Format the code with `just fmt`. Rust code is formatted with nightly `rustfmt`, because `rustfmt.toml` uses unstable options; stable `cargo fmt` ignores them, including the exclusion of generated code
-- Resolve all Clippy warnings; `just lint` runs Clippy on all targets with warnings denied
+- Resolve everything that `just lint` reports
 - Write clear, descriptive variable and function names
 - Add comments for complex logic or non-obvious behavior
 - Keep platform-specific code in platform modules, see [Platform-Specific Code](#platform-specific-code)
