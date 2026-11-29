@@ -1,6 +1,7 @@
 #!/usr/bin/env -S uv run --script
 # /// script
-# requires-python = ">=3.10"
+# requires-python = ">=3.12"
+# dependencies = []
 # ///
 """Compares the benchmarks of the working tree with those of the commit where it forked from a base revision.
 
@@ -8,7 +9,7 @@ Usage:
   bench-compare.py [--base REV] [--reuse-base] [-- CRITERION-ARGS...]
 
 Runs the benchmarks of the base revision (origin/develop by default) in its worktree, which the worktrees of the clone
-share (see base_worktree.py), saving them as a criterion baseline. Then runs those of the working tree, compared with
+share (see lib/worktree.py), saving them as a criterion baseline. Then runs those of the working tree, compared with
 that baseline. Benchmarks the base does not have are measured without a comparison. The reference benchmarks, which
 measure third-party code and language or library primitives, are skipped. Criterion arguments, such as a benchmark
 filter, apply to both runs.
@@ -23,7 +24,6 @@ One comparison runs at a time in the clone, another one fails right away.
 import argparse
 import fcntl
 import hashlib
-import json
 import os
 import shutil
 import subprocess
@@ -31,52 +31,58 @@ import sys
 import time
 from pathlib import Path
 
-import base_worktree
+from lib import worktree
+from lib.jsonl import records
 
-ROOT = Path(__file__).resolve().parent.parent
 LOCK = "hl-bench-compare.lock"
 BASELINE = "bench-compare-base"
 STORE = "hl-bench-compare"
+# Ages under this many hours are given in hours, longer ones in days.
+MAX_HOURS = 48
 
 
-def target_dir():
-    return Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
-
-
-def bench(src, env, *args):
-    proc = subprocess.run(["cargo", "bench", "--locked", "--bench", "bench", "--", *args], cwd=src, env=env)
+def bench(src: Path, env: dict[str, str], *args: str) -> None:
+    """Run the benchmarks of a source directory, exiting if they fail."""
+    proc = subprocess.run(["cargo", "bench", "--locked", "--bench=bench", "--", *args], check=False, cwd=src, env=env)
     if proc.returncode != 0:
         sys.exit(proc.returncode)
 
 
-def executable(src, env):
-    cmd = ["cargo", "bench", "--locked", "--bench", "bench", "--no-run", "--message-format=json-render-diagnostics"]
-    proc = subprocess.run(cmd, cwd=src, env=env, stdout=subprocess.PIPE, text=True)
+def executable(src: Path, env: dict[str, str]) -> Path:
+    """Build the benchmarks of a source directory, and return their executable."""
+    cmd = ["cargo", "bench", "--locked", "--bench=bench", "--no-run", "--message-format=json-render-diagnostics"]
+    proc = subprocess.run(
+        cmd, check=False, cwd=src, env=env, stdout=subprocess.PIPE, encoding="utf-8", errors="surrogateescape"
+    )
     if proc.returncode != 0:
         sys.exit(proc.returncode)
-    for line in proc.stdout.splitlines():
-        msg = json.loads(line)
+    for msg in records(proc.stdout):
         if msg.get("reason") == "compiler-artifact" and msg["target"]["name"] == "bench" and msg.get("executable"):
             return Path(msg["executable"])
     sys.exit("cargo did not report the benchmark executable")
 
 
-def key(sha, exe, args):
-    # The executable stands for everything the build depends on, such as the toolchain, the flags and the features, and
-    # the arguments for which benchmarks run and how they are measured.
+def key(sha: str, exe: Path, args: list[str]) -> str:
+    """Return the key of a stored run of the base benchmarks.
+
+    The executable stands for everything the build depends on, such as the toolchain, the flags and the features, and
+    the arguments for which benchmarks run and how they are measured.
+    """
     h = hashlib.sha256()
-    with open(exe, "rb") as f:
+    with exe.open("rb") as f:
         while chunk := f.read(1 << 20):
             h.update(chunk)
     h.update(b"\0".join(arg.encode() for arg in args))
     return f"{sha[:12]}-{h.hexdigest()[:12]}"
 
 
-def baselines(root):
+def baselines(root: Path) -> list[Path]:
+    """Return the directories of the baseline under a criterion directory."""
     return sorted(root.rglob(BASELINE)) if root.exists() else []
 
 
-def save(criterion, entry):
+def save(criterion: Path, entry: Path) -> None:
+    """Store the baseline of a criterion directory as a run of the base benchmarks."""
     tmp = entry.with_name(entry.name + ".tmp")
     shutil.rmtree(tmp, ignore_errors=True)
     tmp.mkdir(parents=True)
@@ -86,25 +92,28 @@ def save(criterion, entry):
     tmp.rename(entry)
 
 
-def expire(store):
+def expire(store: Path) -> None:
+    """Remove the stored runs older than the expiry."""
     for entry in store.iterdir() if store.exists() else []:
-        if time.time() - entry.stat().st_mtime > base_worktree.EXPIRY:
+        if time.time() - entry.stat().st_mtime > worktree.EXPIRY:
             shutil.rmtree(entry, ignore_errors=True)
 
 
-def age(entry):
+def age(entry: Path) -> str:
+    """Return how long ago a run was stored, in words."""
     hours = (time.time() - entry.stat().st_mtime) / 3600
     if hours < 1:
         n, unit = round(hours * 60), "minute"
-    elif hours < 48:
+    elif hours < MAX_HOURS:
         n, unit = round(hours), "hour"
     else:
         n, unit = round(hours / 24), "day"
     return f"{n} {unit}" if n == 1 else f"{n} {unit}s"
 
 
-def main():
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+def main() -> None:
+    """Compare the benchmarks."""
+    ap = argparse.ArgumentParser(description=(__doc__ or "").partition("\n")[0])
     ap.add_argument("--base", default="origin/develop", help="compare with where HEAD forked from this revision")
     ap.add_argument(
         "--reuse-base",
@@ -116,28 +125,28 @@ def main():
     opts = ap.parse_args()
 
     # Runs in worktrees of one clone would skew each other's timings, and runs in one worktree would share its results.
-    with open(base_worktree.common_dir() / LOCK, "w") as lock:
+    with (worktree.common_dir() / LOCK).open("w", encoding="utf-8") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             sys.exit("another bench-compare is running in this clone")
 
-        sha = base_worktree.git("merge-base", "HEAD", opts.base)
-        src = base_worktree.checkout(sha)
+        sha = worktree.git("merge-base", "HEAD", opts.base)
+        src = worktree.checkout(sha)
 
         # Both runs keep their results with those of the working tree, so that it is compared with the baseline the base
         # saved. The baseline of an earlier run is removed, so that benchmarks this run leaves out are not compared with
         # another base.
-        criterion = target_dir() / "criterion"
+        criterion = worktree.head_target_dir() / "criterion"
         for path in baselines(criterion):
             shutil.rmtree(path)
-        env = dict(base_worktree.env(), CRITERION_HOME=str(criterion), HL_BENCH_NO_REFERENCE="1")
-        store = base_worktree.common_dir() / STORE
+        env = dict(worktree.env(), CRITERION_HOME=str(criterion), HL_BENCH_NO_REFERENCE="1")
+        store = worktree.common_dir() / STORE
         expire(store)
 
         # The benchmarks of the base run in the target directory the bases share, so under its lock, while no other
         # base builds there.
-        def run_base(src, target):
+        def run_base(src: Path, target: Path) -> None:
             base_env = dict(env, CARGO_TARGET_DIR=str(target))
             entry = store / key(sha, executable(src, base_env), opts.args)
             if opts.reuse_base and entry.exists():
@@ -145,12 +154,12 @@ def main():
                 shutil.copytree(entry, criterion, dirs_exist_ok=True)
                 return
             print(f"running the benchmarks of the base, {sha}", flush=True)
-            bench(src, base_env, "--save-baseline", BASELINE, *opts.args)
+            bench(src, base_env, f"--save-baseline={BASELINE}", *opts.args)
             save(criterion, entry)
 
-        base_worktree.build(src, sha, run_base)
+        worktree.build(src, sha, run_base)
         print("running the benchmarks of the working tree, compared with the base", flush=True)
-        bench(ROOT, env, "--baseline-lenient", BASELINE, *opts.args)
+        bench(worktree.ROOT, env, f"--baseline-lenient={BASELINE}", *opts.args)
 
 
 if __name__ == "__main__":

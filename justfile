@@ -56,7 +56,7 @@ check: (setup "build")
     cargo check --workspace --locked
 
 [doc('Lint all code')]
-lint: lint-rust lint-markdown lint-yaml
+lint: lint-rust lint-markdown lint-yaml lint-python
 
 [doc('• Lint Rust')]
 lint-rust: clippy
@@ -69,13 +69,17 @@ lint-markdown: (setup "markdown-lint")
 lint-yaml: (setup "yaml-lint")
     @git ls-files -z -- '*.yml' '*.yaml' .yamllint | xargs -0 yamllint --no-warnings
 
+[doc('• Lint, type check and check the formatting of Python scripts')]
+lint-python:
+    @scripts/lint-python.py
+
 # Run the Rust linter (clippy)
 [private]
 clippy: (setup "clippy")
     cargo clippy --workspace --all-targets --all-features -- -D warnings
 
 [doc('Automatically fix linting issues where possible')]
-fix: fix-markdown fix-clippy
+fix: fix-markdown fix-clippy fix-python
 
 [private]
 fix-clippy: (setup "clippy")
@@ -85,6 +89,10 @@ fix-clippy: (setup "clippy")
 fix-markdown: (setup "markdown-lint")
     @markdownlint-cli2 "*.md" --fix
 
+[private]
+fix-python:
+    @scripts/lint-python.py fix
+
 [doc('Check for security vulnerabilities in dependencies')]
 audit: (setup "audit")
     cargo audit
@@ -93,8 +101,8 @@ audit: (setup "audit")
 outdated: (setup "outdated")
     cargo outdated --workspace
 
-[doc('Format all Rust and Nix files')]
-fmt: fmt-rust fmt-nix fmt-toml
+[doc('Format all Rust, Nix, TOML and Python files')]
+fmt: fmt-rust fmt-nix fmt-toml fmt-python
     @echo "✓ All files formatted successfully"
 
 [doc('Format Rust code')]
@@ -107,6 +115,10 @@ fmt-nix: (run-nixfmt nix-files)
 [doc('Format TOML files')]
 fmt-toml: (setup "schema")
     tombi format
+
+[doc('Format Python scripts')]
+fmt-python:
+    @scripts/lint-python.py format
 
 [doc('Check formatting without applying changes (for CI)')]
 fmt-check: fmt-check-rust fmt-check-nix
@@ -133,11 +145,11 @@ ci: check test lint audit fmt-check check-schema stress-test test-release-notes
 
 [doc('Check the release notes that git-cliff makes for each way a change can land')]
 test-release-notes: (setup "git-cliff")
-    @scripts/test-release-notes.sh
+    @scripts/test-release-notes.py
 
 [doc('Generate code coverage')]
 coverage: (setup "coverage")
-    @bash build/ci/coverage.sh
+    @build/ci/coverage.py
 
 [doc('Show uncovered changed lines comparing to {{base}}')]
 uncovered base="origin/develop": (setup "coverage")
@@ -196,7 +208,7 @@ release type="patch": (setup "cargo-edit")
     gh workflow run -R pamburus/hl release.yml --ref $(git branch --show-current) --field release-type={{ type }}
 
 [doc('Show current version')]
-version:
+version: (setup "jq")
     @cargo read-manifest | jq -r .version
 
 [doc('Bump version')]
@@ -205,9 +217,9 @@ bump type="alpha": (setup "cargo-edit")
 
 [doc('List changes since the previous release, or in a range, example: `just changes v0.36.3 v0.36.4`')]
 [script]
-changes since="auto" until="HEAD": (setup "git-cliff" "bat" "gh" "jq")
+changes since="auto" until="HEAD": (setup "git-cliff" "bat" "gh")
     set -euo pipefail
-    scripts/cliff-changes.sh "{{ since }}" "{{ until }}" | bat -l md --paging=never
+    scripts/cliff-changes.py "{{ since }}" "{{ until }}" | bat -l md --paging=never
 
 [doc('Show previous release tag')]
 previous-tag:
@@ -215,8 +227,8 @@ previous-tag:
 
 [doc('Create screenshots')]
 screenshots: (setup "screenshots") build
-    @bash contrib/bin/screenshot.sh light cafe.log
-    @bash contrib/bin/screenshot.sh dark cafe.log
+    @contrib/bin/screenshot.py light cafe.log
+    @contrib/bin/screenshot.py dark cafe.log
 
 [doc('Nix-specific commands (require Nix to be installed)')]
 nix-dev:
@@ -320,7 +332,7 @@ build-nix-docker-image:
 # Helper recipe to ensure required tools are available for a given task
 [private]
 setup *tools:
-    @contrib/bin/setup.sh {{ tools }}
+    @contrib/bin/setup.py {{ tools }}
 
 # Helper to evaluate repository state hash needed for version build metadata
 [private]

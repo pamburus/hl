@@ -28,7 +28,7 @@ universal-apple-darwin = { pkg-url = "{ repo }/releases/download/v{ version }/hl
 x86_64-pc-windows-msvc = { pkg-url = "{ repo }/releases/download/v{ version }/hl-windows.zip", pkg-fmt = "zip" }
 aarch64-pc-windows-msvc = { pkg-url = "{ repo }/releases/download/v{ version }/hl-windows-arm64.zip", pkg-fmt = "zip" }
 
-# The coverage build sets the `coverage` option, see `build/ci/coverage.sh`.
+# The coverage build sets the `coverage` option, see `build/ci/coverage.py`.
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(coverage)"] }
 

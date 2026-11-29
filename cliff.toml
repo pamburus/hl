@@ -243,7 +243,7 @@ filter_unconventional = false
 split_commits = false
 commit_preprocessors = [
   # Give the commits of a pull request landed as a merge commit its number, as a squashed commit has it
-  { pattern = '.*', replace_command = '"$(git rev-parse --show-toplevel)/scripts/cliff-merged-pr.sh"' },
+  { pattern = '.*', replace_command = '"$(git rev-parse --show-toplevel)/scripts/cliff-merged-pr.py"' },
   { pattern = '^(.*) \((#[0-9]+)\)', replace = "${1} by @{AUTHOR} in ${2}" },
   { pattern = '^([a-z]+)(\([a-zA-Z0-9\-]+\))?: [Aa]dd (.*)$', replace = "${1}${2}: added ${3}" },
   { pattern = '^([a-z]+)(\([a-zA-Z0-9\-]+\))?: [Ff]ix (.*)$', replace = "${1}${2}: fixed ${3}" },

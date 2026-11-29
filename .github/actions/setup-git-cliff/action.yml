@@ -1,9 +1,17 @@
 name: Setup git-cliff
-description: Installs the version of git-cliff in the version file next to this action, which renders the release notes, on Linux x86_64
+description: >-
+  Installs the version of git-cliff in the version file next to this action, which renders the release notes, on Linux
+  x86_64, and uv, which runs its commit preprocessor
 
 runs:
   using: composite
   steps:
+    - name: Install uv
+      uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      with:
+        # The preprocessor has no dependencies, so there is nothing to cache.
+        enable-cache: false
+
     - name: Install git-cliff
       shell: bash
       run: |

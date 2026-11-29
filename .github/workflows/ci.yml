@@ -144,7 +144,7 @@ jobs:
         run: cargo +${{ steps.msrv.outputs.version }} check --locked --workspace --all-targets --all-features
 
   # Checks the release notes with the version of git-cliff that the release workflow uses, see
-  # scripts/test-release-notes.sh.
+  # scripts/test-release-notes.py.
   release-notes:
     runs-on: ubuntu-latest
 
@@ -157,7 +157,26 @@ jobs:
 
       - name: Check release notes
         timeout-minutes: 2
-        run: scripts/test-release-notes.sh
+        run: scripts/test-release-notes.py
+
+  # Lints, type checks and checks the formatting of the Python scripts, see scripts/README.md.
+  python-lint:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          # The linter and the type checker are pinned in the script that runs them.
+          enable-cache: true
+          cache-dependency-glob: scripts/lint-python.py
+
+      - name: Lint Python scripts
+        timeout-minutes: 5
+        run: scripts/lint-python.py
 
   stress-test:
     runs-on: ubuntu-latest
@@ -176,6 +195,12 @@ jobs:
 
       - name: Build
         run: cargo build --locked --release
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          # The scripts have no dependencies, so there is nothing to cache.
+          enable-cache: false
 
       # The perf-gate job measures this build too.
       - name: Upload release build
@@ -239,6 +264,13 @@ jobs:
         run: |
           apt-get download -q valgrind || { sudo apt-get update -q && apt-get download -q valgrind; }
           sudo dpkg -i --ignore-depends=libc6-dbg valgrind_*.deb
+
+      - name: Install uv
+        if: github.event_name == 'pull_request'
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          # The scripts have no dependencies, so there is nothing to cache.
+          enable-cache: false
 
       - name: Compare instruction counts with the base
         if: github.event_name == 'pull_request'
@@ -309,11 +341,18 @@ jobs:
         with:
           tool: rustfilt@${{ env.RUSTFILT_VERSION }}
 
-      # Runs what `make coverage` runs, so that it does not depend on make on Windows.
+      - name: Install uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          # The scripts have no dependencies, so there is nothing to cache.
+          enable-cache: false
+
+      # Runs what `make coverage` runs, so that it does not depend on make. Windows does not run the scripts by their
+      # shebang, so uv runs them.
       - name: Generate code coverage
         run: |
-          bash contrib/bin/setup.sh coverage
-          bash build/ci/coverage.sh
+          uv run contrib/bin/setup.py coverage
+          uv run build/ci/coverage.py
 
       - name: Upload coverage report
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

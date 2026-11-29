@@ -1,6 +1,9 @@
-#!/usr/bin/env python3
-"""
-Coverage Diff Analysis Tool
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.12"
+# dependencies = []
+# ///
+"""Coverage Diff Analysis Tool.
 
 This script compares two Git commits to find:
 1. All changed line ranges across the entire workspace
@@ -17,23 +20,26 @@ Note: Analyzes changes from base to current working directory (including staged/
 Requirements:
 - Git repository with the commits
 - Coverage tool that generates target/lcov.info (e.g., 'just coverage')
-- Python 3.8+
 """
 
 import argparse
-import os
+import contextlib
 import re
 import subprocess
 import sys
 import textwrap
 from pathlib import Path
-from typing import Dict, List, Optional, Set, Tuple
+
+# The project root, the parent directory of the directory of this script.
+PROJECT_ROOT = str(Path(__file__).absolute().parent.parent)
+LCOV = Path("target/lcov.info")
+# Coverage gaps under these percentages are excellent and good.
+EXCELLENT_GAP = 5
+GOOD_GAP = 15
 
 
 class CoverageDiffError(Exception):
     """Base exception for coverage diff analysis errors."""
-
-    pass
 
 
 def horizontal_rule() -> str:
@@ -47,17 +53,13 @@ def thick_horizontal_rule() -> str:
 
 
 def run_command(
-    cmd: List[str],
-    capture_output: bool = True,
-    cwd: Optional[str] = None,
-    quiet: bool = False,
+    cmd: list[str], *, capture_output: bool = True, quiet: bool = False
 ) -> subprocess.CompletedProcess[str]:
-    """Run a shell command and return the result.
+    """Run a command and return the result.
 
     Args:
         cmd: Command and arguments as a list.
         capture_output: Whether to capture stdout/stderr.
-        cwd: Working directory for the command.
         quiet: Whether to suppress error output.
 
     Returns:
@@ -67,15 +69,12 @@ def run_command(
         subprocess.CalledProcessError: If the command fails.
     """
     try:
-        result = subprocess.run(
-            cmd, capture_output=capture_output, text=True, cwd=cwd, check=True
+        return subprocess.run(
+            cmd, capture_output=capture_output, encoding="utf-8", errors="surrogateescape", check=True
         )
-        return result
     except subprocess.CalledProcessError as e:
         if not quiet:
-            print(
-                f"Error running command {' '.join(cmd)}: {e}", file=sys.stderr
-            )
+            print(f"Error running command {' '.join(cmd)}: {e}", file=sys.stderr)
             if e.stdout:
                 print(f"stdout: {e.stdout}", file=sys.stderr)
             if e.stderr:
@@ -83,8 +82,10 @@ def run_command(
         raise
 
 
-def parse_ranges(range_str: str) -> Set[int]:
+def parse_ranges(range_str: str) -> set[int]:
     """Parse range string like '25-27 30 35-40' into set of line numbers.
+
+    Invalid ranges and line numbers are skipped.
 
     Args:
         range_str: String containing space-separated ranges and individual line numbers.
@@ -92,28 +93,18 @@ def parse_ranges(range_str: str) -> Set[int]:
     Returns:
         Set of line numbers.
     """
-    lines: Set[int] = set()
-    if not range_str.strip():
-        return lines
-
+    lines: set[int] = set()
     for part in range_str.split():
-        if "-" in part:
-            try:
+        with contextlib.suppress(ValueError):
+            if "-" in part:
                 start, end = map(int, part.split("-"))
                 lines.update(range(start, end + 1))
-            except ValueError:
-                # Invalid range format, skip it
-                continue
-        else:
-            try:
+            else:
                 lines.add(int(part))
-            except ValueError:
-                # Invalid line number, skip it
-                continue
     return lines
 
 
-def ranges_to_string(lines: Set[int]) -> str:
+def ranges_to_string(lines: set[int]) -> str:
     """Convert set of line numbers back to range string.
 
     Args:
@@ -126,31 +117,19 @@ def ranges_to_string(lines: Set[int]) -> str:
         return ""
 
     sorted_lines = sorted(lines)
-    ranges: List[str] = []
-    start = sorted_lines[0]
-    end = start
-
+    ranges: list[str] = []
+    start = end = sorted_lines[0]
     for line in sorted_lines[1:]:
         if line == end + 1:
             end = line
         else:
-            if start == end:
-                ranges.append(str(start))
-            else:
-                ranges.append(f"{start}-{end}")
-            start = line
-            end = line
-
-    # Add the last range
-    if start == end:
-        ranges.append(str(start))
-    else:
-        ranges.append(f"{start}-{end}")
-
+            ranges.append(str(start) if start == end else f"{start}-{end}")
+            start = end = line
+    ranges.append(str(start) if start == end else f"{start}-{end}")
     return " ".join(ranges)
 
 
-def get_changed_lines(base: str, quiet: bool = False) -> Dict[str, str]:
+def get_changed_lines(base: str, *, quiet: bool = False) -> dict[str, str]:
     """Get all changed line ranges between old commit and working directory.
 
     Args:
@@ -167,45 +146,37 @@ def get_changed_lines(base: str, quiet: bool = False) -> Dict[str, str]:
         print(f"📝 Analyzing changes between {base[:8]}..working directory")
 
     # Get unified diff with no context lines (includes staged and unstaged changes)
-    cmd = ["git", "diff", "--unified=0", base]
-    result = run_command(cmd, quiet=quiet)
+    result = run_command(["git", "diff", "--unified=0", base], quiet=quiet)
 
-    changed_ranges: Dict[str, str] = {}
-    current_file: Optional[str] = None
+    changed_ranges: dict[str, str] = {}
+    current_file: str | None = None
 
     for line in result.stdout.split("\n"):
         # Match file headers like "+++ b/src/app.rs"
         if line.startswith("+++ b/"):
-            current_file = line[6:]  # Remove "+++ b/"
+            current_file = line.removeprefix("+++ b/")
             continue
 
-        # Match hunk headers like "@@ -142 +143 @@" or "@@ -321,10 +322,10 @@"
-        if line.startswith("@@"):
-            if not current_file:
-                continue
-
-            # Extract the new side (+ part) of the hunk header
-            match = re.search(r"\+(\d+)(?:,(\d+))?", line)
-            if match:
-                start = int(match.group(1))
-                count = int(match.group(2)) if match.group(2) else 1
-
-                if count > 0:
-                    if count == 1:
-                        range_str = str(start)
-                    else:
-                        end = start + count - 1
-                        range_str = f"{start}-{end}"
-
-                    if current_file in changed_ranges:
-                        changed_ranges[current_file] += f" {range_str}"
-                    else:
-                        changed_ranges[current_file] = range_str
+        # Match hunk headers like "@@ -142 +143 @@" or "@@ -321,10 +322,10 @@", taking the new side (+ part).
+        if not line.startswith("@@") or not current_file:
+            continue
+        match = re.search(r"\+(\d+)(?:,(\d+))?", line)
+        if not match:
+            continue
+        start = int(match.group(1))
+        count = int(match.group(2)) if match.group(2) else 1
+        if count == 0:
+            continue
+        range_str = str(start) if count == 1 else f"{start}-{start + count - 1}"
+        if current_file in changed_ranges:
+            changed_ranges[current_file] += f" {range_str}"
+        else:
+            changed_ranges[current_file] = range_str
 
     return changed_ranges
 
 
-def _run_coverage_analysis(quiet: bool) -> None:
+def _run_coverage_analysis(*, quiet: bool) -> None:
     """Run the coverage analysis command.
 
     Args:
@@ -214,17 +185,18 @@ def _run_coverage_analysis(quiet: bool) -> None:
     Raises:
         CoverageDiffError: If no build tool is found or coverage command fails.
     """
+    if Path("justfile").exists():
+        cmd = ["just", "coverage"]
+    elif Path("Makefile").exists():
+        cmd = ["make", "coverage"]
+    else:
+        msg = "No justfile or Makefile found. Cannot run coverage."
+        raise CoverageDiffError(msg)
     try:
-        if os.path.exists("justfile"):
-            run_command(["just", "coverage"], capture_output=quiet, quiet=quiet)
-        elif os.path.exists("Makefile"):
-            run_command(["make", "coverage"], capture_output=quiet, quiet=quiet)
-        else:
-            raise CoverageDiffError(
-                "No justfile or Makefile found. Cannot run coverage."
-            )
+        run_command(cmd, capture_output=quiet, quiet=quiet)
     except subprocess.CalledProcessError as e:
-        raise CoverageDiffError(f"Coverage analysis failed: {e}") from e
+        msg = f"Coverage analysis failed: {e}"
+        raise CoverageDiffError(msg) from e
 
 
 def _is_project_file(file_path: str) -> bool:
@@ -236,9 +208,7 @@ def _is_project_file(file_path: str) -> bool:
     Returns:
         True if the file is part of the project, False if it's external.
     """
-    # Only include files under the project root
-    project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    return project_root in file_path
+    return PROJECT_ROOT in file_path
 
 
 def _clean_file_path(file_path: str) -> str:
@@ -250,57 +220,65 @@ def _clean_file_path(file_path: str) -> str:
     Returns:
         Cleaned file path relative to project root.
     """
-    clean_file = file_path
-    if clean_file.startswith("/"):
-        # Get the project root (parent directory of this script)
-        project_root = os.path.dirname(
-            os.path.dirname(os.path.abspath(__file__))
-        )
-
-        # Extract everything after the project root
-        if project_root in clean_file:
-            parts = clean_file.split(project_root + "/")
-            if len(parts) > 1:
-                clean_file = parts[-1]
-    return clean_file
+    if file_path.startswith("/") and PROJECT_ROOT in file_path:
+        parts = file_path.split(PROJECT_ROOT + "/")
+        if len(parts) > 1:
+            return parts[-1]
+    return file_path
 
 
-def _parse_lcov_line(
-    line: str, current_file: Optional[str], uncovered_lines: List[int]
-) -> Tuple[Optional[str], List[int]]:
-    """Parse a single LCOV line and update state.
+def _uncovered_line(line: str) -> int | None:
+    """Return the line number of an LCOV line coverage record with no hits, or None for another or a malformed line.
 
     Args:
-        line: LCOV line to parse.
-        current_file: Current file being processed.
-        uncovered_lines: List of uncovered line numbers for current file.
+        line: LCOV line to parse, without surrounding whitespace.
+    """
+    if not line.startswith("DA:"):
+        return None
+    number, comma, rest = line.removeprefix("DA:").partition(",")
+    if not comma:
+        return None
+    try:
+        line_num = int(number)
+        hit_count = int(rest.partition(",")[0])
+    except ValueError:
+        return None
+    return line_num if hit_count == 0 else None
+
+
+def parse_lcov(lcov_path: Path) -> dict[str, str]:
+    """Return the uncovered line ranges of the project files in an LCOV file.
+
+    Args:
+        lcov_path: The LCOV file.
 
     Returns:
-        Tuple of (current_file, uncovered_lines) after processing the line.
+        Dictionary mapping file paths to range strings.
+
+    Raises:
+        OSError: If the file cannot be read.
     """
-    line = line.strip()
+    uncovered_ranges: dict[str, str] = {}
+    current_file: str | None = None
+    uncovered_lines: set[int] = set()
 
-    # Source file marker
-    if line.startswith("SF:"):
-        return line[3:], []  # Remove "SF:", reset uncovered_lines
+    def flush() -> None:
+        if current_file and uncovered_lines and _is_project_file(current_file):
+            uncovered_ranges[_clean_file_path(current_file)] = ranges_to_string(uncovered_lines)
 
-    # Line coverage data
-    if line.startswith("DA:"):
-        parts = line.split(",")
-        if len(parts) >= 2:
-            try:
-                line_num = int(parts[0][3:])  # Remove "DA:"
-                hit_count = int(parts[1])
-                if hit_count == 0:
-                    uncovered_lines.append(line_num)
-            except (ValueError, IndexError):
-                # Malformed DA line, skip it
-                pass
-
-    return current_file, uncovered_lines
+    with lcov_path.open(encoding="utf-8") as f:
+        for raw in f:
+            line = raw.strip()
+            if line.startswith("SF:"):
+                flush()
+                current_file, uncovered_lines = line.removeprefix("SF:"), set()
+            elif (line_num := _uncovered_line(line)) is not None:
+                uncovered_lines.add(line_num)
+    flush()
+    return uncovered_ranges
 
 
-def get_uncovered_lines(quiet: bool = False) -> Dict[str, str]:
+def get_uncovered_lines(*, quiet: bool = False) -> dict[str, str]:
     """Get all uncovered line ranges from coverage report.
 
     Args:
@@ -315,70 +293,24 @@ def get_uncovered_lines(quiet: bool = False) -> Dict[str, str]:
     if not quiet:
         print("🔍 Running coverage analysis...")
 
-    # Run coverage analysis
     try:
-        _run_coverage_analysis(quiet)
+        _run_coverage_analysis(quiet=quiet)
     except CoverageDiffError as e:
-        raise CoverageDiffError(f"Coverage analysis failed: {e}") from e
+        msg = f"Coverage analysis failed: {e}"
+        raise CoverageDiffError(msg) from e
 
-    # Parse lcov.info file
-    lcov_path = Path("target/lcov.info")
-    if not lcov_path.exists():
-        raise CoverageDiffError(
-            "target/lcov.info not found. Coverage analysis may have failed."
-        )
-
-    uncovered_ranges: Dict[str, str] = {}
-    current_file: Optional[str] = None
-    uncovered_lines: List[int] = []
+    if not LCOV.exists():
+        msg = "target/lcov.info not found. Coverage analysis may have failed."
+        raise CoverageDiffError(msg)
 
     try:
-        with open(lcov_path, "r", encoding="utf-8") as f:
-            for line in f:
-                # Check for file transition
-                if line.strip().startswith("SF:"):
-                    # Process previous file if any
-                    if (
-                        current_file
-                        and uncovered_lines
-                        and _is_project_file(current_file)
-                    ):
-                        ranges_str = ranges_to_string(set(uncovered_lines))
-                        if ranges_str:
-                            clean_file = _clean_file_path(current_file)
-                            uncovered_ranges[clean_file] = ranges_str
-
-                    # Start new file
-                    current_file, uncovered_lines = _parse_lcov_line(
-                        line, current_file, uncovered_lines
-                    )
-                else:
-                    # Process line coverage data
-                    current_file, uncovered_lines = _parse_lcov_line(
-                        line, current_file, uncovered_lines
-                    )
-
-            # Process the last file
-            if (
-                current_file
-                and uncovered_lines
-                and _is_project_file(current_file)
-            ):
-                ranges_str = ranges_to_string(set(uncovered_lines))
-                if ranges_str:
-                    clean_file = _clean_file_path(current_file)
-                    uncovered_ranges[clean_file] = ranges_str
-    except IOError as e:
-        raise CoverageDiffError(
-            f"Failed to read coverage file {lcov_path}: {e}"
-        ) from e
-
-    return uncovered_ranges
+        return parse_lcov(LCOV)
+    except OSError as e:
+        msg = f"Failed to read coverage file {LCOV}: {e}"
+        raise CoverageDiffError(msg) from e
 
 
-def find_intersections(
-    changed: Dict[str, str], uncovered: Dict[str, str]
-) -> Dict[str, str]:
+def find_intersections(changed: dict[str, str], uncovered: dict[str, str]) -> dict[str, str]:
     """Find intersection of changed and uncovered lines.
 
     Args:
@@ -388,32 +320,23 @@ def find_intersections(
     Returns:
         Dictionary of intersections (changed but uncovered lines) by file.
     """
-    intersections: Dict[str, str] = {}
-
-    for file_path in set(changed.keys()) | set(uncovered.keys()):
-        changed_lines = parse_ranges(changed.get(file_path, ""))
-        uncovered_lines = parse_ranges(uncovered.get(file_path, ""))
-        intersection = changed_lines & uncovered_lines
-
+    intersections: dict[str, str] = {}
+    for file_path in changed.keys() | uncovered.keys():
+        intersection = parse_ranges(changed.get(file_path, "")) & parse_ranges(uncovered.get(file_path, ""))
         if intersection:
             intersections[file_path] = ranges_to_string(intersection)
-
     return intersections
 
 
-def _print_ide_links(ranges_dict: Dict[str, str]) -> None:
+def _print_ide_links(ranges_dict: dict[str, str]) -> None:
     """Print ranges in IDE-friendly clickable format.
 
     Args:
         ranges_dict: Dictionary of file paths to range strings.
     """
-    for file_path in sorted(ranges_dict.keys()):
-        ranges_str = ranges_dict[file_path]
-        if not ranges_str.strip():
-            continue
-
+    for file_path in sorted(ranges_dict):
         # Parse each range and print as separate clickable links
-        for range_part in ranges_str.split():
+        for range_part in ranges_dict[file_path].split():
             if "-" in range_part:
                 start, end = range_part.split("-")
                 print(f"{file_path}:{start} – {file_path}:{end}")
@@ -421,11 +344,62 @@ def _print_ide_links(ranges_dict: Dict[str, str]) -> None:
                 print(f"{file_path}:{range_part}")
 
 
-def print_analysis(
-    changed: Dict[str, str],
-    uncovered: Dict[str, str],
-    intersections: Dict[str, str],
+def _print_ranges(ranges_dict: dict[str, str]) -> int:
+    """Print the ranges of each file with their number of lines, and return the total number of lines.
+
+    Args:
+        ranges_dict: Dictionary of file paths to range strings.
+    """
+    total = 0
+    for file_path in sorted(ranges_dict):
+        lines = parse_ranges(ranges_dict[file_path])
+        total += len(lines)
+        print(f"{file_path}: {ranges_dict[file_path]} ({len(lines)} lines)")
+    return total
+
+
+def _print_summary(
+    changed: dict[str, str],
+    uncovered: dict[str, str],
+    intersections: dict[str, str],
+    total_changed_lines: int,
+    total_intersection_lines: int,
+) -> None:
+    """Print the summary of the report.
+
+    Args:
+        changed: Dictionary of changed line ranges by file.
+        uncovered: Dictionary of uncovered line ranges by file.
+        intersections: Dictionary of changed-but-uncovered lines by file.
+        total_changed_lines: The total number of changed lines.
+        total_intersection_lines: The total number of changed-but-uncovered lines.
+    """
+    print("📋 SUMMARY")
+    print(horizontal_rule())
+    print(f"Files with changes: {len(changed)}")
+    print(f"Files with uncovered lines: {len(uncovered)}")
+    print(f"Files with changed-but-uncovered lines: {len(intersections)}")
+
+    if total_changed_lines > 0:
+        coverage_gap_pct = (total_intersection_lines / total_changed_lines) * 100
+        print(
+            f"Coverage gap in changed code: {total_intersection_lines}/{total_changed_lines} lines "
+            f"({coverage_gap_pct:.1f}%)"
+        )
+        if coverage_gap_pct < EXCELLENT_GAP:
+            print("✅ Excellent coverage! Less than 5% gap.")
+        elif coverage_gap_pct < GOOD_GAP:
+            print("👍 Good coverage. Consider adding tests for critical uncovered lines.")
+        else:
+            print("⚠️  Significant coverage gap. Testing recommended for important code paths.")
+
+
+def print_analysis(  # noqa: PLR0913 # The data of the report, and how to print it.
+    changed: dict[str, str],
+    uncovered: dict[str, str],
+    intersections: dict[str, str],
     base: str,
+    *,
     quiet: bool = False,
     ide_links: bool = False,
 ) -> None:
@@ -441,15 +415,10 @@ def print_analysis(
     """
     if quiet:
         # Only print intersection results in quiet mode
-        if intersections:
-            if ide_links:
-                _print_ide_links(intersections)
-            else:
-                for file_path in sorted(intersections.keys()):
-                    lines = parse_ranges(intersections[file_path])
-                    print(
-                        f"{file_path}: {intersections[file_path]} ({len(lines)} lines)"
-                    )
+        if ide_links:
+            _print_ide_links(intersections)
+        else:
+            _print_ranges(intersections)
         return
 
     print("\n" + thick_horizontal_rule())
@@ -458,116 +427,62 @@ def print_analysis(
     print(f"Comparing commits: {base[:8]} → working directory")
     print()
 
-    # Changed ranges
     print("📝 CHANGED RANGES (by file)")
     print(horizontal_rule())
-    total_changed_lines = 0
-    for file_path in sorted(changed.keys()):
-        lines = parse_ranges(changed[file_path])
-        total_changed_lines += len(lines)
-        print(f"{file_path}: {changed[file_path]} ({len(lines)} lines)")
+    total_changed_lines = _print_ranges(changed)
     print(f"\n📊 TOTAL CHANGED LINES: {total_changed_lines}")
     print()
 
-    # Uncovered ranges
     print("🔍 UNCOVERED RANGES (by file)")
     print(horizontal_rule())
-    total_uncovered_lines = 0
-    for file_path in sorted(uncovered.keys()):
-        lines = parse_ranges(uncovered[file_path])
-        total_uncovered_lines += len(lines)
-        print(f"{file_path}: {uncovered[file_path]} ({len(lines)} lines)")
+    total_uncovered_lines = _print_ranges(uncovered)
     print(f"\n📊 TOTAL UNCOVERED LINES: {total_uncovered_lines}")
     print()
 
-    # Intersections
     print("🎯 INTERSECTION: CHANGED BUT UNCOVERED")
     print(horizontal_rule())
     total_intersection_lines = 0
-
     if intersections:
-        for file_path in sorted(intersections.keys()):
-            lines = parse_ranges(intersections[file_path])
-            total_intersection_lines += len(lines)
-            print(
-                f"{file_path}: {intersections[file_path]} ({len(lines)} lines)"
-            )
+        total_intersection_lines = _print_ranges(intersections)
         print(f"\n📊 TOTAL INTERSECTION LINES: {total_intersection_lines}")
     else:
         print("✅ No intersection found - all changed lines are covered!")
-
     print()
 
-    # Summary
-    print("📋 SUMMARY")
-    print(horizontal_rule())
-    print(f"Files with changes: {len(changed)}")
-    print(f"Files with uncovered lines: {len(uncovered)}")
-    print(f"Files with changed-but-uncovered lines: {len(intersections)}")
-
-    if total_changed_lines > 0:
-        coverage_gap_pct = (
-            total_intersection_lines / total_changed_lines
-        ) * 100
-        print(
-            f"Coverage gap in changed code: {total_intersection_lines}/{total_changed_lines} lines ({coverage_gap_pct:.1f}%)"
-        )
-
-        if coverage_gap_pct < 5:
-            print("✅ Excellent coverage! Less than 5% gap.")
-        elif coverage_gap_pct < 15:
-            print(
-                "👍 Good coverage. Consider adding tests for critical uncovered lines."
-            )
-        else:
-            print(
-                "⚠️  Significant coverage gap. Testing recommended for important code paths."
-            )
-
+    _print_summary(changed, uncovered, intersections, total_changed_lines, total_intersection_lines)
     print("\n" + thick_horizontal_rule())
 
 
 def main() -> None:
-    """Main entry point for the coverage diff analysis tool."""
+    """Run the coverage diff analysis."""
     parser = argparse.ArgumentParser(
         description="Coverage Diff Analysis Tool - Compare Git commits to find changed but uncovered lines",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=textwrap.dedent(
             """
             Examples:
-              python3 coverage-diff-analysis.py master
-              python3 coverage-diff-analysis.py bcce60036a98e08987669d0339c362dc893cae75 --quiet
-              python3 coverage-diff-analysis.py HEAD~5 -q
-              python3 coverage-diff-analysis.py master -q --ide-links
+              coverage-diff-analysis.py master
+              coverage-diff-analysis.py bcce60036a98e08987669d0339c362dc893cae75 --quiet
+              coverage-diff-analysis.py HEAD~5 -q
+              coverage-diff-analysis.py master -q --ide-links
 
             Note: Analyzes changes from base to current working directory
                   (including staged/unstaged changes)
             """
         ),
     )
-
+    parser.add_argument("base", help="Git commit to compare against (e.g., master, HEAD~1, commit hash)")
     parser.add_argument(
-        "base",
-        help="Git commit to compare against (e.g., master, HEAD~1, commit hash)",
+        "-q", "--quiet", action="store_true", help="Suppress verbose output and show only intersection results"
     )
-
-    parser.add_argument(
-        "-q",
-        "--quiet",
-        action="store_true",
-        help="Suppress verbose output and show only intersection results",
-    )
-
     parser.add_argument(
         "--ide-links",
         action="store_true",
         help="Output in IDE-friendly clickable format (filename:line or filename:line-line)",
     )
-
     args = parser.parse_args()
-    base = args.base
-    quiet = args.quiet
-    ide_links = args.ide_links
+    base: str = args.base
+    quiet: bool = args.quiet
 
     # Verify we're in a git repository
     try:
@@ -601,11 +516,8 @@ def main() -> None:
         print(f"Error: Failed to get changed lines: {e}", file=sys.stderr)
         sys.exit(1)
 
-    # Find intersections
     intersections = find_intersections(changed, uncovered)
-
-    # Print analysis
-    print_analysis(changed, uncovered, intersections, base, quiet, ide_links)
+    print_analysis(changed, uncovered, intersections, base, quiet=quiet, ide_links=args.ide_links)
 
     if not quiet:
         print("✅ Analysis complete!")
