@@ -10,5 +10,8 @@ workspace = "../.."
 [dependencies]
 serde.workspace = true
 
+[dev-dependencies]
+rstest.workspace = true
+
 [lints]
 workspace = true
