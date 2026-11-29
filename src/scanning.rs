@@ -337,8 +337,8 @@ pub trait Search {
     /// Searches for the delimiter in the buffer from the left, telling apart what is known about each edge of it.
     ///
     /// The `start` flag tells that the buffer starts at the start of the data.
-    /// The `end` flag tells that the buffer ends at the end of the data, and not, as in a part of a large entry, that
-    /// the data may go on after it.
+    /// The `end` flag tells that the buffer ends at the end of the data, as the `edge` of [`Search::search_r`] does,
+    /// and not, as in a part of a large entry, that the data may go on after it.
     /// The default calls [`Search::search_l`] with `start`, for a searcher that does not need `end` to decide a
     /// delimiter.
     #[must_use]
@@ -958,9 +958,9 @@ impl<'a, 'b, D: Delimit> ScannerIter<'a, 'b, D> {
         let buf = self.next.data();
         let bs = buf.len();
         // An incomplete token ends at the first delimiter, and the tokens after it start a new segment.
-        // The rest of the token may follow the buffer, so its end is not taken as the end of the data.
+        // The rest of the token may follow the buffer, so its end is the end of the data only with `edge`.
         let found = if self.placement.is_some() {
-            self.searcher.search_l_within(buf, true, false)
+            self.searcher.search_l_within(buf, true, edge)
         } else {
             self.searcher.search_r(buf, edge)
         };
@@ -1164,10 +1164,13 @@ impl<'a, 'b, D: Delimit> Iterator for ScannerJumboIter<'a, 'b, D> {
                     }
                 };
                 if total >= self.max_segment_size {
-                    // A token exactly as large as the limit still fits if the input ends right after it.
+                    // A token exactly as large as the limit still fits if the input ends right after it, or the
+                    // last part holds nothing but the delimiter.
                     if total == self.max_segment_size {
                         match self.inner.next() {
-                            Some(Ok(Segment::Incomplete(buf, PartialPlacement::Last, delimiter))) if buf.len() == 0 => {
+                            Some(Ok(Segment::Incomplete(buf, PartialPlacement::Last, delimiter)))
+                                if buf.len() == delimiter =>
+                            {
                                 self.push(buf, PartialPlacement::Last, delimiter);
                                 if self.can_complete() {
                                     return self.complete();

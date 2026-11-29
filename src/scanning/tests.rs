@@ -87,6 +87,41 @@ fn test_live_scanner_joins_record_split_inside_indentation() {
     assert_eq!(first.data(), b"{\n  \"a\":1\n}\n");
 }
 
+/// A large JSON entry whose last part reaches a live stream after the ones before is returned once its closing `}` and
+/// line break arrive, before more is read, as more may come much later.
+#[test]
+fn test_live_scanner_returns_large_json_entry_before_reading_more() {
+    let scanner = Scanner::new(Arc::new(SegmentBufFactory::new(4)), Delimiter::Json);
+    let data = b"{\"abc\":1}\n";
+    let mut stream = Cursor::new(data).chain(FailingReader);
+
+    let first = scanner
+        .items(&mut stream)
+        .live()
+        .with_max_segment_size(64)
+        .next()
+        .unwrap()
+        .unwrap();
+    assert_eq!(first, Segment::Complete(data.into()));
+}
+
+/// A large record whose part on a live stream ends inside the indentation of a continuation line is one entry once its
+/// delimiter arrives (spec 011, FR-030).
+#[test]
+fn test_live_scanner_joins_large_record_split_inside_indentation() {
+    let scanner = Scanner::new(Arc::new(SegmentBufFactory::new(4)), Delimiter::PrettyCompatible);
+    let mut stream = Cursor::new(&b"abcde\n "[..]).chain(Cursor::new(&b" x\ny\n"[..]));
+
+    let first = scanner
+        .items(&mut stream)
+        .live()
+        .with_max_segment_size(64)
+        .next()
+        .unwrap()
+        .unwrap();
+    assert_eq!(first, Segment::Complete(b"abcde\n  x\n".into()));
+}
+
 /// A live stream is not split where a read fills the buffer, as more of the record may follow at once.
 #[test]
 fn test_live_scanner_does_not_split_at_full_buffer() {
@@ -125,7 +160,7 @@ fn test_arc_searcher_partial_match_l() {
 #[case::search_r_within(|s: &dyn Search, buf: &[u8]| s.search_r_within(buf, false, &Lookahead::End).map(|r| r.start), b"{\"a\":1}\n{\"b\":2}", Some(7))]
 #[case::lookahead(|s: &dyn Search, buf: &[u8]| s.search_r_within(b"{}", false, &s.lookahead(buf, &Lookahead::End)).map(|r| r.start), b"\n{}", Some(2))]
 #[case::search_l(|s: &dyn Search, buf: &[u8]| s.search_l(buf, false).map(|r| r.start), b"{\"a\":1}\n{\"b\":2}", Some(7))]
-#[case::search_l_within(|s: &dyn Search, buf: &[u8]| s.search_l_within(buf, false, true).map(|r| r.start), b"{\"a\":1}\n{\"b\":2}", Some(7))]
+#[case::search_l_within(|s: &dyn Search, buf: &[u8]| s.search_l_within(buf, true, false).map(|r| r.start), b"{\"a\":1}\n", None)]
 #[case::partial_match_r(|s: &dyn Search, buf: &[u8]| s.partial_match_r(buf), b"}  ", Some(1))]
 #[case::partial_match_l(|s: &dyn Search, buf: &[u8]| s.partial_match_l(buf), b"  {", Some(2))]
 fn test_box_searcher_forwards(
@@ -138,19 +173,6 @@ fn test_box_searcher_forwards(
     assert_eq!(call(&JsonDelimitSearcher, buf), expected);
     assert_eq!(call(&boxed, buf), expected);
     assert_eq!(call(&shared, buf), expected);
-}
-
-/// A boxed or shared searcher passes `end` on to the searcher in it, so indentation at the end of a buffer whose data
-/// continues is not taken for a whitespace-only line.
-#[test]
-fn test_box_searcher_forwards_search_l_within_end() {
-    use super::auto::PrettyCompatibleSearcher;
-
-    let boxed: Box<dyn Search> = Box::new(PrettyCompatibleSearcher);
-    let shared: Arc<dyn Search> = Arc::new(PrettyCompatibleSearcher);
-    assert_eq!(PrettyCompatibleSearcher.search_l_within(b"a\n  ", true, false), None);
-    assert_eq!(boxed.search_l_within(b"a\n  ", true, false), None);
-    assert_eq!(shared.search_l_within(b"a\n  ", true, false), None);
 }
 
 #[test]
@@ -577,6 +599,26 @@ fn test_jumbo_auto_part_ends_inside_indentation() {
     );
 }
 
+/// A token exactly as large as the limit fits when its last part holds nothing but the delimiter.
+#[test]
+fn test_jumbo_fits_exactly_before_delimiter_part() {
+    let sf = Arc::new(SegmentBufFactory::new(8));
+    let scanner = Scanner::new(sf.clone(), Delimiter::Json);
+    let mut data = Cursor::new(b"{\"a\":\"xxxxxxx\"}\n{\"b\":1}\n");
+    let tokens = scanner
+        .items(&mut data)
+        .with_max_segment_size(15)
+        .collect::<Result<Vec<_>>>()
+        .unwrap();
+    assert_eq!(
+        tokens,
+        vec![
+            Segment::Complete(b"{\"a\":\"xxxxxxx\"}\n".into()),
+            Segment::Complete(b"{\"b\":1}\n".into()),
+        ]
+    );
+}
+
 #[test]
 fn test_segment_buf_from_vec_keeps_the_allocation() {
     let data = b"abcdefg\n".to_vec();
@@ -963,6 +1005,33 @@ fn test_last_part_delimiter(
         _ => None,
     });
     assert_eq!(last, Some((SegmentBuf::from(expected), expected_delimiter)));
+}
+
+/// A part of a JSON entry larger than the buffer that ends after an inner `}` and a newline does not end the entry, as
+/// the rest of the entry may follow the part.
+#[test]
+fn test_jumbo_json_part_ends_after_inner_brace() {
+    let sf = Arc::new(SegmentBufFactory::new(8));
+    let scanner = Scanner::new(sf.clone(), Delimiter::Json);
+    let input = b"{\"a\":{\"bbbb\":1}\n }\n";
+    let tokens = scanner
+        .items(&mut Cursor::new(input))
+        .collect::<Result<Vec<_>>>()
+        .unwrap();
+    assert_eq!(
+        tokens,
+        vec![
+            Segment::Incomplete(b"{\"a\":{\"b".into(), PartialPlacement::First, 0),
+            Segment::Incomplete(b"bbb\":1}".into(), PartialPlacement::Next, 0),
+            Segment::Incomplete(b"\n }\n".into(), PartialPlacement::Last, 0),
+        ]
+    );
+    let joined = scanner
+        .items(&mut Cursor::new(input))
+        .with_max_segment_size(64)
+        .collect::<Result<Vec<_>>>()
+        .unwrap();
+    assert_eq!(joined, vec![Segment::Complete(input.as_slice().into())]);
 }
 
 #[test]
