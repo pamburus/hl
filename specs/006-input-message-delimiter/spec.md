@@ -137,14 +137,15 @@ Removed in issue #1843: `--delimiter` accepts only the named delimiters, and cus
 ### Delimiter Types
 
 **Predefined Delimiters:**
-- **NUL** — NUL byte (`\0`), useful for data from tools that output NUL-separated records
-- **CR** — Carriage return (`\r`), single CR character
-- **LF** — Line feed (`\n`), single LF character (Unix/Linux standard)
-- **CRLF** — Carriage return + line feed (`\r\n`), Windows standard. Only the complete CRLF sequence triggers a message split; orphaned CR or LF characters are treated as regular message content.
-- **Newline** — every LF, together with a CR directly before it, so LF and CRLF line endings, also mixed in one input; unlike auto-detection with the default input format, no line continues the message before it
+- **NUL** (`nul`) — NUL byte (`\0`), useful for data from tools that output NUL-separated records
+- **CR** (`cr`) — Carriage return (`\r`), single CR character
+- **LF** (`lf`) — Line feed (`\n`), single LF character (Unix/Linux standard)
+- **CRLF** (`crlf`) — Carriage return + line feed (`\r\n`), Windows standard. Only the complete CRLF sequence triggers a message split; orphaned CR or LF characters are treated as regular message content.
+- **Newline** (`newline`) — every LF, together with a CR directly before it, so LF and CRLF line endings, also mixed in one input; unlike auto-detection with the default input format and without `--allow-prefix`, no line continues the message before it
 
 **Auto-Detection (Default):**
 - If no delimiter is specified, the input is scanned for newline patterns
+- With `--allow-prefix` or `--input-format logfmt`, the default delimiter is the newline delimiter, so no line continues the message before it; continuation lines, described below, apply only to the default input format without `--allow-prefix`, and `--input-format json` follows the JSON Objects rules
 - In auto-detection mode, LF is the canonical line ending delimiter
 - CRLF sequences are handled by treating LF as the delimiter and ignoring the preceding CR
 - This ensures deterministic, predictable behavior when input contains mixed line endings
@@ -233,6 +234,7 @@ The values are case-sensitive: only the lowercase spelling is accepted.
 - CLI: `hl --delimiter nul file.log` splits on NUL bytes
 - CLI: `hl --delimiter '|||' file.log` is rejected with an error that lists the supported values
 - Environment variable: `HL_DELIMITER=cr hl file.log` uses CR delimiter
+- Environment variable: `HL_DELIMITER=NUL hl file.log` is rejected with an error that lists the supported values
 - CLI override: `--delimiter` flag overrides environment variable
 - Mixed delimiters in input: delimiter consistency
 
