@@ -113,6 +113,26 @@ HL_BENCH_REUSE_BASE=1 just bench-compare
 
 Requires [uv](https://docs.astral.sh/uv/), which runs the script.
 
+## generate-logs.py
+
+Writes random JSON log records, to measure and check `hl` on large inputs of a known shape, for example with `hl` builds before and after a change.
+
+- **Outputs**: the records pretty-printed with an indent of 2 (`--pretty`), one per line (`--jsonl`), or both, which then hold the same records, so a comparison of the two shows only the effect of the layout
+- **Size**: records are written until an output reaches `--size`, given in bytes, KiB, MiB or GiB; with both outputs, it is the pretty-printed one, and the other is about a quarter smaller
+- **Records**: a timestamp, a level, a logger and a message, followed by random fields; most records take a few hundred bytes, and one in a hundred has up to 200 fields nested up to 5 levels deep, which take tens of KiB
+- **Values**: strings, numbers, booleans, nulls, objects and arrays; some strings hold braces, quotes and escaped line breaks
+- **Seed**: the same `--seed` gives the same output
+
+```bash
+# 1 GiB of pretty-printed records, and the same records one per line
+./scripts/generate-logs.py --pretty pretty.log --jsonl records.log --size 1GiB
+
+# Other records of the default size, 64 MiB
+./scripts/generate-logs.py --jsonl records.log --seed 2
+```
+
+Requires [uv](https://docs.astral.sh/uv/), which runs the script.
+
 ## wait-pr.py
 
 Waits until a pull request is merged into a target branch, or until something on it needs attention, so that an agent can wait for it in the background instead of polling by itself. It checks the pull request with `gh` right away, then after 15 seconds and at doubling intervals up to 15 minutes, for at most 24 hours. Between the checks, it waits with `gh event listen` and checks right away when a review is submitted, the state of the pull request changes, a check suite completes or a merge conflict appears. The scheduled checks still catch comments, which have no events, and events lost while the stream reconnects. When `gh event listen` fails, for example because event subscriptions, a preview of `gh`, are not enabled for the account, it sleeps until the next check instead, and tries to listen again after it. It is used in the procedure for [pre-existing bugs found by new tests](../AGENTS.md#pre-existing-bugs-found-by-new-tests).
