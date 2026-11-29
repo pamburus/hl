@@ -1,0 +1,59 @@
+# Configuration of the Python linters and type checker for the repository scripts, see scripts/README.md. The scripts
+# are uv scripts with their dependencies inline, so this file defines no project.
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+extend-exclude = [".specify"]
+
+[tool.ruff.lint]
+select = ["ALL"]
+# Preview rules are enabled one by one, so that a ruff update adds none of them on its own.
+preview = true
+explicit-preview-rules = true
+# Text read or written in the encoding of the locale, which is not UTF-8 on Windows.
+extend-select = ["PLW1514"]
+ignore = [
+  # Conflicts with D211 (no blank line before a class docstring), which is kept.
+  "D203",
+  # Conflicts with D212 (the summary on the first line of a multi-line docstring), which is kept.
+  "D213",
+  # Conflict with the formatter, see https://docs.astral.sh/ruff/formatter/#conflicting-lint-rules.
+  "COM812",
+  "ISC001",
+  # The scripts are command line tools, whose output is what they print.
+  "T201",
+  # The scripts run git, gh, cargo and other tools found on PATH, with arguments from a list and never a shell, which is
+  # what these rules flag: every call to subprocess and every program not given by its full path.
+  "S603",
+  "S607",
+  # The scripts are not packages, they import modules from their own directory.
+  "INP001",
+  # The repository has no copyright notices in source files.
+  "CPY001",
+]
+# The en dash and the multiplication sign that the scripts print on purpose.
+allowed-confusables = ["–", "×"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.format]
+docstring-code-format = true
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+warn_unreachable = true
+enable_error_code = [
+  "deprecated",
+  "explicit-override",
+  "ignore-without-code",
+  "possibly-undefined",
+  "redundant-expr",
+  "redundant-self",
+  "truthy-bool",
+  "truthy-iterable",
+  "unused-awaitable",
+]
+exclude = ["^\\.specify/"]

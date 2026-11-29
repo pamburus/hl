@@ -1,6 +1,7 @@
 #!/usr/bin/env -S uv run --script
 # /// script
-# requires-python = ">=3.10"
+# requires-python = ">=3.12"
+# dependencies = []
 # ///
 """Waits until a pull request is merged, or until something on it needs attention.
 
@@ -38,6 +39,7 @@ import subprocess
 import sys
 import time
 import traceback
+from typing import NoReturn, NotRequired, TypedDict, cast, override
 
 MIN_INTERVAL = 15
 MAX_INTERVAL = 15 * 60
@@ -51,29 +53,73 @@ QUERY_TIMEOUT = 120
 EXIT_ERROR = 4
 
 
+class Review(TypedDict):
+    """A review of the pull request."""
+
+    submittedAt: NotRequired[str | None]
+
+
+class Comment(TypedDict):
+    """A comment on the pull request."""
+
+    createdAt: NotRequired[str | None]
+
+
+class Check(TypedDict):
+    """A check run or a commit status of the pull request."""
+
+    conclusion: NotRequired[str | None]
+    state: NotRequired[str | None]
+    completedAt: NotRequired[str | None]
+    startedAt: NotRequired[str | None]
+    createdAt: NotRequired[str | None]
+
+
+class Info(TypedDict):
+    """The state of the pull request."""
+
+    url: str
+    state: str
+    baseRefName: str
+    createdAt: str
+    mergeable: str
+    reviews: NotRequired[list[Review] | None]
+    comments: NotRequired[list[Comment] | None]
+    statusCheckRollup: NotRequired[list[Check] | None]
+
+
 class ArgumentParser(argparse.ArgumentParser):
     """Exits with EXIT_ERROR on wrong arguments, because the default exit code 2 means a timeout here."""
 
-    def error(self, message):
+    @override
+    def error(self, message: str) -> NoReturn:
+        """Print the usage and the error, and exit with EXIT_ERROR."""
         self.print_usage(sys.stderr)
         print(f"{self.prog}: error: {message}", file=sys.stderr)
         sys.exit(EXIT_ERROR)
 
 
-def query(pr):
-    """Returns the state of the pull request as JSON, or None if gh fails. Its messages, such as hints, are printed
-    only when it fails, to keep the output of a long wait short."""
+def query(pr: str) -> Info | None:
+    """Return the state of the pull request, or None if gh fails.
+
+    The messages of gh, such as hints, are printed only when it fails, to keep the output of a long wait short.
+    """
     fields = "url,state,baseRefName,createdAt,mergeable,reviews,comments,statusCheckRollup"
     try:
         # gh sets no timeout of its own, so a stalled request would keep the script past its deadline.
         result = subprocess.run(
-            ["gh", "pr", "view", pr, "--json", fields], capture_output=True, text=True, timeout=QUERY_TIMEOUT
+            ["gh", "pr", "view", pr, f"--json={fields}"],
+            check=False,
+            capture_output=True,
+            encoding="utf-8",
+            errors="surrogateescape",
+            timeout=QUERY_TIMEOUT,
         )
     except subprocess.TimeoutExpired:
         result = None
     if result is not None and result.returncode == 0:
         try:
-            return json.loads(result.stdout)
+            return cast("Info", json.loads(result.stdout))
         except json.JSONDecodeError:
             pass
     if result is not None:
@@ -82,9 +128,8 @@ def query(pr):
     return None
 
 
-def latest_activity(info):
-    """Returns the time of the latest review, comment or failed or cancelled check, or an empty string if there is
-    none."""
+def latest_activity(info: Info) -> str:
+    """Return the time of the latest review, comment or failed or cancelled check, or "" if there is none."""
     times = [review.get("submittedAt") for review in info.get("reviews") or []]
     times += [comment.get("createdAt") for comment in info.get("comments") or []]
     for check in info.get("statusCheckRollup") or []:
@@ -96,21 +141,29 @@ def latest_activity(info):
 class Waiter:
     """Waits until a given time or until an event on the pull request, whichever comes first."""
 
-    def __init__(self, deadline):
+    def __init__(self, deadline: float) -> None:
+        """Wait at most until a deadline, on the monotonic clock."""
         self.deadline = deadline
-        self.url = None
+        self.url: str | None = None
         self.warned = False
 
-    def wait(self, until):
-        """Returns False when the total deadline has passed."""
+    def wait(self, until: float) -> bool:
+        """Wait until a time or an event, and return False when the total deadline has passed."""
         until = min(until, self.deadline)
         seconds = int(until - time.monotonic())
         if seconds <= 0:
             return time.monotonic() < self.deadline
         if self.url:
-            command = ["gh", "event", "listen", "--resource", self.url, "--event", EVENTS, "--timeout", f"{seconds}s"]
+            command = ["gh", "event", "listen", f"--resource={self.url}", f"--event={EVENTS}", f"--timeout={seconds}s"]
             try:
-                result = subprocess.run(command, capture_output=True, text=True, timeout=seconds + 60)
+                result = subprocess.run(
+                    command,
+                    check=False,
+                    capture_output=True,
+                    encoding="utf-8",
+                    errors="surrogateescape",
+                    timeout=seconds + 60,
+                )
             except subprocess.TimeoutExpired:
                 result = None
             if result is not None and result.returncode in (0, LISTEN_TIMED_OUT):
@@ -125,7 +178,25 @@ class Waiter:
         return True
 
 
-def main():
+def verdict(info: Info, target: str, since: str) -> tuple[str, int] | None:
+    """Return what to print and the exit status when the wait is over, or None to keep waiting."""
+    activity = latest_activity(info)
+    base = info["baseRefName"]
+    if info["state"] == "CLOSED":
+        return "closed", 1
+    if base != target:
+        return f"retargeted {base}", 1
+    if info["state"] == "MERGED":
+        return "merged", 0
+    if activity > since:
+        return f"activity {activity}", 3
+    if info["mergeable"] == "CONFLICTING":
+        return "conflict", 3
+    return None
+
+
+def main() -> int:
+    """Wait, and return the exit status."""
     parser = ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("pr", help="number or URL of the pull request")
     parser.add_argument("target", help="branch the pull request must be merged into")
@@ -134,7 +205,7 @@ def main():
     args = parser.parse_args()
 
     waiter = Waiter(time.monotonic() + args.timeout)
-    since = args.since
+    since: str | None = args.since
     interval = MIN_INTERVAL
     next_check = time.monotonic()
 
@@ -142,25 +213,12 @@ def main():
         info = query(args.pr)
         if info is not None:
             waiter.url = info["url"]
-            base = info["baseRefName"]
-            activity = latest_activity(info)
             if since is None:
                 since = info["createdAt"]
-            if info["state"] == "CLOSED":
-                print("closed")
-                return 1
-            if base != args.target:
-                print(f"retargeted {base}")
-                return 1
-            if info["state"] == "MERGED":
-                print("merged")
-                return 0
-            if activity > since:
-                print(f"activity {activity}")
-                return 3
-            if info["mergeable"] == "CONFLICTING":
-                print("conflict")
-                return 3
+            if over := verdict(info, args.target, since):
+                message, status = over
+                print(message)
+                return status
 
         # An event triggers an earlier check but does not move the schedule.
         if time.monotonic() >= next_check:
@@ -174,6 +232,6 @@ def main():
 if __name__ == "__main__":
     try:
         sys.exit(main())
-    except Exception:
+    except Exception:  # noqa: BLE001 # Any error of the script must exit with EXIT_ERROR, not with 1.
         traceback.print_exc()
         sys.exit(EXIT_ERROR)

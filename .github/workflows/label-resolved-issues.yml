@@ -14,7 +14,7 @@ name: Label resolved issues
 # The label stays when the release closes the issue. When the issue is reopened, it is removed unless unreleased commits
 # still close the issue.
 #
-# The job then sets the issue statuses to match, see scripts/sync-issue-statuses.sh. Pull request events only update the
+# The job then sets the issue statuses to match, see scripts/sync-issue-statuses.py. Pull request events only update the
 # statuses. Issue statuses are in public preview, so a failure to set them does not fail the job.
 #
 # Removing the label by hand moves the issue back as well, unless unreleased commits still close it, in which case the
@@ -72,10 +72,16 @@ jobs:
           fetch-depth: ${{ github.event_name == 'pull_request_target' && 1 || 0 }}
           filter: tree:0
 
+      - name: Install uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          # The scripts have no dependencies, so there is nothing to cache.
+          enable-cache: false
+
       - name: Update labels of issues closed by unreleased commits
         id: label
         if: github.event_name != 'pull_request_target'
-        run: ./scripts/label-resolved-issues.sh "${REPO:?}"
+        run: ./scripts/label-resolved-issues.py "${REPO:?}"
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -88,7 +94,7 @@ jobs:
         # moved back unless the labeling has added the label again.
         if: ${{ !cancelled() }}
         continue-on-error: true
-        run: ./scripts/sync-issue-statuses.sh "${REPO:?}"
+        run: ./scripts/sync-issue-statuses.py "${REPO:?}"
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}

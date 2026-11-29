@@ -1,4 +1,8 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.12"
+# dependencies = []
+# ///
 """Runs hl on large inputs and checks its output, CPU time and peak memory.
 
 Usage:
@@ -10,9 +14,11 @@ memory that grows faster than it should without depending on how fast the machin
 """
 
 import argparse
+import gzip
 import itertools
 import os
 import re
+import resource
 import shutil
 import signal
 import subprocess
@@ -20,7 +26,13 @@ import sys
 import tempfile
 import time
 import tomllib
+from collections.abc import Iterable, Iterator, Sequence
+from contextlib import ExitStack
+from dataclasses import dataclass
 from pathlib import Path
+from typing import IO, Any
+
+from lib.cmd import executable
 
 CASES = Path(__file__).with_suffix(".toml")
 CHUNK = 1 << 20
@@ -37,15 +49,21 @@ MODES = {
     "follow-file": ["-F"],
 }
 
+# A case or a profile of stress-test.toml.
+type Table = dict[str, Any]
 
-def parse_size(s):
+
+def parse_size(s: str) -> int:
+    """Return a size given in bytes, KiB, MiB or GiB, in bytes."""
     m = re.fullmatch(r"(\d+)\s*(|KiB|MiB|GiB)", s)
     if not m:
-        raise ValueError(f"invalid size: {s}")
+        msg = f"invalid size: {s}"
+        raise ValueError(msg)
     return int(m[1]) << {"": 0, "KiB": 10, "MiB": 20, "GiB": 30}[m[2]]
 
 
-def format_size(n):
+def format_size(n: int) -> str:
+    """Return a size in the largest unit that divides it."""
     for unit, shift in (("GiB", 30), ("MiB", 20), ("KiB", 10)):
         if n >= 1 << shift and n % (1 << shift) == 0:
             return f"{n >> shift}{unit}"
@@ -59,29 +77,38 @@ def format_size(n):
 # a file, where each write is appended separately after a pause.
 
 
+@dataclass
 class Text:
-    def __init__(self, size, terminated=True):
-        self.size = size
-        self.terminated = terminated
+    """A text that is not a record, of a size, ending with a delimiter or not."""
+
+    size: int
+    terminated: bool = True
 
 
-def record_ts(i):
+type Item = int | bytes | Text
+type Writes = list[Sequence[Item]]
+
+
+def record_ts(i: int) -> tuple[str, str]:
+    """Return the timestamp of a record, as it is in the input and as hl shows it."""
     s, ms = divmod(i, 1000)
     m, s = divmod(s, 60)
     h, m = divmod(m, 60)
     return f"2026-01-01T{h:02}:{m:02}:{s:02}.{ms:03}Z", f"2026-01-01 {h:02}:{m:02}:{s:02}.{ms:03}"
 
 
-def record_msg(i):
+def record_msg(i: int) -> str:
+    """Return the message of a record."""
     return f"record {i} " + "y" * 100
 
 
-def record(i):
+def record(i: int) -> bytes:
+    """Return a short record."""
     return f'{{"ts":"{record_ts(i)[0]}","msg":"{record_msg(i)}"}}\n'.encode()
 
 
-def text_chunks(text, i):
-    # A record too long to be parsed, so it is shown as it is.
+def text_chunks(text: Text, i: int) -> Iterator[bytes]:
+    """Yield a record too long to be parsed, so it is shown as it is."""
     head = f'{{"ts":"{record_ts(i)[0]}","msg":"'.encode()
     tail = b'"}\n' if text.terminated else b'"}'
     left = text.size - len(head) - len(tail)
@@ -93,9 +120,10 @@ def text_chunks(text, i):
     yield tail
 
 
-def batched(chunks, size=BATCH):
-    # Joins short chunks so that files are written and compared in fewer, larger pieces.
-    batch, n = [], 0
+def batched(chunks: Iterable[bytes], size: int = BATCH) -> Iterator[bytes]:
+    """Join short chunks so that files are written and compared in fewer, larger pieces."""
+    batch: list[bytes] = []
+    n = 0
     for chunk in chunks:
         if len(chunk) >= size:
             if batch:
@@ -112,8 +140,10 @@ def batched(chunks, size=BATCH):
         yield b"".join(batch)
 
 
-def item_chunks(items):
-    def chunks():
+def item_chunks(items: Iterable[Item]) -> Iterator[bytes]:
+    """Yield the input of a write."""
+
+    def chunks() -> Iterator[bytes]:
         for i, item in enumerate(items):
             if isinstance(item, Text):
                 yield from text_chunks(item, i)
@@ -125,7 +155,8 @@ def item_chunks(items):
     return batched(chunks())
 
 
-def make_input(kind, line, input_size):
+def make_input(kind: str, line: int, input_size: int) -> Writes:
+    """Return the writes of an input of a kind, with long lines of a size, or of a total size."""
     if kind == "long-line":
         return [[0, Text(line), 2]]
     if kind == "unterminated-long-line":
@@ -133,13 +164,12 @@ def make_input(kind, line, input_size):
     if kind == "short-lines":
         # A range, not a list: on Linux the peak memory of hl includes the memory this script has when starting it.
         return [range(input_size // len(record(0)))]
-    if kind == "split-record":
-        return None
-    raise ValueError(f"unknown input: {kind}")
+    msg = f"unknown input: {kind}"
+    raise ValueError(msg)
 
 
-def split_record_input():
-    # Complete records that reach the limit together, with the start of one more record in the same write.
+def split_record_input() -> tuple[Writes, range]:
+    """Return complete records that reach the limit together, with the start of one more record in the same write."""
     rec = record(60)
     return [[*range(60), rec[:30]], [rec[30:]]], range(61)
 
@@ -150,44 +180,52 @@ def split_record_input():
 class Formatter:
     """Formats a short record the way the tested build does, learned from the build itself on one sample record."""
 
-    def __init__(self, hl, env):
+    def __init__(self, hl: str, env: dict[str, str]) -> None:
+        """Learn the format from a run of a build on a sample record."""
         ts_in, ts_out = record_ts(0)
         sample = f'{{"ts":"{ts_in}","msg":"MSG"}}\n'.encode()
         out = subprocess.run([hl, *BASE_ARGS], input=sample, capture_output=True, env=env, check=True).stdout.decode()
         if out.count(ts_out) != 1 or out.count("MSG") != 1:
-            raise RuntimeError(f"cannot learn the output format from {out!r}")
+            msg = f"cannot learn the output format from {out!r}"
+            raise RuntimeError(msg)
         self.template = out.replace(ts_out, "\0ts\0").replace("MSG", "\0msg\0")
 
-    def __call__(self, i):
+    def __call__(self, i: int) -> bytes:
+        """Return the output of a short record."""
         return self.template.replace("\0ts\0", record_ts(i)[1]).replace("\0msg\0", record_msg(i)).encode()
 
 
-def expected_chunks(writes, mode, fmt):
-    def chunks():
+def expected_chunks(writes: Writes, mode: str, fmt: Formatter) -> Iterator[bytes]:
+    """Yield the expected output of an input in a mode."""
+
+    def chunks() -> Iterator[bytes]:
         for i, item in enumerate(itertools.chain.from_iterable(writes)):
             if isinstance(item, Text):
                 if not mode.startswith("sort"):
                     yield from text_chunks(item, i)
                     if not item.terminated:
                         yield b"\n"
-            else:
+            elif isinstance(item, int):
                 yield fmt(item)
 
     return batched(chunks())
 
 
-def expected_file(workdir, writes, mode, fmt):
-    # Sorting drops what is not a record, the other modes show it, so the modes share one of two files.
+def expected_file(workdir: Path, writes: Writes, mode: str, fmt: Formatter) -> Path:
+    """Return the file of the expected output, writing it if needed.
+
+    Sorting drops what is not a record, the other modes show it, so the modes share one of two files.
+    """
     path = workdir / ("expected-sorted" if mode.startswith("sort") else "expected-shown")
     if not path.exists():
-        with open(path, "wb") as f:
-            for chunk in expected_chunks(writes, mode, fmt):
-                f.write(chunk)
+        with path.open("wb") as f:
+            f.writelines(expected_chunks(writes, mode, fmt))
     return path
 
 
-def first_difference(path, expected):
-    with open(path, "rb") as f, open(expected, "rb") as e:
+def first_difference(path: Path, expected: Path) -> tuple[int, bytes, bytes] | None:
+    """Return the offset of the first difference of two files and what each has there, or None if they are equal."""
+    with path.open("rb") as f, expected.open("rb") as e:
         offset = 0
         while True:
             want, got = e.read(CHUNK), f.read(CHUNK)
@@ -201,24 +239,30 @@ def first_difference(path, expected):
 
 # --- runs
 
-BASE_ARGS = ["--config", "-", "-P", "--color", "never"]
+BASE_ARGS = ["--config", "-", "-P", "--color=never"]
 
 
+@dataclass
 class Run:
-    def __init__(self, cpu, rss, error=None):
-        self.cpu, self.rss, self.error = cpu, rss, error
+    """The CPU time and peak memory of a run, and its error, if any."""
+
+    cpu: float
+    rss: int
+    error: str | None = None
 
 
-def write_file(path, writes, gz=False):
-    import gzip
-
-    with (gzip.open(path, "wb", compresslevel=1) if gz else open(path, "wb")) as f:
+def write_file(path: Path, writes: Writes, *, gz: bool = False) -> None:
+    """Write an input to a file, compressed with gzip if asked to."""
+    with gzip.open(path, "wb", compresslevel=1) if gz else path.open("wb") as f:
         for write in writes:
-            for chunk in item_chunks(write):
-                f.write(chunk)
+            f.writelines(item_chunks(write))
 
 
-def wait(proc, deadline):
+def wait(proc: subprocess.Popen[bytes], deadline: float) -> resource.struct_rusage:
+    """Wait for a process until a deadline, killing it then, and return its resource usage.
+
+    The exit code is None if it was killed.
+    """
     while True:
         pid, status, usage = os.wait4(proc.pid, os.WNOHANG)
         if pid:
@@ -232,84 +276,46 @@ def wait(proc, deadline):
         time.sleep(0.01)
 
 
-def run_hl(hl, mode, args, workdir, writes, expected_size, timeout):
-    # The input files are written once per directory and shared by the modes, only the followed file is written anew.
-    # The cache starts empty in each run, so that sorting a file builds its index every time.
-    cache = workdir / "cache"
-    shutil.rmtree(cache, ignore_errors=True)
-    env = clean_env(cache)
-    out_path = workdir / "out"
-    cmd = [hl, *BASE_ARGS, *MODES[mode], *args]
-    stdin = subprocess.DEVNULL
-    if mode == "sort-gz":
-        src = workdir / "in.log.gz"
-        if not src.exists():
-            write_file(src, writes, gz=True)
-        cmd.append(str(src))
-    elif mode == "follow-file":
-        src = workdir / "followed.log"
-        src.write_bytes(b"")
-        cmd.append(str(src))
-    else:
-        src = workdir / "in.log"
-        if not src.exists():
-            write_file(src, writes)
-        if mode.endswith("stdin"):
-            stdin = open(src, "rb")
-        else:
-            cmd.append(str(src))
-
-    with open(out_path, "wb") as out:
-        start = time.monotonic()
-        deadline = start + timeout
-        proc = subprocess.Popen(cmd, stdin=stdin, stdout=out, stderr=subprocess.PIPE, env=env)
-        if mode == "follow-file":
-            # Appends each write to the followed file, then waits for all of the expected output.
-            time.sleep(0.5)
-            with open(src, "ab") as f:
-                for n, write in enumerate(writes):
-                    if n:
-                        time.sleep(1.5)
-                    for chunk in item_chunks(write):
-                        f.write(chunk)
-                    f.flush()
-            while out_path.stat().st_size < expected_size and time.monotonic() < deadline and proc.poll() is None:
-                time.sleep(0.02)
-            time.sleep(0.2)
-            if proc.poll() is None:
-                proc.send_signal(signal.SIGINT)
-            deadline = time.monotonic() + 10
-        usage = wait(proc, deadline)
-    if stdin is not subprocess.DEVNULL:
-        stdin.close()
-
-    rss = usage.ru_maxrss * (1 if sys.platform == "darwin" else 1024)
-    error = None
-    if proc.returncode is None:
-        error = f"timed out after {timeout} s"
-    elif proc.returncode != 0 and mode != "follow-file":
-        error = f"exit code {proc.returncode}: {proc.stderr.read().decode().strip()}"
-    proc.stderr.close()
-    # CPU time counts both user and system time, it does not depend on what else the machine is doing as wall time does.
-    return Run(usage.ru_utime + usage.ru_stime, rss, error)
-
-
-def clean_env(cache):
+def clean_env(cache: Path) -> dict[str, str]:
+    """Return the environment of hl, without its settings and with a cache directory."""
     env = {k: v for k, v in os.environ.items() if not k.startswith("HL_")}
     env["XDG_CACHE_HOME"] = str(cache)
     return env
 
 
+def follow(  # noqa: PLR0913, PLR0917 # The parts of a run, which it is a step of.
+    proc: subprocess.Popen[bytes], src: Path, writes: Writes, out: Path, expected_size: int, deadline: float
+) -> float:
+    """Append each write to a followed file, wait for all of the expected output, and return the deadline to stop by."""
+    time.sleep(0.5)
+    with src.open("ab") as f:
+        for n, write in enumerate(writes):
+            if n:
+                time.sleep(1.5)
+            f.writelines(item_chunks(write))
+            f.flush()
+    while out.stat().st_size < expected_size and time.monotonic() < deadline and proc.poll() is None:
+        time.sleep(0.02)
+    time.sleep(0.2)
+    if proc.poll() is None:
+        proc.send_signal(signal.SIGINT)
+    return time.monotonic() + 10
+
+
 # --- checks
 
 
-def growth_limit(growth, factor, slack):
+def growth_limit(growth: str, factor: int, slack: float) -> float:
+    """Return the largest ratio between the two runs that a growth allows."""
     return {"constant": slack, "linear": factor * slack}[growth]
 
 
-def known_issue(case, key):
-    # An entry is an issue, or a table with the issue, the platforms it fails on, as named by `sys.platform`, and whether
-    # it fails only sometimes. Returns the issue and whether it is intermittent, or None.
+def known_issue(case: Table, key: str) -> tuple[str, bool] | None:
+    """Return the known issue of a check of a case and whether it is intermittent, or None.
+
+    An entry is an issue, or a table with the issue, the platforms it fails on, as named by `sys.platform`, and whether
+    it fails only sometimes.
+    """
     entry = case.get("known", {}).get(key)
     if isinstance(entry, dict):
         if sys.platform not in entry.get("os", [sys.platform]):
@@ -318,46 +324,95 @@ def known_issue(case, key):
     return (entry, False) if entry else None
 
 
-def mode_growth(growth, mode):
-    # A case can give a mode its own growth.
+def mode_growth(growth: str | dict[str, str], mode: str) -> str:
+    """Return the growth of a mode, which a case can give a mode of its own."""
     if isinstance(growth, dict):
         return growth.get(mode, growth["default"])
     return growth
 
 
-def ratio_check(a, b, growth, factor, slack, shown, noise=0):
+def ratio_check(  # noqa: PLR0913, PLR0917 # The measurements, which a check compares, and how.
+    a: float, b: float, growth: str, factor: int, slack: float, shown: str, noise: float = 0
+) -> tuple[bool, str]:
+    """Return whether the growth from one run to the other is within its limit, and the line that shows it."""
     limit = growth_limit(growth, factor, slack)
     ratio = b / a
     ok = b <= a * limit + noise
     return ok, f"{shown} ×{ratio:.2f} ≤ {limit:.2f}" + (" within noise" if ok and ratio > limit else "")
 
 
-def main():
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--hl", required=True, help="hl binary to test")
-    ap.add_argument("--profile", default="quick", help="profile from stress-test.toml (default: quick)")
-    ap.add_argument("--case", default="", help="run only cases whose name matches this regex")
-    ap.add_argument("--mode", default="", help="run only modes whose name matches this regex")
-    ap.add_argument("--set", action="append", default=[], metavar="KEY=VALUE", help="override a profile value")
-    ap.add_argument("--keep", action="store_true", help="keep the work directory")
-    opts = ap.parse_args()
+class Stress:
+    """Runs the cases on a build, and collects the results of their checks."""
 
-    config = tomllib.loads(CASES.read_text())
-    profile = config["profiles"][opts.profile]
-    for item in opts.set:
-        key, value = item.split("=", 1)
-        if key not in profile:
-            ap.error(f"unknown profile key: {key}")
-        profile[key] = type(profile[key])(value)
-    sizes = {k: parse_size(profile[k]) for k in ("line", "limit", "input")}
-    factor, slack, timeout = profile["factor"], profile["slack"], profile["timeout"]
-    hl = shutil.which(opts.hl) or opts.hl
+    def __init__(self, opts: argparse.Namespace, profile: Table, root: Path) -> None:
+        """Set up the runs of a profile in a work directory."""
+        self.opts = opts
+        self.profile = profile
+        self.root = root
+        self.sizes = {k: parse_size(profile[k]) for k in ("line", "limit", "input")}
+        self.factor: int = profile["factor"]
+        self.slack: float = profile["slack"]
+        self.timeout: float = profile["timeout"]
+        self.hl = str(opts.hl)
+        self.fmt = Formatter(self.hl, clean_env(root / "cache"))
+        self.failures: list[str] = []
+        self.known: list[str] = []
+        self.fixed: list[str] = []
 
-    root = Path(tempfile.mkdtemp(prefix="hl-stress-"))
-    fmt = Formatter(hl, clean_env(root / "cache"))
-    failures, known, fixed = [], [], []
+    def run_hl(self, mode: str, args: list[str], workdir: Path, writes: Writes, expected_size: int) -> Run:
+        """Run the build on an input in a mode.
 
-    def report(name, mode, check, ok, line):
+        The input files are written once per directory and shared by the modes, only the followed file is written anew.
+        The cache starts empty in each run, so that sorting a file builds its index every time.
+        """
+        cache = workdir / "cache"
+        shutil.rmtree(cache, ignore_errors=True)
+        env = clean_env(cache)
+        out_path = workdir / "out"
+        cmd = [self.hl, *BASE_ARGS, *MODES[mode], *args]
+        with ExitStack() as stack:
+            stdin: IO[bytes] | int = subprocess.DEVNULL
+            if mode == "sort-gz":
+                src = workdir / "in.log.gz"
+                if not src.exists():
+                    write_file(src, writes, gz=True)
+                cmd.append(str(src))
+            elif mode == "follow-file":
+                src = workdir / "followed.log"
+                src.write_bytes(b"")
+                cmd.append(str(src))
+            else:
+                src = workdir / "in.log"
+                if not src.exists():
+                    write_file(src, writes)
+                if mode.endswith("stdin"):
+                    stdin = stack.enter_context(src.open("rb"))
+                else:
+                    cmd.append(str(src))
+
+            with out_path.open("wb") as out:
+                deadline = time.monotonic() + self.timeout
+                proc = subprocess.Popen(cmd, stdin=stdin, stdout=out, stderr=subprocess.PIPE, env=env)
+                if mode == "follow-file":
+                    deadline = follow(proc, src, writes, out_path, expected_size, deadline)
+                usage = wait(proc, deadline)
+
+        rss = usage.ru_maxrss * (1 if sys.platform == "darwin" else 1024)
+        error = None
+        stderr = proc.stderr.read().decode().strip() if proc.stderr else ""
+        if proc.returncode is None:
+            error = f"timed out after {self.timeout} s"
+        elif proc.returncode != 0 and mode != "follow-file":
+            error = f"exit code {proc.returncode}: {stderr}"
+        if proc.stderr:
+            proc.stderr.close()
+        # CPU time counts both user and system time, it does not depend on what else the machine is doing as wall time
+        # does.
+        return Run(usage.ru_utime + usage.ru_stime, rss, error)
+
+    def report(self, case: Table, mode: str, check: str, line: str, *, ok: bool) -> None:
+        """Print the result of a check of a case in a mode, and collect it."""
+        name = case["name"]
         key = f"{mode}.{check}"
         known_entry = known_issue(case, key)
         issue, intermittent = known_entry or (None, False)
@@ -365,101 +420,147 @@ def main():
             status = f"ok, known to fail at times {issue}"
         elif ok and issue:
             status = f"FIXED? {issue} is listed as known"
-            fixed.append(f"{name} {key}")
+            self.fixed.append(f"{name} {key}")
         elif ok:
             status = "ok"
         elif issue:
             status = f"known {issue}"
-            known.append(f"{name} {key}")
+            self.known.append(f"{name} {key}")
         else:
             status = "FAILED"
-            failures.append(f"{name} {key}")
+            self.failures.append(f"{name} {key}")
         print(f"  {mode:13} {check:6} {line:44} {status}", flush=True)
 
-    try:
-        for case in config["cases"]:
-            name = case["name"]
-            if not re.search(opts.case, name):
-                continue
-            modes = [m for m in case["modes"] if re.search(opts.mode, m)]
-            if not modes:
-                continue
-            print(f"{name}: {case['about']}", flush=True)
-            if case["input"] == "split-record":
-                for mode in modes:
-                    workdir = root / name / mode
-                    workdir.mkdir(parents=True)
-                    writes, records = split_record_input()
-                    expected = workdir / "expected"
-                    expected.write_bytes(b"".join(fmt(i) for i in records))
-                    args = ["--buffer-size", "1KiB", "--max-message-size", "2KiB"]
-                    r = run_hl(hl, mode, args, workdir, writes, expected.stat().st_size, timeout)
-                    diff = r.error or first_difference(workdir / "out", expected)
-                    report(name, mode, "output", not diff, "" if not diff else str(diff))
-                continue
+    def split_record(self, case: Table, modes: list[str]) -> None:
+        """Check the output of the split record input in each mode."""
+        for mode in modes:
+            workdir = self.root / case["name"] / mode
+            workdir.mkdir(parents=True)
+            writes, records = split_record_input()
+            expected = workdir / "expected"
+            expected.write_bytes(b"".join(self.fmt(i) for i in records))
+            args = ["--buffer-size=1KiB", "--max-message-size=2KiB"]
+            r = self.run_hl(mode, args, workdir, writes, expected.stat().st_size)
+            diff = r.error or first_difference(workdir / "out", expected)
+            self.report(case, mode, "output", "" if not diff else str(diff), ok=not diff)
 
-            dim = case["scale"]
-            runs, diffs = {m: [] for m in modes}, {m: [] for m in modes}
-            for step, mul in enumerate((1, factor)):
-                s = dict(sizes)
-                s[dim] *= mul
-                if dim == "limit":
-                    s["line"] = max(s["line"], sizes["limit"] * factor * 2)
-                workdir = root / name / str(step)
-                workdir.mkdir(parents=True)
-                writes = make_input(case["input"], s["line"], s["input"])
-                args = ["--max-message-size", str(s["limit"])]
-                for mode in modes:
-                    expected = expected_file(workdir, writes, mode, fmt)
-                    # The fastest of several runs is the least disturbed by the rest of the machine.
-                    best = None
-                    for _ in range(profile["repeat"]):
-                        r = run_hl(hl, mode, args, workdir, writes, expected.stat().st_size, timeout)
-                        if r.error:
-                            diffs[mode].append(f"{dim}={format_size(s[dim])}: {r.error}")
-                            best = r
-                            break
-                        diff = first_difference(workdir / "out", expected)
-                        if diff and not diffs[mode]:
-                            diffs[mode].append(f"{dim}={format_size(s[dim])}: at {diff[0]} expected {diff[1]!r}, got {diff[2]!r}")
-                        if best is None or r.cpu < best.cpu:
-                            best = Run(r.cpu, min(r.rss, best.rss) if best else r.rss)
-                        else:
-                            best.rss = min(best.rss, r.rss)
-                    runs[mode].append((s[dim], best))
-                if not opts.keep:
-                    shutil.rmtree(workdir)
+    def best_run(self, mode: str, args: list[str], workdir: Path, writes: Writes, diffs: list[str], size: str) -> Run:  # noqa: PLR0913, PLR0917 # The parts of a run, and where its differences go.
+        """Return the fastest of several runs, which is the least disturbed by the rest of the machine.
 
+        The first difference in the output, or the error of a run, is added to the differences, labeled by the size.
+        """
+        expected = expected_file(workdir, writes, mode, self.fmt)
+        best = None
+        for _ in range(self.profile["repeat"]):
+            r = self.run_hl(mode, args, workdir, writes, expected.stat().st_size)
+            if r.error:
+                diffs.append(f"{size}: {r.error}")
+                return r
+            diff = first_difference(workdir / "out", expected)
+            if diff and not diffs:
+                diffs.append(f"{size}: at {diff[0]} expected {diff[1]!r}, got {diff[2]!r}")
+            if best is None or r.cpu < best.cpu:
+                best = Run(r.cpu, min(r.rss, best.rss) if best else r.rss)
+            else:
+                best.rss = min(best.rss, r.rss)
+        if best is None:
+            msg = "the profile repeats no runs"
+            raise ValueError(msg)
+        return best
+
+    def scaled(self, case: Table, modes: list[str]) -> None:
+        """Check the output, CPU time and peak memory of a case in each mode, at two sizes."""
+        dim = case["scale"]
+        runs: dict[str, list[tuple[int, Run]]] = {m: [] for m in modes}
+        diffs: dict[str, list[str]] = {m: [] for m in modes}
+        for step, mul in enumerate((1, self.factor)):
+            s = dict(self.sizes)
+            s[dim] *= mul
+            if dim == "limit":
+                s["line"] = max(s["line"], self.sizes["limit"] * self.factor * 2)
+            workdir = self.root / case["name"] / str(step)
+            workdir.mkdir(parents=True)
+            writes = make_input(case["input"], s["line"], s["input"])
+            args = [f"--max-message-size={s['limit']}"]
             for mode in modes:
-                report(name, mode, "output", not diffs[mode], diffs[mode][0] if diffs[mode] else "")
-                if any(r.error for _, r in runs[mode]):
-                    continue
-                (n0, a), (n1, b) = runs[mode]
-                sizes_text = f"{dim} {format_size(n0)}→{format_size(n1)}"
-                shown = f"{a.cpu:.2f}→{b.cpu:.2f} s"
-                ok, text = ratio_check(max(a.cpu, 1e-3), b.cpu, case["cpu"], factor, slack, shown, CPU_NOISE)
-                report(name, mode, "cpu", ok, f"{sizes_text} {text}")
-                growth = mode_growth(case["rss"], mode)
-                ok, text = ratio_check(a.rss, b.rss, growth, factor, slack, f"{a.rss >> 20}→{b.rss >> 20} MiB")
-                report(name, mode, "rss", ok, f"{sizes_text} {text}")
+                best = self.best_run(mode, args, workdir, writes, diffs[mode], f"{dim}={format_size(s[dim])}")
+                runs[mode].append((s[dim], best))
+            if not self.opts.keep:
+                shutil.rmtree(workdir)
+
+        for mode in modes:
+            self.report(case, mode, "output", diffs[mode][0] if diffs[mode] else "", ok=not diffs[mode])
+            if any(r.error for _, r in runs[mode]):
+                continue
+            (n0, a), (n1, b) = runs[mode]
+            sizes_text = f"{dim} {format_size(n0)}→{format_size(n1)}"
+            shown = f"{a.cpu:.2f}→{b.cpu:.2f} s"
+            ok, text = ratio_check(max(a.cpu, 1e-3), b.cpu, case["cpu"], self.factor, self.slack, shown, CPU_NOISE)
+            self.report(case, mode, "cpu", f"{sizes_text} {text}", ok=ok)
+            growth = mode_growth(case["rss"], mode)
+            ok, text = ratio_check(a.rss, b.rss, growth, self.factor, self.slack, f"{a.rss >> 20}→{b.rss >> 20} MiB")
+            self.report(case, mode, "rss", f"{sizes_text} {text}", ok=ok)
+
+    def case(self, case: Table) -> None:
+        """Run a case in the modes selected."""
+        if not re.search(self.opts.case, case["name"]):
+            return
+        modes = [m for m in case["modes"] if re.search(self.opts.mode, m)]
+        if not modes:
+            return
+        print(f"{case['name']}: {case['about']}", flush=True)
+        if case["input"] == "split-record":
+            self.split_record(case, modes)
+        else:
+            self.scaled(case, modes)
+
+    def summary(self) -> bool:
+        """Print the summary of the checks, and return whether the test passed."""
+        print()
+        if self.known:
+            print(f"known failures: {len(self.known)}")
+        if self.fixed:
+            print("passing checks still listed as known, remove them from stress-test.toml:")
+            for f in self.fixed:
+                print(f"  {f}")
+        if self.failures:
+            print("failed:")
+            for f in self.failures:
+                print(f"  {f}")
+        return not (self.failures or self.fixed)
+
+
+def main() -> None:
+    """Run the stress test, and exit with 1 when it fails."""
+    ap = argparse.ArgumentParser(description=(__doc__ or "").partition("\n")[0])
+    ap.add_argument("--hl", type=executable, required=True, help="hl binary to test")
+    ap.add_argument("--profile", default="quick", help="profile from stress-test.toml (default: quick)")
+    ap.add_argument("--case", default="", help="run only cases whose name matches this regex")
+    ap.add_argument("--mode", default="", help="run only modes whose name matches this regex")
+    ap.add_argument("--set", action="append", default=[], metavar="KEY=VALUE", help="override a profile value")
+    ap.add_argument("--keep", action="store_true", help="keep the work directory")
+    opts = ap.parse_args()
+
+    config = tomllib.loads(CASES.read_text(encoding="utf-8"))
+    profile = config["profiles"][opts.profile]
+    for item in opts.set:
+        key, value = item.split("=", 1)
+        if key not in profile:
+            ap.error(f"unknown profile key: {key}")
+        profile[key] = type(profile[key])(value)
+
+    root = Path(tempfile.mkdtemp(prefix="hl-stress-"))
+    try:
+        stress = Stress(opts, profile, root)
+        for case in config["cases"]:
+            stress.case(case)
     finally:
         if opts.keep:
             print(f"work directory: {root}")
         else:
             shutil.rmtree(root, ignore_errors=True)
 
-    print()
-    if known:
-        print(f"known failures: {len(known)}")
-    if fixed:
-        print("passing checks still listed as known, remove them from stress-test.toml:")
-        for f in fixed:
-            print(f"  {f}")
-    if failures:
-        print("failed:")
-        for f in failures:
-            print(f"  {f}")
-    if failures or fixed:
+    if not stress.summary():
         sys.exit(1)
     print("✅ stress test passed")
 

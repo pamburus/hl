@@ -2,6 +2,21 @@
 
 This directory contains development tools for the HL project.
 
+## Python scripts
+
+The Python scripts here, in [`build/ci`](../build/ci) and in [`contrib/bin`](../contrib/bin), are [uv](https://docs.astral.sh/uv/) scripts: each has the `#!/usr/bin/env -S uv run --script` shebang and lists the Python version and the dependencies it requires in its [inline metadata](https://packaging.python.org/en/latest/specifications/inline-script-metadata/), so uv runs it with them, and none has to be installed. The scripts in this directory share code in the [`lib`](lib) package, which they import from their own directory. Where a shebang does not work, as on Windows, run a script with `uv run <script>`.
+
+[`lint-python.py`](lint-python.py) checks all Python files of the repository with [ruff](https://docs.astral.sh/ruff/) and [mypy](https://mypy.readthedocs.io/), as configured in [`pyproject.toml`](../pyproject.toml): ruff with all its rules, except those that conflict with each other or with the scripts, and mypy in strict mode, in an environment with the dependencies of each script. It fails for a Python file outside a package that is not a uv script.
+
+```bash
+# Lint, type check and check the formatting, as `just ci` and the CI workflow do
+just lint-python
+
+# Format, and fix what ruff can
+just fmt-python
+just fix
+```
+
 ## stress-test.py
 
 Runs a built `hl` on large inputs in each of its modes (`cat`, sorting a file, stdin or a gzip file, following stdin or a file). Each case runs at two sizes, the second 4 times the first, and checks three things:
@@ -33,7 +48,7 @@ The script itself takes the binary with `--hl`, so it can also check another bui
 ./scripts/stress-test.py --hl ~/.cargo/bin/hl --profile quick
 ```
 
-Requires Python 3.11+ and a Unix-like system.
+Requires [uv](https://docs.astral.sh/uv/), which runs the script, and a Unix-like system.
 
 ## perf-gate.py
 
@@ -68,11 +83,11 @@ just perf-gate v0.36.5 --mode sort
 ./scripts/perf-gate.py --base-hl path/to/base/hl --hl path/to/head/hl
 ```
 
-The base is checked out by [`base_worktree.py`](base_worktree.py), in the `.worktrees/base-<sha>` worktree of the main worktree of the clone, or of the git common directory where no worktree can find the main one, as in a bare clone, which every worktree of the clone comparing with the same commit shares. Local changes in it are discarded, and base worktrees unused for 14 days are removed. The `.worktrees/perf-gate-base` worktree of earlier versions is removed when found.
+The base is checked out by [`lib/worktree.py`](lib/worktree.py), in the `.worktrees/base-<sha>` worktree of the main worktree of the clone, or of the git common directory where no worktree can find the main one, as in a bare clone, which every worktree of the clone comparing with the same commit shares. Local changes in it are discarded, and base worktrees unused for 14 days are removed. The `.worktrees/perf-gate-base` worktree of earlier versions is removed when found.
 
 All bases build in turns in `target/base` in the same directory, so that dependencies are built once, and the binary of each base is kept in `target/perf-gate`. Before a build of another base, the files that differ from the base built last are touched, so that cargo rebuilds only what they affect. The version of a base build may lack the `.dirty` mark and other git information, which the comparison does not depend on.
 
-Requires Python 3 and valgrind, which runs on Linux only. Elsewhere, the script runs itself in a Docker container, keeping the Linux builds and toolchains in Docker volumes.
+Requires uv and valgrind, which runs on Linux only. Elsewhere, the script runs itself in a Docker container, keeping the Linux builds and toolchains in Docker volumes.
 
 ## bench-compare.py
 
@@ -184,7 +199,7 @@ Coverage gap in changed code: 5/12 lines (41.7%)
 
 ### Requirements
 
-- Python 3.6+
+- uv, which runs the script
 - Git repository with the specified old commit
 - Current working directory with code you want to analyze for coverage (including any uncommitted changes)
 - `just coverage` or `make coverage` command that generates `target/lcov.info`
@@ -215,20 +230,20 @@ This tool is designed to be part of your development workflow:
 - **Interactive Development**: Perfect for iterative development and testing
 - **Fast Analysis**: Uses current coverage data without rebuilding/retesting
 
-## cliff-merged-pr.sh and test-release-notes.sh
+## cliff-merged-pr.py and test-release-notes.py
 
-The release notes are made by git-cliff with [`cliff.toml`](../cliff.toml). [`cliff-merged-pr.sh`](cliff-merged-pr.sh) is its commit preprocessor: it gives each commit of a pull request landed as a merge commit the number of that pull request, as a squashed commit has it. The commits of a pull request landed with rebase and merge keep no number, because nothing in the history names it.
+The release notes are made by git-cliff with [`cliff.toml`](../cliff.toml). [`cliff-merged-pr.py`](cliff-merged-pr.py) is its commit preprocessor: it gives each commit of a pull request landed as a merge commit the number of that pull request, as a squashed commit has it. The commits of a pull request landed with rebase and merge keep no number, because nothing in the history names it.
 
-[`test-release-notes.sh`](test-release-notes.sh) builds a repository with each way a change can land, renders its release notes and compares them with the expected ones kept in the script. It is part of `just ci`, and the `release-notes` job of the CI workflow runs it with the version of git-cliff that the release workflow uses.
+[`test-release-notes.py`](test-release-notes.py) builds a repository with each way a change can land, renders its release notes and compares them with the expected ones kept in the script. It is part of `just ci`, and the `release-notes` job of the CI workflow runs it with the version of git-cliff that the release workflow uses.
 
 ```bash
 just test-release-notes
 
 # Print the notes, to update the expected ones after a deliberate change
-scripts/test-release-notes.sh --print
+scripts/test-release-notes.py --print
 ```
 
-To render the notes of a range that does not end at HEAD, pass its end to `just changes`, which runs [`cliff-changes.sh`](cliff-changes.sh) and passes the end to the preprocessor as well. The start defaults to the latest release before the end, and the heading is the release tag at the end, or the current version:
+To render the notes of a range that does not end at HEAD, pass its end to `just changes`, which runs [`cliff-changes.py`](cliff-changes.py) and passes the end to the preprocessor as well. The start defaults to the latest release before the end, and the heading is the release tag at the end, or the current version:
 
 ```bash
 just changes v0.36.3 v0.36.4
@@ -236,4 +251,4 @@ just changes v0.36.3 v0.36.4
 
 git-cliff reads the authors from GitHub, starting at the end of the range, so the end must be pushed. For a HEAD that is not pushed, `just changes` warns, and the changes since the last release on `master` show `by @` with no author; for another commit that is not pushed, it stops with an error.
 
-Requires git-cliff, bash, and git 2.34 or later with ssh-keygen, to sign a test merge. `just changes` also needs cargo, jq and gh with a login. `just` installs git-cliff when it is missing; where the package manager has none, it installs the version CI uses.
+Requires uv, git-cliff, and git 2.34 or later with ssh-keygen, to sign a test merge. `just changes` also needs cargo and gh with a login. `just` installs git-cliff when it is missing; where the package manager has none, it installs the version CI uses.

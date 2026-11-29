@@ -47,12 +47,18 @@ jobs:
           ref: ${{ env.TARGET_BRANCH }}
           token: ${{ steps.generate-token.outputs.token }}
 
+      - name: Install uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          # The scripts have no dependencies, so there is nothing to cache.
+          enable-cache: false
+
       - name: Run cargo update
         id: update
         run: |
-          cargo update 2> >(tee /dev/stderr) | ./scripts/cargo-update-filter.sh > /tmp/cargo-update.log
+          cargo update 2> >(tee /dev/stderr) | ./scripts/cargo-update-filter.py > /tmp/cargo-update.log
           echo "log=$(jq -Rs . < /tmp/cargo-update.log)" >> ${GITHUB_OUTPUT}
-          echo "table=$(./scripts/cargo-update-to-table.sh < /tmp/cargo-update.log | jq -Rs .)" >> ${GITHUB_OUTPUT}
+          echo "table=$(./scripts/cargo-update-to-table.py < /tmp/cargo-update.log | jq -Rs .)" >> ${GITHUB_OUTPUT}
 
       - name: Create pull request
         id: create-pr

@@ -7,6 +7,11 @@ Before every change, read [`CONTRIBUTING.md`](CONTRIBUTING.md) and every documen
 ## Agent-Specific Rules
 
 - When you file an unrelated issue as described in [Unrelated Issues](CONTRIBUTING.md#unrelated-issues), search with `gh issue list --search "<keywords>" --state all`, create it with `gh issue create`, and mention it in your report to the user.
+- When a review, a CI check or a bot finds a problem in Python code that the change adds or edits, look for a lint rule that would have caught it, before you go on:
+  - Look first in ruff and mypy, which [`scripts/lint-python.py`](scripts/lint-python.py) already runs, including the preview rules of ruff, which [`pyproject.toml`](pyproject.toml) enables one by one.
+  - If a rule exists, enable it in `pyproject.toml`, and fix everything else it reports too.
+  - If only another linter has such a rule, add that linter in a separate pull request, or file a follow-up issue for it, as described in [Unrelated Issues](CONTRIBUTING.md#unrelated-issues), instead of adding it in the current change.
+  - If no rule can catch the problem, continue without one, and say so in your report to the user.
 
 ### Pre-existing Bugs Found by New Tests
 

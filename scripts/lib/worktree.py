@@ -19,10 +19,13 @@ import os
 import subprocess
 import sys
 import time
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+from lib.git import fields
+
+ROOT = Path(__file__).resolve().parents[2]
 PREFIX = "base-"
 EXPIRY = 14 * 24 * 60 * 60
 LOCK = "hl-base-worktrees.lock"
@@ -34,35 +37,54 @@ BUILT = "hl-base-revision"
 
 
 @functools.cache
-def env():
-    # Without the variables that locate a repository, such as those git sets for hooks, which would take precedence over
-    # the worktree or git directory a command names.
-    local = subprocess.run(["git", "rev-parse", "--local-env-vars"], check=True, capture_output=True, text=True)
+def env() -> dict[str, str]:
+    """Return the environment of the git commands.
+
+    It is without the variables that locate a repository, such as those git sets for hooks, which would take precedence
+    over the worktree or git directory a command names.
+    """
+    local = subprocess.run(
+        ["git", "rev-parse", "--local-env-vars"],
+        check=True,
+        capture_output=True,
+        encoding="utf-8",
+        errors="surrogateescape",
+    )
     return {k: v for k, v in os.environ.items() if k not in local.stdout.split()}
 
 
-def run(*args, cwd=ROOT, check=False):
-    return subprocess.run(["git", "-C", str(cwd), *args], check=check, capture_output=True, text=True, env=env())
+def run(*args: str, cwd: Path = ROOT, check: bool = False) -> subprocess.CompletedProcess[str]:
+    """Run a git command in a directory, returning its output and errors."""
+    return subprocess.run(
+        ["git", "-C", str(cwd), *args],
+        check=check,
+        capture_output=True,
+        encoding="utf-8",
+        errors="surrogateescape",
+        env=env(),
+    )
 
 
-def git(*args, cwd=ROOT):
+def git(*args: str, cwd: Path = ROOT) -> str:
+    """Return the output of a git command in a directory, raising if it fails."""
     return run(*args, cwd=cwd, check=True).stdout.strip()
 
 
-def common_dir():
+def common_dir() -> Path:
+    """Return the git common directory of the clone."""
     return Path(git("rev-parse", "--path-format=absolute", "--git-common-dir")).resolve()
 
 
-def home():
-    """Returns the main worktree of the clone, or the git common directory if the worktrees cannot find it.
+def home() -> Path:
+    """Return the main worktree of the clone, or the git common directory if the worktrees cannot find it.
 
     The main worktree is not always the parent of the git common directory. A submodule names it in core.worktree. A
     bare clone has none, and with --separate-git-dir nothing in the git directory names it.
     """
     common = common_dir()
 
-    def config(file, key, *opts):
-        return run("config", "--file", str(common / file), *opts, key).stdout.strip()
+    def config(file: str, key: str, *opts: str) -> str:
+        return run("config", f"--file={common / file}", *opts, key).stdout.strip()
 
     worktree = ""
     # With per-worktree configuration, the main worktree keeps core.worktree in a file of its own.
@@ -76,33 +98,44 @@ def home():
     return common
 
 
-def target_dir():
+def head_target_dir() -> Path:
+    """Return the target directory of the working tree, the one cargo builds it in."""
+    return Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
+
+
+def target_dir() -> Path:
+    """Return the target directory that the base worktrees share."""
     return home() / "target" / "base"
 
 
 @contextmanager
-def locked(path):
-    with open(path, "w") as lock:
+def locked(path: Path) -> Iterator[None]:
+    """Hold an exclusive lock on a file."""
+    with path.open("w", encoding="utf-8") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         yield
 
 
-def worktrees():
+def worktrees() -> list[Path]:
+    """Return the worktrees of the clone."""
     out = git("worktree", "list", "--porcelain")
     return [Path(line.removeprefix("worktree ")).resolve() for line in out.splitlines() if line.startswith("worktree ")]
 
 
-def used(path):
+def used(path: Path) -> Path:
+    """Return the file whose modification time is the last use of a worktree."""
     return Path(git("rev-parse", "--absolute-git-dir", cwd=path)) / USED
 
 
-def remove(path):
+def remove(path: Path) -> None:
+    """Remove a worktree, warning if it cannot be removed."""
     proc = run("worktree", "remove", "--force", str(path))
     if proc.returncode != 0:
         print(f"cannot remove {path}: {proc.stderr.strip()}", file=sys.stderr)
 
 
-def expire(registered, keep):
+def expire(registered: list[Path], keep: Path) -> None:
+    """Remove the base worktrees unused for longer than the expiry, except one to keep."""
     for path in registered:
         if path == keep or path.parent != keep.parent or not path.name.startswith(PREFIX):
             continue
@@ -115,8 +148,8 @@ def expire(registered, keep):
             remove(path)
 
 
-def checkout(sha):
-    """Returns the worktree of the commit sha, with any local changes in it discarded."""
+def checkout(sha: str) -> Path:
+    """Return the worktree of the commit sha, with any local changes in it discarded."""
     common = common_dir()
     path = home() / ".worktrees" / f"{PREFIX}{sha[:12]}"
     with locked(common / LOCK):
@@ -141,22 +174,38 @@ def checkout(sha):
     return path
 
 
-def changed(git_dir, last, sha):
-    # The files that differ between the revision built last and this one. Files that exist only in the last one need
-    # nothing, because cargo treats a missing source file as changed. Without a last revision, or with one this clone
-    # does not have, all files count as changed.
-    cmd = ["git", "-c", "safe.directory=*", "--git-dir", str(git_dir)]
+def changed(git_dir: Path, last: str | None, sha: str) -> list[str]:
+    """Return the files that differ between the revision built last and this one.
+
+    Files that exist only in the last one need nothing, because cargo treats a missing source file as changed. Without a
+    last revision, or with one this clone does not have, all files count as changed.
+    """
+    cmd = ["git", "-c", "safe.directory=*", f"--git-dir={git_dir}"]
     if last:
         diff = [*cmd, "diff", "--name-only", "--no-renames", "-z", last, sha]
-        proc = subprocess.run(diff, capture_output=True, text=True, env=env())
+        proc = subprocess.run(
+            diff, check=False, capture_output=True, encoding="utf-8", errors="surrogateescape", env=env()
+        )
         if proc.returncode == 0:
-            return proc.stdout.split("\0")
+            return fields(proc.stdout)
     tree = [*cmd, "ls-tree", "-r", "--name-only", "-z", sha]
-    return subprocess.run(tree, check=True, capture_output=True, text=True, env=env()).stdout.split("\0")
+    return fields(
+        subprocess.run(
+            tree, check=True, capture_output=True, encoding="utf-8", errors="surrogateescape", env=env()
+        ).stdout
+    )
 
 
-def build(src, sha, run, target=None, git_dir=None, lock=None):
-    """Runs run(src, target) for the worktree src of the commit sha, under the lock, and returns what it returns.
+def build[T](  # noqa: PLR0913 # perf-gate passes the directories of its container in place of those of this clone.
+    src: Path,
+    sha: str,
+    run: Callable[[Path, Path], T],
+    *,
+    target: Path | None = None,
+    git_dir: Path | None = None,
+    lock: Path | None = None,
+) -> T:
+    """Run run(src, target) for the worktree src of the commit sha, under the lock, and returns what it returns.
 
     Cargo checks the source files of a workspace crate by modification time only, relative to the package root. A base
     worktree whose files are older than the artifacts built from another one would silently reuse those artifacts, even
@@ -169,14 +218,14 @@ def build(src, sha, run, target=None, git_dir=None, lock=None):
     git_dir = git_dir or common_dir()
     with locked(lock or git_dir / LOCK):
         stamp = target / BUILT
-        last = stamp.read_text().strip() if stamp.exists() else None
+        last = stamp.read_text(encoding="utf-8").strip() if stamp.exists() else None
         if last != sha:
             if last or target.exists():
                 for name in changed(git_dir, last, sha):
-                    if name and (src / name).is_file():
+                    if (src / name).is_file():
                         os.utime(src / name)
             # Until the build completes, the target directory holds crates of both revisions.
             stamp.unlink(missing_ok=True)
         result = run(src, target)
-        stamp.write_text(sha)
+        stamp.write_text(sha, encoding="utf-8")
         return result

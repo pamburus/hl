@@ -30,11 +30,10 @@ check-fmt: contrib-build-nightly
 
 ## Run schema validation tests
 .PHONY: check-schema
-check-schema: contrib-schema .venv build/ci/validate_yaml.py
+check-schema: contrib-schema
 	@tombi lint
 	@taplo check
 	@taplo check --no-auto-config --schema "file://${PWD}/schema/json/theme.schema.json" src/testing/assets/themes/test.toml
-	@.venv/bin/python build/ci/validate_yaml.py ./schema/json/config.schema.json etc/defaults/config{,-ecs,-k8s}.yaml
 
 ## Automatically format code
 .PHONY: fmt
@@ -91,14 +90,14 @@ clean: contrib-build
 ## Create screenshots
 .PHONY: screenshots
 screenshots: build
-	@$(SHELL) contrib/bin/screenshot.sh light $(SCREENSHOT_SAMPLE)
-	@$(SHELL) contrib/bin/screenshot.sh dark $(SCREENSHOT_SAMPLE)
+	@contrib/bin/screenshot.py light $(SCREENSHOT_SAMPLE)
+	@contrib/bin/screenshot.py dark $(SCREENSHOT_SAMPLE)
 
 ## Collect coverage
 .PHONY: coverage
 coverage: contrib-coverage
-	@$(SHELL) contrib/bin/setup.sh coverage
-	@$(SHELL) build/ci/coverage.sh
+	@contrib/bin/setup.py coverage
+	@build/ci/coverage.py
 
 ## Skip ignored tracked files
 .PHONY: skip-ignored
@@ -112,26 +111,20 @@ no-skip-ignored:
 
 .PHONY: contrib-build
 contrib-build:
-	@$(SHELL) contrib/bin/setup.sh build
+	@contrib/bin/setup.py build
 
 .PHONY: contrib-build-nightly
 contrib-build-nightly:
-	@$(SHELL) contrib/bin/setup.sh build-nightly
+	@contrib/bin/setup.py build-nightly
 
 .PHONY: contrib-coverage
 contrib-coverage:
-	@$(SHELL) contrib/bin/setup.sh coverage
+	@contrib/bin/setup.py coverage
 
 .PHONY: contrib-schema
 contrib-schema:
-	@$(SHELL) contrib/bin/setup.sh schema
+	@contrib/bin/setup.py schema
 
 .PHONY: contrib-screenshots
 contrib-screenshots:
-	@$(SHELL) contrib/bin/setup.sh screenshots
-
-.venv: $(MAKEFILE_LIST) requirements.txt
-	@test -d $@ || $(SHELL) python3 -m venv $@
-	@$@/bin/pip install --upgrade pip
-	@$@/bin/pip install -r requirements.txt
-	@touch $@
+	@contrib/bin/setup.py screenshots

@@ -1,0 +1,338 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.12"
+# dependencies = []
+# ///
+"""Checks the release notes that git-cliff makes with cliff.toml, for each way a change can land on a release line.
+
+* a squashed pull request, `<title> (#N)`
+* a commit pushed straight to the line, with no pull request
+* a pull request landed as a merge commit, with the subject `Merge pull request #N from ...`, signed, as GitHub signs
+  them
+* a pull request landed as a merge commit, with the pull request title as the subject, `<title> (#N)`, and with a
+  merge of the line into the pull request branch
+* nested pull requests: a feature branch with pull requests merged into it, with either subject, and one squashed
+  into it
+* a `Regressed-by` fix of a pull request in the release, squashed, and in a merge-commit pull request with another
+  commit
+* a `Regressed-by` fix of a pull request in an earlier release
+* a `Regressed-by` fix of a pull request with no commits of its own, only a nested one
+* a forward merge of a release line, with a squashed pull request, a merge-commit pull request and a commit with no
+  pull request on that line
+* a branch merged without a pull request
+
+A pull request landed with rebase and merge is not covered: its commits keep no number, as cliff-merged-pr.py says.
+
+It builds a repository with these changes in a temporary directory, renders the notes of the release, and compares them
+with the expected notes below. It renders them a second time with a range that ends at the release tag while HEAD is on
+another branch, with CLIFF_TIP set to that tag. A warning of the preprocessor fails the test. With `--print`, it prints
+the notes of the first rendering instead, to update the expected ones.
+"""
+
+import argparse
+import difflib
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+PREPROCESSOR = "scripts/cliff-merged-pr.py"
+EXPECTED = """
+
+## Added
+
+- Added squashed feature by @ in #10, #16
+- Added first merged feature by @ in #11, #17
+- Added outer feature by @ in #13, #20
+- Added inner merged feature by @ in #14, #19
+- Added inner title-merged feature by @ in #21
+- Added follow-up feature by @ in #17
+- Added feature nested in a pull request with no commits of its own by @ in #26
+
+## Fixed
+
+- Correct second merged change by @ in #11, #17
+- Correct inner squashed change by @ in #15
+- Crash in pull request with no commits of its own by @ in #27
+- Correct release-line squashed change by @ in #23
+- Correct release-line merged change by @ in #24
+- Correct release-line direct change by @ in #22
+- Crash from earlier release by @ in #18
+- Correct local branch change
+
+## Performance
+
+- Speed up first title-merged change by @ in #12
+- Speed up second title-merged change by @ in #12
+
+## Documentation
+
+- Describe direct change
+
+## Other
+
+- Change develop meanwhile
+
+
+**Full Changelog**: https://github.com///compare/v0.0.1...v0.0.2"""
+# Variables that a git hook sets, such as GIT_DIR or GIT_INDEX_FILE, and CLIFF_TIP, GITHUB_REPO, GITHUB_TOKEN or
+# GIT_CLIFF__*, which change what git-cliff renders.
+CALLER = re.compile(r"GIT_|GITHUB_|CLIFF_")
+
+
+def paragraphs(messages: tuple[str, ...]) -> list[str]:
+    """Return the arguments that give git a message of these paragraphs."""
+    return [arg for message in messages for arg in ("-m", message)]
+
+
+class Repo:
+    """A test repository, whose commits are each a minute later than the one before.
+
+    So the order of the commits does not depend on how git-cliff breaks ties.
+    """
+
+    def __init__(self, path: Path) -> None:
+        """Make the environment of the commands in a directory, keeping that of the caller out."""
+        self.path = path
+        self.time = 946684800
+        self.env = {name: value for name, value in os.environ.items() if not CALLER.match(name)}
+        self.env |= {
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_AUTHOR_NAME": "test",
+            "GIT_AUTHOR_EMAIL": "test@example.invalid",
+            "GIT_COMMITTER_NAME": "test",
+            "GIT_COMMITTER_EMAIL": "test@example.invalid",
+        }
+
+    def run(self, *args: str, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+        """Run a command in the repository, returning its output and errors."""
+        return subprocess.run(
+            args,
+            cwd=self.path,
+            env=self.env | (env or {}),
+            check=False,
+            capture_output=True,
+            encoding="utf-8",
+            errors="surrogateescape",
+        )
+
+    def git(self, *args: str) -> None:
+        """Run a git command, exiting with its errors if it fails."""
+        proc = self.run("git", *args)
+        if proc.returncode != 0:
+            sys.exit(f"git {' '.join(args)} failed: {proc.stderr.strip()}")
+
+    def tick(self) -> None:
+        """Move the time of the next commit a minute on."""
+        self.time += 60
+        self.env["GIT_AUTHOR_DATE"] = self.env["GIT_COMMITTER_DATE"] = f"@{self.time} +0000"
+
+    def commit(self, *messages: str) -> None:
+        """Make an empty commit with a message of paragraphs."""
+        self.tick()
+        self.git("commit", "-q", "--allow-empty", *paragraphs(messages))
+
+    def merge(self, branch: str, *messages: str, signed: bool = False) -> None:
+        """Merge a branch with a merge commit and a message of paragraphs."""
+        self.tick()
+        args = ["-S"] if signed else []
+        self.git("merge", "-q", "--no-ff", *args, branch, *paragraphs(messages))
+
+    def switch(self, *args: str) -> None:
+        """Switch to a branch."""
+        self.git("switch", "-q", *args)
+
+    def render(self, *args: str, env: dict[str, str] | None = None) -> str:
+        """Return the notes of the release that git-cliff renders, exiting if it fails or the preprocessor warns."""
+        proc = self.run("git-cliff", "--tag=v0.0.2", *args, env=env)
+        if proc.returncode != 0:
+            sys.exit(proc.stderr)
+        warnings = [line for line in proc.stderr.splitlines() if "cliff-merged-pr:" in line]
+        if warnings:
+            sys.exit("\n".join(warnings))
+        return proc.stdout.rstrip("\n")
+
+
+def init(repo: Repo) -> None:
+    """Make the repository with the configuration of git-cliff and the release before."""
+    (repo.path / "scripts").mkdir()
+    shutil.copy(ROOT / "cliff.toml", repo.path)
+    shutil.copy(ROOT / PREPROCESSOR, repo.path / PREPROCESSOR)
+    repo.git("init", "-q", "-b", "develop")
+    # GitHub signs the merges it makes, and with log.showSignature git prints the signature check before the subject.
+    key = repo.path / ".git" / "signing-key"
+    proc = repo.run("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "test", "-f", str(key))
+    if proc.returncode != 0:
+        sys.exit(proc.stderr)
+    repo.git("config", "gpg.format", "ssh")
+    repo.git("config", "user.signingkey", str(key))
+    repo.git("config", "log.showSignature", "true")
+    repo.git("add", "-A")
+    repo.commit("chore: initial commit")
+    repo.git("tag", "v0.0.1")
+
+
+def land_on_line(repo: Repo) -> None:
+    """Land changes on develop in each way: squashed, pushed, and merged with either subject."""
+    # A squashed pull request.
+    repo.commit("feat: add squashed feature (#10)")
+
+    # A commit with no pull request.
+    repo.commit("docs: describe direct change")
+
+    # A merge-commit pull request with the default subject, signed.
+    repo.switch("-c", "pr11")
+    repo.commit("feat: add first merged feature")
+    repo.commit("fix: correct second merged change")
+    repo.switch("develop")
+    repo.merge("pr11", "Merge pull request #11 from user/pr11", "Add merged feature", signed=True)
+
+    # A merge-commit pull request with the title as the subject, and a merge of develop into it.
+    repo.switch("-c", "pr12")
+    repo.commit("perf: speed up first title-merged change")
+    repo.switch("develop")
+    repo.commit("chore: change develop meanwhile")
+    repo.switch("pr12")
+    repo.merge("develop", "Merge branch 'develop' into pr12")
+    repo.commit("perf: speed up second title-merged change")
+    repo.switch("develop")
+    repo.merge("pr12", "perf(follow): use less CPU (#12)", "Closes: #9")
+
+
+def nest(repo: Repo) -> None:
+    """Land pull requests merged into feature branches, and fixes of regressions from pull requests in the release."""
+    # Nested pull requests: #14 merged with the default subject, #21 merged with the title as the subject, and #15
+    # squashed into the feature branch of #13.
+    repo.switch("-c", "feature")
+    repo.commit("feat: add outer feature")
+    repo.switch("-c", "pr14")
+    repo.commit("feat: add inner merged feature")
+    repo.switch("feature")
+    repo.merge("pr14", "Merge pull request #14 from user/pr14")
+    repo.commit("fix: correct inner squashed change (#15)")
+    repo.switch("-c", "pr21")
+    repo.commit("feat: add inner title-merged feature")
+    repo.switch("feature")
+    repo.merge("pr21", "feat: add inner title-merged pull request (#21)")
+    repo.switch("develop")
+    repo.merge("feature", "Merge pull request #13 from user/feature")
+
+    # A squashed fix of a regression from #10.
+    repo.commit("fix: crash in squashed feature (#16)", "Regressed-by: #10")
+
+    # A merge-commit pull request with a fix of a regression from #11 and another change.
+    repo.switch("-c", "pr17")
+    repo.commit("fix: crash in first merged feature", "Regressed-by: #11")
+    repo.commit("feat: add follow-up feature")
+    repo.switch("develop")
+    repo.merge("pr17", "Merge pull request #17 from user/pr17")
+
+    # A pull request #25 with no commits of its own, only #26 merged into it, and a squashed fix of a regression from
+    # #25. No line carries #25, so the fix gets a line of its own.
+    repo.switch("-c", "feature2")
+    repo.switch("-c", "pr26")
+    repo.commit("feat: add feature nested in a pull request with no commits of its own")
+    repo.switch("feature2")
+    repo.merge("pr26", "Merge pull request #26 from user/pr26")
+    repo.switch("develop")
+    repo.merge("feature2", "Merge pull request #25 from user/feature2")
+    repo.commit("fix: crash in pull request with no commits of its own (#27)", "Regressed-by: #25")
+
+
+def merge_forward(repo: Repo) -> None:
+    """Land the changes of a release line with a forward merge."""
+    # A forward merge of a release line into develop, made on a branch from develop and landed as pull request #22. The
+    # release line has a squashed pull request #23, a merge-commit pull request #24 and a commit with no pull request,
+    # which gets the number of the forward merge.
+    repo.switch("-c", "release/0.0", "v0.0.1")
+    repo.commit("fix: correct release-line squashed change (#23)")
+    repo.switch("-c", "pr24")
+    repo.commit("fix: correct release-line merged change")
+    repo.switch("release/0.0")
+    repo.merge("pr24", "Merge pull request #24 from user/pr24")
+    repo.commit("fix: correct release-line direct change")
+    repo.switch("develop")
+    repo.switch("-c", "merge/release-0.0-into-develop")
+    repo.merge("release/0.0", "Merge branch 'release/0.0' into merge/release-0.0-into-develop")
+    repo.switch("develop")
+    repo.merge("merge/release-0.0-into-develop", "Merge pull request #22 from user/merge/release-0.0-into-develop")
+
+
+def fix_regressions(repo: Repo) -> None:
+    """Land fixes of regressions from nested pull requests and an earlier release, and a branch with no pull request."""
+    # Squashed fixes of regressions from the inner and the outer of the nested pull requests.
+    repo.commit("fix: crash in inner merged feature (#19)", "Regressed-by: #14")
+    repo.commit("fix: crash in outer feature (#20)", "Regressed-by: #13")
+
+    # A squashed fix of a regression from a pull request in an earlier release.
+    repo.commit("fix: crash from earlier release (#18)", "Regressed-by: #5")
+
+    # A branch merged without a pull request.
+    repo.switch("-c", "topic")
+    repo.commit("fix: correct local branch change")
+    repo.switch("develop")
+    repo.merge("topic", "Merge branch 'topic' into develop")
+
+
+def differs(case: str, actual: str) -> bool:
+    """Print how the notes differ from the expected ones, and return whether they do."""
+    if actual == EXPECTED:
+        return False
+    print(f"{case}: the release notes differ from the expected ones (- expected, + actual):", file=sys.stderr)
+    diff = difflib.unified_diff(EXPECTED.splitlines(), actual.splitlines(), "expected", "actual", lineterm="")
+    print("\n".join(diff), file=sys.stderr)
+    return True
+
+
+def version_note() -> str:
+    """Return a note on the version of git-cliff, because another version may render the notes differently."""
+    try:
+        pinned = (ROOT / ".github" / "actions" / "setup-git-cliff" / "version").read_text(encoding="utf-8").strip()
+    except OSError:
+        return "Note: the git-cliff version could not be read from .github/actions/setup-git-cliff/version"
+    used = subprocess.run(
+        ["git-cliff", "--version"], check=False, capture_output=True, encoding="utf-8", errors="surrogateescape"
+    ).stdout.split()
+    if used[1:2] != [pinned]:
+        return f"Note: rendered with git-cliff {' '.join(used[1:2])}, while CI and the release workflow use {pinned}"
+    return ""
+
+
+def main() -> int:
+    """Run the test, and return the exit status."""
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--print", action="store_true", help="print the notes instead of checking them")
+    opts = parser.parse_args()
+
+    with tempfile.TemporaryDirectory() as work:
+        repo = Repo(Path(work).resolve())
+        for step in (init, land_on_line, nest, merge_forward, fix_regressions):
+            step(repo)
+        actual = repo.render("v0.0.1..HEAD")
+        if opts.print:
+            print(actual)
+            return 0
+        failed = differs("range ending at HEAD", actual)
+
+        # The same release, rendered with HEAD on another branch, which git-cliff does not see.
+        repo.git("tag", "v0.0.2")
+        repo.switch("-c", "elsewhere", "v0.0.1")
+        repo.commit("chore: change another branch")
+        actual = repo.render("v0.0.1..v0.0.2", env={"CLIFF_TIP": "v0.0.2", "pr": "42"})
+        failed = differs("range ending at a tag, with CLIFF_TIP", actual) or failed
+
+    if failed:
+        if note := version_note():
+            print(note, file=sys.stderr)
+        return 1
+    print("✅ release notes are as expected")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
