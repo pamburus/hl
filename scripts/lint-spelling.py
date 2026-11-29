@@ -5,7 +5,7 @@
 # ///
 """Checks the spelling of the code, the docs and the configuration of the repository with typos.
 
-The words that are spelled so on purpose are listed in `_typos.toml`.
+The words that are spelled so on purpose are listed in `.typos.toml`.
 """
 
 import sys
@@ -22,7 +22,7 @@ def main() -> None:
 
     The files are given to typos on stdin, as there are too many for a command line on Windows, so that it checks the
     same files as the other linters, including the hidden ones, which it skips when it looks for them itself.
-    `--force-exclude` keeps the exclusions of `_typos.toml` for them, and `--sort` keeps the order of the reports.
+    `--force-exclude` keeps the exclusions of `.typos.toml` for them, and `--sort` keeps the order of the reports.
     """
     files = "".join(f"{path}\n" for path in own_files(ROOT))
     ok = passes(installed("typos"), "--force-exclude", "--sort", "--file-list", "-", cwd=ROOT, stdin=files)
