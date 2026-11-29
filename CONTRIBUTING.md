@@ -94,7 +94,7 @@ We welcome code contributions! The rules in this section apply to every change, 
 The project [constitution](.specify/memory/constitution.md) is mandatory and takes precedence over this document. Among other things, it defines where tests go, how test data is stored, and when JSON schemas must be updated. These guidelines describe the process in detail:
 
 - [Branches and Versioning](docs/guidelines/branches-and-versioning.md): which branch to target and how to bump the version
-- [Commits](docs/guidelines/commits.md): validation before committing, commit message content and issue references
+- [Commits](docs/guidelines/commits.md): validation before committing, commit types, breaking changes, and issue references
 - [Specifications](docs/guidelines/specifications.md): keeping the specs in line with every change of behavior, and checking bug reports against them
 
 ### Getting Started
@@ -111,7 +111,7 @@ The `master` branch holds only the latest release and does not accept pull reque
 
 - **Keep changes focused**: One feature or bug fix per pull request
 - **Follow existing code style**: Match the style of the existing codebase
-- **Write commit messages about user-visible behavior**: They follow Conventional Commits and generate the release notes, see [Commits](docs/guidelines/commits.md#commit-message-content)
+- **Choose the commit type by its effect**. Reserve `feat` for new capabilities available to hl users and `fix` for corrections to problems they experience. Follow the [commit type and breaking change rules](docs/guidelines/commits.md#commit-types) when writing the pull request title and commit message.
 - **Close issues from the commit message**: End the message with a `Closes: #N` footer when the commit resolves issue N. The issue closes when the release containing the commit reaches `master`; a `Closes` line in the pull request description has no effect, because pull requests target `develop`
 - **Bump the version** when the change can affect the built program, see [Versioning of pull requests](docs/guidelines/branches-and-versioning.md#versioning-of-pull-requests)
 - **Update the specifications**: Every change of behavior, including a bug fix, leaves the specs under `specs/` describing the behavior after it, see [Specifications](docs/guidelines/specifications.md#behavior-changes)
