@@ -56,7 +56,7 @@ check: (setup "build")
     cargo check --workspace --locked
 
 [doc('Lint all code')]
-lint: lint-rust lint-markdown lint-yaml lint-python
+lint: lint-rust lint-markdown lint-yaml lint-python lint-shell
 
 [doc('• Lint Rust')]
 lint-rust: clippy
@@ -72,6 +72,10 @@ lint-yaml: (setup "yaml-lint")
 [doc('• Lint, type check and check the formatting of Python scripts')]
 lint-python:
     @scripts/lint-python.py
+
+[doc('• Lint GitHub Actions workflows and shell scripts')]
+lint-shell:
+    @scripts/lint-shell.py
 
 # Run the Rust linter (clippy)
 [private]

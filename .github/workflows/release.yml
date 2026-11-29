@@ -33,13 +33,15 @@ jobs:
     steps:
       - name: Check if running on allowed branch
         run: |
-          if [[ "${{ github.ref_name }}" == "develop" || "${{ github.ref_name }}" == "release/"* ]]; then
-            echo "✅ Running on allowed branch: ${{ github.ref_name }}"
+          if [[ "${REF_NAME}" == "develop" || "${REF_NAME}" == "release/"* ]]; then
+            echo "✅ Running on allowed branch: ${REF_NAME}"
           else
             echo "❌ Release workflow can only be triggered from 'develop' or 'release/*' branches"
-            echo "Current branch: ${{ github.ref_name }}"
+            echo "Current branch: ${REF_NAME}"
             exit 1
           fi
+        env:
+          REF_NAME: ${{ github.ref_name }}
 
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -53,7 +55,7 @@ jobs:
         run: |
           TEMP_BRANCH="release-prep-$(date +%s)"
           git checkout -b "${TEMP_BRANCH:?}"
-          echo "branch=${TEMP_BRANCH:?}" >> $GITHUB_OUTPUT
+          echo "branch=${TEMP_BRANCH:?}" >> "$GITHUB_OUTPUT"
 
       - name: Setup Rust toolchain
         uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
@@ -72,7 +74,7 @@ jobs:
         run: |
           cargo set-version --package ${{ github.event.repository.name }} --bump "${{ github.event.inputs.release-type }}"
           VERSION=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "${{ github.event.repository.name }}") | .version')
-          echo "version=${VERSION?}" >> $GITHUB_OUTPUT
+          echo "version=${VERSION?}" >> "$GITHUB_OUTPUT"
 
       - name: Setup git-cliff
         uses: ./.github/actions/setup-git-cliff
@@ -127,7 +129,7 @@ jobs:
             --notes-file RELEASE_NOTES.md \
             --draft \
             ${PRERELEASE_FLAG}
-          echo "release-tag=v${VERSION:?}" >> $GITHUB_OUTPUT
+          echo "release-tag=v${VERSION:?}" >> "$GITHUB_OUTPUT"
         env:
           GH_TOKEN: ${{ github.token }}
 
@@ -293,7 +295,6 @@ jobs:
 
       - name: Trigger publish workflow to distribute release
         run: |
-          VERSION=${{ needs.prepare-release.outputs.version }}
           RELEASE_TAG=${{ needs.prepare-release.outputs.release-tag }}
 
           IS_PRERELEASE=$(gh release view "${RELEASE_TAG:?}" --json isPrerelease --jq '.isPrerelease')
