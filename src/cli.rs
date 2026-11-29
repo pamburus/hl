@@ -430,7 +430,10 @@ pub struct Opt {
 
     /// Log entry delimiter
     ///
-    /// By default, the delimiter is considered to be LF or CRLF followed by an empty line or a line that
+    /// By default, the delimiter depends on the input format.
+    /// With --allow-prefix, or for logfmt input, entries are split at each LF or CRLF.
+    /// Otherwise, for JSON input, entries are split between JSON objects,
+    /// and for other input, the delimiter is LF or CRLF followed by an empty line or a line that
     /// starts with a character other than '}', a space, or a tab.
     /// This works well for most JSON and logfmt logs, including series of pretty-printed JSON objects.
     ///
@@ -439,7 +442,7 @@ pub struct Opt {
     /// • <c>cr</>: Carriage return (\r)
     /// • <c>lf</>: Line feed (\n)
     /// • <c>crlf</>: Carriage return followed by line feed (\r\n)
-    /// • <c>newline</>: Either lf or crlf, whichever comes first
+    /// • <c>newline</>: Line feed (\n), with or without a carriage return before it (\r\n)
     /// • <c>nul</>: Null character (\0)
     #[arg(long, env = "HL_DELIMITER", default_value = "auto", overrides_with = "delimiter", help_heading = heading::INPUT)]
     pub delimiter: Delimiter,
