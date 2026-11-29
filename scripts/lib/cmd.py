@@ -4,6 +4,7 @@ import io
 import shutil
 import subprocess
 import sys
+import sysconfig
 from pathlib import Path
 from typing import Final, TypedDict
 
@@ -28,6 +29,19 @@ def executable(name: str) -> Path:
     A path relative to the current directory stays one, though `Path` drops its leading `./`.
     """
     return Path(shutil.which(name) or name).absolute()
+
+
+def installed(name: str) -> str:
+    """Return the path of an executable that a dependency of the running uv script installs, or exit if there is none.
+
+    Such an executable is in the environment of the script, which is not on PATH unless the script runs with `uv run`.
+    """
+    bin_dir = sysconfig.get_path("scripts")
+    path = shutil.which(name, path=bin_dir)
+    if path is None:
+        print(f"{name} is not installed in {bin_dir}", file=sys.stderr)
+        sys.exit(1)
+    return path
 
 
 def _run(args: tuple[str, ...], *, quiet: bool) -> subprocess.CompletedProcess[str]:
@@ -57,6 +71,15 @@ def output(*args: str) -> str:
     if proc.returncode != 0:
         sys.exit(proc.returncode)
     return proc.stdout
+
+
+def passes(*args: str | Path, cwd: Path) -> bool:
+    """Run a command in a directory, after what has been printed to stdout, and return whether it succeeds.
+
+    The command writes its output and errors where this script does, as a linter does for what it reports.
+    """
+    sys.stdout.flush()
+    return subprocess.run([str(arg) for arg in args], check=False, cwd=cwd).returncode == 0
 
 
 def succeeds(*args: str) -> bool:
