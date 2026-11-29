@@ -58,11 +58,7 @@ body:
         - OS: (e.g., Ubuntu 22.04, macOS 14, Windows 11)
         - Terminal: (e.g., iTerm2, Windows Terminal, Alacritty)
         - Shell: (e.g., bash, zsh, fish)
-      value: |
-        - hl version: 
-        - OS: 
-        - Terminal: 
-        - Shell: 
+      value: "- hl version: \n- OS: \n- Terminal: \n- Shell: \n"
     validations:
       required: true
 

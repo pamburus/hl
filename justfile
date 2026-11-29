@@ -56,7 +56,7 @@ check: (setup "build")
     cargo check --workspace --locked
 
 [doc('Lint all code')]
-lint: lint-rust lint-markdown
+lint: lint-rust lint-markdown lint-yaml
 
 [doc('• Lint Rust')]
 lint-rust: clippy
@@ -64,6 +64,10 @@ lint-rust: clippy
 [doc('• Lint Markdown files')]
 lint-markdown: (setup "markdown-lint")
     @markdownlint-cli2 "*.md"
+
+[doc('• Lint YAML files')]
+lint-yaml: (setup "yaml-lint")
+    @git ls-files -z -- '*.yml' '*.yaml' .yamllint | xargs -0 yamllint --no-warnings
 
 # Run the Rust linter (clippy)
 [private]

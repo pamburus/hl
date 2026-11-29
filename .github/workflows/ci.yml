@@ -62,6 +62,11 @@ jobs:
       - name: markdownlint-cli2-action
         uses: DavidAnson/markdownlint-cli2-action@696eb3f2509270d7b882d2aa68347bc676e7af34 # v25.0.0
 
+      # The result does not depend on the platform, so one run is enough.
+      - name: Lint YAML files with yamllint
+        if: runner.os == 'Linux'
+        run: git ls-files -z -- '*.yml' '*.yaml' .yamllint | xargs -0 pipx run yamllint==1.38.0 --no-warnings --format github
+
       - name: Run Check
         run: cargo check --locked --workspace
 

@@ -285,6 +285,21 @@ setup_markdownlint() {
     fi
 }
 
+setup_yamllint() {
+    if [ ! -x "$(command -v yamllint)" ]; then
+        if [ -x "$(command -v brew)" ]; then
+            brew install yamllint
+        elif [ -x "$(command -v uv)" ]; then
+            uv tool install yamllint
+        elif [ -x "$(command -v pipx)" ]; then
+            pipx install yamllint
+        else
+            echo "Please install yamllint manually"
+            exit 1
+        fi
+    fi
+}
+
 
 
 # --- main ---
@@ -333,6 +348,9 @@ while [ $# -gt 0 ]; do
             ;;
         markdown-lint)
             setup_markdownlint
+            ;;
+        yaml-lint)
+            setup_yamllint
             ;;
         *)
             echo "Unknown setup $1"
