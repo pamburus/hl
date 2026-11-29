@@ -17,6 +17,9 @@ import tomllib
 from collections import defaultdict
 from pathlib import Path
 
+from lib.cmd import UTF8
+from lib.git import fields
+
 ROOT = Path(__file__).absolute().parent.parent
 CONFIG = ROOT / "pyproject.toml"
 SHEBANG = "#!/usr/bin/env -S uv run --script"
@@ -31,10 +34,9 @@ def files() -> list[Path]:
         check=True,
         cwd=ROOT,
         stdout=subprocess.PIPE,
-        encoding="utf-8",
-        errors="surrogateescape",
+        **UTF8,
     ).stdout
-    return sorted(Path(name) for name in out.split("\0") if name and (ROOT / name).exists())
+    return sorted(Path(name) for name in fields(out) if (ROOT / name).exists())
 
 
 def dependencies(path: Path) -> tuple[str, ...] | None:

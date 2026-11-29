@@ -32,6 +32,7 @@ import time
 from pathlib import Path
 
 from lib import worktree
+from lib.cmd import UTF8
 from lib.jsonl import records
 
 LOCK = "hl-bench-compare.lock"
@@ -51,9 +52,7 @@ def bench(src: Path, env: dict[str, str], *args: str) -> None:
 def executable(src: Path, env: dict[str, str]) -> Path:
     """Build the benchmarks of a source directory, and return their executable."""
     cmd = ["cargo", "bench", "--locked", "--bench=bench", "--no-run", "--message-format=json-render-diagnostics"]
-    proc = subprocess.run(
-        cmd, check=False, cwd=src, env=env, stdout=subprocess.PIPE, encoding="utf-8", errors="surrogateescape"
-    )
+    proc = subprocess.run(cmd, check=False, cwd=src, env=env, stdout=subprocess.PIPE, **UTF8)
     if proc.returncode != 0:
         sys.exit(proc.returncode)
     for msg in records(proc.stdout):

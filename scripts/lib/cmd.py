@@ -5,6 +5,21 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from typing import Final, TypedDict
+
+
+class Text(TypedDict):
+    """The arguments of `subprocess.run` that decode the output of a command."""
+
+    encoding: str
+    errors: str
+
+
+# UTF-8 whatever the locale, with the bytes that are not UTF-8 kept as surrogates, as in file names.
+UTF8: Final = Text(encoding="utf-8", errors="surrogateescape")
+# UTF-8 for text shown to people, such as error messages, with the bytes that are not UTF-8 shown as escapes, which a
+# strict stdout can print, unlike surrogates.
+SHOWN: Final = Text(encoding="utf-8", errors="backslashreplace")
 
 
 def executable(name: str) -> Path:
@@ -23,8 +38,7 @@ def _run(args: tuple[str, ...], *, quiet: bool) -> subprocess.CompletedProcess[s
         check=False,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL if quiet else None,
-        encoding="utf-8",
-        errors="surrogateescape",
+        **UTF8,
     )
 
 

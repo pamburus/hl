@@ -37,7 +37,7 @@ from pathlib import Path
 from typing import IO, override
 
 from lib import worktree
-from lib.cmd import executable
+from lib.cmd import SHOWN, executable
 
 SAMPLES = ["kitchen-sink.log", "prometheus.log", "cafe.log"]
 # With the Python version that the script requires, so that it runs there without uv.
@@ -171,7 +171,7 @@ def instructions(hl: Path, mode: str, src: Path, workdir: Path) -> int:
         stdin: IO[bytes] | int = stack.enter_context(src.open("rb")) if how == "stdin" else subprocess.DEVNULL
         proc = subprocess.run(cmd, check=False, stdin=stdin, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, env=env)
     if proc.returncode != 0:
-        msg = f"{hl} {mode}: exit code {proc.returncode}: {proc.stderr.decode().strip()}"
+        msg = f"{hl} {mode}: exit code {proc.returncode}: {proc.stderr.decode(**SHOWN).strip()}"
         raise RuntimeError(msg)
     m = re.search(r"I\s+refs:\s+([\d,]+)", log.read_text(encoding="utf-8"))
     if not m:
