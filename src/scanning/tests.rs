@@ -161,6 +161,7 @@ fn test_arc_searcher_partial_match_l() {
 #[case::lookahead(|s: &dyn Search, buf: &[u8]| s.search_r_within(b"{}", false, &s.lookahead(buf, &Lookahead::End)).map(|r| r.start), b"\n{}", Some(2))]
 #[case::search_l(|s: &dyn Search, buf: &[u8]| s.search_l(buf, false).map(|r| r.start), b"{\"a\":1}\n{\"b\":2}", Some(7))]
 #[case::search_l_within(|s: &dyn Search, buf: &[u8]| s.search_l_within(buf, true, false).map(|r| r.start), b"{\"a\":1}\n", None)]
+#[case::start_after(|s: &dyn Search, buf: &[u8]| Some(usize::from(s.start_after(buf, true))), b"[", Some(0))]
 #[case::partial_match_r(|s: &dyn Search, buf: &[u8]| s.partial_match_r(buf), b"}  ", Some(1))]
 #[case::partial_match_l(|s: &dyn Search, buf: &[u8]| s.partial_match_l(buf), b"  {", Some(2))]
 fn test_box_searcher_forwards(
@@ -988,6 +989,8 @@ fn test_partial_match_r_position_semantics() {
 #[case::newline(Delimiter::Newline, b"abcdefghij\nx\n", b"ij\n", 1)]
 #[case::crlf(Delimiter::Newline, b"abcdefghij\r\nx\n", b"ij\r\n", 2)]
 #[case::unterminated(Delimiter::Newline, b"abcdefghij", b"ij", 0)]
+#[case::newline_at_part_start(Delimiter::Newline, b"abcdefgh\nx\n", b"\n", 1)]
+#[case::auto_newline_at_part_start(Delimiter::PrettyCompatible, b"abcdefgh\nx\n", b"\n", 1)]
 #[case::json_after_object(Delimiter::Json, b"{\"a\":\"bcdefg\"}\n{}\n", b"defg\"}\n", 1)]
 #[case::json_before_object(Delimiter::Json, b"abcdefghij\n{}\n", b"ij\n", 1)]
 #[case::json_before_indented_object(Delimiter::Json, b"abcdefghij\n  {}\n", b"ij\n  ", 3)]
@@ -1032,6 +1035,29 @@ fn test_jumbo_json_part_ends_after_inner_brace() {
         .collect::<Result<Vec<_>>>()
         .unwrap();
     assert_eq!(joined, vec![Segment::Complete(input.as_slice().into())]);
+}
+
+/// A part of a JSON entry larger than the buffer that starts with a line break and a `{` starts a new entry, unless the
+/// part before ends with a `[`, `,` or `:`, as when the entry is read at once.
+#[rstest]
+#[case::after_bracket("{\"abc\":[\n  {\"x\":1}]}\n", &["{\"abc\":[\n  {\"x\":1}]}\n"])]
+#[case::after_comma("{\"a\":[1,\n  {\"x\":1}]}\n", &["{\"a\":[1,\n  {\"x\":1}]}\n"])]
+#[case::after_comma_and_blank_part("{\"a\":[1,        \n  {\"x\":1}]}\n", &["{\"a\":[1,        \n  {\"x\":1}]}\n"])]
+#[case::after_colon("{\"abcd\":\n  {\"x\":1}}\n", &["{\"abcd\":\n  {\"x\":1}}\n"])]
+#[case::after_object("{\"a\":\"bcdef\"}\n  {\"x\":1}\n", &["{\"a\":\"bcdef\"}\n  ", "{\"x\":1}\n"])]
+#[case::after_text("abcdefgh\n{\"x\":1}\n", &["abcdefgh\n", "{\"x\":1}\n"])]
+fn test_jumbo_json_part_starts_with_object(#[case] input: &str, #[case] expected: &[&str]) {
+    let scanner = Scanner::new(Arc::new(SegmentBufFactory::new(8)), Delimiter::Json);
+    let joined = scanner
+        .items(&mut Cursor::new(input.as_bytes()))
+        .with_max_segment_size(64)
+        .collect::<Result<Vec<_>>>()
+        .unwrap();
+    let expected: Vec<_> = expected
+        .iter()
+        .map(|entry| Segment::Complete(entry.as_bytes().into()))
+        .collect();
+    assert_eq!(joined, expected);
 }
 
 #[test]
