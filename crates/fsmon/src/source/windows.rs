@@ -1,14 +1,13 @@
 use std::{
-    fs::{self, File, Metadata},
+    fs::{File, Metadata},
     io::{self, Read},
-    os::windows::io::AsRawHandle,
     path::{Path, PathBuf},
     time::Duration,
 };
 
-use windows_sys::Win32::Storage::FileSystem::{FILE_TYPE_DISK, GetFileType};
+use fsio::{end_of_pipe, is_pipe_path};
 
-use super::{Ctx, Input, Kind, Next, PipeReader, Stream};
+use super::{Ctx, Input, Kind, Next, PipeReader, Reopened, Stream};
 use crate::stop::Stop;
 
 // ---
@@ -26,14 +25,7 @@ pub fn watch_timeout(recheck: Duration, interval: Duration) -> Duration {
 /// fails with another error.
 pub const DENIED_WHEN_DELETED: bool = true;
 
-/// Whether `file` is a regular file, which the metadata of a pipe or a console tells too, so the type of the handle
-/// tells it apart.
-pub fn is_regular(file: &File, meta: &Metadata) -> bool {
-    // SAFETY: `GetFileType` takes any handle, and the handle of `file` is open.
-    meta.is_file() && unsafe { GetFileType(file.as_raw_handle()) } == FILE_TYPE_DISK
-}
-
-/// There are no FIFOs here, as a named pipe is not a file at a path that is followed.
+/// There are no FIFOs here: a named pipe is told apart by its path, and read to its end as the only stream.
 pub fn is_fifo(_meta: &Metadata) -> bool {
     false
 }
@@ -43,16 +35,60 @@ pub fn is_device(_meta: &Metadata) -> bool {
     false
 }
 
-/// Opens the file at `path` for reading, which never waits here.
-pub fn open_nonblocking(path: &Path) -> io::Result<File> {
-    fs::File::open(path)
+/// Makes the stream of `file` that is neither a directory nor a regular file, such as a named pipe or a device, read to
+/// its end as the only stream.
+///
+/// A named pipe is not followed across clients as a FIFO is across writers on Unix, as each open of its path is another
+/// client of its server, which may take only one.
+pub fn pipe(ctx: &Ctx, file: File) -> Stream {
+    Stream(Kind::Special(SpecialReader(PipeReader::new(ctx, Pipe::File(file)))))
 }
 
 /// Makes an input of `file` that is neither a directory nor a regular file, such as a pipe, read to its end as the
 /// only stream.
-pub fn add_special(ctx: &Ctx, _path: PathBuf, file: File, _meta: &Metadata) -> io::Result<Input> {
-    let first = Stream(Kind::Pipe(PipeReader::new(ctx, Pipe::File(file))));
-    Ok(ctx.input(Next::None, Some(first)))
+pub fn add_special(ctx: &Ctx, path: PathBuf, file: File, _meta: &Metadata) -> io::Result<Input> {
+    special_input(ctx, path, Special(file))
+}
+
+// ---
+
+/// A file opened at a path that is read as it comes, which is only a named pipe here.
+pub struct Special(File);
+
+/// Tells whether `file`, which is not a regular file, is a named pipe, which is told by its path (see
+/// [`is_pipe_path`]).
+pub fn special(path: &Path, file: File, meta: &Metadata) -> Option<Special> {
+    (is_pipe_path(path) && !meta.is_dir()).then_some(Special(file))
+}
+
+/// Makes an input of `special`, read to its end as the only stream.
+pub fn special_input(ctx: &Ctx, _path: PathBuf, Special(file): Special) -> io::Result<Input> {
+    Ok(ctx.input(Next::None, Some(pipe(ctx, file))))
+}
+
+/// Makes the stream of `special` that appeared at `path`, read to its end as the only stream.
+pub fn special_stream(ctx: &Ctx, path: &Path, Special(file): Special, _reopened: &Reopened) -> io::Result<Stream> {
+    log::info!("fsmon: following {}", path.display());
+    Ok(pipe(ctx, file))
+}
+
+/// There are no FIFOs here, so nothing is opened again for a next writer.
+pub fn reopened_stream(_ctx: &Ctx, _path: &Path, _reopened: &Reopened) -> Option<Stream> {
+    None
+}
+
+/// Reads a file that is read as it comes, which is a pipe here.
+pub struct SpecialReader(PipeReader);
+
+impl SpecialReader {
+    pub fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.0.read(buf)
+    }
+
+    /// A pipe is read to its end as the only stream.
+    pub fn ends_input(&self) -> bool {
+        true
+    }
 }
 
 // ---
@@ -68,8 +104,10 @@ pub enum Pipe {
 ///
 /// There is no wait for a pipe to be readable here, so a stop cancels the read instead.
 pub fn read_pipe(stop: &Stop, pipe: &mut Pipe, buf: &mut [u8]) -> io::Result<usize> {
-    stop.read(|| match pipe {
-        Pipe::Stdin => io::stdin().lock().read(buf),
-        Pipe::File(file) => file.read(buf),
+    stop.read(|| {
+        end_of_pipe(match pipe {
+            Pipe::Stdin => io::stdin().lock().read(buf),
+            Pipe::File(file) => file.read(buf),
+        })
     })
 }

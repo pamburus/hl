@@ -1,16 +1,17 @@
 use std::{
-    fs::{self, File, Metadata},
+    fs::{File, Metadata},
     io::{self, Read},
     mem::ManuallyDrop,
     os::{
         fd::{AsFd, BorrowedFd, FromRawFd},
-        unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt},
+        unix::fs::{FileTypeExt, MetadataExt},
     },
     path::{Path, PathBuf},
+    sync::{Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
 };
 
-use super::{Ctx, Input, Kind, Next, Opened, Reopened, Stream, lock, replaced};
+use super::{Ctx, Input, Kind, Next, Opened, Reopened, Stream, replaced};
 use crate::{
     identity::FileId,
     stop::Stop,
@@ -30,10 +31,6 @@ pub fn watch_timeout(recheck: Duration, _interval: Duration) -> Duration {
 /// A file deleted while it is open is gone from its path at once, so a denied access tells nothing about it.
 pub const DENIED_WHEN_DELETED: bool = false;
 
-pub fn is_regular(_file: &File, meta: &Metadata) -> bool {
-    meta.is_file()
-}
-
 pub fn is_fifo(meta: &Metadata) -> bool {
     meta.file_type().is_fifo()
 }
@@ -44,31 +41,91 @@ pub fn is_device(meta: &Metadata) -> bool {
     meta.file_type().is_char_device()
 }
 
-/// Opens the file at `path` for reading, without waiting for a writer if it is a FIFO.
-///
-/// The reads of a regular file are not changed by it, as they never wait for data. A terminal opened by it does not
-/// become the controlling terminal of the process.
-pub fn open_nonblocking(path: &Path) -> io::Result<File> {
-    fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY)
-        .open(path)
-}
-
 /// Makes an input of `file` at `path` that is neither a directory nor a regular file.
 ///
 /// A FIFO is read from its next writer, and a character device as it is read. Any other special file, such as a block
 /// device, cannot be followed, so a file is waited for to take its place, as with `tail -F`.
 pub fn add_special(ctx: &Ctx, path: PathBuf, file: File, meta: &Metadata) -> io::Result<Input> {
-    if is_device(meta) {
-        let first = ctx.device(&path, file)?;
-        return Ok(ctx.input(Next::Path(path), Some(first)));
+    match special(&path, file, meta) {
+        Some(special) => special_input(ctx, path, special),
+        None => ctx.wait_for(path, meta),
     }
-    if !is_fifo(meta) {
-        return ctx.wait_for(path, meta);
+}
+
+// ---
+
+/// A file opened at a path that is read as it comes.
+pub enum Special {
+    Fifo(File),
+    /// A character device.
+    Device(File),
+}
+
+/// Tells the kind of `file`, which is not a regular file, if it is read as it comes.
+pub fn special(_path: &Path, file: File, meta: &Metadata) -> Option<Special> {
+    if is_fifo(meta) {
+        Some(Special::Fifo(file))
+    } else if is_device(meta) {
+        Some(Special::Device(file))
+    } else {
+        None
     }
-    let next = after_fifo(path, &file)?;
-    Ok(ctx.fifo_input(next, file))
+}
+
+/// Makes an input of `special` at `path`, whose first stream is of it.
+pub fn special_input(ctx: &Ctx, path: PathBuf, special: Special) -> io::Result<Input> {
+    match special {
+        Special::Fifo(file) => {
+            let next = after_fifo(path, &file)?;
+            Ok(ctx.fifo_input(next, file))
+        }
+        Special::Device(file) => {
+            let first = ctx.device(&path, file)?;
+            Ok(ctx.input(Next::Path(path), Some(first)))
+        }
+    }
+}
+
+/// Makes the stream of `special` that appeared at `path`, from its start.
+pub fn special_stream(ctx: &Ctx, path: &Path, special: Special, reopened: &Reopened) -> io::Result<Stream> {
+    match special {
+        Special::Fifo(file) => Ok(ctx.named_fifo(path, file, reopened)),
+        Special::Device(file) => {
+            log::info!("fsmon: following {}", path.display());
+            ctx.device(path, file)
+        }
+    }
+}
+
+/// Returns the stream of the FIFO at `path` that the stream of its last writer opened again for its next writer, if
+/// it did.
+pub fn reopened_stream(ctx: &Ctx, path: &Path, reopened: &Reopened) -> Option<Stream> {
+    let file = lock(reopened).take()?;
+    Some(ctx.named_fifo(path, file, reopened))
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Reads a file that is read as it comes.
+pub enum SpecialReader {
+    Fifo(FifoReader),
+    Device(DeviceReader),
+}
+
+impl SpecialReader {
+    pub fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        match self {
+            Self::Fifo(reader) => reader.read(buf),
+            Self::Device(reader) => reader.read(buf),
+        }
+    }
+
+    /// A FIFO and a character device are followed at their path, so more streams may come after.
+    pub fn ends_input(&self) -> bool {
+        false
+    }
 }
 
 // ---
@@ -92,12 +149,18 @@ impl Ctx {
     /// Makes a stream of the FIFO `file`, which opens the FIFO at the path that comes with
     /// `reopen` again for its next writer once it ends.
     pub(super) fn fifo(&self, file: File, reopen: Option<(PathBuf, Reopened)>) -> Stream {
-        Stream(Kind::Fifo(FifoReader::new(self, file, reopen)))
+        Stream(Kind::Special(SpecialReader::Fifo(FifoReader::new(self, file, reopen))))
+    }
+
+    /// Makes a stream of the FIFO `file` at `path`, which puts the FIFO opened again for its next writer in `reopened`.
+    pub(super) fn named_fifo(&self, path: &Path, file: File, reopened: &Reopened) -> Stream {
+        self.fifo(file, Some((path.to_owned(), reopened.clone())))
     }
 
     /// Makes a stream of the character device `file` at `path`, which ends once the path refers to another file.
     pub(super) fn device(&self, path: &Path, file: File) -> io::Result<Stream> {
-        Ok(Stream(Kind::Device(DeviceReader::new(self, path, file)?)))
+        let reader = DeviceReader::new(self, path, file)?;
+        Ok(Stream(Kind::Special(SpecialReader::Device(reader))))
     }
 }
 
@@ -159,7 +222,7 @@ impl FifoReader {
     fn reopen_for_next_writer(&mut self) {
         if let Some((path, reopened)) = self.reopen.take() {
             // Otherwise the input opens the path again for its next stream.
-            if let Ok(Opened::Fifo(file)) = self.ctx.open(&path) {
+            if let Ok(Opened::Special(Special::Fifo(file))) = self.ctx.open(&path) {
                 *lock(&reopened) = Some(file);
             }
         }

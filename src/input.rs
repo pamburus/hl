@@ -2,7 +2,7 @@
 use std::{
     cmp::min,
     convert::TryInto,
-    fs::{self, File, Metadata, OpenOptions},
+    fs::{self, File, Metadata},
     io::{self, BufRead, BufReader, Cursor, Read, Seek, SeekFrom, Write, stdin},
     mem::size_of_val,
     ops::{Deref, Range},
@@ -96,44 +96,20 @@ impl InputReference {
     /// Preliminarily opens the input file to ensure it exists and is readable
     /// and protect it from being suddenly deleted while we need it.
     pub fn hold(&self) -> io::Result<InputHolder> {
-        self.hold_with(&OpenOptions::new())
+        self.hold_with(&fsio::OpenOptions::new())
     }
 
-    /// Holds the input as [`InputReference::hold`] does, for following it.
-    ///
-    /// A FIFO is opened without waiting for a writer, as following reads it across writers, and so that the other
-    /// inputs are followed meanwhile, as with `tail -F`.
-    pub fn hold_for_follow(&self) -> io::Result<InputHolder> {
-        #[cfg_attr(not(unix), allow(unused_mut))]
-        let mut options = OpenOptions::new();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.custom_flags(libc::O_NONBLOCK);
-        }
-        self.hold_with(&options)
-    }
-
-    fn hold_with(&self, options: &OpenOptions) -> io::Result<InputHolder> {
+    /// Holds the input as [`InputReference::hold`] does, opening the file with `options`.
+    pub fn hold_with(&self, options: &fsio::OpenOptions) -> io::Result<InputHolder> {
         match self {
             Self::Stdin => Ok(InputHolder::new(self.clone(), None)),
             Self::File(path) => {
-                let meta = fs::metadata(&path.canonical).map_err(|e| {
-                    io::Error::new(
-                        e.kind(),
-                        format!("failed to get information on {}: {}", self.description(), e),
-                    )
+                let file = options.open(&path.canonical).map_err(|e| match e.kind() {
+                    io::ErrorKind::IsADirectory => {
+                        io::Error::new(e.kind(), format!("{} is a directory", self.description()))
+                    }
+                    _ => self.open_error(e),
                 })?;
-                if meta.is_dir() {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidInput,
-                        format!("{} is a directory", self.description()),
-                    ));
-                }
-                let file =
-                    options.clone().read(true).open(&path.canonical).map_err(|e| {
-                        io::Error::new(e.kind(), format!("failed to open {}: {}", self.description(), e))
-                    })?;
 
                 Ok(InputHolder {
                     reference: self.clone(),
@@ -156,6 +132,11 @@ impl InputReference {
             Self::Stdin => "<stdin>".into(),
             Self::File(path) => format!("file {}", path.original.hlq()),
         }
+    }
+
+    /// Returns `e`, an error opening the input, with the input it is about, so that it is told apart from the others.
+    fn open_error(&self, e: io::Error) -> io::Error {
+        io::Error::new(e.kind(), format!("failed to open {}: {}", self.description(), e))
     }
 
     /// Returns the name of the input as shown to the user.
@@ -295,26 +276,14 @@ impl InputHolder {
         }
     }
 
-    /// Returns the metadata of the held stream, or of the referenced file if no stream is held.
-    ///
-    /// The metadata of the held stream describes the file it was opened from, even if
-    /// that file has since been renamed and another one created at its path.
-    pub fn metadata(&self) -> io::Result<Option<Metadata>> {
-        match (&self.stream, &self.file, &self.reference) {
-            (Some(stream), _, _) => stream.metadata(),
-            (None, Some(file), _) => file.metadata().map(Some),
-            (None, None, InputReference::File(path)) => fs::metadata(&path.canonical).map(Some),
-            (None, None, InputReference::Stdin) => Ok(None),
-        }
-    }
-
     /// Opens the input file for reading.
     /// This includes decoding compressed files if needed.
     pub fn open(self) -> io::Result<Input> {
-        let stream = self
-            .stream
-            .or_else(|| self.file.map(|file| Box::new(file) as InputStream));
-        let stream = Self::stream(&self.reference, stream)?;
+        // Only a file reference is held as a file.
+        let stream = match (self.stream, self.file) {
+            (None, Some(file)) => Self::file_stream(&self.reference, file)?,
+            (stream, _) => Self::stream(&self.reference, stream)?,
+        };
         Ok(Input::new(self.reference, stream))
     }
 
@@ -335,8 +304,23 @@ impl InputHolder {
             },
             InputReference::File(_) => match stream {
                 Some(stream) => Stream::RandomAccess(stream),
-                None => Stream::RandomAccess(Box::new(reference.hold()?.file.unwrap())),
+                None => Self::file_stream(reference, reference.hold()?.file.unwrap())?,
             },
+        })
+    }
+
+    /// Returns the stream of `file`, with random access only to a regular file.
+    ///
+    /// A pipe or a device on Windows can be sought with no effect, so what is read from it to detect its format would
+    /// be lost once the stream is sought back.
+    ///
+    /// The stream of any other file has no metadata, so it is indexed in memory: its size and modification time do not
+    /// change with what it gives, so they cannot tell whether an index saved earlier still describes it.
+    fn file_stream(reference: &InputReference, file: fs::File) -> io::Result<Stream> {
+        Ok(if fsio::is_regular_file(&file).map_err(|e| reference.open_error(e))? {
+            Stream::RandomAccess(Box::new(file))
+        } else {
+            Stream::Sequential(Box::new(file.with_metadata(None)))
         })
     }
 
@@ -485,11 +469,11 @@ impl Stream {
     /// If not, converts it to a sequential stream.
     pub fn verified(self) -> Self {
         match self {
-            Self::Sequential(stream) => Self::Sequential(stream),
+            Self::Sequential(stream) => Self::Sequential(Box::new(PipeStream(stream))),
             Self::RandomAccess(stream) => {
                 let mut stream = stream;
                 if stream.stream_position().is_err() {
-                    Self::Sequential(Box::new(stream))
+                    Self::Sequential(Box::new(PipeStream(stream)))
                 } else {
                     Self::RandomAccess(stream)
                 }
@@ -571,6 +555,26 @@ impl Meta for Stream {
             Self::Sequential(stream) => stream.metadata(),
             Self::RandomAccess(stream) => stream.metadata(),
         }
+    }
+}
+
+// ---
+
+/// A sequential stream, such as a pipe, which also ends once the server of a named pipe disconnects it (see
+/// [`fsio::end_of_pipe`]).
+struct PipeStream<R>(R);
+
+impl<R: Read> Read for PipeStream<R> {
+    #[inline]
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        fsio::end_of_pipe(self.0.read(buf))
+    }
+}
+
+impl<R: Meta> Meta for PipeStream<R> {
+    #[inline]
+    fn metadata(&self) -> io::Result<Option<Metadata>> {
+        self.0.metadata()
     }
 }
 

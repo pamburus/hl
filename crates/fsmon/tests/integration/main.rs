@@ -7,6 +7,8 @@
 mod support;
 
 mod files;
+#[cfg(windows)]
+mod paths;
 mod pipes;
 mod special;
 mod stop;

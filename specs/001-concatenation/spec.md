@@ -3,11 +3,13 @@
 **Feature Name:** Multiple Log File Concatenation
 **Branch:** 001-concatenation
 **Status:** Existing Implementation (Documented)
-**Last Updated:** 2025-11-02, 2026-11-28 (issue #1775: raw content in following mode and with `--input-format`)
+**Last Updated:** 2025-11-02, 2026-11-28 (issue #1775: raw content in following mode and with `--input-format`), 2026-11-29 (issue #1798: named pipes on Windows)
 
 **Amendment input** (issue #1775): "Several input specs say that in following mode, lines that are not records, empty lines and records with unrecognized timestamps are discarded, the same as in sorting mode. Follow mode on `develop` shows all of them, so the specs and the code disagree. [...] So in follow mode the rule depends on filters and on the input format, as in concatenation mode, and not on the mode the way it does when sorting. [...] Following mode: the follow mode spec. That spec is not on `develop` yet, so until it lands, the fix can state the follow mode rule above in the input specs, and the follow mode work then moves it into its spec."
 
 **Amendment input** (issue #1775, maintainer): "With `--input-format json`, concatenation mode also drops lines that are not records and empty lines, and so does follow mode. No spec describes that yet. [...] Can we fix this?"
+
+**Amendment input** (issue #1798): "In follow mode on Windows, a named pipe given by path (`\\.\pipe\<name>`) shows nothing. [...] The named pipe is read through the handle hl already opened, as a FIFO is on Unix, and its records are shown."
 
 ## Clarifications
 
@@ -160,6 +162,7 @@ max_message_size = "64 MiB"
 **File Validation:**
 - All input files are validated and opened before any processing begins
 - If any file cannot be opened (permission denied, file not found, etc.), an error is reported immediately
+- A directory given as an input is reported as a directory, also one that cannot be read
 - All validation errors are reported to the user with details about which file(s) failed
 - Application exits with status code 1 if any file validation fails
 - No output is produced if file validation fails
@@ -167,6 +170,8 @@ max_message_size = "64 MiB"
 **Handling of Input Read Failures During Processing:**
 - Malformed input within a file does not stop processing of subsequent inputs
 - Read errors during streaming are reported to stderr but do not prevent processing of remaining files
+- A pipe or a device given by its path, such as a FIFO or a character device on Unix or a named pipe on Windows, is read as it comes (a device on Windows, such as `NUL`, is not read yet, see issue #1846), and all of it is output; a named pipe is exhausted, with no error, when its server closes or disconnects it; in sorting mode, such an input is read anew on every run and never taken from an index saved by an earlier run, since what it gave before cannot be read again
+- A terminal given by its path on Unix is read without becoming the controlling terminal of the process, so that its hangups and job control signals do not reach it
 
 **Handling of stdin Failures:**
 - Broken pipe errors indicate the consumer (e.g., pager) has closed; processing terminates gracefully

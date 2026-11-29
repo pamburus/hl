@@ -21,33 +21,16 @@ use unix::*;
 #[cfg(unix)]
 mod unix {
     use std::{
-        ffi::CStr,
         fs::{self, File, OpenOptions},
         io::Write,
-        os::{
-            fd::FromRawFd,
-            unix::fs::{FileTypeExt, OpenOptionsExt},
-        },
+        os::unix::fs::{FileTypeExt, OpenOptionsExt},
         path::PathBuf,
         time::{Duration, SystemTime},
     };
 
     /// Opens a pseudo-terminal, returning its master, its slave, which keeps it open, and the path of its slave.
     pub fn pty() -> (File, File, PathBuf) {
-        // SAFETY: the flags are valid.
-        let fd = unsafe { libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY) };
-        assert!(fd >= 0, "posix_openpt failed");
-        // SAFETY: `fd` is an open descriptor that nothing else owns.
-        let master = unsafe { File::from_raw_fd(fd) };
-        // SAFETY: `fd` is the master of a pseudo-terminal.
-        assert_eq!(unsafe { libc::grantpt(fd) }, 0);
-        // SAFETY: as above.
-        assert_eq!(unsafe { libc::unlockpt(fd) }, 0);
-        // SAFETY: as above. The name it returns is copied at once, and no other test calls it.
-        let name = unsafe { libc::ptsname(fd) };
-        assert!(!name.is_null(), "ptsname failed");
-        // SAFETY: `name` is a NUL-terminated string.
-        let path = PathBuf::from(unsafe { CStr::from_ptr(name) }.to_str().unwrap());
+        let (master, path) = crate::support::pty::open();
         let slave = OpenOptions::new()
             .read(true)
             .write(true)
@@ -122,7 +105,7 @@ fn test_directory_is_rejected_when_not_retrying(#[values(false, true)] with_hand
     } else {
         follow.add_path(dir.path())
     };
-    assert_eq!(result.err().unwrap().kind(), io::ErrorKind::InvalidInput);
+    assert_eq!(result.err().unwrap().kind(), io::ErrorKind::IsADirectory);
 }
 
 /// FR-026: a character device, such as `/dev/null`, is followed as with `tail -F`, which reads nothing from it and
@@ -181,6 +164,37 @@ fn test_character_device_is_followed_until_replaced() {
     append(&path, "first\n");
     reader.expect(Event::End, PATIENCE);
     reader.expect_data("first\n");
+}
+
+/// FR-026: a character device that takes the place of a followed file is followed as well, until its path refers to
+/// another file again.
+#[cfg(unix)]
+#[test]
+fn test_character_device_is_followed_once_it_takes_the_place_of_a_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.log");
+    append(&path, "");
+    let options = FollowOptions {
+        poll_interval: Duration::from_millis(50),
+        recheck_cadence: Duration::from_millis(100),
+        ..Default::default()
+    };
+    let follow = Follow::new(options).unwrap();
+    let mut reader = Reader::spawn(&follow, follow.add_path(&path).unwrap());
+    append(&path, "first\n");
+    reader.expect_data("first\n");
+
+    fs::remove_file(&path).unwrap();
+    std::os::unix::fs::symlink("/dev/null", &path).unwrap();
+    reader.expect(Event::End, PATIENCE);
+    reader.expect_quiet(Duration::from_millis(200));
+
+    // The stream of the device ends once a file takes its place, which shows that the device was followed rather than
+    // waited for.
+    fs::remove_file(&path).unwrap();
+    append(&path, "second\n");
+    reader.expect(Event::End, PATIENCE);
+    reader.expect_data("second\n");
 }
 
 /// FR-026: a special file given with a handle that cannot be followed, such as a socket, is waited for, as with

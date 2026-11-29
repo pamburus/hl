@@ -11,6 +11,14 @@ use std::{
 
 use fsmon::{FallbackPolicy, Follow, FollowOptions, Input, Stopper};
 
+#[cfg(unix)]
+pub mod fifo;
+#[cfg(windows)]
+pub mod pipe;
+#[cfg(unix)]
+#[path = "../../../../fsio/tests/integration/pty.rs"]
+pub mod pty;
+
 /// Appends `data` to the file at `path` in one write, creating the file if it does not exist.
 pub fn append(path: &Path, data: impl AsRef<[u8]>) {
     let mut file = OpenOptions::new().create(true).append(true).open(path).unwrap();
@@ -157,15 +165,6 @@ impl Drop for Reader {
             let _ = thread.join();
         }
     }
-}
-
-/// Makes a FIFO at `path`.
-#[cfg(unix)]
-pub fn mkfifo(path: &Path) {
-    use std::{ffi::CString, os::unix::ffi::OsStrExt};
-    let c = CString::new(path.as_os_str().as_bytes()).unwrap();
-    // SAFETY: `c` is a NUL-terminated string.
-    assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
 }
 
 /// Makes a pipe that has no name, as one given by process substitution, returning its ends.

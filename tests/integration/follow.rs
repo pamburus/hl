@@ -11,6 +11,8 @@ use std::{
 use rstest::rstest;
 use tempfile::TempDir;
 
+#[cfg(unix)]
+use crate::support::fifo;
 use crate::support::{
     hl::Hl,
     log::{append, record},
@@ -81,42 +83,6 @@ fn truncate(path: &Path) {
 /// Removes the file at `path`, so that the next write creates a new one.
 fn remove(path: &Path) {
     fs::remove_file(path).unwrap();
-}
-
-/// Makes a FIFO at `path`.
-#[cfg(unix)]
-fn mkfifo(path: &Path) {
-    use std::{ffi::CString, os::unix::ffi::OsStrExt};
-    let c = CString::new(path.as_os_str().as_bytes()).unwrap();
-    // SAFETY: `c` is a valid C string that outlives the call.
-    assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0, "mkfifo failed");
-}
-
-/// Writes `data` to the FIFO at `path` from a thread of its own once the FIFO has a reader, which it waits for until
-/// [`TIMEOUT`] passes, so that a test whose reader never comes does not leave it blocked.
-#[cfg(unix)]
-fn write_fifo(path: &Path, data: String) -> thread::JoinHandle<()> {
-    use std::{io::Write, os::unix::fs::OpenOptionsExt, time::Instant};
-    let path = path.to_owned();
-    thread::spawn(move || {
-        let deadline = Instant::now() + TIMEOUT;
-        // A FIFO opened for writing without blocking fails until it has a reader.
-        let mut file = loop {
-            match fs::OpenOptions::new()
-                .write(true)
-                .custom_flags(libc::O_NONBLOCK)
-                .open(&path)
-            {
-                Ok(file) => break file,
-                Err(err) if err.raw_os_error() == Some(libc::ENXIO) && Instant::now() < deadline => {
-                    thread::sleep(Duration::from_millis(10));
-                }
-                Err(err) => panic!("cannot open {} for writing: {err}", path.display()),
-            }
-        };
-        // The data is far smaller than the buffer of the FIFO, so it is written at once.
-        file.write_all(data.as_bytes()).unwrap()
-    })
 }
 
 /// Makes an encoder of a compression format that writes to a file.
@@ -473,11 +439,11 @@ fn test_follows_compressed_file_that_takes_place_of_another(#[values(gzip, bzip2
 fn test_follows_fifo_across_writers() {
     let dir = TempDir::new().unwrap();
     let fifo = dir.path().join("a.fifo");
-    mkfifo(&fifo);
+    fifo::make(&fifo);
 
     let mut hl = Hl::spawn(args(std::slice::from_ref(&fifo), &[]));
     // Each writer is ready only once hl opens the FIFO.
-    let write = |data: String| write_fifo(&fifo, data);
+    let write = |data: String| fifo::write(&fifo, data, TIMEOUT);
 
     let first = write(format!("{}unterminated", record("2026-07-06T10:00:00Z", "first")));
     let entries = hl.next_entries(2, TIMEOUT);
@@ -508,17 +474,55 @@ fn test_follows_fifo_across_writers() {
 fn test_fifo_with_no_writer_does_not_hold_back_other_inputs() {
     let (dir, files) = files(["b"]);
     let fifo = dir.path().join("a.fifo");
-    mkfifo(&fifo);
+    fifo::make(&fifo);
     let mut hl = Hl::spawn(args(&[fifo.clone(), files[0].clone()], &[]));
     // The regular file is shown while the FIFO still has no writer.
     wait_ready(&mut hl, &files);
 
-    let writer = write_fifo(&fifo, record("2026-07-06T10:00:00Z", "from-fifo"));
+    let writer = fifo::write(&fifo, record("2026-07-06T10:00:00Z", "from-fifo"), TIMEOUT);
     assert!(
         hl.wait_entry("from-fifo", TIMEOUT).is_some(),
         "the entry of the FIFO was not shown"
     );
     writer.join().unwrap();
+}
+
+/// FR-026: a named pipe given by path is opened once, so what its server writes is shown, also when the pipe takes a
+/// single client, whether it is there as following starts or appears once it is waited for, and its end, whether its
+/// server closes it or disconnects it, ends its input with no error.
+#[cfg(windows)]
+#[rstest]
+#[case::present(false, false)]
+#[case::appears_later(true, false)]
+#[case::disconnected(false, true)]
+fn test_follows_named_pipe(#[case] later: bool, #[case] disconnect: bool) {
+    use std::sync::{Arc, Barrier};
+
+    let pipe = crate::support::pipe::path(&format!("follow-{later}-{disconnect}"));
+    // The pipe stays open until its record is shown, so the record is shown as it comes, not once the pipe ends.
+    let release = Arc::new(Barrier::new(2));
+    let data = record("2026-07-06T10:00:00Z", "from-pipe");
+    let serve = || crate::support::pipe::serve_until(&pipe, data.clone(), disconnect, release.clone());
+    let early = (!later).then(serve);
+    let mut hl = Hl::spawn(args(std::slice::from_ref(&pipe), &[]));
+    let writer = early.unwrap_or_else(|| {
+        // Once the missing pipe is waited for.
+        thread::sleep(Duration::from_millis(500));
+        serve()
+    });
+    assert!(
+        hl.wait_entry("from-pipe", TIMEOUT).is_some(),
+        "the entry of the named pipe was not shown while the pipe was open"
+    );
+    release.wait();
+    writer.join().unwrap();
+    // The end of the pipe ends its stream, and so its only input, with no error, as the end of a FIFO's writer does.
+    let (_, status) = hl.wait_output(TIMEOUT);
+    let errors = hl.errors();
+    assert!(
+        status.success() && errors.is_empty(),
+        "the end of the named pipe was reported as an error, with {status}: {errors}"
+    );
 }
 
 /// FR-027: records with equal timestamps are all shown, also when the same input gets them at different times, in the

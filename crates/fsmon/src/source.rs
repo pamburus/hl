@@ -8,6 +8,8 @@ use std::{
     time::Instant,
 };
 
+use fsio::{canonicalize, is_pipe_path, is_regular};
+
 use crate::{
     classify::{Reliability, classify},
     identity::FileId,
@@ -28,7 +30,7 @@ mod windows;
 #[cfg(windows)]
 use windows as imp;
 
-use imp::{Pipe, is_device, is_fifo, is_regular, open_nonblocking};
+use imp::{Pipe, Special, SpecialReader, is_device, is_fifo};
 
 // ---
 
@@ -62,7 +64,8 @@ impl Follow {
 
     /// Adds the file at `path`, whose first stream starts at the end of the file.
     ///
-    /// A FIFO is read from its next writer, and a character device as it is read, as `tail -F` reads them. A path that
+    /// A FIFO is read from its next writer, and a character device as it is read, as `tail -F` reads them. A named pipe
+    /// on Windows is read whole as the only stream of the input, which ends with it. A path that
     /// is missing or cannot be opened is waited for if the options allow it, and its first stream then starts at the
     /// start of the file. So is a directory or any other special file that cannot be followed, until a file takes its
     /// place, as with `tail -F`.
@@ -85,14 +88,8 @@ impl Follow {
                 let pos = file.seek(start)?;
                 Some(self.ctx.regular(&path, file, pos)?)
             }
-            #[cfg(unix)]
-            Ok(Opened::Fifo(file)) => {
-                let next = unix::after_fifo(path, &file)?;
-                return Ok(self.ctx.fifo_input(next, file));
-            }
-            #[cfg(unix)]
-            Ok(Opened::Device(file)) => Some(self.ctx.device(&path, file)?),
-            Ok(Opened::Special(meta)) => return self.ctx.wait_for(path, &meta),
+            Ok(Opened::Special(special)) => return imp::special_input(&self.ctx, path, special),
+            Ok(Opened::Unsupported(meta)) => return self.ctx.wait_for(path, &meta),
             Err(err) if !self.ctx.options.retry_missing => return Err(err),
             // Its first stream waits for it, which reports why it cannot be opened.
             Err(_) => None,
@@ -154,14 +151,12 @@ impl Input {
         match std::mem::replace(&mut self.next, Next::None) {
             Next::None => Ok(None),
             Next::Path(path) => {
-                #[cfg(unix)]
-                if let Some(file) = lock(&self.reopened).take() {
-                    let stream = self.ctx.fifo(file, Some((path.clone(), self.reopened.clone())));
+                if let Some(stream) = imp::reopened_stream(&self.ctx, &path, &self.reopened) {
                     self.next = Next::Path(path);
                     return Ok(Some(stream));
                 }
                 let stream = self.ctx.reopen(&path, &self.reopened)?;
-                if stream.is_some() {
+                if stream.as_ref().is_some_and(|stream| !stream.ends_input()) {
                     self.next = Next::Path(path);
                 }
                 Ok(stream)
@@ -172,11 +167,6 @@ impl Input {
 
 /// Where the stream of a FIFO puts the FIFO opened again for its next writer, for the input to start its next stream.
 type Reopened = Arc<Mutex<Option<File>>>;
-
-#[cfg(unix)]
-fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
-}
 
 /// What comes after the current stream of an input.
 enum Next {
@@ -195,11 +185,17 @@ pub struct Stream(Kind);
 
 enum Kind {
     File(FileReader),
-    #[cfg(unix)]
-    Fifo(unix::FifoReader),
-    #[cfg(unix)]
-    Device(unix::DeviceReader),
+    /// A file read as it comes, such as a FIFO or a character device on Unix, or a named pipe on Windows.
+    Special(SpecialReader),
     Pipe(PipeReader),
+}
+
+impl Stream {
+    /// Whether no stream comes after this one at its path, as for a named pipe, which is read to its end as the only
+    /// stream. The standard input has no path, so nothing comes after its stream anyway.
+    fn ends_input(&self) -> bool {
+        matches!(&self.0, Kind::Special(reader) if reader.ends_input())
+    }
 }
 
 impl Read for Stream {
@@ -209,10 +205,7 @@ impl Read for Stream {
         }
         match &mut self.0 {
             Kind::File(reader) => reader.read(buf),
-            #[cfg(unix)]
-            Kind::Fifo(reader) => reader.read(buf),
-            #[cfg(unix)]
-            Kind::Device(reader) => reader.read(buf),
+            Kind::Special(reader) => reader.read(buf),
             Kind::Pipe(reader) => reader.read(buf),
         }
     }
@@ -251,32 +244,27 @@ impl Ctx {
     fn open(&self, path: &Path) -> io::Result<Opened> {
         // Other kinds of files, such as directories and block devices, are not opened, unless one replaces the path
         // between the check and the open, when it is told apart by the kind of the file opened.
-        let meta = fs::metadata(path)?;
-        if !meta.is_file() && !is_fifo(&meta) && !is_device(&meta) {
-            return Ok(Opened::Special(meta));
+        // A named pipe is not checked, as that would open it too, and its server takes each open as a client.
+        if !is_pipe_path(path) {
+            let meta = fs::metadata(path)?;
+            if !meta.is_file() && !is_fifo(&meta) && !is_device(&meta) {
+                return Ok(Opened::Unsupported(meta));
+            }
         }
         // The path may be replaced by another kind of file before it is opened, so the kind of the file opened is
-        // checked again, and the open does not block, which it would for a FIFO with no writer.
-        let file = open_nonblocking(path)?;
+        // checked again, and the open does not block, which it would for a FIFO with no writer. It is told apart here
+        // rather than by `fsio::OpenOptions::open`, which fails for a directory, as such a file is waited for.
+        let file = fsio::OpenOptions::new().nonblocking(true).to_std().open(path)?;
         let meta = file.metadata()?;
         if is_regular(&file, &meta) {
             return Ok(Opened::File(file));
         }
-        #[cfg(unix)]
-        if is_fifo(&meta) {
-            return Ok(Opened::Fifo(file));
-        }
-        #[cfg(unix)]
-        if is_device(&meta) {
-            return Ok(Opened::Device(file));
-        }
-        Ok(Opened::Special(meta))
+        Ok(imp::special(path, file, &meta).map_or(Opened::Unsupported(meta), Opened::Special))
     }
 
     /// Waits for a file to appear at `path` and returns its stream from the start.
     ///
     /// Returns `None` once stopped, or once no file can be opened when the options do not allow waiting for one.
-    #[cfg_attr(not(unix), allow(unused_variables))]
     fn reopen(&self, path: &Path, reopened: &Reopened) -> io::Result<Option<Stream>> {
         let mut watch: Option<Watch> = None;
         let mut logged = false;
@@ -301,16 +289,8 @@ impl Ctx {
                     log::info!("fsmon: following {} from its start", path.display());
                     return self.regular(path, file, 0).map(Some);
                 }
-                #[cfg(unix)]
-                Ok(Opened::Fifo(file)) => {
-                    return Ok(Some(self.fifo(file, Some((path.to_owned(), reopened.clone())))));
-                }
-                #[cfg(unix)]
-                Ok(Opened::Device(file)) => {
-                    log::info!("fsmon: following {}", path.display());
-                    return self.device(path, file).map(Some);
-                }
-                Ok(Opened::Special(meta)) => unsupported(path, &meta),
+                Ok(Opened::Special(special)) => return imp::special_stream(self, path, special, reopened).map(Some),
+                Ok(Opened::Unsupported(meta)) => unsupported(path, &meta),
                 Err(err) => err,
             };
             if !self.options.retry_missing {
@@ -357,9 +337,7 @@ impl Ctx {
                 false
             }
             FallbackPolicy::Conservative => {
-                let target = fs::canonicalize(path)
-                    .ok()
-                    .or_else(|| fs::canonicalize(dir_of(path)).ok());
+                let target = canonicalize(path).ok().or_else(|| canonicalize(dir_of(path)).ok());
                 let native = target.is_some_and(|target| classify(&target) == Reliability::KnownLocal);
                 if !native {
                     log::debug!(
@@ -380,21 +358,19 @@ impl Ctx {
 /// A file opened at a path.
 enum Opened {
     File(File),
-    #[cfg(unix)]
-    Fifo(File),
-    /// A character device.
-    #[cfg(unix)]
-    Device(File),
+    /// A file read as it comes, such as a FIFO or a character device on Unix, or a named pipe on Windows.
+    Special(Special),
     /// A file that cannot be followed, such as a directory, which is not opened.
-    Special(Metadata),
+    Unsupported(Metadata),
 }
 
 fn unsupported(path: &Path, meta: &Metadata) -> io::Error {
-    let what = if meta.is_dir() { "a directory" } else { "a special file" };
-    io::Error::new(
-        io::ErrorKind::InvalidInput,
-        format!("{} is {what}, which cannot be followed", path.display()),
-    )
+    let (kind, what) = if meta.is_dir() {
+        (io::ErrorKind::IsADirectory, "a directory")
+    } else {
+        (io::ErrorKind::InvalidInput, "a special file")
+    };
+    io::Error::new(kind, format!("{} is {what}, which cannot be followed", path.display()))
 }
 
 // ---
