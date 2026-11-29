@@ -3,13 +3,17 @@
 **Feature Name:** Input Message Delimiter  
 **Feature ID:** 006-input-message-delimiter  
 **Status:** Existing Implementation (Documented)  
-**Last Updated:** 2025-11-02, 2026-11-28 (issue #1775: raw content in following mode and with `--input-format`), 2026-11-28 (issue #1816: whitespace-only lines are not continuation lines)  
+**Last Updated:** 2025-11-02, 2026-11-28 (issue #1775: raw content in following mode and with `--input-format`), 2026-11-28 (issue #1816: whitespace-only lines are not continuation lines), 2026-11-29 (issue #1842: CR-only line endings are not split in auto mode)  
 
 **Amendment input** (issue #1775): "Several input specs say that in following mode, lines that are not records, empty lines and records with unrecognized timestamps are discarded, the same as in sorting mode. Follow mode on `develop` shows all of them, so the specs and the code disagree. [...] So in follow mode the rule depends on filters and on the input format, as in concatenation mode, and not on the mode the way it does when sorting. [...] Following mode: the follow mode spec. That spec is not on `develop` yet, so until it lands, the fix can state the follow mode rule above in the input specs, and the follow mode work then moves it into its spec."
 
 **Amendment input** (issue #1775, maintainer): "With `--input-format json`, concatenation mode also drops lines that are not records and empty lines, and so does follow mode. No spec describes that yet. [...] Can we fix this?"
 
 **Amendment input** (issue #1816): "A line holding only whitespace is joined to the logfmt record before it, so that record is not parsed. [...] Record `a` is formatted, and the whitespace-only line is raw content of its own."
+
+**Amendment input** (issue #1842): "Spec 006 contradicts itself on CR-only line endings in the default (auto) mode. [...] The code follows the clarification: in auto mode a lone `\r` is never a delimiter, so CR-only input is one message. [...] The spec says which behaviour is meant, and the code follows it."
+
+**Amendment input** (issue #1842, maintainer): "Doc-only, specs and other places where it is misdocumented."
 
 ## Clarifications
 
@@ -24,9 +28,13 @@
 
 - Q: What happens to raw content (lines that are not records, empty lines) and to records with no usable timestamp in following mode, and when `--input-format` is set? → A: In following mode, the same as in concatenation mode: raw content passes through unless filters are applied or `--input-format` is set to a format other than `auto`, and records with no usable timestamp are kept and filtered as any other record. Where following mode shows them is defined in [Robust File Following](../011-file-following/spec.md) (FR-027, FR-029). Sorting mode discards both. What a forced input format discards is defined by the raw content fallback strategy of [JSON Input Format Support](../004-json-input-format/spec.md#error-handling). The earlier answers, which grouped following mode with sorting mode, did not describe the implemented behavior (issue #1775).
 
+### Session 2026-11-29
+
+- Q: Does the default (auto) delimiter split CR-only line endings? → A: No. In auto mode, messages are split on LF and CRLF only. A CR that is not followed by LF is message content, so input with CR-only line endings is one message; `--delimiter cr` splits it. Splitting on a lone CR would cut apart messages that contain one, such as captured progress output. The user story, the default behavior and the testing requirements that said auto mode also splits CR-only line endings contradicted the answer of Session 2025-11-02 and did not describe the implemented behavior (issue #1842).
+
 ## Overview
 
-The input message delimiter feature enables users to customize how input streams are split into individual log messages. By default, messages are delimited by newline characters, but users can specify alternative delimiters (NUL, CR, LF, CRLF, or custom strings) to handle different log formats and data sources.
+The input message delimiter feature enables users to customize how input streams are split into individual log messages. By default, messages are delimited by line endings (LF or CRLF), but users can specify alternative delimiters (NUL, CR, LF, CRLF, or custom strings) to handle different log formats and data sources.
 
 This feature operates at the input layer before any parsing, allowing flexibility in how different log sources are segmented into individual records.
 
@@ -38,11 +46,12 @@ This feature operates at the input layer before any parsing, allowing flexibilit
 **So that** I don't need to configure anything for typical line-delimited logs
 
 **Acceptance Criteria:**
-- Given a log input with lines separated by newline characters (LF, CR, or CRLF)
+- Given a log input with lines separated by LF or CRLF line endings
 - When I run `hl logfile.log` without specifying a delimiter
 - Then messages are automatically detected and split on newline boundaries
-- And the detection handles LF, CR, and CRLF line endings transparently
+- And the detection handles LF and CRLF line endings transparently, also mixed in one input
 - And no configuration is needed
+- And a CR that is not followed by LF is message content, not a line ending; input with CR-only line endings needs `--delimiter cr` (see US-4)
 
 ### US-2: Custom Delimiter Specification
 **As a** a system engineer  
@@ -142,7 +151,8 @@ This feature operates at the input layer before any parsing, allowing flexibilit
 - In auto-detection mode, LF is the canonical line ending delimiter
 - CRLF sequences are handled by treating LF as the delimiter and ignoring the preceding CR
 - This ensures deterministic, predictable behavior when input contains mixed line endings
-- The handling is transparent to the user; all common newline formats (LF, CR, CRLF) are processed correctly
+- The handling is transparent to the user for LF and CRLF line endings
+- A CR that is not followed by LF is message content, not a delimiter, so input with CR-only line endings is one message; `--delimiter cr` splits it
 - A line that starts with `}`, a space or a tab continues the message before it, so that pretty-printed JSON objects are read as one message
 - A line holding only spaces and tabs is an empty message, as a completely blank line is, and does not continue the message before it; this also ends a pretty-printed JSON object that contains such a line
 
@@ -203,7 +213,7 @@ Currently, delimiter configuration is not supported in config files; only CLI an
 
 ### Unit Tests
 - Default newline detection: LF-delimited input split correctly
-- Default newline detection: CR-delimited input split correctly
+- Default newline detection: a CR not followed by LF is preserved as message content, so CR-delimited input is one message
 - Default newline detection: CRLF-delimited input split correctly
 - NUL delimiter: input split on NUL bytes
 - CR delimiter: input split on CR characters
