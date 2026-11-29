@@ -9,6 +9,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+// third-party imports
+use crossbeam_channel::{self as channel, Receiver, Sender};
+
 // local imports
 use super::{FollowBadges, TimestampIndex, flush_wait};
 use crate::{error::*, index::Timestamp, output::OutputBuf, scanning::PartialPlacement};
@@ -55,14 +58,18 @@ impl<'a> MergeWindow<'a> {
         }
     }
 
-    /// Adds a block of input `i` processed into `buf`.
+    /// Adds a block of input `i` processed into `buf`, and returns how many blocks of the input it took in order.
     ///
     /// Workers finish blocks in any order, so the blocks of each input are taken in order.
-    pub fn insert(&mut self, i: usize, buf: OutputBuf, index: TimestampIndex, now: Instant) {
+    /// A block that comes before the block before it waits for it, and is not taken yet.
+    pub fn insert(&mut self, i: usize, buf: OutputBuf, index: TimestampIndex, now: Instant) -> usize {
         self.order.push(i, buf, index);
+        let mut taken = 0;
         while let Some((buf, index)) = self.order.pop(i) {
             self.insert_block(i, buf, index, now);
+            taken += 1;
         }
+        taken
     }
 
     /// Removes and returns what is next to be written if it is due as of `now`, or if `all` entries are due.
@@ -270,6 +277,100 @@ impl BlockOrder {
 struct InputBlocks {
     next: usize,
     early: HashMap<usize, (OutputBuf, TimestampIndex)>,
+}
+
+// ---
+
+/// Limits how many blocks can be on their way to the merger: sent by the readers, and not yet taken in order by the
+/// window.
+///
+/// Workers finish blocks in any order, and a block that comes before its turn waits in the window for the blocks
+/// before it, holding its buffer. Without a limit, a worker that is slow with one block, as on a busy machine,
+/// would let the readers and the other workers run ahead of it, and the blocks waiting for it would grow without bound.
+///
+/// A reader takes a credit before it sends a block, and the merger gives it back once the window takes the block.
+/// Most credits are shared by all the inputs, so that the bound grows with the number of workers, not with its
+/// square, as separate credits of each input would let it, as each worker can be slow with a block of another input.
+/// The blocks of an input waiting for its slow block can hold all the shared credits, so each input also has a credit
+/// of its own, which no other input can take. An input then never waits for the slow block of another one, and goes
+/// on one block at a time meanwhile.
+///
+/// A credit given back for an input goes to its own credit if that one is taken, and to the shared ones otherwise, so
+/// which of them a block took does not need to be known. The blocks of an input are taken in order, so its own credit
+/// is free only while all its blocks on their way hold shared credits, and there is room among those for each of them.
+///
+/// A reader sends the blocks of its input in order, so the block the window waits for was sent before any block
+/// waiting for it, and has its credit. It is always processed and received, so taking a credit never waits forever.
+pub(super) struct BlockCredits {
+    shared: Sender<()>,
+    /// The own credit of each input, with a receiver kept, so that whether it is taken is known even once its reader
+    /// is gone.
+    own: Vec<(Sender<()>, Receiver<()>)>,
+}
+
+impl BlockCredits {
+    /// Returns `shared` credits for all the inputs, and one more for each of the `inputs`, with the credits each reader
+    /// takes from.
+    ///
+    /// The credits of the readers are disconnected once these are dropped, so the readers then stop waiting.
+    pub fn new(shared: usize, inputs: usize) -> (Self, Vec<InputCredits>) {
+        let filled = |limit| {
+            let (tx, rx) = channel::bounded(limit);
+            for _ in 0..limit {
+                tx.try_send(()).expect("the channel holds all the credits");
+            }
+            (tx, rx)
+        };
+        let (shared, rx_shared) = filled(shared);
+        let own = (0..inputs).map(|_| filled(1)).collect::<Vec<_>>();
+        let readers = own
+            .iter()
+            .map(|(_, own)| InputCredits {
+                shared: rx_shared.clone(),
+                own: own.clone(),
+            })
+            .collect();
+        (Self { shared, own }, readers)
+    }
+
+    /// Gives back `n` credits of input `i`, for its blocks the window took.
+    pub fn give(&self, i: usize, n: usize) {
+        for _ in 0..n {
+            // The own credit of the input is given back first, and it is full only while it is not taken.
+            if self.own.get(i).is_some_and(|(own, _)| own.try_send(()).is_ok()) {
+                continue;
+            }
+            // There is room for all the credits taken, and the readers may be gone already.
+            let result = self.shared.try_send(());
+            debug_assert!(
+                !matches!(result, Err(channel::TrySendError::Full(_))),
+                "more credits given back than taken"
+            );
+        }
+    }
+}
+
+/// The credits the reader of an input takes from, see [`BlockCredits`]: its own one and the shared ones.
+pub(super) struct InputCredits {
+    shared: Receiver<()>,
+    own: Receiver<()>,
+}
+
+impl InputCredits {
+    /// Takes a credit, its own one if it is free, waiting until one is given back if none is. Once waiting, it takes
+    /// whichever comes first, its own one or a shared one.
+    ///
+    /// Returns `false` once the merger is gone and the credits left, its own one and the shared ones, are taken.
+    pub fn take(&self) -> bool {
+        match self.own.try_recv() {
+            Ok(()) => true,
+            Err(channel::TryRecvError::Empty) => channel::select! {
+                recv(self.own) -> result => result.is_ok() || self.shared.recv().is_ok(),
+                recv(self.shared) -> result => result.is_ok(),
+            },
+            Err(channel::TryRecvError::Disconnected) => self.shared.recv().is_ok(),
+        }
+    }
 }
 
 // ---

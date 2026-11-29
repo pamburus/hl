@@ -254,8 +254,25 @@ fn merge(sync_interval: Duration, messages: Vec<Processed>) -> String {
     drop(txo);
 
     let mut output = Vec::new();
-    app.merge_segments(&test_badges(2), rxo, &mut output, 1).unwrap();
+    app.merge_segments(&test_badges(2), rxo, &mut output, 1, no_credits())
+        .unwrap();
     String::from_utf8(output).unwrap()
+}
+
+/// Returns the credits of a merger whose inputs have no readers to give them back to.
+fn no_credits() -> BlockCredits {
+    BlockCredits::new(1, 0).0
+}
+
+/// Returns the receiver of the credits of an input whose merger is gone, enough for all the blocks a test of
+/// [`BlockScanner`] sends, unless it tests the credits.
+fn credits() -> InputCredits {
+    input_credits(BlockCredits::new(64, 1).1)
+}
+
+/// Returns the credits of the only reader.
+fn input_credits(readers: Vec<InputCredits>) -> InputCredits {
+    readers.into_iter().exactly_one().ok().expect("one reader")
 }
 
 /// A stream that returns each of its chunks in a read of its own, as a followed file does with data appended to it between reads.
@@ -813,7 +830,11 @@ fn test_unterminated_record_filling_whole_buffers(#[case] max_message_size: usiz
 }
 
 #[rstest]
-fn test_overlong_line_buffers_reused(#[values(false, true)] terminated: bool, #[values(1, 4)] concurrency: usize) {
+fn test_overlong_line_buffers_reused(
+    #[values(false, true)] terminated: bool,
+    #[values(1, 4)] concurrency: usize,
+    #[values(false, true)] follow: bool,
+) {
     // The line is shown part by part, so the number of buffers it takes at once should not grow with its length.
     const PARTS: usize = 256;
     let line = "x".repeat(COUNTED_BUFFER_SIZE * PARTS);
@@ -825,6 +846,7 @@ fn test_overlong_line_buffers_reused(#[values(false, true)] terminated: bool, #[
         buffer_size: NonZeroUsize::new(COUNTED_BUFFER_SIZE).unwrap(),
         max_message_size: NonZeroUsize::new(COUNTED_BUFFER_SIZE * 4).unwrap(),
         concurrency,
+        follow,
         ..options()
     });
     let input = input(data);
@@ -2754,10 +2776,31 @@ fn test_merge_segments_single_line() {
     drop(txo);
 
     let mut output = Vec::new();
-    app.merge_segments(&badges, rxo, &mut output, 1).unwrap();
+    app.merge_segments(&badges, rxo, &mut output, 1, no_credits()).unwrap();
 
     let result = String::from_utf8(output).unwrap();
     assert_eq!(result, "SShello world\n");
+}
+
+/// FR-015a: the merger gives back the credits of the blocks it takes, also of those that came before their turn.
+#[test]
+fn test_merge_segments_gives_back_credits() {
+    let app = App::new(options());
+    let (credits, readers) = BlockCredits::new(2, 1);
+    let reader = input_credits(readers);
+    // The blocks on their way hold all the credits.
+    assert!((0..3).all(|_| reader.take()));
+    let (txo, rxo) = channel::unbounded();
+    for block in [1, 2, 0] {
+        txo.send(text_block(0, block, "x")).unwrap();
+    }
+    drop(txo);
+
+    let mut output = Vec::new();
+    app.merge_segments(&test_badges(2), rxo, &mut output, 1, credits)
+        .unwrap();
+
+    assert_eq!(std::iter::from_fn(|| reader.take().then_some(())).count(), 3);
 }
 
 #[test]
@@ -2792,7 +2835,7 @@ fn test_merge_segments_ordered_timestamps() {
     drop(txo);
 
     let mut output = Vec::new();
-    app.merge_segments(&badges, rxo, &mut output, 1).unwrap();
+    app.merge_segments(&badges, rxo, &mut output, 1, no_credits()).unwrap();
 
     let result = String::from_utf8(output).unwrap();
     assert_eq!(result, "SSline-one\nSSline-two\n");
@@ -2830,7 +2873,7 @@ fn test_merge_segments_interleaved_sources() {
     drop(txo);
 
     let mut output = Vec::new();
-    app.merge_segments(&badges, rxo, &mut output, 1).unwrap();
+    app.merge_segments(&badges, rxo, &mut output, 1, no_credits()).unwrap();
 
     let result = String::from_utf8(output).unwrap();
     // Source 1 (ts=100) should come before Source 0 (ts=200)
@@ -2872,7 +2915,7 @@ fn test_merge_segments_out_of_order_shows_failed() {
     drop(txo);
 
     let mut output = Vec::new();
-    app.merge_segments(&badges, rxo, &mut output, 1).unwrap();
+    app.merge_segments(&badges, rxo, &mut output, 1, no_credits()).unwrap();
 
     let result = String::from_utf8(output).unwrap();
     // ts=200 flushed first (synced), then ts=100 arrives and gets flushed (failed because 200 > 100)
@@ -2887,7 +2930,7 @@ fn test_merge_segments_empty_channel() {
     drop(txo);
 
     let mut output = Vec::new();
-    app.merge_segments(&badges, rxo, &mut output, 1).unwrap();
+    app.merge_segments(&badges, rxo, &mut output, 1, no_credits()).unwrap();
 
     assert!(output.is_empty());
 }
@@ -2918,7 +2961,7 @@ fn test_merge_segments_flushes_window_when_inputs_close() {
     let (txr, rxr) = channel::bounded(1);
     std::thread::spawn(move || {
         let mut output = Vec::new();
-        let result = app.merge_segments(&badges, rxo, &mut output, 1);
+        let result = app.merge_segments(&badges, rxo, &mut output, 1, no_credits());
         txr.send(result.map(|_| output)).ok();
     });
 
@@ -2959,7 +3002,7 @@ fn test_merge_segments_flushes_output_before_waiting(#[case] record: bool, #[cas
             pending: Vec::new(),
             flushed: txf,
         };
-        app.merge_segments(&badges, rxo, &mut output, 1)
+        app.merge_segments(&badges, rxo, &mut output, 1, no_credits())
     });
 
     let flushed = rxf
@@ -3019,7 +3062,7 @@ fn test_merge_segments_multiple_lines_per_segment() {
     drop(txo);
 
     let mut output = Vec::new();
-    app.merge_segments(&badges, rxo, &mut output, 1).unwrap();
+    app.merge_segments(&badges, rxo, &mut output, 1, no_credits()).unwrap();
 
     let result = String::from_utf8(output).unwrap();
     // BTreeMap sorts by timestamp, so ts=100 (line-B) comes first
@@ -3050,7 +3093,7 @@ fn test_merge_segments_writes_entries_together() {
     drop(txo);
 
     let mut output = WriteProbe::default();
-    app.merge_segments(&badges, rxo, &mut output, 1).unwrap();
+    app.merge_segments(&badges, rxo, &mut output, 1, no_credits()).unwrap();
 
     assert_eq!(output.writes, [b"SSline-A\nSSline-B\nSSline-C\n".to_vec()]);
 }
@@ -3093,7 +3136,7 @@ fn test_merge_segments_text_stays_with_record_before_it() {
     drop(txo);
 
     let mut output = Vec::new();
-    app.merge_segments(&badges, rxo, &mut output, 1).unwrap();
+    app.merge_segments(&badges, rxo, &mut output, 1, no_credits()).unwrap();
 
     let result = String::from_utf8(output).unwrap();
     assert_eq!(result, "SSline-A\n  trace\nSSline-B\nSSline-C\n");
@@ -3118,7 +3161,7 @@ fn test_merge_segments_gap_without_timestamp_direct_output() {
     drop(txo);
 
     let mut output = Vec::new();
-    app.merge_segments(&badges, rxo, &mut output, 1).unwrap();
+    app.merge_segments(&badges, rxo, &mut output, 1, no_credits()).unwrap();
 
     let result = String::from_utf8(output).unwrap();
     // No timestamp available → gap written directly (raw, no sync indicator stripping)
@@ -3148,7 +3191,7 @@ fn test_merge_segments_gap_trimming_no_trailing_delimiter() {
     drop(txo);
 
     let mut output = Vec::new();
-    app.merge_segments(&badges, rxo, &mut output, 1).unwrap();
+    app.merge_segments(&badges, rxo, &mut output, 1, no_credits()).unwrap();
 
     let result = String::from_utf8(output).unwrap();
     assert_eq!(result, "  gap-no-delim\nSSline-A\n");
@@ -3182,7 +3225,7 @@ fn test_merge_segments_empty_gap_skipped() {
     drop(txo);
 
     let mut output = Vec::new();
-    app.merge_segments(&badges, rxo, &mut output, 1).unwrap();
+    app.merge_segments(&badges, rxo, &mut output, 1, no_credits()).unwrap();
 
     let result = String::from_utf8(output).unwrap();
     // Gap between lines: start = 0+8+1 = 9, end = 9 → start >= end, skipped
@@ -3225,7 +3268,7 @@ fn test_merge_segments_trailing_gap_with_source_history() {
     drop(txo);
 
     let mut output = Vec::new();
-    app.merge_segments(&badges, rxo, &mut output, 1).unwrap();
+    app.merge_segments(&badges, rxo, &mut output, 1, no_credits()).unwrap();
 
     let result = String::from_utf8(output).unwrap();
     // The trailing gap is sorted by line-B (ts=200), the record right before it.
@@ -3394,7 +3437,7 @@ fn test_block_scanner_continues_numbering_across_streams() {
     let scanner = Scanner::new(sfi, Delimiter::default());
     let (txi, rxi) = channel::unbounded();
 
-    let mut blocks = BlockScanner::new(&scanner, SEGMENT_SIZE);
+    let mut blocks = BlockScanner::new(&scanner, SEGMENT_SIZE, credits());
     blocks.scan(&mut Cursor::new(b"a1\na2\n".to_vec()), 0, &txi).unwrap();
     blocks.scan(&mut Cursor::new(b"b1\nb2\n".to_vec()), 0, &txi).unwrap();
     drop(txi);
@@ -3429,13 +3472,47 @@ fn test_block_scanner_stops_scanning_when_receiver_is_gone() {
     let (txi, rxi) = channel::unbounded::<(usize, usize, u64, Segment)>();
     drop(rxi);
 
-    let mut blocks = BlockScanner::new(&scanner, SEGMENT_SIZE);
+    let mut blocks = BlockScanner::new(&scanner, SEGMENT_SIZE, credits());
     let mut input = Cursor::new(b"a1\na2\na3\na4\n".to_vec());
     blocks.scan(&mut input, 0, &txi).unwrap();
 
     // Only the first segment was read, and its failed hand-off was not counted.
     assert_eq!(input.position(), SEGMENT_SIZE as u64);
     assert_eq!(blocks.block, 0);
+}
+
+/// FR-015a: an input runs ahead of the merger by no more blocks than it has credits for,
+/// however long the block the merger waits for takes, so the blocks waiting for it stay bounded.
+#[test]
+fn test_block_scanner_sends_only_blocks_with_credits() {
+    const SEGMENT_SIZE: usize = 3;
+
+    let sfi = Arc::new(SegmentBufFactory::new(SEGMENT_SIZE));
+    let scanner = Scanner::new(sfi, Delimiter::default());
+    let (credits, readers) = BlockCredits::new(1, 1);
+    let (txi, rxi) = channel::unbounded();
+    let mut blocks = BlockScanner::new(&scanner, SEGMENT_SIZE, input_credits(readers));
+    let mut input = Cursor::new(b"a1\na2\na3\na4\na5\na6\n".to_vec());
+
+    let sent = std::thread::scope(|scope| {
+        let reader = scope.spawn(|| blocks.scan(&mut input, 0, &txi));
+        // The timeout only keeps the test from hanging if a block is not sent.
+        let recv = || rxi.recv_timeout(Duration::from_secs(10)).expect("a block is sent").1;
+        // Nothing is given back while the blocks are on their way, so only the blocks with credits are sent.
+        let mut sent = vec![recv(), recv()];
+        // The merger takes the first one, which lets the next one be sent.
+        credits.give(0, 1);
+        sent.push(recv());
+        // Once the merger is gone, the reader stops waiting for credits.
+        drop(credits);
+        reader.join().unwrap().unwrap();
+        sent
+    });
+    drop(txi);
+
+    assert_eq!(sent, [0, 1, 2]);
+    assert_eq!(rxi.iter().count(), 0);
+    assert_eq!(blocks.block, 3);
 }
 
 /// FR-030, FR-031: an entry that reaches a stream in several reads is sent whole, also when it is longer than a segment.
@@ -3452,7 +3529,7 @@ fn test_block_scanner_sends_entry_read_in_parts(
     let sfi = Arc::new(SegmentBufFactory::new(segment_size));
     let scanner = Scanner::new(sfi, Delimiter::default());
     let (txi, rxi) = channel::unbounded();
-    let mut blocks = BlockScanner::new(&scanner, segment_size);
+    let mut blocks = BlockScanner::new(&scanner, segment_size, credits());
 
     blocks.scan(&mut ChunkedReader::new(chunks), 0, &txi).unwrap();
     drop(txi);
@@ -3474,7 +3551,7 @@ fn test_block_scanner_propagates_read_error() {
     let sfi = Arc::new(SegmentBufFactory::new(1024));
     let scanner = Scanner::new(sfi, Delimiter::default());
     let (txi, _rxi) = channel::unbounded();
-    let mut blocks = BlockScanner::new(&scanner, 1024);
+    let mut blocks = BlockScanner::new(&scanner, 1024, credits());
 
     assert!(blocks.scan(&mut FailingReader, 0, &txi).is_err());
     assert_eq!(blocks.block, 0);
@@ -3657,7 +3734,7 @@ fn test_block_scanner_start_sets_offsets_only() {
     let sfi = Arc::new(SegmentBufFactory::new(3));
     let scanner = Scanner::new(sfi, Delimiter::default());
     let (txi, rxi) = channel::unbounded();
-    let mut blocks = BlockScanner::new(&scanner, 3);
+    let mut blocks = BlockScanner::new(&scanner, 3, credits());
 
     blocks.scan(&mut Cursor::new(b"a1\na2\n".to_vec()), 0, &txi).unwrap();
     blocks.start(0);

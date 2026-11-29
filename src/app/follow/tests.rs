@@ -56,8 +56,13 @@ fn window(mem_limit: usize) -> MergeWindow<'static> {
     MergeWindow::new(b"\n", mem_limit, INTERVAL)
 }
 
-fn insert(window: &mut MergeWindow, (buf, index): (Vec<u8>, TimestampIndex), now: Instant) {
+fn insert(window: &mut MergeWindow, (buf, index): (Vec<u8>, TimestampIndex), now: Instant) -> usize {
     window.insert(0, buf.into(), index, now)
+}
+
+/// Takes the free credits of a reader, and returns how many of them were its own and how many were shared.
+fn free(credits: &InputCredits) -> (usize, usize) {
+    (credits.own.try_iter().count(), credits.shared.try_iter().count())
 }
 
 fn text_of(entry: &Entry) -> String {
@@ -534,4 +539,78 @@ fn test_merge_writer_resumes_split_entry_with_input_badge() {
         .unwrap();
 
     assert_eq!(String::from_utf8(output).unwrap(), "  #1 xx\n  #1 yyzz\n");
+}
+
+/// FR-015a: the window tells how many blocks it took in order, so that as many more can be sent to it,
+/// and a block that comes before its turn counts only once the blocks before it come.
+#[rstest]
+#[case::in_order(&[0, 1, 2], &[1, 1, 1])]
+#[case::early(&[1, 2, 0], &[0, 0, 3])]
+#[case::gap_filled_in_steps(&[2, 0, 1, 3], &[0, 1, 2, 1])]
+fn test_merge_window_insert_returns_blocks_taken(#[case] blocks: &[usize], #[case] expected: &[usize]) {
+    let mut window = window(usize::MAX);
+    let now = Instant::now();
+    let taken = blocks
+        .iter()
+        .map(|&n| insert(&mut window, text(n, &format!("b{n}")), now))
+        .collect::<Vec<_>>();
+
+    assert_eq!(taken, expected);
+    assert_eq!(drain(&mut window, now, true), ["b0", "b1", "b2", "b3"][..blocks.len()]);
+}
+
+/// FR-015a: an input can take the shared credits and its own one, but not the own credit of another input.
+#[test]
+fn test_block_credits_bound_blocks_of_all_inputs() {
+    let (_credits, readers) = BlockCredits::new(2, 2);
+
+    let taken = readers.iter().map(free).collect::<Vec<_>>();
+
+    assert_eq!(taken, [(1, 2), (1, 0)]);
+}
+
+/// FR-015a: a credit given back goes to the own credit of its input first, and to the shared ones once that is free.
+#[rstest]
+#[case::own(1, (1, 0))]
+#[case::shared(3, (1, 2))]
+fn test_block_credits_give_back_own_credit_first(#[case] given: usize, #[case] expected: (usize, usize)) {
+    let (credits, readers) = BlockCredits::new(2, 1);
+    free(&readers[0]);
+
+    credits.give(0, given);
+
+    assert_eq!(free(&readers[0]), expected);
+}
+
+/// FR-015a: a reader waiting for a credit takes the one given back, its own one or a shared one given back for
+/// another input.
+#[rstest]
+#[case::own(0, 1)]
+#[case::shared(1, 2)]
+fn test_input_credits_take_waits_for_credit_given_back(#[case] input: usize, #[case] given: usize) {
+    let (credits, readers) = BlockCredits::new(1, 2);
+    readers.iter().for_each(|reader| _ = free(reader));
+
+    let reader = readers.into_iter().next().expect("a reader");
+    let (tx, rx) = channel::bounded(1);
+    // The thread is not joined, so that the test fails instead of hanging if no credit is taken.
+    std::thread::spawn(move || tx.send(reader.take()));
+    credits.give(input, given);
+    let taken = rx.recv_timeout(Duration::from_secs(10));
+
+    assert_eq!(taken, Ok(true));
+}
+
+/// FR-015a: once the merger is gone, a reader takes the credits that are left, and then stops waiting for more.
+#[rstest]
+#[case::own_free(0, 2)]
+#[case::own_taken(1, 1)]
+fn test_input_credits_take_until_disconnected(#[case] own_taken: usize, #[case] expected: usize) {
+    let (credits, readers) = BlockCredits::new(1, 1);
+    readers[0].own.try_iter().take(own_taken).for_each(drop);
+    drop(credits);
+
+    let taken = std::iter::from_fn(|| readers[0].take().then_some(())).count();
+
+    assert_eq!(taken, expected);
 }
