@@ -3,10 +3,14 @@
 # Each case runs in each of its modes at two sizes of one dimension, the second `factor` times the first, and checks:
 # * that the output is exactly what the input should give,
 # * that CPU time and peak memory grow with that dimension no faster than the case allows: as a ratio of the two runs,
-#   `constant` allows `slack` and `linear` allows `factor * slack`; a case can give a mode its own growth.
+#   `constant` allows `slack` and `linear` allows `factor * slack`; a case can give a mode its own growth. In the follow
+#   modes, the constant peak memory of an input with an entry over the limit may also exceed that by the parts of the
+#   limit's size that can pile up in their threads, counted by `FOLLOW_PARTS` in `scripts/stress-test.py`.
 #
 # Sizes come from the profile, so the same cases run in `just ci` and larger in `just stress-test full`. They should be
-# well above the memory hl takes regardless of input, a few tens of MiB, or that memory hides the growth.
+# well above the memory hl takes regardless of input, a few tens of MiB, or that memory hides the growth. The quick
+# `limit` is the exception: it is kept small for the parts that pile up in following, so the checks that scale it are
+# weak.
 # A check that fails because of an open issue is listed under `known`, keyed by `mode.check`; it is reported but does
 # not fail the run, and it fails the run once it passes, so the entry is removed with the fix. An entry for a check that
 # fails only on some platforms names them, as in `{ issue = "#N", os = ["linux"] }`. An entry for a check that fails only
@@ -14,7 +18,7 @@
 
 [profiles.quick]
 line = "32MiB"    # length of a line over the limit
-limit = "8MiB"    # --max-message-size
+limit = "2MiB"    # --max-message-size, small next to the line, so that parts that pile up in following hide no growth
 input = "32MiB"   # total size of inputs made of short lines
 factor = 4
 slack = 1.6

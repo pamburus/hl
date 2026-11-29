@@ -8,7 +8,7 @@ Runs a built `hl` on large inputs in each of its modes (`cat`, sorting a file, s
 
 - **Output**: exactly what the input should give
 - **CPU time**: the ratio of the two runs stays within what the case allows, so a change from linear to quadratic fails
-- **Peak memory**: the ratio of the two runs stays within what the case allows, so data that cannot be parsed does not pile up
+- **Peak memory**: the ratio of the two runs stays within what the case allows, so data that cannot be parsed does not pile up. In the follow modes, the constant peak memory of an input with an entry longer than `--max-message-size` may also exceed that by as many parts of that size as can pile up in their threads, counted by `FOLLOW_PARTS` in [`stress-test.py`](stress-test.py): they pass such an entry through their threads in parts, and how many of them pile up when the output falls behind depends on timing. The follow modes run with a fixed number of processing threads, so that this does not depend on the machine
 
 Comparing two runs of the same build makes the checks independent of how fast the machine is.
 

@@ -27,14 +27,24 @@ CHUNK = 1 << 20
 BATCH = 1 << 16
 # A run may exceed its limit by this much CPU time, a few scheduler ticks that do not depend on the input size.
 CPU_NOISE = 0.02
+# The number of processing threads of following, fixed so that the memory a run can take does not depend on the machine.
+CONCURRENCY = 2
+# Following passes an entry over the limit through its threads in parts of the limit's size. When the output falls
+# behind, as on a busy machine, parts pile up, and how many depends on timing. Each of these can hold some at once:
+# * the reader: one part, and one more for a file, see #1734,
+# * each of the two channels: one part,
+# * each thread: two parts, as it copies the first and the last part of an entry,
+# * the merger: one part, and one less than the number of threads while it waits for a part to come in order.
+# So a follow run of an input with an entry over the limit may exceed its peak memory limit by that many parts, #1839.
+FOLLOW_PARTS = 3 * CONCURRENCY + 4
 
 MODES = {
     "cat": [],
     "sort-file": ["-s"],
     "sort-stdin": ["-s"],
     "sort-gz": ["-s"],
-    "follow-stdin": ["-F"],
-    "follow-file": ["-F"],
+    "follow-stdin": ["-F", "-C", str(CONCURRENCY)],
+    "follow-file": ["-F", "-C", str(CONCURRENCY)],
 }
 
 
@@ -399,7 +409,7 @@ def main():
                 continue
 
             dim = case["scale"]
-            runs, diffs = {m: [] for m in modes}, {m: [] for m in modes}
+            runs, diffs, limits, long = {m: [] for m in modes}, {m: [] for m in modes}, [], False
             for step, mul in enumerate((1, factor)):
                 s = dict(sizes)
                 s[dim] *= mul
@@ -409,6 +419,8 @@ def main():
                 workdir.mkdir(parents=True)
                 writes = make_input(case["input"], s["line"], s["input"])
                 args = ["--max-message-size", str(s["limit"])]
+                limits.append(s["limit"])
+                long |= any(isinstance(item, Text) and item.size > s["limit"] for write in writes for item in write)
                 for mode in modes:
                     expected = expected_file(workdir, writes, mode, fmt)
                     # The fastest of several runs is the least disturbed by the rest of the machine.
@@ -440,7 +452,10 @@ def main():
                 ok, text = ratio_check(max(a.cpu, 1e-3), b.cpu, case["cpu"], factor, slack, shown, CPU_NOISE)
                 report(name, mode, "cpu", ok, f"{sizes_text} {text}")
                 growth = mode_growth(case["rss"], mode)
-                ok, text = ratio_check(a.rss, b.rss, growth, factor, slack, f"{a.rss >> 20}→{b.rss >> 20} MiB")
+                # Linear growth already allows for parts that pile up, as they grow with the limit.
+                piles = mode.startswith("follow") and long and growth == "constant"
+                noise = FOLLOW_PARTS * limits[1] if piles else 0
+                ok, text = ratio_check(a.rss, b.rss, growth, factor, slack, f"{a.rss >> 20}→{b.rss >> 20} MiB", noise)
                 report(name, mode, "rss", ok, f"{sizes_text} {text}")
     finally:
         if opts.keep:
