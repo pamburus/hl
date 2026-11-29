@@ -336,8 +336,10 @@ pub trait Search {
 
     /// Searches for the delimiter in the buffer from the left, telling apart what is known about each edge of it.
     ///
-    /// The `start` flag tells that a delimiter at the start of the buffer is one, as at the start of the data, or in a
-    /// part of a large entry after what [`Search::start_after`] tells.
+    /// The `start` flag tells that a delimiter at the start of the buffer is found as anywhere else in it, not taken as
+    /// the end of one that begins before the buffer, as at the start of the data, or in a part of a large entry after
+    /// what [`Search::start_after`] tells. Whether it ends a message is then up to the searcher, as for any other
+    /// delimiter it finds.
     /// The `end` flag tells that the buffer ends at the end of the data, as the `edge` of [`Search::search_r`] does,
     /// and not, as in a part of a large entry, that the data may go on after it.
     /// The default calls [`Search::search_l`] with `start`, for a searcher that does not need `end` to decide a

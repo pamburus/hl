@@ -124,6 +124,11 @@ fn test_auto_search_l_edge_cases(#[case] input: &[u8], #[case] edge: bool, #[cas
 #[case(b"\n}", true, Some(0..1))]
 #[case(b"\n ", true, Some(0..1))]
 #[case(b"\nline", true, Some(0..1))]
+#[case(b"\r\n}", true, Some(0..2))]
+#[case(b"\r\n ", true, Some(0..2))]
+#[case(b"\r\n\t", true, Some(0..2))]
+#[case(b"\r", true, None)]
+#[case(b"x\n}\nz", true, Some(3..4))]
 fn test_auto_search_l_edge_mode_at_buffer_start(
     #[case] input: &[u8],
     #[case] edge: bool,
@@ -352,15 +357,21 @@ fn test_auto_search_l_within_whitespace_at_end_continues(
     assert_eq!(searcher.search_l_within(input, true, end), expected);
 }
 
-// A `\n` that starts the buffer is found only when `start` tells that nothing is before it.
+// A `\n` that starts the buffer is found only when `start` tells that it is not the end of a `\r\n` before the buffer,
+// and then ends a line that the line after it may continue, as any other `\n` does.
 #[rstest]
-#[case::start(true, Some(0..1))]
-#[case::inside(false, Some(2..3))]
-fn test_auto_search_l_within_newline_at_start(#[case] start: bool, #[case] expected: Option<Range<usize>>) {
-    assert_eq!(
-        PrettyCompatibleSearcher.search_l_within(b"\nb\nc", start, false),
-        expected
-    );
+#[case::start(b"\nb\nc", true, Some(0..1))]
+#[case::inside(b"\nb\nc", false, Some(2..3))]
+#[case::start_indent(b"\n  x\nz", true, Some(4..5))]
+#[case::start_tab(b"\n\tx\nz", true, Some(3..4))]
+#[case::start_close(b"\n}\nz", true, Some(2..3))]
+#[case::start_crlf_indent(b"\r\n  x\nz", true, Some(5..6))]
+fn test_auto_search_l_within_newline_at_start(
+    #[case] input: &[u8],
+    #[case] start: bool,
+    #[case] expected: Option<Range<usize>>,
+) {
+    assert_eq!(PrettyCompatibleSearcher.search_l_within(input, start, false), expected);
 }
 
 // Test all continuation characters systematically
