@@ -328,9 +328,24 @@ fn test_auto_search_l_whitespace_only_line(#[case] input: &[u8], #[case] expecte
 #[case::crlf_tab_more(b"a\r\n \t", false, None)]
 #[case::text_end(b"a\n b", true, None)]
 #[case::whitespace_only_line_more(b"a\n \nb", false, Some(1..2))]
-fn test_auto_search_l_within_whitespace_only_line(
+fn test_auto_search_l_whitespace_only_line_at_end(
     #[case] input: &[u8],
-    #[case] end: bool,
+    #[case] edge: bool,
+    #[case] expected: Option<Range<usize>>,
+) {
+    let searcher = PrettyCompatibleSearcher;
+    assert_eq!(searcher.search_l(input, edge), expected);
+}
+
+// In a part of a large entry, spaces and tabs that run up to the end of the buffer continue the line before them, also
+// when the reader has read all the data available so far, as the line may still go on after that.
+#[rstest]
+#[case::spaces(b"a\n  ", None)]
+#[case::crlf_tab(b"a\r\n \t", None)]
+#[case::whitespace_only_line(b"a\n \nb", Some(1..2))]
+fn test_auto_search_l_within_whitespace_at_end_continues(
+    #[case] input: &[u8],
+    #[values(false, true)] end: bool,
     #[case] expected: Option<Range<usize>>,
 ) {
     let searcher = PrettyCompatibleSearcher;

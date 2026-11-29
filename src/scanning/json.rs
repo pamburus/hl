@@ -55,8 +55,15 @@ impl Search for JsonDelimitSearcher {
 
     #[inline]
     fn search_l(&self, buf: &[u8], edge: bool) -> Option<Range<usize>> {
+        self.search_l_within(buf, edge, edge)
+    }
+
+    /// A boundary after a `}` that runs up to the end of the buffer needs `end`, as the next object, or something else
+    /// than JSON, has to start after it.
+    #[inline]
+    fn search_l_within(&self, buf: &[u8], start: bool, end: bool) -> Option<Range<usize>> {
         for i in memchr2_iter(b'{', b'}', buf) {
-            if let Some(range) = resolve_delimiter(buf, i, edge, edge) {
+            if let Some(range) = resolve_delimiter(buf, i, start, end) {
                 return Some(range);
             }
         }

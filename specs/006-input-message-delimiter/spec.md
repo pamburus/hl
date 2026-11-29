@@ -3,7 +3,7 @@
 **Feature Name:** Input Message Delimiter  
 **Feature ID:** 006-input-message-delimiter  
 **Status:** Existing Implementation (Documented)  
-**Last Updated:** 2025-11-02, 2026-11-28 (issue #1775: raw content in following mode and with `--input-format`), 2026-11-28 (issue #1816: whitespace-only lines are not continuation lines), 2026-11-29 (issue #1842: CR-only line endings are not split in auto mode)  
+**Last Updated:** 2025-11-02, 2026-11-28 (issue #1775: raw content in following mode and with `--input-format`), 2026-11-28 (issue #1816: whitespace-only lines are not continuation lines), 2026-11-29 (issue #1842: CR-only line endings are not split in auto mode), 2026-11-29 (issue #1862: JSON objects larger than the buffer)  
 
 **Amendment input** (issue #1775): "Several input specs say that in following mode, lines that are not records, empty lines and records with unrecognized timestamps are discarded, the same as in sorting mode. Follow mode on `develop` shows all of them, so the specs and the code disagree. [...] So in follow mode the rule depends on filters and on the input format, as in concatenation mode, and not on the mode the way it does when sorting. [...] Following mode: the follow mode spec. That spec is not on `develop` yet, so until it lands, the fix can state the follow mode rule above in the input specs, and the follow mode work then moves it into its spec."
 
@@ -14,6 +14,8 @@
 **Amendment input** (issue #1842): "Spec 006 contradicts itself on CR-only line endings in the default (auto) mode. [...] The code follows the clarification: in auto mode a lone `\r` is never a delimiter, so CR-only input is one message. [...] The spec says which behaviour is meant, and the code follows it."
 
 **Amendment input** (issue #1842, maintainer): "Doc-only, specs and other places where it is misdocumented."
+
+**Amendment input** (issue #1862): "With `--input-format json`, a pretty-printed JSON entry that is larger than the buffer is dropped, or cut in two, when a read part of it ends right after an inner `}` and a newline. [...] The entry is shown as one record, as v0.36.5 does."
 
 ## Clarifications
 
@@ -155,6 +157,11 @@ This feature operates at the input layer before any parsing, allowing flexibilit
 - A CR that is not followed by LF is message content, not a delimiter, so input with CR-only line endings is one message; `--delimiter cr` splits it
 - A line that starts with `}`, a space or a tab continues the message before it, so that pretty-printed JSON objects are read as one message
 - A line holding only spaces and tabs is an empty message, as a completely blank line is, and does not continue the message before it; this also ends a pretty-printed JSON object that contains such a line
+
+**JSON Objects:**
+- With `--input-format json` and without `--allow-prefix`, the default delimiter splits messages between JSON objects instead of at each line break, so that pretty-printed JSON objects are read as one message
+- A message ends at whitespace that holds a line break and comes after a `}` or before a `{`, unless the JSON around it shows that the object goes on: a `,`, `[`, `]` or `}` after the whitespace, or a `,`, `[` or `:` before it
+- Outside follow mode, when a message larger than the buffer (`--buffer-size`) is read in parts, a `}` at the end of a part followed by a line break ends the message only when what follows the line break does, as it would if the message were read at once
 
 ### Processing Pipeline
 

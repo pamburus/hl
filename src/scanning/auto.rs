@@ -52,32 +52,19 @@ impl Search for PrettyCompatibleSearcher {
     }
 
     /// Whitespace that runs up to the end of the buffer is a whitespace-only line with `edge`, which tells that the
-    /// buffer holds whole entries, see [`Self::search_l_within`].
+    /// buffer holds whole entries.
     #[inline]
     fn search_l(&self, buf: &[u8], edge: bool) -> Option<Range<usize>> {
-        self.search_l_within(buf, edge, edge)
+        search_l(buf, edge, if edge { Lookahead::END } else { Lookahead::MORE })
     }
 
-    /// Whitespace that runs up to the end of the buffer continues the line before it unless `end` tells that the
-    /// buffer ends at the end of the data, as the line may go on after it, as when a large entry is read in parts.
+    /// Whitespace that runs up to the end of the buffer continues the line before it, also with `end`, which a reader
+    /// passes once it has read all the data available so far, as the line may still go on after that, see
+    /// [`Self::search_r`].
     #[inline]
     fn search_l_within(&self, buf: &[u8], start: bool, end: bool) -> Option<Range<usize>> {
-        let after = if end { Lookahead::END } else { Lookahead::MORE };
-        let mut l = 0;
-        while let Some(range) = NewlineSearcher.search_l(&buf[l..], start) {
-            let range = (l + range.start)..(l + range.end);
-
-            if start && range.start == 0 {
-                return Some(range);
-            }
-
-            if !after.continued_by(&buf[range.end..]) {
-                return Some(range);
-            }
-
-            l = range.end;
-        }
-        None
+        _ = end;
+        search_l(buf, start, Lookahead::MORE)
     }
 
     #[inline]
@@ -113,6 +100,27 @@ fn search_r(buf: &[u8], mut r: usize, start: bool, after: Lookahead) -> Option<R
         }
 
         r = range.start;
+    }
+    None
+}
+
+/// Searches for the delimiter from the left in `buf`, where `after` describes the data after `buf`, see
+/// [`Lookahead::continues`]. With `start`, a `\n` that starts the buffer is found as it is.
+#[inline]
+fn search_l(buf: &[u8], start: bool, after: Lookahead) -> Option<Range<usize>> {
+    let mut l = 0;
+    while let Some(range) = NewlineSearcher.search_l(&buf[l..], start) {
+        let range = (l + range.start)..(l + range.end);
+
+        if start && range.start == 0 {
+            return Some(range);
+        }
+
+        if !after.continued_by(&buf[range.end..]) {
+            return Some(range);
+        }
+
+        l = range.end;
     }
     None
 }
