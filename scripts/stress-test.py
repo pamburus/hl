@@ -33,6 +33,7 @@ from pathlib import Path
 from typing import IO, Any
 
 from lib.cmd import SHOWN, UTF8, executable
+from lib.size import format_size, parse_size
 
 CASES = Path(__file__).with_suffix(".toml")
 CHUNK = 1 << 20
@@ -51,23 +52,6 @@ MODES = {
 
 # A case or a profile of stress-test.toml.
 type Table = dict[str, Any]
-
-
-def parse_size(s: str) -> int:
-    """Return a size given in bytes, KiB, MiB or GiB, in bytes."""
-    m = re.fullmatch(r"(\d+)\s*(|KiB|MiB|GiB)", s)
-    if not m:
-        msg = f"invalid size: {s}"
-        raise ValueError(msg)
-    return int(m[1]) << {"": 0, "KiB": 10, "MiB": 20, "GiB": 30}[m[2]]
-
-
-def format_size(n: int) -> str:
-    """Return a size in the largest unit that divides it."""
-    for unit, shift in (("GiB", 30), ("MiB", 20), ("KiB", 10)):
-        if n >= 1 << shift and n % (1 << shift) == 0:
-            return f"{n >> shift}{unit}"
-    return str(n)
 
 
 # --- inputs
