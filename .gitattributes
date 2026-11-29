@@ -8,3 +8,57 @@ justfile text eol=lf
 
 # Keep the line endings of fixtures whose exact bytes the tests depend on
 src/testing/assets/fixtures/delimiter/** -text
+
+# Review level, read by the review tooling from the target branch: a change gets a deeper review when it touches a
+# path marked `review=high`, and a lighter one when it touches only paths marked `review=low`. Later lines override
+# earlier ones, so the broad lines come first. Lowering the level of a path needs the maintainer's approval: removing
+# `review=high` or narrowing its pattern, and adding `review=low` or widening its pattern.
+
+# Spec kit tooling
+.specify/**                                  review=low
+
+# Unsafe code and platform FFI
+src/output/closed/**                         review=high
+src/signal_windows.rs                        review=high
+crates/fsio/src/*/**                         review=high
+crates/fsmon/src/*/**                        review=high
+
+# Persisted index format
+schema/index.capnp                           review=high
+src/index.rs                                 review=high
+src/index/**                                 review=high
+src/index_capnp.rs                           review=high
+
+# Config and theme compatibility
+schema/json/**                               review=high
+etc/defaults/config*.toml                    review=high
+src/settings.rs                              review=high
+src/settings/**                              review=high
+
+# CLI compatibility
+src/cli.rs                                   review=high
+
+# Release and branch automation: workflows that publish releases, push to branches or run on privileged triggers
+# (pull_request_target, workflow_run), and the actions and scripts they run
+.github/actions/setup-git-cliff/**           review=high
+.github/workflows/auto-merge-dependabot.yml  review=high
+.github/workflows/build.yml                  review=high
+.github/workflows/label-resolved-issues.yml  review=high
+.github/workflows/nix-update.yml             review=high
+.github/workflows/perf-gate-report.yml       review=high
+.github/workflows/regenerate-capnp.yml       review=high
+.github/workflows/release.yml                review=high
+.github/workflows/retarget-pr.yml            review=high
+.github/workflows/update.yml                 review=high
+cliff.toml                                   review=high
+contrib/bin/regenerate-capnp.sh              review=high
+scripts/cargo-update-filter.py               review=high
+scripts/cargo-update-to-table.py             review=high
+scripts/cliff-merged-pr.py                   review=high
+scripts/label-resolved-issues.py             review=high
+scripts/sync-issue-statuses.py               review=high
+scripts/lib/**                               review=high
+
+# Tests and their data keep the default level, also under the paths above
+**/tests.rs                                  !review
+**/testdata/**                               !review
