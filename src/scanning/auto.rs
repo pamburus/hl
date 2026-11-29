@@ -53,14 +53,28 @@ impl Search for PrettyCompatibleSearcher {
 
     /// Whitespace that runs up to the end of the buffer is a whitespace-only line with `edge`, which tells that the
     /// buffer holds whole entries.
+    ///
+    /// With `edge`, the buffer starts at the start of the data, so a delimiter that starts it ends an empty message,
+    /// whatever the line after it is.
     #[inline]
     fn search_l(&self, buf: &[u8], edge: bool) -> Option<Range<usize>> {
-        search_l(buf, edge, if edge { Lookahead::END } else { Lookahead::MORE })
+        if !edge {
+            return search_l(buf, false, Lookahead::MORE);
+        }
+        // A `\n` or `\r\n` that starts the buffer fits in its first 2 bytes; searching only those keeps the whole buffer
+        // to a single search when the buffer starts otherwise.
+        NewlineSearcher
+            .search_l(&buf[..buf.len().min(2)], true)
+            .filter(|range| range.start == 0)
+            .or_else(|| search_l(buf, true, Lookahead::END))
     }
 
     /// Whitespace that runs up to the end of the buffer continues the line before it, also with `end`, which a reader
     /// passes once it has read all the data available so far, as the line may still go on after that, see
     /// [`Self::search_r`].
+    ///
+    /// The buffer is a part of a message that goes on before it, so a `\n` that starts the buffer ends a line of that
+    /// message, which the line after it may continue, as any other `\n` does.
     #[inline]
     fn search_l_within(&self, buf: &[u8], start: bool, end: bool) -> Option<Range<usize>> {
         _ = end;
@@ -105,16 +119,13 @@ fn search_r(buf: &[u8], mut r: usize, start: bool, after: Lookahead) -> Option<R
 }
 
 /// Searches for the delimiter from the left in `buf`, where `after` describes the data after `buf`, see
-/// [`Lookahead::continues`]. With `start`, a `\n` that starts the buffer is found as it is.
+/// [`Lookahead::continues`]. With `start`, a `\n` that starts the buffer is a delimiter, not the end of a `\r\n` whose
+/// `\r` is before the buffer.
 #[inline]
 fn search_l(buf: &[u8], start: bool, after: Lookahead) -> Option<Range<usize>> {
     let mut l = 0;
     while let Some(range) = NewlineSearcher.search_l(&buf[l..], start) {
         let range = (l + range.start)..(l + range.end);
-
-        if start && range.start == 0 {
-            return Some(range);
-        }
 
         if !after.continued_by(&buf[range.end..]) {
             return Some(range);

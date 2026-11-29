@@ -14,6 +14,22 @@ impl Read for FailingReader {
     }
 }
 
+/// Checks that `input`, read with `delimiter` in parts of 8 bytes and joined into segments of up to 64 bytes, gives
+/// complete segments with the `expected` data.
+fn assert_jumbo_segments(delimiter: Delimiter, input: &str, expected: &[&str]) {
+    let scanner = Scanner::new(Arc::new(SegmentBufFactory::new(8)), delimiter);
+    let joined = scanner
+        .items(&mut Cursor::new(input.as_bytes()))
+        .with_max_segment_size(64)
+        .collect::<Result<Vec<_>>>()
+        .unwrap();
+    let expected: Vec<_> = expected
+        .iter()
+        .map(|entry| Segment::Complete(entry.as_bytes().into()))
+        .collect();
+    assert_eq!(joined, expected);
+}
+
 #[test]
 fn test_empty() {
     let searcher = b'/'.into_searcher();
@@ -1047,17 +1063,21 @@ fn test_jumbo_json_part_ends_after_inner_brace() {
 #[case::after_object("{\"a\":\"bcdef\"}\n  {\"x\":1}\n", &["{\"a\":\"bcdef\"}\n  ", "{\"x\":1}\n"])]
 #[case::after_text("abcdefgh\n{\"x\":1}\n", &["abcdefgh\n", "{\"x\":1}\n"])]
 fn test_jumbo_json_part_starts_with_object(#[case] input: &str, #[case] expected: &[&str]) {
-    let scanner = Scanner::new(Arc::new(SegmentBufFactory::new(8)), Delimiter::Json);
-    let joined = scanner
-        .items(&mut Cursor::new(input.as_bytes()))
-        .with_max_segment_size(64)
-        .collect::<Result<Vec<_>>>()
-        .unwrap();
-    let expected: Vec<_> = expected
-        .iter()
-        .map(|entry| Segment::Complete(entry.as_bytes().into()))
-        .collect();
-    assert_eq!(joined, expected);
+    assert_jumbo_segments(Delimiter::Json, input, expected);
+}
+
+/// A part of an auto-mode message larger than the buffer that starts with the line break before a line continues the
+/// message with that line if it starts with `}`, a space or a tab, as when the message is read at once, see spec 006,
+/// Auto-Detection.
+#[rstest]
+#[case::indent("abcdefgh\n  xy\nz\n", &["abcdefgh\n  xy\n", "z\n"])]
+#[case::tab("abcdefgh\n\txy\nz\n", &["abcdefgh\n\txy\n", "z\n"])]
+#[case::close("abcdefgh\n}\nz\n", &["abcdefgh\n}\n", "z\n"])]
+#[case::crlf_indent("abcdefg\r\n  xy\nz\n", &["abcdefg\r\n  xy\n", "z\n"])]
+#[case::other("abcdefgh\nz\n", &["abcdefgh\n", "z\n"])]
+#[case::blank("abcdefgh\n  \nz\n", &["abcdefgh\n", "  \nz\n"])]
+fn test_jumbo_auto_part_starts_with_newline(#[case] input: &str, #[case] expected: &[&str]) {
+    assert_jumbo_segments(Delimiter::PrettyCompatible, input, expected);
 }
 
 #[test]
