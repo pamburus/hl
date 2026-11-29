@@ -328,8 +328,25 @@ pub trait Search {
     }
 
     /// Searches for the delimiter in the buffer from the left.
+    ///
+    /// The `edge` flag tells that the buffer starts at the start of the data, and, for a searcher that looks at the end
+    /// of the buffer too, that it ends at the end of the data, see [`Search::search_l_within`].
     #[must_use]
     fn search_l(&self, buf: &[u8], edge: bool) -> Option<Range<usize>>;
+
+    /// Searches for the delimiter in the buffer from the left, telling apart what is known about each edge of it.
+    ///
+    /// The `start` flag tells that the buffer starts at the start of the data.
+    /// The `end` flag tells that the buffer ends at the end of the data, and not, as in a part of a large entry, that
+    /// the data may go on after it.
+    /// The default calls [`Search::search_l`] with `start`, for a searcher that does not need `end` to decide a
+    /// delimiter.
+    #[must_use]
+    #[inline]
+    fn search_l_within(&self, buf: &[u8], start: bool, end: bool) -> Option<Range<usize>> {
+        _ = end;
+        self.search_l(buf, start)
+    }
 
     /// Searches for a partial match of the delimiter at the right edge of the buffer.
     ///
@@ -401,6 +418,11 @@ impl Search for Box<dyn Search> {
     }
 
     #[inline(always)]
+    fn search_l_within(&self, buf: &[u8], start: bool, end: bool) -> Option<Range<usize>> {
+        self.as_ref().search_l_within(buf, start, end)
+    }
+
+    #[inline(always)]
     fn partial_match_r(&self, buf: &[u8]) -> Option<usize> {
         self.as_ref().partial_match_r(buf)
     }
@@ -430,6 +452,11 @@ impl Search for Arc<dyn Search> {
     #[inline(always)]
     fn search_l(&self, buf: &[u8], edge: bool) -> Option<Range<usize>> {
         self.as_ref().search_l(buf, edge)
+    }
+
+    #[inline(always)]
+    fn search_l_within(&self, buf: &[u8], start: bool, end: bool) -> Option<Range<usize>> {
+        self.as_ref().search_l_within(buf, start, end)
     }
 
     #[inline(always)]
@@ -931,8 +958,9 @@ impl<'a, 'b, D: Delimit> ScannerIter<'a, 'b, D> {
         let buf = self.next.data();
         let bs = buf.len();
         // An incomplete token ends at the first delimiter, and the tokens after it start a new segment.
+        // The rest of the token may follow the buffer, so its end is not taken as the end of the data.
         let found = if self.placement.is_some() {
-            self.searcher.search_l(buf, true)
+            self.searcher.search_l_within(buf, true, false)
         } else {
             self.searcher.search_r(buf, edge)
         };

@@ -51,18 +51,27 @@ impl Search for PrettyCompatibleSearcher {
         AnyLookahead::Auto(Lookahead::from(after).fold(buf))
     }
 
+    /// Whitespace that runs up to the end of the buffer is a whitespace-only line with `edge`, which tells that the
+    /// buffer holds whole entries, see [`Self::search_l_within`].
     #[inline]
     fn search_l(&self, buf: &[u8], edge: bool) -> Option<Range<usize>> {
+        self.search_l_within(buf, edge, edge)
+    }
+
+    /// Whitespace that runs up to the end of the buffer continues the line before it unless `end` tells that the
+    /// buffer ends at the end of the data, as the line may go on after it, as when a large entry is read in parts.
+    #[inline]
+    fn search_l_within(&self, buf: &[u8], start: bool, end: bool) -> Option<Range<usize>> {
+        let after = if end { Lookahead::END } else { Lookahead::MORE };
         let mut l = 0;
-        while let Some(range) = NewlineSearcher.search_l(&buf[l..], edge) {
+        while let Some(range) = NewlineSearcher.search_l(&buf[l..], start) {
             let range = (l + range.start)..(l + range.end);
 
-            if edge && range.start == 0 {
+            if start && range.start == 0 {
                 return Some(range);
             }
 
-            // The data may go on after the buffer, as when a large entry is read in parts.
-            if !Lookahead::MORE.continued_by(&buf[range.end..]) {
+            if !after.continued_by(&buf[range.end..]) {
                 return Some(range);
             }
 

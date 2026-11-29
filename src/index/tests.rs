@@ -6,6 +6,7 @@ use std::{path::Component, time::Duration};
 
 use crate::vfs::{self, MockFileSystem};
 use assert_matches::assert_matches;
+use rstest::rstest;
 
 struct FailingReader;
 
@@ -644,17 +645,19 @@ fn test_indexer_long_entry_ending_on_buffer_boundary() {
     assert_eq!(index.source.stat.entries_invalid, 2);
 }
 
-// A whitespace-only line does not join the logfmt record before it, so both records are indexed as valid
-// (spec 006, Auto-Detection). Indexes cached before this rule miss the first record, so the index version changed.
-#[test]
-fn test_indexer_whitespace_only_line_after_logfmt_record() {
+// A whitespace-only line does not join the logfmt record before it, also when it ends the file without a trailing
+// newline, so the records are indexed as valid (spec 006, Auto-Detection). Indexes cached before this rule miss the
+// first record, so the index version changed.
+#[rstest]
+#[case::between(&b"ts=2024-01-01T00:00:00Z level=info msg=a\n   \nts=2024-01-01T00:00:01Z level=info msg=b\n"[..], 2)]
+#[case::at_end(&b"ts=2024-01-01T00:00:00Z level=info msg=a\n   "[..], 1)]
+fn test_indexer_whitespace_only_line_after_logfmt_record(#[case] data: &[u8], #[case] valid: u64) {
     use crate::scanning::Delimiter;
 
     let fs = vfs::mem::FileSystem::new();
 
     let mut file = fs.create(&PathBuf::from("test.log")).unwrap();
-    file.write_all(b"ts=2024-01-01T00:00:00Z level=info msg=a\n   \nts=2024-01-01T00:00:01Z level=info msg=b\n")
-        .unwrap();
+    file.write_all(data).unwrap();
 
     let indexer = Indexer::new(
         1,
@@ -667,7 +670,7 @@ fn test_indexer_whitespace_only_line_after_logfmt_record() {
 
     let index = indexer.index(&PathBuf::from("test.log")).unwrap();
 
-    assert_eq!(index.source.stat.entries_valid, 2);
+    assert_eq!(index.source.stat.entries_valid, valid);
 }
 
 #[test]
