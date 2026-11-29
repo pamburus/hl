@@ -178,6 +178,25 @@ jobs:
         timeout-minutes: 5
         run: scripts/lint-python.py
 
+  # Lints the workflows with actionlint and the shell scripts with shellcheck, see scripts/README.md.
+  shell-lint:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          # The linters are pinned in the script that runs them.
+          enable-cache: true
+          cache-dependency-glob: scripts/lint-shell.py
+
+      - name: Lint workflows and shell scripts
+        timeout-minutes: 5
+        run: scripts/lint-shell.py
+
   stress-test:
     runs-on: ubuntu-latest
 

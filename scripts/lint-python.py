@@ -11,14 +11,13 @@ of scripts with the same dependencies in an environment that has them, together 
 
 import argparse
 import re
-import subprocess
 import sys
 import tomllib
 from collections import defaultdict
 from pathlib import Path
 
-from lib.cmd import UTF8
-from lib.git import fields
+from lib.cmd import passes
+from lib.git import own_files
 
 ROOT = Path(__file__).absolute().parent.parent
 CONFIG = ROOT / "pyproject.toml"
@@ -29,14 +28,7 @@ BLOCK = re.compile(r"(?m)^# /// (?P<type>[a-zA-Z0-9-]+)$\s(?P<content>(^#(| .*)$
 
 def files() -> list[Path]:
     """Return the Python files of the repository, including the new ones, relative to the root."""
-    out = subprocess.run(
-        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "*.py", ":!:.specify/"],
-        check=True,
-        cwd=ROOT,
-        stdout=subprocess.PIPE,
-        **UTF8,
-    ).stdout
-    return sorted(Path(name) for name in fields(out) if (ROOT / name).exists())
+    return own_files(ROOT, "*.py")
 
 
 def dependencies(path: Path) -> tuple[str, ...] | None:
@@ -51,15 +43,9 @@ def dependencies(path: Path) -> tuple[str, ...] | None:
     return tuple(sorted(tomllib.loads(content).get("dependencies", [])))
 
 
-def run(*args: str | Path) -> bool:
-    """Run a command in the root and return whether it succeeds."""
-    sys.stdout.flush()
-    return subprocess.run([str(arg) for arg in args], check=False, cwd=ROOT).returncode == 0
-
-
 def ruff(*args: str | Path) -> bool:
     """Run ruff and return whether it succeeds."""
-    return run(sys.executable, "-m", "ruff", *args)
+    return passes(sys.executable, "-m", "ruff", *args, cwd=ROOT)
 
 
 def mypy(groups: dict[tuple[str, ...], list[Path]]) -> bool:
@@ -70,7 +56,7 @@ def mypy(groups: dict[tuple[str, ...], list[Path]]) -> bool:
     """
     own = set(dependencies(Path(__file__).absolute().relative_to(ROOT)) or ())
     local = [path for deps, paths in sorted(groups.items()) if set(deps) <= own for path in paths]
-    ok = not local or run(sys.executable, "-m", "mypy", f"--config-file={CONFIG}", *local)
+    ok = not local or passes(sys.executable, "-m", "mypy", f"--config-file={CONFIG}", *local, cwd=ROOT)
     for deps, paths in sorted(groups.items()):
         if not set(deps) <= own:
             # The environment of these scripts, with mypy added.
@@ -80,7 +66,7 @@ def mypy(groups: dict[tuple[str, ...], list[Path]]) -> bool:
                 f"--with-requirements={paths[0]}",
                 *("python", "-I"),
             ]
-            ok = run(*python, "-m", "mypy", f"--config-file={CONFIG}", *paths) and ok
+            ok = passes(*python, "-m", "mypy", f"--config-file={CONFIG}", *paths, cwd=ROOT) and ok
     return ok
 
 

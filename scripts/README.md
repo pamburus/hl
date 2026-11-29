@@ -17,6 +17,8 @@ just fmt-python
 just fix
 ```
 
+[`lint-shell.py`](lint-shell.py) checks the GitHub Actions workflows with [actionlint](https://github.com/rhysd/actionlint), including the shell code of their `run` steps, and the shell scripts of the repository, found by their `.sh` suffix or their shebang, with [ShellCheck](https://www.shellcheck.net). It leaves out the scripts of `.specify/`, which are kept the same as upstream, and the composite actions of `.github/actions/`, which actionlint does not read. Both tools are pinned in the script, so `just lint-shell` and the CI workflow run the same versions.
+
 ## stress-test.py
 
 Runs a built `hl` on large inputs in each of its modes (`cat`, sorting a file, stdin or a gzip file, following stdin or a file). Each case runs at two sizes, the second 4 times the first, and checks three things:
