@@ -3,7 +3,7 @@
 use std::{
     fs::{self, File, Metadata},
     io::{self, BufRead, Read, Seek, SeekFrom},
-    path::Path,
+    path::{Path, PathBuf},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -17,6 +17,10 @@ use itertools::Itertools;
 use nonzero_ext::nonzero;
 use tempfile::TempDir;
 
+#[cfg(unix)]
+use crate::support::fifo;
+#[cfg(windows)]
+use crate::support::pipe;
 use crate::support::{hl::Hl, log::append_record, repo::repo_file};
 
 /// The modification time the saved index is given, to tell whether it is written again.
@@ -45,6 +49,32 @@ impl Meta for UnseekableFile {
     }
 }
 
+/// Indexes the input at `path`, which is not a regular file, and checks that no index is saved for it. Returns the
+/// number of valid entries it has.
+fn index_with_no_saved_index(path: PathBuf) -> u64 {
+    let cache = TempDir::new().unwrap();
+    let indexer: Indexer = Indexer::new(1, cache.path().to_path_buf(), IndexerSettings::default());
+    let input = InputHolder::new(InputReference::File(InputPath::resolve(path).unwrap()), None)
+        .index(&indexer, Delimiter::default())
+        .unwrap();
+    let valid = input.into_blocks().map(|block| block.entries_valid()).sum();
+    assert_eq!(fs::read_dir(cache.path()).unwrap().count(), 0);
+    valid
+}
+
+/// Holds the directory `dir` as an input with `prepare` applied to it, and checks that it is told apart as a
+/// directory. The directory is restored with `restore` before anything can fail, so that it can be removed.
+fn check_hold_error_is_dir(prepare: impl FnOnce(&Path), restore: impl FnOnce(&Path)) {
+    let dir = TempDir::new().unwrap();
+    let reference = InputReference::File(InputPath::ephemeral(dir.path().to_path_buf()));
+    prepare(dir.path());
+    let result = reference.hold();
+    restore(dir.path());
+    let err = result.err().unwrap();
+    assert_eq!(err.kind(), io::ErrorKind::IsADirectory);
+    assert!(err.to_string().contains("is a directory"));
+}
+
 #[test]
 fn test_shows_records_of_all_files() {
     // Created before the process, so it is removed after the process has stopped.
@@ -69,11 +99,11 @@ fn test_shows_records_of_all_files() {
     assert!(status.success(), "hl exited with {status}");
 }
 
-/// A file input that is not held has metadata but no open file, and one that is held has both.
+/// A file input that is not held has no open file, and one that is held has one.
 #[rstest::rstest]
 #[case::not_held(false)]
 #[case::held(true)]
-fn test_input_holder_of_file_has_metadata_and_file_once_held(#[case] held: bool) {
+fn test_input_holder_of_file_has_file_once_held(#[case] held: bool) {
     let dir = TempDir::new().unwrap();
     let path = dir.path().join("app.log");
     append_record(&path, "record");
@@ -83,7 +113,6 @@ fn test_input_holder_of_file_has_metadata_and_file_once_held(#[case] held: bool)
         InputHolder::new(InputReference::File(InputPath::ephemeral(path)), None)
     };
 
-    assert!(holder.metadata().unwrap().is_some());
     assert_eq!(holder.file().is_some(), held);
     assert_eq!(holder.into_file().is_ok(), held);
 }
@@ -101,23 +130,6 @@ fn test_input_holder_of_file_opens_it_for_random_access() {
     assert!(meta.is_some());
     assert_matches!(n, 147 | 149);
     assert_eq!(buf.len(), n);
-}
-
-#[test]
-fn test_input_holder_metadata_describes_held_file_after_rotation() {
-    let dir = TempDir::new().unwrap();
-    let path = dir.path().join("rotated");
-    fs::write(&path, b"old line\n").unwrap();
-    let holder = InputReference::File(InputPath::resolve(path.clone()).unwrap())
-        .hold()
-        .unwrap();
-
-    fs::rename(&path, dir.path().join("rotated-old")).unwrap();
-    fs::write(&path, b"new\n").unwrap();
-    let meta = holder.metadata();
-    drop(holder);
-
-    assert_eq!(meta.unwrap().map(|x| x.len()), Some(9));
 }
 
 #[test]
@@ -178,23 +190,157 @@ fn test_input_position_of_file() {
     assert!(position > 0);
 }
 
+/// A directory is told apart.
 #[test]
 fn test_input_hold_error_is_dir() {
-    let dir = TempDir::new().unwrap();
-    let reference = InputReference::File(InputPath::ephemeral(dir.path().to_path_buf()));
-    let err = reference.hold().err().unwrap();
-    assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
-    assert!(err.to_string().contains("is a directory"));
+    check_hold_error_is_dir(|_| {}, |_| {});
 }
 
+/// A directory with no read permission is told apart, as one that cannot be opened is.
+#[cfg(unix)]
 #[test]
-fn test_input_hold_error_not_found() {
+fn test_input_hold_error_is_unreadable_dir() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let set_mode = |mode| move |dir: &Path| fs::set_permissions(dir, fs::Permissions::from_mode(mode)).unwrap();
+    check_hold_error_is_dir(set_mode(0o000), set_mode(0o700));
+}
+
+/// A directory that cannot be read is told apart, as one that can is.
+#[cfg(windows)]
+#[test]
+fn test_input_hold_error_is_unreadable_dir() {
+    let icacls = |args: &'static [&'static str]| {
+        move |dir: &Path| {
+            let status = std::process::Command::new("icacls")
+                .arg(dir)
+                .args(args)
+                .status()
+                .unwrap();
+            assert!(status.success(), "icacls {args:?} failed with {status}");
+        }
+    };
+    // Denies everyone the listing of the directory, which reading it takes.
+    check_hold_error_is_dir(
+        icacls(&["/deny", "*S-1-1-0:(RD)", "/q"]),
+        icacls(&["/remove:d", "*S-1-1-0", "/q"]),
+    );
+}
+
+/// A named pipe that cannot be read is opened only once, so its only instance is left for the client that writes to it.
+#[cfg(windows)]
+#[test]
+fn test_input_hold_error_pipe_is_not_probed() {
+    let path = pipe::path("hold-denied");
+    let _server = pipe::server(&path, windows_sys::Win32::Storage::FileSystem::PIPE_ACCESS_INBOUND);
+    let reference = InputReference::File(InputPath::ephemeral(path.clone()));
+
+    let err = reference.hold().err().unwrap();
+    assert_eq!(err.kind(), io::ErrorKind::PermissionDenied, "{err}");
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&path)
+        .expect("the pipe was opened again, which took its only instance");
+}
+
+/// A named pipe given by a path through the network, such as `\\localhost\pipe\name`, is not opened to resolve the
+/// path, so its only instance is left for the client that reads it.
+///
+/// The pipe is then opened by its local path, which reaches the same instance without the network client, so that the
+/// check does not depend on it.
+#[cfg(windows)]
+#[test]
+fn test_input_path_of_remote_pipe_is_not_opened() {
+    let local = pipe::path("resolve-unc");
+    let _server = pipe::server(&local, windows_sys::Win32::Storage::FileSystem::PIPE_ACCESS_OUTBOUND);
+    let path = PathBuf::from(format!(r"\\localhost\pipe\{}", pipe::name("resolve-unc")));
+
+    InputPath::resolve(path).unwrap();
+    File::open(&local).expect("the pipe was opened to resolve its path, which took its only instance");
+}
+
+/// A named pipe given by path is read to its end, whether its server closes it or disconnects it
+/// (specs/001-concatenation, handling of input read failures).
+#[cfg(windows)]
+#[rstest::rstest]
+#[case::closed(false)]
+#[case::disconnected(true)]
+fn test_input_pipe_is_read_to_its_end(#[case] disconnect: bool) {
+    let path = pipe::path(&format!("read-{disconnect}"));
+    let server = pipe::serve(&path, "record\n".to_owned(), disconnect);
+
+    let mut input = InputReference::File(InputPath::resolve(path).unwrap()).open().unwrap();
+    let mut data = String::new();
+    input.stream.as_sequential().read_to_string(&mut data).unwrap();
+    assert_eq!(data, "record\n");
+    server.join().unwrap();
+}
+
+#[rstest::rstest]
+#[case::hold(false)]
+#[case::open(true)]
+fn test_input_error_not_found(#[case] open: bool) {
     let dir = TempDir::new().unwrap();
     let filename = "AKBNIJGHERHBNMCKJABHSDJ";
     let reference = InputReference::File(InputPath::ephemeral(dir.path().join(filename)));
-    let err = reference.hold().err().unwrap();
+    let err = if open {
+        InputHolder::new(reference, None).open().err().unwrap()
+    } else {
+        reference.hold().err().unwrap()
+    };
     assert_eq!(err.kind(), io::ErrorKind::NotFound);
-    assert!(err.to_string().contains(filename));
+    assert!(err.to_string().contains(filename), "{err}");
+}
+
+/// A device is read as it comes, with no random access, as a pipe is (specs/001-concatenation, handling of input read
+/// failures).
+#[cfg(unix)]
+#[test]
+fn test_input_device_is_sequential() {
+    let input = InputReference::File(InputPath::resolve("/dev/null".into()).unwrap())
+        .open()
+        .unwrap();
+    assert!(matches!(input.stream, Stream::Sequential(_)));
+}
+
+/// A device given by path is indexed with no index saved, as what it gives changes neither its size nor its
+/// modification time, which tell whether a saved index still describes a file.
+#[cfg(unix)]
+#[test]
+fn test_indexed_input_of_device() {
+    assert_eq!(index_with_no_saved_index("/dev/null".into()), 0);
+}
+
+/// A FIFO given by path is read to its end and indexed with no index saved, as what it gave before cannot be read
+/// again (specs/001-concatenation, handling of input read failures).
+#[cfg(unix)]
+#[test]
+fn test_indexed_input_of_fifo() {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("fifo");
+    fifo::make(&path);
+    let writer = fifo::write(
+        &path,
+        "{\"msg\":\"a\"}\n{\"msg\":\"b\"}\n".to_owned(),
+        Duration::from_secs(10),
+    );
+
+    assert_eq!(index_with_no_saved_index(path), 2);
+    writer.join().unwrap();
+}
+
+/// A named pipe given by path is indexed with no index saved, as what it gives changes neither its size nor its
+/// modification time, so an index saved for what it gave earlier would be taken for what it gives later.
+#[cfg(windows)]
+#[rstest::rstest]
+#[case::closed(false)]
+#[case::disconnected(true)]
+fn test_indexed_input_of_pipe(#[case] disconnect: bool) {
+    let path = pipe::path(&format!("index-{disconnect}"));
+    let server = pipe::serve(&path, "{\"msg\":\"a\"}\n{\"msg\":\"b\"}\n".to_owned(), disconnect);
+
+    assert_eq!(index_with_no_saved_index(path), 2);
+    server.join().unwrap();
 }
 
 /// A file is indexed from a random access stream and from a sequential one, the second time from the saved index.

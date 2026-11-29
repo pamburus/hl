@@ -2,7 +2,7 @@
 
 **Feature Branch**: `011-file-following`
 **Created**: 2026-06-08
-**Updated**: 2026-11-28 (issue #1775: records with no timestamp to be ordered by), 2026-11-28 (issue #1815: sync indicator of entries with no timestamp)
+**Updated**: 2026-11-28 (issue #1775: records with no timestamp to be ordered by), 2026-11-28 (issue #1815: sync indicator of entries with no timestamp), 2026-11-29 (issue #1798: named pipes on Windows)
 **Status**: Draft
 **Input**: User description: "Replicate GNU `tail -F` follow behavior in hl: use OS-native filesystem notifications when they are reliable, and automatically fall back to polling when notifications are unreliable (network drives, FUSE mounts, or any filesystem whose reliability cannot be confirmed). All watcher/engine-selection/classification/platform logic must live in a new reusable standalone workspace crate with a simple, default-driven interface."
 
@@ -10,7 +10,13 @@
 
 **Amendment input** (issue #1815): "In follow mode, text that is not a record gets the sync indicator, and can show `!` (out of sync). FR-028 says text that is not a record starts with a blank placeholder instead. Records with no timestamp to be ordered by (missing or not recognized) get the indicator too. They can show `!` even though they have no timestamp to be out of order. FR-028 doesn't say what they should start with."
 
+**Amendment input** (issue #1798): "In follow mode on Windows, a named pipe given by path (`\\.\pipe\<name>`) shows nothing. [...] A pipe server with a single instance is already taken by the first open [...]. The named pipe is read through the handle hl already opened, as a FIFO is on Unix, and its records are shown."
+
 ## Clarifications
+
+### Session 2026-11-29
+
+- Q: How is a named pipe given by its path, such as `\\.\pipe\<name>`, followed on Windows? → A: Its path is opened once, as each open is a client of the pipe's server, and a server with a single instance takes no other. It is read to its end as the only stream, as a device on Windows is, and its records are shown as they come (FR-026, issue #1798).
 
 ### Session 2026-11-28
 
@@ -249,7 +255,7 @@ A user follows the logs of several services at once and reads them as one stream
 
 #### Input Types
 
-- **FR-026**: The component MUST follow regular files with full rotation/truncation/identity tracking (FR-001–FR-008). It MUST follow FIFOs without rotation/truncation/identity tracking, across writers: when the last writer closes the FIFO, its stream ends (FR-008a) and the next stream starts with the next writer. Standard input MUST be read to its end, where following it stops. So MUST a pipe that has no name, such as one given by process substitution. As following starts and when one takes the place of a followed file, it MUST, as `tail -F` does: follow a character device, reading what it has without waiting, and again each time its modification time changes, checked once per poll interval, until the path refers to another file; report a block device or a directory as a file that cannot be followed (FR-016b) and wait for a file to take its place; and wait for a socket as an inaccessible path (FR-002). On Windows, a device, such as `NUL` or the console, MUST be read to its end as the only stream, as standard input is. It MUST NOT panic or silently misbehave on any input type.
+- **FR-026**: The component MUST follow regular files with full rotation/truncation/identity tracking (FR-001–FR-008). It MUST follow FIFOs without rotation/truncation/identity tracking, across writers: when the last writer closes the FIFO, its stream ends (FR-008a) and the next stream starts with the next writer. Standard input MUST be read to its end, where following it stops. So MUST a pipe that has no name, such as one given by process substitution. As following starts and when one takes the place of a followed file, it MUST, as `tail -F` does: follow a character device, reading what it has without waiting, and again each time its modification time changes, checked once per poll interval, until the path refers to another file, where a terminal MUST NOT become the controlling terminal of the process, so that its hangups and job control signals do not reach it; report a block device or a directory as a file that cannot be followed (FR-016b) and wait for a file to take its place; and wait for a socket as an inaccessible path (FR-002). On Windows, a device, such as `NUL` or the console, MUST be read to its end as the only stream, as standard input is, and so MUST a named pipe given by its path, which MUST be opened only once, as each open is a client of the pipe's server, and whose end MUST come, with no error, when its server closes or disconnects it. It MUST NOT panic or silently misbehave on any input type.
 - **FR-038**: hl MUST follow a compressed file, in any format it decodes when not following, by showing it decoded from its start, as it is shown when not followed, whatever the number of last entries asked for. It MUST show each entry of the file once, also in a format whose compressed data ends before the end of the file.
 
 #### Merging Inputs (hl)
@@ -292,7 +298,7 @@ Follow mode differs from GNU `tail -F` (coreutils 9.1) only in these cases (FR-0
 - **Several inputs** (FR-027 to FR-029): `tail -F` writes each read under a header naming its file. hl shows the entries of all inputs as one stream ordered by time, with the input's badge, as it does without follow mode.
 - **Compressed files** (FR-038): `tail -F` writes their compressed bytes. hl shows them decoded, from their start, as without follow mode, as the last entries of compressed data cannot be found without decoding it all.
 - **File whose size stays zero while it has content**, such as one in procfs or sysfs: `tail -F` shows it twice and then never again with native notifications, which such a file does not send, and reads it again and again with no pause when polling. hl polls it (FR-011) and reads it again once per poll interval, so its changes are shown with no busy wait (FR-015).
-- **Devices on Windows** (FR-026): GNU `tail -F` does not run on Windows natively, so there is no behavior there to match. A device, such as `NUL` or the console, is read to its end as the only stream, as standard input is, which is what a user typing into the console expects, rather than leaving the input typed in a terminal unread, as `tail -F` does on Unix.
+- **Devices on Windows** (FR-026): GNU `tail -F` does not run on Windows natively, so there is no behavior there to match. A device, such as `NUL` or the console, is read to its end as the only stream, as standard input is, which is what a user typing into the console expects, rather than leaving the input typed in a terminal unread, as `tail -F` does on Unix. So is a named pipe given by its path, which is opened once, as a pipe's server takes each open as a client, so it is not followed across clients as a FIFO is across writers.
 
 ### Key Entities
 

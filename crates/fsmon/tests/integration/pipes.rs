@@ -11,7 +11,7 @@ use std::{
 use fsmon::{Follow, FollowOptions};
 use rstest::rstest;
 
-use crate::support::{Event, PATIENCE, Reader, interrupt_for_a_while, mkfifo, path_of, pipe};
+use crate::support::{Event, PATIENCE, Reader, fifo, interrupt_for_a_while, path_of, pipe};
 
 /// FR-002, FR-026: a FIFO that appears at a path waited for is read from its first writer.
 #[test]
@@ -22,7 +22,7 @@ fn test_fifo_that_appears_at_missing_path_is_read() {
     let mut reader = Reader::spawn(&follow, follow.add_path(&path).unwrap());
     reader.expect_quiet(Duration::from_millis(100));
 
-    mkfifo(&path);
+    fifo::make(&path);
     // The open waits for the FIFO to be opened by the follow, so it is made by a thread of its own, which a test that
     // fails does not wait for.
     let writer = path.clone();
@@ -42,7 +42,7 @@ fn test_fifo_makes_a_stream_per_writer(#[values(false, true)] with_handle: bool)
 
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("app.fifo");
-    mkfifo(&path);
+    fifo::make(&path);
     let follow = Follow::new(FollowOptions::default()).unwrap();
     let input = if with_handle {
         let file = OpenOptions::new()
@@ -74,7 +74,7 @@ fn test_fifo_makes_a_stream_per_writer(#[values(false, true)] with_handle: bool)
 fn test_fifo_wait_resumes_after_interruption() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("app.fifo");
-    mkfifo(&path);
+    fifo::make(&path);
     let follow = Follow::new(FollowOptions::default()).unwrap();
     let input = follow.add_path(&path).unwrap();
     let mut reader = Reader::spawn(&follow, input);
@@ -92,7 +92,7 @@ fn test_fifo_wait_resumes_after_interruption() {
 fn test_fifo_stream_ends_when_writer_closes_before_read() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("app.fifo");
-    mkfifo(&path);
+    fifo::make(&path);
     let follow = Follow::new(FollowOptions::default()).unwrap();
     let input = follow.add_path(&path).unwrap();
 
@@ -111,7 +111,7 @@ fn test_fifo_stream_ends_when_writer_closes_before_read() {
 fn test_fifo_writer_between_streams_is_read(#[values(false, true)] write_before_close: bool) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("app.fifo");
-    mkfifo(&path);
+    fifo::make(&path);
     let follow = Follow::new(FollowOptions::default()).unwrap();
     let mut input = follow.add_path(&path).unwrap();
     let mut stream = input.next_stream().unwrap().unwrap();
@@ -173,7 +173,7 @@ fn test_fifo_handle_is_left_blocking() {
 
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("app.fifo");
-    mkfifo(&path);
+    fifo::make(&path);
     // Opened without blocking, as an open for reading waits for a writer otherwise, then made blocking.
     let file = OpenOptions::new()
         .read(true)

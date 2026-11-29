@@ -1016,9 +1016,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "fsio"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "rstest",
+ "tempfile",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "fsmon"
 version = "0.1.0"
 dependencies = [
+ "fsio",
  "libc",
  "log",
  "notify",
@@ -1194,7 +1205,7 @@ checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
 
 [[package]]
 name = "hl"
-version = "0.37.0-alpha.43"
+version = "0.37.0-alpha.44"
 dependencies = [
  "anstream",
  "anyhow",
@@ -1236,6 +1247,7 @@ dependencies = [
  "flate2",
  "fnv",
  "foldhash",
+ "fsio",
  "fsmon",
  "heapless",
  "heapopt",

@@ -93,6 +93,10 @@ fn entries(path: &Path) -> Vec<Entry> {
         }
     };
     add(path);
+    // A named pipe is not a link, and resolving it would open it, which its server takes as a client.
+    if fsio::is_pipe_path(path) {
+        return entries;
+    }
     if let Ok(target) = std::fs::canonicalize(path) {
         add(&target);
     }

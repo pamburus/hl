@@ -745,7 +745,8 @@ impl App {
             (InputReference::File(path), Some(file)) => {
                 // A link is followed as given, so that it is resolved again once it points at another file, as with `tail -F`.
                 let path = path.original.clone();
-                if holder.metadata().map_err(context)?.is_some_and(|meta| meta.is_file()) {
+                // A named pipe tells it is a file on Windows, so the type of its handle tells it apart.
+                if fsio::is_regular_file(file).map_err(context)? {
                     // The clone shares the position of the file, so it is where the tail starts.
                     let mut file = file.try_clone().map_err(context)?;
                     let mut input = holder

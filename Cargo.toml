@@ -38,6 +38,7 @@ members = [
   "crates/encstr",
   "crates/enumset-ext",
   "crates/enumset-serde",
+  "crates/fsio",
   "crates/fsmon",
   "crates/heapopt",
   "crates/lifecycle",
@@ -90,6 +91,7 @@ env_logger = "0.11"
 flate2 = "1"
 fnv = "1"
 foldhash = "0.2"
+fsio = { path = "./crates/fsio" }
 fsmon = { path = "./crates/fsmon" }
 heapless = "0.9"
 heapopt = { path = "./crates/heapopt" }
@@ -155,7 +157,7 @@ wyhash = "0.6"
 yaml = { package = "yaml-peg", version = "1" }
 
 [workspace.package]
-version = "0.37.0-alpha.43"
+version = "0.37.0-alpha.44"
 edition = "2024"
 repository = "https://github.com/pamburus/hl"
 license = "MIT"
@@ -196,6 +198,7 @@ enumset-serde.workspace = true
 env_logger.workspace = true
 flate2.workspace = true
 foldhash.workspace = true
+fsio.workspace = true
 fsmon.workspace = true
 heapless.workspace = true
 heapopt.workspace = true
@@ -288,7 +291,7 @@ libc.workspace = true
 windows-sys = { workspace = true, features = ["Wdk_Storage_FileSystem", "Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_IO"] }
 
 [target.'cfg(windows)'.dev-dependencies]
-windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_Threading"] }
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Pipes", "Win32_System_Threading"] }
 
 [profile.release]
 opt-level = 3

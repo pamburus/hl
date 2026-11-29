@@ -321,14 +321,14 @@ fn run() -> Result<()> {
 
     let n = inputs.len();
     log::debug!("holding {n} inputs");
+    // In follow mode, a FIFO is opened without waiting for a writer, as following reads it across writers, and so that
+    // the other inputs are followed meanwhile, as with `tail -F`.
+    let mut options = fsio::OpenOptions::new();
+    options.nonblocking(opt.follow);
     let inputs = inputs
         .into_iter()
         .map(|input| {
-            let held = if opt.follow {
-                input.hold_for_follow()
-            } else {
-                input.hold()
-            };
+            let held = input.hold_with(&options);
             (input, held)
         })
         .map(|(input, held)| match held {

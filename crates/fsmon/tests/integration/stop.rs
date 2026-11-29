@@ -67,11 +67,11 @@ fn test_stopped_input_has_no_streams(#[values(false, true)] exists: bool) {
 #[cfg(unix)]
 #[test]
 fn test_stop_ends_a_read_of_fifo() {
-    use crate::support::mkfifo;
+    use crate::support::fifo;
 
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("app.fifo");
-    mkfifo(&path);
+    fifo::make(&path);
     let follow = Follow::new(FollowOptions::default()).unwrap();
     let mut reader = Reader::spawn(&follow, follow.add_path(&path).unwrap());
     reader.expect_quiet(Duration::from_millis(200));
