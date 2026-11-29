@@ -2,6 +2,7 @@
 use std::ops::Range;
 
 // relative imports
+use super::Lookahead as AnyLookahead;
 use super::{Delimit, NewlineSearcher, Search};
 
 #[derive(Clone)]
@@ -17,7 +18,7 @@ impl Delimit for PrettyCompatibleDelimiter {
 }
 
 /// Searches for a new line in a byte slice that can be either LF or CRLF
-/// followed by a line that does not continue the previous one, see [`continues`].
+/// followed by a line that does not continue the previous one, see [`Lookahead::continues`].
 pub struct PrettyCompatibleSearcher;
 
 impl Search for PrettyCompatibleSearcher {
@@ -25,12 +26,29 @@ impl Search for PrettyCompatibleSearcher {
     /// passes once it has read all the data available so far, as the line may still go on after that.
     #[inline]
     fn search_r(&self, buf: &[u8], _edge: bool) -> Option<Range<usize>> {
-        search_r(buf, false)
+        search_r(buf, buf.len(), true, Lookahead::MORE)
+    }
+
+    /// The `\r` of a `\r\n` may be at the end of the buffer before, so a `\n` that starts the buffer is left to it,
+    /// unless `start` tells that nothing is before, and a `\n` that the data after the buffer starts with is found
+    /// together with the `\r` before it, or, after an empty buffer, left to the buffer before in the same way.
+    #[inline]
+    fn search_r_within(&self, buf: &[u8], start: bool, after: &AnyLookahead) -> Option<Range<usize>> {
+        let after = Lookahead::from(after);
+        let mut r = buf.len();
+        if let Some(boundary) = after.newline {
+            let l = if buf.last() == Some(&b'\r') { r - 1 } else { r };
+            if boundary {
+                return (start || r != 0).then_some(l..r + 1);
+            }
+            r = l;
+        }
+        search_r(buf, r, start, after)
     }
 
     #[inline]
-    fn search_r_within(&self, buf: &[u8], _start: bool, end: bool) -> Option<Range<usize>> {
-        search_r(buf, end)
+    fn lookahead(&self, buf: &[u8], after: &AnyLookahead) -> AnyLookahead {
+        AnyLookahead::Auto(Lookahead::from(after).fold(buf))
     }
 
     #[inline]
@@ -44,7 +62,7 @@ impl Search for PrettyCompatibleSearcher {
             }
 
             // The data may go on after the buffer, as when a large entry is read in parts.
-            if !continues(&buf[range.end..], false) {
+            if !Lookahead::MORE.continued_by(&buf[range.end..]) {
                 return Some(range);
             }
 
@@ -73,13 +91,15 @@ impl Search for PrettyCompatibleSearcher {
     }
 }
 
-/// Searches for the delimiter from the right, where `end` tells that the line at the end of the buffer ends there,
-/// see [`continues`].
+/// Searches for the delimiter from the right in `buf[..r]`, where `after` describes the data after `buf`, see
+/// [`Lookahead::continues`]. Unless `start` is true, a `\n` that starts the buffer is not found.
 #[inline]
-fn search_r(buf: &[u8], end: bool) -> Option<Range<usize>> {
-    let mut r = buf.len();
-    while let Some(range) = NewlineSearcher.search_r(&buf[..r], end) {
-        if !continues(&buf[range.end..], end) {
+fn search_r(buf: &[u8], mut r: usize, start: bool, after: Lookahead) -> Option<Range<usize>> {
+    while let Some(range) = NewlineSearcher.search_r(&buf[..r], false) {
+        if range.start == 0 && !start && buf[0] == b'\n' {
+            return None;
+        }
+        if !after.continued_by(&buf[range.end..]) {
             return Some(range);
         }
 
@@ -88,23 +108,127 @@ fn search_r(buf: &[u8], end: bool) -> Option<Range<usize>> {
     None
 }
 
-/// Tells whether the line at the start of `buf` continues the previous line:
-/// it starts with `}`, or with a space or a tab and holds something else than whitespace.
-/// A line holding only whitespace is an empty line, which does not continue the previous one.
-/// Unless `end` is true, the line may go on after `buf`, so whitespace that runs up to its end continues.
-#[inline]
-fn continues(buf: &[u8], end: bool) -> bool {
-    match buf.first() {
-        Some(b'}') => true,
-        Some(b' ' | b'\t') => {
-            let i = buf.iter().position(|&b| b != b' ' && b != b'\t').unwrap_or(buf.len());
-            match &buf[i..] {
-                [b'\n', ..] | [b'\r', b'\n', ..] => false,
-                [] | [b'\r'] => !end,
-                _ => true,
-            }
+/// Describes the start of the data after a buffer, see [`AnyLookahead`]: how its first line starts, whether that line
+/// holds only spaces and tabs, and, when the data starts with a `\n`, whether the line after it starts an entry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Lookahead {
+    first: First,
+    blank: bool,
+    newline: Option<bool>,
+}
+
+/// How a line starts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum First {
+    /// With a `}`.
+    Close,
+    /// With a space or a tab.
+    Indent,
+    /// With anything else, or the line is empty.
+    Other,
+}
+
+impl First {
+    #[inline]
+    fn of(c: u8) -> Self {
+        match c {
+            b'}' => Self::Close,
+            b' ' | b'\t' => Self::Indent,
+            _ => Self::Other,
         }
-        _ => false,
+    }
+}
+
+impl Lookahead {
+    /// The end of the data, which ends the line.
+    const END: Self = Self {
+        first: First::Other,
+        blank: true,
+        newline: None,
+    };
+
+    /// Data that may go on after the buffer, as when a reader has read all the data available so far, or when a large
+    /// entry is read in parts. It counts as something else than whitespace, so that whitespace that runs up to the
+    /// end of the buffer continues the line before it.
+    const MORE: Self = Self {
+        first: First::Other,
+        blank: false,
+        newline: None,
+    };
+
+    /// Tells whether the line continues the previous line: it starts with `}`, or with a space or a tab and holds
+    /// something else than spaces and tabs before its line end. A line holding only spaces and tabs is an empty line,
+    /// which does not continue the previous one.
+    #[inline]
+    fn continues(self) -> bool {
+        match self.first {
+            First::Close => true,
+            First::Indent => !self.blank,
+            First::Other => false,
+        }
+    }
+
+    /// Tells whether the line at the start of the data that starts with `buf` and goes on as `self` describes
+    /// continues the previous line, see [`Self::continues`].
+    ///
+    /// It gives the same answer as `self.head(buf).continues()`, but decides by the first byte alone unless the line
+    /// is indented, which keeps the search for delimiters as fast as it is without a lookahead.
+    #[inline]
+    fn continued_by(self, buf: &[u8]) -> bool {
+        match buf.first() {
+            None => self.continues(),
+            Some(b'}') => true,
+            Some(b' ' | b'\t') => self.head(buf).continues(),
+            Some(_) => false,
+        }
+    }
+
+    /// Returns the lookahead for the data that starts with `buf` and goes on as `self` describes.
+    #[inline]
+    fn fold(self, buf: &[u8]) -> Self {
+        let head = self.head(buf);
+        match buf.first() {
+            Some(b'\n') => Self {
+                newline: Some(!self.head(&buf[1..]).continues()),
+                ..head
+            },
+            _ => head,
+        }
+    }
+
+    /// Returns the lookahead for the data that starts with `buf` and goes on as `self` describes, apart from whether
+    /// the data starts with a `\n`.
+    #[inline]
+    fn head(self, buf: &[u8]) -> Self {
+        let Some(&first) = buf.first() else {
+            return self;
+        };
+        let blank = match buf.iter().position(|&b| b != b' ' && b != b'\t') {
+            None => self.blank,
+            Some(i) => match &buf[i..] {
+                [b'\n', ..] | [b'\r', b'\n', ..] => true,
+                [b'\r'] => self.newline.is_some(),
+                _ => false,
+            },
+        };
+        Self {
+            first: First::of(first),
+            blank,
+            newline: None,
+        }
+    }
+}
+
+impl From<&AnyLookahead> for Lookahead {
+    /// Takes the end of the data for [`AnyLookahead::End`]. A lookahead of another searcher is a mistake of the
+    /// caller, which also counts as the end of the data in a release build.
+    #[inline]
+    fn from(after: &AnyLookahead) -> Self {
+        after.debug_check(matches!(after, AnyLookahead::Auto(_)));
+        match after {
+            AnyLookahead::Auto(after) => *after,
+            _ => Self::END,
+        }
     }
 }
 

@@ -5,6 +5,7 @@ use std::ops::Range;
 use memchr::{memchr, memchr2_iter, memrchr, memrchr2_iter};
 
 // relative imports
+use super::Lookahead as AnyLookahead;
 use super::{Delimit, Search};
 
 #[derive(Clone)]
@@ -28,11 +29,28 @@ impl Search for JsonDelimitSearcher {
         search_r(buf, edge, edge)
     }
 
-    /// A boundary after a `}` needs the next object to start after it, as the delimiter found before is only a part
-    /// of the whitespace between two objects, so `end` does not decide it.
+    /// A boundary after a `}` needs the next object, or something else than JSON, to start after it. So the end of
+    /// the data is no boundary, and nor is the end of the whitespace before a delimiter found before, which is only a
+    /// part of the whitespace between two objects.
     #[inline]
-    fn search_r_within(&self, buf: &[u8], start: bool, _end: bool) -> Option<Range<usize>> {
+    fn search_r_within(&self, buf: &[u8], start: bool, after: &AnyLookahead) -> Option<Range<usize>> {
+        let t = buf.iter().rposition(|&c| !whitespace(c)).map_or(0, |i| i + 1);
+        let after = Lookahead::from(after).fold(&buf[t..]);
+        if let Some(newline) = after.newline {
+            match (t.checked_sub(1).map(|i| buf[i]), after.next) {
+                (Some(b',' | b'[' | b':'), _) => {}
+                (Some(_), Next::Open(open)) => return Some(t..t.saturating_add(open)),
+                (Some(b'}'), Next::Other) => return Some(t..t.saturating_add(newline)),
+                (None, Next::Open(open)) if start => return Some(t..t.saturating_add(open)),
+                _ => {}
+            }
+        }
         search_r(buf, start, false)
+    }
+
+    #[inline]
+    fn lookahead(&self, buf: &[u8], after: &AnyLookahead) -> AnyLookahead {
+        AnyLookahead::Json(Lookahead::from(after).fold(buf))
     }
 
     #[inline]
@@ -78,7 +96,85 @@ fn search_r(buf: &[u8], start: bool, end: bool) -> Option<Range<usize>> {
 
 #[inline]
 fn whitespace_only(s: &[u8]) -> bool {
-    s.iter().all(|&c| matches!(c, b' ' | b'\t' | b'\n' | b'\r'))
+    s.iter().all(|&c| whitespace(c))
+}
+
+#[inline]
+fn whitespace(c: u8) -> bool {
+    matches!(c, b' ' | b'\t' | b'\n' | b'\r')
+}
+
+/// Describes the start of the data after a buffer, see [`AnyLookahead`]: the whitespace it starts with, and what comes
+/// after it. The offsets count from the start of the data after the buffer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Lookahead {
+    /// The offset right after the first `\n` of the whitespace.
+    newline: Option<usize>,
+    next: Next,
+}
+
+/// What comes after the whitespace that the data starts with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Next {
+    /// The end of the data.
+    End,
+    /// A `{` at the given offset.
+    Open(usize),
+    /// A byte that is only found inside a JSON value: `,`, `[`, `]` or `}`.
+    Inner,
+    /// Anything else.
+    Other,
+}
+
+impl Lookahead {
+    /// The end of the data.
+    const END: Self = Self {
+        newline: None,
+        next: Next::End,
+    };
+
+    /// Returns the lookahead for the data that starts with `buf` and goes on as `self` describes.
+    ///
+    /// An offset that does not fit in `usize` saturates, which only whitespace longer than the address space can make.
+    #[inline]
+    fn fold(self, buf: &[u8]) -> Self {
+        let mut newline = None;
+        for (i, &c) in buf.iter().enumerate() {
+            let next = match c {
+                c if whitespace(c) => {
+                    if c == b'\n' {
+                        newline = newline.or(Some(i + 1));
+                    }
+                    continue;
+                }
+                b'{' => Next::Open(i),
+                b',' | b'[' | b']' | b'}' => Next::Inner,
+                _ => Next::Other,
+            };
+            return Self { newline, next };
+        }
+        let shift = |offset: usize| buf.len().saturating_add(offset);
+        Self {
+            newline: newline.or(self.newline.map(shift)),
+            next: match self.next {
+                Next::Open(offset) => Next::Open(shift(offset)),
+                next => next,
+            },
+        }
+    }
+}
+
+impl From<&AnyLookahead> for Lookahead {
+    /// Takes the end of the data for [`AnyLookahead::End`]. A lookahead of another searcher is a mistake of the
+    /// caller, which also counts as the end of the data in a release build.
+    #[inline]
+    fn from(after: &AnyLookahead) -> Self {
+        after.debug_check(matches!(after, AnyLookahead::Json(_)));
+        match after {
+            AnyLookahead::Json(after) => *after,
+            _ => Self::END,
+        }
+    }
 }
 
 #[inline]

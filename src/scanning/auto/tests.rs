@@ -17,7 +17,7 @@
 // 11. Scanner simulation scenarios (multi-chunk processing)
 
 use super::PrettyCompatibleSearcher;
-use crate::scanning::{Search, SearchExt};
+use crate::scanning::{Lookahead, Search, SearchExt};
 use rstest::rstest;
 use std::ops::Range;
 
@@ -248,20 +248,59 @@ fn test_auto_search_r_whitespace_only_line(
     assert_eq!(searcher.search_r(input, edge), expected);
 }
 
-// Whitespace that runs up to the end of the buffer is a whitespace-only line once the line is known to end there.
+// The data after the buffer decides whether the line that the buffer ends with continues the line before it, and
+// spaces and tabs that run up to the end of the data are a whitespace-only line, while a `\r` that is not a part of a
+// `\r\n` is content (spec 006, Default Behavior, and the clarification that makes LF the canonical delimiter in auto
+// mode).
 #[rstest]
-#[case::open_end(b"a\n  ", false, None)]
-#[case::spaces(b"a\n  ", true, Some(1..2))]
-#[case::spaces_cr(b"a\n  \r", true, Some(1..2))]
-#[case::crlf_tab(b"a\r\n \t", true, Some(1..3))]
-#[case::text(b"a\n b", true, None)]
-fn test_auto_search_r_within_whitespace_only_line(
+#[case::spaces_before_text(b"a\n  ", b"x", None)]
+#[case::spaces(b"a\n  ", b"", Some(1..2))]
+#[case::spaces_cr(b"a\n  \r", b"", None)]
+#[case::crlf_tab(b"a\r\n \t", b"", Some(1..3))]
+#[case::spaces_cr_before_text(b"a\n  \r", b"x", None)]
+#[case::text(b"a\n b", b"", None)]
+#[case::newline_before_indented_text(b"a\n", b"  x", None)]
+#[case::newline_before_close(b"a\n", b"}", None)]
+#[case::newline_before_whitespace_only_line(b"a\n", b" \t\n", Some(1..2))]
+#[case::newline_before_text(b"a\n", b"b", Some(1..2))]
+#[case::spaces_before_newline(b"a\n  ", b" \nb", Some(1..2))]
+#[case::cr_before_lf(b"a\n  \r", b"\nb", Some(4..6))]
+#[case::cr_before_lf_and_indented_text(b"a\n  \r", b"\n x", Some(1..2))]
+#[case::text_and_cr_before_lf_and_indented_text(b"a\n b\r", b"\n x", None)]
+#[case::before_lf(b"a", b"\nb", Some(1..2))]
+#[case::before_lf_and_close(b"a\n", b"\n}", Some(1..2))]
+#[case::cr_before_crlf(b"a\n  \r", b"\r\n", None)]
+#[case::cr_inside(b"a\n \r ", b"x\n", None)]
+fn test_auto_search_r_within_lookahead(
     #[case] input: &[u8],
-    #[case] end: bool,
+    #[case] after: &[u8],
     #[case] expected: Option<Range<usize>>,
 ) {
     let searcher = PrettyCompatibleSearcher;
-    assert_eq!(searcher.search_r_within(input, false, end), expected);
+    let after = searcher.lookahead(after, &Lookahead::End);
+    assert_eq!(searcher.search_r_within(input, false, &after), expected);
+}
+
+// A `\n` that starts the buffer is left to the data before it, which may hold the `\r` of a `\r\n`, unless nothing is
+// before it.
+#[rstest]
+#[case::inside(false, None)]
+#[case::start(true, Some(0..1))]
+fn test_auto_search_r_within_newline_at_start(#[case] start: bool, #[case] expected: Option<Range<usize>>) {
+    assert_eq!(
+        PrettyCompatibleSearcher.search_r_within(b"\nb", start, &Lookahead::End),
+        expected
+    );
+}
+
+// A `\n` that the data after an empty buffer starts with is left to the data before the buffer in the same way.
+#[rstest]
+#[case::inside(false, None)]
+#[case::start(true, Some(0..1))]
+fn test_auto_search_r_within_empty_before_newline(#[case] start: bool, #[case] expected: Option<Range<usize>>) {
+    let searcher = PrettyCompatibleSearcher;
+    let after = searcher.lookahead(b"\nb", &Lookahead::End);
+    assert_eq!(searcher.search_r_within(b"", start, &after), expected);
 }
 
 #[rstest]
@@ -431,4 +470,12 @@ fn test_auto_scanner_simulation_no_extra_blocks(#[case] chunk1: &[u8], #[case] c
     // Should find delimiter in combined2
     let found2 = searcher.search_l(&combined2, false);
     assert!(found2.is_some(), "Should find delimiter across second boundary");
+}
+
+// A lookahead of another searcher is a mistake of the caller.
+#[cfg(debug_assertions)]
+#[test]
+#[should_panic(expected = "lookahead of another searcher")]
+fn test_auto_lookahead_of_another_searcher() {
+    _ = PrettyCompatibleSearcher.search_r_within(b"{}", false, &Lookahead::Bytes(Default::default()));
 }

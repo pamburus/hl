@@ -638,3 +638,34 @@ fn test_input_tail_with_json_delimiter_and_entry_larger_than_block(#[case] suffi
 
     assert_eq!(buf, if entries == 1 { large } else { data });
 }
+
+// The last `--tail` entries do not depend on where the edges of the blocks that the input is read backwards in fall,
+// so every block size finds the entries that one block holding all of the input finds (spec 011, FR-008).
+#[rstest::rstest]
+#[case::auto_indented_line(Delimiter::PrettyCompatible, b"msg=p\n{\n   \"msg\": \"obj\"\n}\nmsg=x\nmsg=y\n")]
+#[case::auto_whitespace_only_line(Delimiter::PrettyCompatible, b"a\n      \nb\n   \t \n")]
+#[case::auto_whitespace_only_line_crlf(Delimiter::PrettyCompatible, b"a\r\n    \r\nb\r\n \r\r\nc\r\n")]
+#[case::auto_indented_text(Delimiter::PrettyCompatible, b"a\n     x\n\tx\nb\n")]
+#[case::auto_cr_inside_line(Delimiter::PrettyCompatible, b"a\n \r x\n \r\r\nb\r\n")]
+#[case::auto_close(Delimiter::PrettyCompatible, b"{\n  \"a\": 1\n}\n}\nb\n")]
+#[case::auto_trailing_whitespace(Delimiter::PrettyCompatible, b"a\nb\n     ")]
+#[case::json_newline_after_object(Delimiter::Json, b"{\"m\":0}\n{\"a\":\"xxxxxxxx\"}\n")]
+#[case::json_whitespace_between_objects(Delimiter::Json, b"{\"m\":0}\n{\"m\":1}       \n   {\"z\":1}\n")]
+#[case::json_text_after_object(Delimiter::Json, b"{\"a\":1}\ngarbage\n{\"b\":2}\n")]
+#[case::json_nested(Delimiter::Json, b"{\"a\":[{},\n  {}]}\n{\"b\":{\n}}\n,\n{}\n")]
+#[case::json_crlf(Delimiter::Json, b"{\"a\":1}\r\n\r\n{\"b\":2}\r\n  {}")]
+#[case::str(Delimiter::from("<>"), b"a<>bb<><>c<>")]
+#[case::str_overlapping(Delimiter::from("aa"), b"xaaayaa aaaa")]
+#[case::newline_crlf(Delimiter::Newline, b"a\r\nb\r\n\r\nc")]
+fn test_input_tail_with_any_block_size(
+    #[case] delimiter: Delimiter,
+    #[case] data: &[u8],
+    #[values(1, 2, 3, 4, 5, 6)] entries: u64,
+    #[values(1, 2, 3, 5, 8)] block: usize,
+) {
+    let position = |block: usize| {
+        Input::tail_position_in_blocks(&mut Cursor::new(data), entries, delimiter.clone(), &mut vec![0; block]).unwrap()
+    };
+
+    assert_eq!(position(block), position(data.len()));
+}

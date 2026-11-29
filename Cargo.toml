@@ -155,7 +155,7 @@ wyhash = "0.6"
 yaml = { package = "yaml-peg", version = "1" }
 
 [workspace.package]
-version = "0.37.0-alpha.38"
+version = "0.37.0-alpha.39"
 edition = "2024"
 repository = "https://github.com/pamburus/hl"
 license = "MIT"

@@ -119,10 +119,11 @@ fn test_arc_searcher_partial_match_l() {
     assert_eq!(result, Some(2));
 }
 
-/// A boxed searcher finds what the searcher in it finds.
+/// A boxed or shared searcher finds what the searcher in it finds.
 #[rstest]
 #[case::search_r(|s: &dyn Search, buf: &[u8]| s.search_r(buf, false).map(|r| r.start), b"{\"a\":1}\n{\"b\":2}\n{", Some(15))]
-#[case::search_r_within(|s: &dyn Search, buf: &[u8]| s.search_r_within(buf, false, true).map(|r| r.start), b"{\"a\":1}\n{\"b\":2}", Some(7))]
+#[case::search_r_within(|s: &dyn Search, buf: &[u8]| s.search_r_within(buf, false, &Lookahead::End).map(|r| r.start), b"{\"a\":1}\n{\"b\":2}", Some(7))]
+#[case::lookahead(|s: &dyn Search, buf: &[u8]| s.search_r_within(b"{}", false, &s.lookahead(buf, &Lookahead::End)).map(|r| r.start), b"\n{}", Some(2))]
 #[case::search_l(|s: &dyn Search, buf: &[u8]| s.search_l(buf, false).map(|r| r.start), b"{\"a\":1}\n{\"b\":2}", Some(7))]
 #[case::partial_match_r(|s: &dyn Search, buf: &[u8]| s.partial_match_r(buf), b"}  ", Some(1))]
 #[case::partial_match_l(|s: &dyn Search, buf: &[u8]| s.partial_match_l(buf), b"  {", Some(2))]
@@ -132,8 +133,10 @@ fn test_box_searcher_forwards(
     #[case] expected: Option<usize>,
 ) {
     let boxed: Box<dyn Search> = Box::new(JsonDelimitSearcher);
+    let shared: Arc<dyn Search> = Arc::new(JsonDelimitSearcher);
     assert_eq!(call(&JsonDelimitSearcher, buf), expected);
     assert_eq!(call(&boxed, buf), expected);
+    assert_eq!(call(&shared, buf), expected);
 }
 
 #[test]
@@ -261,6 +264,70 @@ fn test_substr_search_r() {
     let searcher = SubStrSearcher::new(b"xt");
     assert_eq!(searcher.search_r(input, false), None);
     assert_eq!(searcher.search_r(input, true), None);
+}
+
+// A delimiter that starts in the buffer and ends in the data after it is found, and the lookahead keeps only as many
+// bytes as such a delimiter can reach.
+#[rstest]
+#[case::split(b"a<", b"->b", Some(1..4))]
+#[case::split_late(b"a<-", b">b", Some(1..4))]
+#[case::closer_to_end_first(b"<-<", b"->", Some(2..5))]
+#[case::not_completed(b"a<", b"-b", None)]
+#[case::after_too_short(b"a<", b"-", None)]
+#[case::inside(b"<->a", b">", Some(0..3))]
+#[case::nothing_after(b"a<-", b"", None)]
+fn test_substr_search_r_within_lookahead(
+    #[case] input: &[u8],
+    #[case] after: &[u8],
+    #[case] expected: Option<Range<usize>>,
+) {
+    let searcher = SubStrSearcher::new(b"<->");
+    let after = searcher.lookahead(after, &Lookahead::End);
+    assert_eq!(searcher.search_r_within(input, false, &after), expected);
+}
+
+// A delimiter shorter than two bytes is never split by the end of the buffer, and an empty one is never found.
+#[rstest]
+#[case::empty(b"", b"abc", b"def", None)]
+#[case::single(b"-", b"ab", b"-c", None)]
+fn test_substr_search_r_within_lookahead_short(
+    #[case] delimiter: &[u8],
+    #[case] input: &[u8],
+    #[case] after: &[u8],
+    #[case] expected: Option<Range<usize>>,
+) {
+    let searcher = SubStrSearcher::new(delimiter);
+    let after = searcher.lookahead(after, &Lookahead::End);
+    assert_eq!(searcher.search_r_within(input, false, &after), expected);
+}
+
+// The lookahead of the data after a buffer keeps up to one byte less than the delimiter, from the data and from what
+// comes after it.
+#[rstest]
+#[case::long(b"abcd", b"", b"ab")]
+#[case::short(b"a", b"bcd", b"ab")]
+#[case::empty(b"", b"bcd", b"bc")]
+fn test_substr_lookahead(#[case] buf: &[u8], #[case] after: &[u8], #[case] expected: &[u8]) {
+    let searcher = SubStrSearcher::new(b"<->");
+    let after = searcher.lookahead(after, &Lookahead::End);
+    assert_eq!(
+        searcher.lookahead(buf, &after),
+        Lookahead::Bytes(BytesLookahead {
+            prefix: expected.to_vec()
+        })
+    );
+}
+
+// A lookahead of another searcher is a mistake of the caller.
+#[cfg(debug_assertions)]
+#[rstest]
+#[case::substr_search_r_within(|after: &Lookahead| _ = SubStrSearcher::new(b"<->").search_r_within(b"a", false, after), Lookahead::More)]
+#[case::substr_lookahead(|after: &Lookahead| _ = SubStrSearcher::new(b"<->").lookahead(b"a", after), Lookahead::More)]
+#[case::default_search_r_within(|after: &Lookahead| _ = NewlineSearcher.search_r_within(b"a", false, after), Lookahead::Bytes(BytesLookahead::default()))]
+#[case::default_lookahead(|after: &Lookahead| _ = NewlineSearcher.lookahead(b"a", after), Lookahead::Bytes(BytesLookahead::default()))]
+#[should_panic(expected = "lookahead of another searcher")]
+fn test_lookahead_of_another_searcher(#[case] call: fn(&Lookahead), #[case] after: Lookahead) {
+    call(&after);
 }
 
 #[rstest]
