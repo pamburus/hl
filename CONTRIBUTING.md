@@ -214,6 +214,37 @@ just bench
 - Resolve all Clippy warnings; `just lint` runs Clippy on all targets with warnings denied
 - Write clear, descriptive variable and function names
 - Add comments for complex logic or non-obvious behavior
+- Keep platform-specific code in platform modules, see [Platform-Specific Code](#platform-specific-code)
+
+### Platform-Specific Code
+
+Code that differs between platforms goes into a submodule per platform, next to the module that uses it, such as `path/unix.rs` and `path/windows.rs` for `path.rs`. The module imports the one for the platform it is built for under a common name, and calls it through that name:
+
+```rust
+use std::path::Path;
+
+#[cfg(unix)]
+mod unix;
+#[cfg(unix)]
+use unix as imp;
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+use windows as imp;
+
+/// Whether `path` names a named pipe.
+pub fn is_pipe_path(path: &Path) -> bool {
+    imp::is_pipe_path(path)
+}
+```
+
+- Each platform module defines the same items with the same signatures, so the code that uses them is the same on every platform, and a platform that lacks something gets a definition that says so, such as a function that returns `false` or `None`
+- `unix` and `windows` together cover every target that hl is built for. When the modules cover less, such as `linux.rs`, `macos.rs` and `windows.rs`, a fallback module, selected with `#[cfg(not(any(...)))]`, covers the rest
+- Apart from the conditions that select a platform module, a module that is not platform-specific has no `#[cfg(...)]`, `#[cfg_attr(...)]` or `cfg!` for a platform: not on its items, statements, fields, variants or match arms. Tests have their own rule below
+- Platform modules may hold code that differs between the platforms they cover, such as Linux and macOS within `unix.rs`
+- In tests, a platform condition may apply to a whole test function, test case or test module, but not to code inside a test or a test helper. A test helper that differs between platforms uses platform modules, as above. When a test splits into one test per platform, the part they share goes into a helper, so that it is not repeated
+
+Some existing code still has platform conditions inline. It may stay as it is. Code that a change adds, changes, moves or rewrites follows these rules: an item the change touches is brought in line with them, but a change does not have to restructure the rest of the module.
 
 ### Before Committing
 
