@@ -323,7 +323,7 @@ fn read_string_set(reader: impl BufRead) -> Result<Vec<String>> {
             if line.starts_with('"') {
                 json::from_str(line.as_str()).map_err(|e| Error::FailedToParseJsonLine { line: i + 1, source: e })
             } else {
-                Ok(line.to_owned())
+                Ok(line)
             }
         })
         .collect::<Result<Vec<_>>>()

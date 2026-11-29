@@ -1480,8 +1480,8 @@ struct SyncIndicator {
 impl From<&SyncIndicatorPack> for SyncIndicator {
     fn from(si: &SyncIndicatorPack) -> Self {
         let width = max(si.synced.width, si.failed.width);
-        let synced = si.synced.value.to_owned() + &" ".repeat(width - si.synced.width);
-        let failed = si.failed.value.to_owned() + &" ".repeat(width - si.failed.width);
+        let synced = si.synced.value.clone() + &" ".repeat(width - si.synced.width);
+        let failed = si.failed.value.clone() + &" ".repeat(width - si.failed.width);
         let placeholder = " ".repeat(width);
 
         Self {
