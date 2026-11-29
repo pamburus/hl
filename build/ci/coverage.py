@@ -306,7 +306,7 @@ def test_signals() -> None:
 
         # SIGTERM in follow mode exits right away with success
         proc = start(follow, err, stdin=subprocess.DEVNULL, running=running)
-        wait_for(err, "signal handler installed")
+        wait_for(err, "signal handler configured")
         proc.send_signal(signal.SIGTERM)
         expect_exit(proc, 0)
         expect_log(err, "received SIGTERM")
@@ -314,7 +314,7 @@ def test_signals() -> None:
 
         # SIGINT in follow mode exits right away with success
         proc = start(follow, err, stdin=subprocess.DEVNULL, running=running)
-        wait_for(err, "signal handler installed")
+        wait_for(err, "signal handler configured")
         proc.send_signal(signal.SIGINT)
         expect_exit(proc, 0)
         expect_log(err, "received SIGINT")
@@ -322,13 +322,13 @@ def test_signals() -> None:
         # SIGTERM is not subject to --interrupt-ignore-count
         # The standard input is a pipe that stays open, so that hl waits for input.
         proc = start(["-P", "--interrupt-ignore-count=3"], err, stdin=subprocess.PIPE, running=running)
-        wait_for(err, "signal handler installed")
+        wait_for(err, "signal handler configured")
         proc.send_signal(signal.SIGTERM)
         expect_exit(proc, SIGNAL_STATUS + signal.SIGTERM)
 
         # SIGINT is ignored up to --interrupt-ignore-count times
         proc = start(["-P", "--interrupt-ignore-count=2"], err, stdin=subprocess.PIPE, running=running)
-        wait_for(err, "signal handler installed")
+        wait_for(err, "signal handler configured")
         proc.send_signal(signal.SIGINT)
         wait_for(err, "interrupt ignored")
         if "shutdown complete" in err.read_text(encoding="utf-8", errors="replace"):
@@ -419,9 +419,7 @@ def merge(bin_dir: Path) -> None:
 
 def main() -> None:
     """Run everything with coverage and report it."""
-    # The `coverage` option makes hl write the coverage data before it exits on Windows, where an exit from another
-    # thread loses it.
-    os.environ["RUSTFLAGS"] = "-C instrument-coverage --cfg coverage"
+    os.environ["RUSTFLAGS"] = "-C instrument-coverage"
     os.environ["CARGO_TARGET_DIR"] = "target/coverage"
     os.environ["LLVM_PROFILE_FILE"] = "target/coverage/test-%m-%p.profraw"
     os.environ["MAIN_EXECUTABLE"] = MAIN_EXECUTABLE

@@ -2,10 +2,16 @@
 
 **Feature Branch**: `010-pager`
 **Created**: 2025-01-15
+**Updated**: 2026-11-29 (issue #1799: interrupts while a pager shows the help or is waited for)
 **Status**: Draft
 **Input**: User description: "Add feature describing how pager is handled, with configurable pager profiles, priority-based selection, and role-specific arguments for view and follow modes"
+**Amendment input**: Issue #1799: an interrupt while a pager shows the help, or while hl waits for the pager, is handled as while hl writes to the pager, instead of killing hl and leaving the pager running.
 
 ## Clarifications
+
+### Session 2026-11-29
+
+- Q: What happens to an interrupt, such as Ctrl-C, while a pager runs? → A: The terminal sends it to the pager as well, and a pager such as `less` handles it itself. hl ignores as many interrupts as `--interrupt-ignore-count` allows, also while the pager shows the help and while hl waits for the pager to exit. Before issue #1799, an interrupt while the pager showed the help killed hl, and on Windows so did one while hl waited for the pager to exit, so the pager kept running without it.
 
 ### Session 2026-02-16
 
@@ -249,6 +255,9 @@ As a user migrating from other tools, I want `hl` to respect the standard `PAGER
 - What happens when the pager is closed by the user in follow mode?
   - Follow mode should stop and the application should exit gracefully.
 
+- What happens when the user presses Ctrl-C while the pager shows the help, or after hl has written everything and waits for the pager?
+  - hl ignores the interrupt as it does while it writes to the pager (FR-043), and exits when the pager exits.
+
 ## Requirements *(mandatory)*
 
 ### Functional Requirements
@@ -380,6 +389,7 @@ As a user migrating from other tools, I want `hl` to respect the standard `PAGER
 - **FR-041**: System MUST stop all background processing (e.g., follow mode) when pager exits.
 - **FR-042**: System MUST write an error message to stderr in the format "hl: unable to launch pager: <pager_name>: <system_error_message>" when the specified pager program is not found or cannot be executed.
 - **FR-042a**: System MUST disable paging and fall back to direct stdout output when the specified pager program is not found or cannot be executed.
+- **FR-043**: While a pager runs, including when it shows the help and while the system waits for it to exit, the system MUST ignore as many interrupts as `--interrupt-ignore-count` allows, and MUST NOT exit before the pager on an ignored interrupt.
 
 ### Key Entities
 
