@@ -13,39 +13,30 @@ After completing each speckit step, create a commit using the conventional commi
 * After `/speckit-specify`: `docs(spec): add [feature-name] specification`
 * After `/speckit-clarify`: `docs(spec): clarify [aspect] in [feature-name]`
 * After `/speckit-tasks`: `docs(tasks): generate task breakdown for [feature-name]`
-* After `/speckit-implement`: `feat([scope]): [user-visible change]` or `fix([scope]): [user-visible fix]`
+* After `/speckit-implement`, choose the commit type based on what the completed work delivers. Use `feat` for a new capability users receive and `fix` for a problem they experience. For standalone internal work, follow [Commit types](#commit-types).
+
+## Commit types
+
+Follow [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/). Commit types determine how changes are grouped in the generated release notes. Before choosing `feat` or `fix`, name the new capability or corrected problem that a user of hl will see in the release. If the effect is limited to developing, building, testing, or releasing hl, use the corresponding internal type.
+
+* Use `feat` only when the change gives hl users a new capability. Adding a CI job is `ci`.
+* Use `fix` only when the change corrects a problem users experience with hl or its distributed packages. Repairing an internal build script is `build`, restoring a CI job is `ci`, and correcting a test is `test`.
+* Use `docs` for documentation, `perf` for performance improvements, `refactor` for restructuring that preserves behavior, `style` for source formatting, and `chore` for other maintenance.
+* Use `revert` to undo an earlier commit. Preserve the Git-generated lines described under [Issue references](#issue-references).
+
+Release notes intentionally split `feat` entries between **Added** and **Changed**. Subjects in the form `feat: add …` or `feat(scope): add …` go under **Added**. Other `feat` subjects, including those marked with `!`, go under **Changed**. See the [release notes configuration](../../cliff.toml).
+
+## Breaking changes
+
+Mark a change that breaks compatibility for hl users with `!` before the colon, as in `feat(config)!`. Explain what breaks and how to migrate in the `BREAKING CHANGE` footer.
 
 ## Commit message content
 
-Commit messages are used to automatically generate release notes and MUST focus on user-visible behavior.
+See [Commit types](#commit-types) for how to choose a type.
 
-Write about:
+Describe the effect of the change in terms readers can recognize, such as a command-line flag, configuration option, or output format. For internal changes, briefly describe the effect on the workflow or component. Omit implementation details such as function names and line numbers, along with test counts, CI status, and code quality metrics.
 
-* New features users can access
-* Bug fixes that affect user experience
-* Configuration options added or changed
-* Command-line flags or arguments modified
-* Output format changes
-* Performance improvements users will notice
-* Breaking changes requiring user action
-
-Do not write about:
-
-* Implementation details (functions, structs, modules)
-* Source code references (file names, line numbers)
-* Test statistics ("1464 tests passing")
-* CI validation status ("Full CI validation passed")
-* Internal refactoring unless it affects users
-* Code quality metrics
-
-Exception: internal changes with no user-visible impact may include brief technical context, but still avoid source code specifics. Focus on "what changed" in system behavior, not "how it was implemented."
-
-Examples:
-
-* ✅ Good: `feat(config): add prettify-field-keys option to control key prettification`
-* ✅ Good: `fix(parser): handle timestamps with microsecond precision correctly`
-* ❌ Bad: `feat(formatting): implement prettify_field_keys in RecordFormatter struct`
-* ❌ Bad: `fix: update formatting.rs line 1211 to check prettify flag. All 1464 tests pass`
+For example, `fix(parser): accept timestamps with microsecond precision` tells readers which input now works.
 
 ## Issue references
 
@@ -61,7 +52,7 @@ This is a valid Conventional Commits footer and a GitHub closing keyword. Pull r
 
 Other footers, such as `Refs: #N` for related issues, MAY be added alongside it.
 
-A commit that fixes a regression not released yet SHOULD have a `Regressed-by: #N` footer when the cause is known, where N is the number of the pull request that landed the commit introducing the regression, not the hash of that commit. The pull request description links that pull request as well:
+A `fix` commit for an unreleased regression SHOULD have a `Regressed-by: #N` footer when the cause is known, where N is the number of the pull request that landed the commit introducing the regression, not the hash of that commit. The pull request description links that pull request as well:
 
 ```text
 fix(parser): handle empty keys in dotted paths again
@@ -70,11 +61,11 @@ Regressed-by: #N
 Closes: #M
 ```
 
-The release notes then list the pull request of the fix on the line of pull request N instead of on a line of its own, because users of releases never saw the regression. If N is not part of the same release, the fix gets its own line as usual.
+For a `fix` commit, the release notes list its pull request on the line of pull request N instead of on a line of its own, because users of releases never saw the regression. If N is not part of the same release, the fix gets its own line as usual.
 
 When the introducing commit came through nested pull requests, such as a pull request merged into a feature branch that another pull request then landed, N is the innermost one: the pull request the commit was first merged or squashed into. The release notes give the commit that number, so the outer pull request matches only if it has commits of its own.
 
-Because the fix gets no line of its own, a commit with a `Regressed-by` footer MUST contain only the fix of that regression. Other changes go to their own pull requests. A commit of another type than `fix` with the footer, which breaks this rule, keeps its own line in the release notes as well. So does every other commit of a pull request landed as a merge commit, which the release notes list one by one.
+Because the fix gets no line of its own, a commit with a `Regressed-by` footer MUST contain only the fix of that regression. Other changes go to their own pull requests. An internal regression repair MAY include the footer with its appropriate commit type, such as `build`. It keeps its own line in the release notes and is also linked from pull request N when both appear in the same release. So does every other commit of a pull request landed as a merge commit, which the release notes list one by one.
 
 Until the release, the `resolved` label marks open issues that commits on a release line close. To keep it accurate:
 
