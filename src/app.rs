@@ -3,7 +3,7 @@ use std::{
     cmp::{Reverse, max},
     convert::{TryFrom, TryInto},
     fs,
-    io::{self, BufReader, BufWriter, Read, Seek, SeekFrom, Write},
+    io::{self, BufReader, BufWriter, Read, Write},
     num::NonZeroUsize,
     ops::Range,
     path::PathBuf,
@@ -39,7 +39,7 @@ use crate::{
     },
     help,
     index::{Indexer, IndexerSettings, Timestamp},
-    input::{BlockEntry, InputDescriptor, InputHolder, InputReference, Stream, TaggedStream},
+    input::{BlockEntry, Following, InputDescriptor, InputHolder, TaggedStream},
     model::{Filter, Origin, Parser, ParserSettings, RawRecord, Record, RecordFilter, RecordWithSourceConstructor},
     output::{BufFactory, Chunk},
     query::Query,
@@ -303,12 +303,7 @@ impl App {
     }
 
     fn cat(&self, inputs: Vec<InputHolder>, output: &mut Output) -> Result<()> {
-        let descriptors = inputs
-            .iter()
-            .map(|x| &x.reference)
-            .enumerate()
-            .map(Into::into)
-            .collect_vec();
+        let descriptors = inputs.iter().enumerate().map(Into::into).collect_vec();
         let input_badges = self.input_badges(&descriptors);
 
         let inputs = inputs
@@ -420,12 +415,7 @@ impl App {
         fs::create_dir_all(&cache_dir)?;
 
         let indexer = Indexer::new(self.options.concurrency, cache_dir, indexer_settings);
-        let descriptors = inputs
-            .iter()
-            .map(|x| &x.reference)
-            .enumerate()
-            .map(Into::into)
-            .collect_vec();
+        let descriptors = inputs.iter().enumerate().map(Into::into).collect_vec();
         let input_badges = self.input_badges(&descriptors);
 
         let inputs = inputs
@@ -635,12 +625,7 @@ impl App {
     }
 
     fn follow(&self, inputs: Vec<InputHolder>, output: &mut Output) -> Result<()> {
-        let descriptors = inputs
-            .iter()
-            .map(|x| &x.reference)
-            .enumerate()
-            .map(Into::into)
-            .collect_vec();
+        let descriptors = inputs.iter().enumerate().map(Into::into).collect_vec();
         let badges = self.prepare_follow_badges(&descriptors);
 
         let m = inputs.len();
@@ -736,49 +721,25 @@ impl App {
         let delimiter = &self.options.delimiter;
         let scanner = Scanner::new(sfi.clone(), delimiter.clone());
         let mut blocks = BlockScanner::new(&scanner, self.options.max_message_size.into(), credits);
-        let reference = holder.reference.clone();
-        let context =
-            |e: io::Error| io::Error::new(e.kind(), format!("failed to follow {}: {e}", reference.description()));
+        let (reference, following) = holder.into_follow(self.options.tail, delimiter.clone())?;
+        let context = |e: io::Error| reference.follow_error(e);
 
-        let (mut input, mut start, mut decode) = match (&holder.reference, holder.file()) {
-            (InputReference::Stdin, _) if holder.stream.is_none() => (follow.add_stdin(), 0, true),
-            (InputReference::File(path), Some(file)) => {
-                // A link is followed as given, so that it is resolved again once it points at another file, as with `tail -F`.
-                let path = path.original.clone();
-                // A named pipe tells it is a file on Windows, so the type of its handle tells it apart.
-                if fsio::is_regular_file(file).map_err(context)? {
-                    // The clone shares the position of the file, so it is where the tail starts.
-                    let mut file = file.try_clone().map_err(context)?;
-                    let mut input = holder
-                        .open()
-                        .and_then(|input| input.tail(self.options.tail, delimiter.clone()))
-                        .map_err(context)?;
-                    let position = input.position().map_err(context)?;
-                    // A compressed file is decoded as a sequential stream, from its start.
-                    let decode = matches!(input.stream, Stream::Sequential(_));
-                    drop(input);
-                    let start = if decode {
-                        file.seek(SeekFrom::Start(0)).map_err(context)?
-                    } else {
-                        position
-                    };
-                    (follow.add_file(&path, file).map_err(context)?, start, decode)
-                } else {
-                    let file = holder.into_file().ok().expect("the file is held");
-                    (follow.add_file(&path, file).map_err(context)?, 0, true)
-                }
-            }
-            // A file that could not be opened as following started is waited for, and read from its start once it can
-            // be, as with `tail -F`.
-            (InputReference::File(path), None) if holder.stream.is_none() => {
-                (follow.add_path_from_start(&path.original).map_err(context)?, 0, true)
-            }
+        let (mut input, mut start, mut decode) = match following {
             // A stream given as is, rather than held by its reference, is read once to its end.
-            _ => {
-                let mut input = holder.open()?.tail(self.options.tail, delimiter.clone())?;
+            Following::Once(mut input) => {
                 blocks.start(input.position()?);
                 return blocks.scan(&mut input.stream.as_sequential(), i, txi);
             }
+            Following::Stdin => (follow.add_stdin(), 0, true),
+            Following::File {
+                path,
+                file,
+                start,
+                decode,
+            } => (follow.add_file(&path, file).map_err(context)?, start, decode),
+            // A file that could not be opened as following started is waited for, and read from its start once it can
+            // be, as with `tail -F`.
+            Following::Waiting(path) => (follow.add_path_from_start(&path).map_err(context)?, 0, true),
         };
 
         while let Some(stream) = input.next_stream().map_err(context)? {

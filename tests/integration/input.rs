@@ -11,7 +11,7 @@ use assert_matches::assert_matches;
 use hl::{
     Delimiter,
     index::{Indexer, IndexerSettings},
-    input::{IndexedInput, Input, InputHolder, InputPath, InputReference, Meta, Stream},
+    input::{Following, IndexedInput, Input, InputHolder, InputPath, InputReference, Meta, Stream},
 };
 use itertools::Itertools;
 use nonzero_ext::nonzero;
@@ -99,22 +99,52 @@ fn test_shows_records_of_all_files() {
     assert!(status.success(), "hl exited with {status}");
 }
 
-/// A file input that is not held has no open file, and one that is held has one.
-#[rstest::rstest]
-#[case::not_held(false)]
-#[case::held(true)]
-fn test_input_holder_of_file_has_file_once_held(#[case] held: bool) {
+/// A file input that is held is followed through its open file, by the path it was given.
+#[test]
+fn test_input_holder_follows_held_file_through_it() {
     let dir = TempDir::new().unwrap();
     let path = dir.path().join("app.log");
     append_record(&path, "record");
-    let holder = if held {
-        InputReference::File(InputPath::resolve(path).unwrap()).hold().unwrap()
-    } else {
-        InputHolder::new(InputReference::File(InputPath::ephemeral(path)), None)
-    };
+    let holder = InputReference::File(InputPath::resolve(path.clone()).unwrap())
+        .hold()
+        .unwrap();
 
-    assert_eq!(holder.file().is_some(), held);
-    assert_eq!(holder.into_file().is_ok(), held);
+    let (_, following) = holder.into_follow(0, Delimiter::default()).unwrap();
+    let Following::File { path: followed, .. } = following else {
+        panic!("a held file is not followed through its open file");
+    };
+    assert_eq!(followed, path);
+}
+
+/// A file input that is not held is waited for by the path it was given.
+#[test]
+fn test_input_holder_waits_for_file_not_held() {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("app.log");
+    let holder = InputHolder::new(InputReference::File(InputPath::ephemeral(path.clone())), None);
+
+    let (_, following) = holder.into_follow(0, Delimiter::default()).unwrap();
+    let Following::Waiting(waited) = following else {
+        panic!("a file that is not held is not waited for");
+    };
+    assert_eq!(waited, path);
+}
+
+/// A held regular file is followed from where its last entries start, as is, without decoding it.
+#[test]
+fn test_input_holder_follows_regular_file_from_its_tail() {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("app.log");
+    append_record(&path, "first");
+    let tail = std::fs::metadata(&path).unwrap().len();
+    append_record(&path, "second");
+    let holder = InputReference::File(InputPath::resolve(path).unwrap()).hold().unwrap();
+
+    let (_, following) = holder.into_follow(1, Delimiter::default()).unwrap();
+    let Following::File { start, decode, .. } = following else {
+        panic!("a held regular file is not followed as a file");
+    };
+    assert_eq!((start, decode), (tail, false));
 }
 
 #[test]

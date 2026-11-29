@@ -505,10 +505,21 @@ fn test_input_descriptor_from() {
 }
 
 #[test]
-fn test_input_holder_of_stdin_has_no_file() {
+fn test_input_holder_of_stdin_follows_stdin() {
     let holder = InputHolder::new(InputReference::Stdin, None);
-    assert!(holder.file().is_none());
-    assert!(holder.into_file().is_err());
+    let (_, following) = holder.into_follow(0, Delimiter::default()).unwrap();
+    assert!(matches!(following, Following::Stdin));
+}
+
+#[test]
+fn test_input_reference_follow_error_tells_the_input() {
+    let reference = InputReference::File(InputPath::ephemeral("a.log".into()));
+    let err = reference.follow_error(io::Error::new(io::ErrorKind::PermissionDenied, "denied"));
+    assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+    assert_eq!(
+        err.to_string(),
+        format!("failed to follow {}: denied", reference.description())
+    );
 }
 
 // A whitespace-only line is an entry of its own wherever it is in the file, also past the first block read from its end
