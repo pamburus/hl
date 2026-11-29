@@ -23,6 +23,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
+from lib.cmd import UTF8
 from lib.git import fields
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -47,8 +48,7 @@ def env() -> dict[str, str]:
         ["git", "rev-parse", "--local-env-vars"],
         check=True,
         capture_output=True,
-        encoding="utf-8",
-        errors="surrogateescape",
+        **UTF8,
     )
     return {k: v for k, v in os.environ.items() if k not in local.stdout.split()}
 
@@ -59,8 +59,7 @@ def run(*args: str, cwd: Path = ROOT, check: bool = False) -> subprocess.Complet
         ["git", "-C", str(cwd), *args],
         check=check,
         capture_output=True,
-        encoding="utf-8",
-        errors="surrogateescape",
+        **UTF8,
         env=env(),
     )
 
@@ -183,17 +182,11 @@ def changed(git_dir: Path, last: str | None, sha: str) -> list[str]:
     cmd = ["git", "-c", "safe.directory=*", f"--git-dir={git_dir}"]
     if last:
         diff = [*cmd, "diff", "--name-only", "--no-renames", "-z", last, sha]
-        proc = subprocess.run(
-            diff, check=False, capture_output=True, encoding="utf-8", errors="surrogateescape", env=env()
-        )
+        proc = subprocess.run(diff, check=False, capture_output=True, **UTF8, env=env())
         if proc.returncode == 0:
             return fields(proc.stdout)
     tree = [*cmd, "ls-tree", "-r", "--name-only", "-z", sha]
-    return fields(
-        subprocess.run(
-            tree, check=True, capture_output=True, encoding="utf-8", errors="surrogateescape", env=env()
-        ).stdout
-    )
+    return fields(subprocess.run(tree, check=True, capture_output=True, **UTF8, env=env()).stdout)
 
 
 def build[T](  # noqa: PLR0913 # perf-gate passes the directories of its container in place of those of this clone.

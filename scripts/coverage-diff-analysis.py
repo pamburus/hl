@@ -30,6 +30,8 @@ import sys
 import textwrap
 from pathlib import Path
 
+from lib.cmd import UTF8
+
 # The project root, the parent directory of the directory of this script.
 PROJECT_ROOT = str(Path(__file__).absolute().parent.parent)
 LCOV = Path("target/lcov.info")
@@ -69,9 +71,7 @@ def run_command(
         subprocess.CalledProcessError: If the command fails.
     """
     try:
-        return subprocess.run(
-            cmd, capture_output=capture_output, encoding="utf-8", errors="surrogateescape", check=True
-        )
+        return subprocess.run(cmd, check=True, capture_output=capture_output, **UTF8)
     except subprocess.CalledProcessError as e:
         if not quiet:
             print(f"Error running command {' '.join(cmd)}: {e}", file=sys.stderr)

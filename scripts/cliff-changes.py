@@ -25,7 +25,7 @@ import subprocess
 import sys
 import tomllib
 
-from lib.cmd import output, warn
+from lib.cmd import UTF8, output, warn
 
 REPO = "pamburus/hl"
 
@@ -73,8 +73,7 @@ def main() -> int:
         check=False,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
-        encoding="utf-8",
-        errors="surrogateescape",
+        **UTF8,
     )
     if check.returncode != 0:
         error = check.stdout.rstrip("\n")

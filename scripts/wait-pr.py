@@ -41,6 +41,9 @@ import time
 import traceback
 from typing import NoReturn, NotRequired, TypedDict, cast, override
 
+# Nothing comes from scripts/lib, such as its decoding of command output: an import that fails would exit with 1, which
+# means closed, before any error can be mapped to EXIT_ERROR.
+
 MIN_INTERVAL = 15
 MAX_INTERVAL = 15 * 60
 FAILED = {"FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE"}

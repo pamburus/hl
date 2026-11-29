@@ -39,6 +39,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+from lib.cmd import UTF8
+
 ROOT = Path(__file__).resolve().parent.parent
 PREPROCESSOR = "scripts/cliff-merged-pr.py"
 EXPECTED = """
@@ -117,8 +119,7 @@ class Repo:
             env=self.env | (env or {}),
             check=False,
             capture_output=True,
-            encoding="utf-8",
-            errors="surrogateescape",
+            **UTF8,
         )
 
     def git(self, *args: str) -> None:
@@ -295,9 +296,7 @@ def version_note() -> str:
         pinned = (ROOT / ".github" / "actions" / "setup-git-cliff" / "version").read_text(encoding="utf-8").strip()
     except OSError:
         return "Note: the git-cliff version could not be read from .github/actions/setup-git-cliff/version"
-    used = subprocess.run(
-        ["git-cliff", "--version"], check=False, capture_output=True, encoding="utf-8", errors="surrogateescape"
-    ).stdout.split()
+    used = subprocess.run(["git-cliff", "--version"], check=False, capture_output=True, **UTF8).stdout.split()
     if used[1:2] != [pinned]:
         return f"Note: rendered with git-cliff {' '.join(used[1:2])}, while CI and the release workflow use {pinned}"
     return ""

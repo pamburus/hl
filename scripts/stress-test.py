@@ -32,7 +32,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, Any
 
-from lib.cmd import executable
+from lib.cmd import SHOWN, UTF8, executable
 
 CASES = Path(__file__).with_suffix(".toml")
 CHUNK = 1 << 20
@@ -184,7 +184,8 @@ class Formatter:
         """Learn the format from a run of a build on a sample record."""
         ts_in, ts_out = record_ts(0)
         sample = f'{{"ts":"{ts_in}","msg":"MSG"}}\n'.encode()
-        out = subprocess.run([hl, *BASE_ARGS], input=sample, capture_output=True, env=env, check=True).stdout.decode()
+        proc = subprocess.run([hl, *BASE_ARGS], input=sample, capture_output=True, env=env, check=True)
+        out = proc.stdout.decode(**UTF8)
         if out.count(ts_out) != 1 or out.count("MSG") != 1:
             msg = f"cannot learn the output format from {out!r}"
             raise RuntimeError(msg)
@@ -192,7 +193,7 @@ class Formatter:
 
     def __call__(self, i: int) -> bytes:
         """Return the output of a short record."""
-        return self.template.replace("\0ts\0", record_ts(i)[1]).replace("\0msg\0", record_msg(i)).encode()
+        return self.template.replace("\0ts\0", record_ts(i)[1]).replace("\0msg\0", record_msg(i)).encode(**UTF8)
 
 
 def expected_chunks(writes: Writes, mode: str, fmt: Formatter) -> Iterator[bytes]:
@@ -399,7 +400,7 @@ class Stress:
 
         rss = usage.ru_maxrss * (1 if sys.platform == "darwin" else 1024)
         error = None
-        stderr = proc.stderr.read().decode().strip() if proc.stderr else ""
+        stderr = proc.stderr.read().decode(**SHOWN).strip() if proc.stderr else ""
         if proc.returncode is None:
             error = f"timed out after {self.timeout} s"
         elif proc.returncode != 0 and mode != "follow-file":

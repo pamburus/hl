@@ -18,7 +18,7 @@ import tempfile
 import time
 from collections.abc import Sequence
 from pathlib import Path
-from typing import IO, NoReturn
+from typing import IO, Final, NoReturn, TypedDict
 
 WINDOWS = sys.platform == "win32"
 EXE_SUFFIX = ".exe" if WINDOWS else ""
@@ -37,6 +37,18 @@ INTERRUPT_PAUSE = 0.1
 
 # The exit status of a process that a signal ends, as a shell reports it.
 SIGNAL_STATUS = 128
+
+
+class Text(TypedDict):
+    """The arguments of `subprocess.run` that decode the output of a command."""
+
+    encoding: str
+    errors: str
+
+
+# UTF-8 whatever the locale, with the bytes that are not UTF-8 kept as surrogates, as in file names. A copy of the one
+# in scripts/lib/cmd.py, which the scripts here cannot import.
+UTF8: Final = Text(encoding="utf-8", errors="surrogateescape")
 
 # The delimiter tests, with the arguments after the fixture, and the hash of the output.
 FIXTURE = "src/testing/assets/fixtures/delimiter/combined.log"
@@ -124,7 +136,7 @@ def fail(message: str, *, level: int = 2) -> NoReturn:
 
 def output(*args: str) -> str:
     """Return the output of a command, which writes its errors to stderr, or raise if it fails."""
-    return subprocess.run(args, check=True, stdout=subprocess.PIPE, encoding="utf-8", errors="surrogateescape").stdout
+    return subprocess.run(args, check=True, stdout=subprocess.PIPE, **UTF8).stdout
 
 
 def llvm_bin() -> Path:
@@ -163,8 +175,7 @@ def executables() -> list[str]:
         ["cargo", "test", "--workspace", "--tests", "--no-run", "--message-format=json"],
         check=False,
         stdout=subprocess.PIPE,
-        encoding="utf-8",
-        errors="surrogateescape",
+        **UTF8,
     )
     tests = [
         filename
@@ -388,8 +399,7 @@ def merge(bin_dir: Path) -> None:
         check=False,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
-        encoding="utf-8",
-        errors="surrogateescape",
+        **UTF8,
     )
     if out := proc.stdout.rstrip("\n"):
         print(out, file=sys.stderr, flush=True)
