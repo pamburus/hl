@@ -11,6 +11,7 @@ mod input;
 
 mod config;
 mod delimiter;
+mod exit;
 mod help;
 mod pager;
 mod query;

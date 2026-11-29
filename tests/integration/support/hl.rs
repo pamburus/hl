@@ -22,6 +22,8 @@ use macos as imp;
 mod windows;
 #[cfg(windows)]
 use windows as imp;
+#[cfg(unix)]
+mod unix;
 
 // ---
 
@@ -133,8 +135,17 @@ impl Hl {
         I: IntoIterator<Item = S>,
         S: AsRef<OsStr>,
     {
+        Self::spawn_with_stdin_and_env(args, &[])
+    }
+
+    /// Starts `hl` with `args`, as [`Hl::spawn_with_stdin`] does, with the environment variables `vars` set.
+    pub fn spawn_with_stdin_and_env<I, S>(args: I, vars: &[(&str, &str)]) -> (Self, ChildStdin)
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<OsStr>,
+    {
         let (mut hl, stdout) = Self::spawn_unread_with(args, |command| {
-            command.stdin(Stdio::piped());
+            command.stdin(Stdio::piped()).envs(vars.iter().copied());
         });
         let stdin = hl.child.stdin.take().unwrap();
         (hl.read(stdout, b'\n'), stdin)

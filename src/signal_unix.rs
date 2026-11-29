@@ -1,4 +1,5 @@
 // std imports
+use std::sync::{Arc, Mutex};
 use std::thread::{JoinHandle, spawn};
 use std::time::{Duration, Instant};
 
@@ -10,55 +11,59 @@ use signal_hook::{
 
 // local imports
 use crate::error::*;
+use crate::stop::Stop;
 
 pub use crate::signal_common::SignalExitStatus;
-use crate::signal_common::{InterruptCounter, shutdown};
+use crate::signal_common::{State, lock, shutdown};
 
 // ---
 
+/// Ends the process through a [`Stop`] on a termination signal, from when it is created until it is dropped.
 pub struct SignalHandler {
+    state: Arc<Mutex<State>>,
     signals: Handle,
     thread: Option<JoinHandle<()>>,
 }
 
 impl SignalHandler {
-    pub fn run<F>(max_count: usize, timeout: Duration, status: SignalExitStatus, f: F) -> Result<()>
-    where
-        F: FnOnce() -> Result<()>,
-    {
-        let _guard = Self::new(max_count, timeout, status)?;
-        f()
-    }
-
-    fn new(max_count: usize, timeout: Duration, status: SignalExitStatus) -> Result<Self> {
+    /// Installs the handler, which ignores up to `max_count` interrupts that come within `timeout` of each other.
+    pub fn new(max_count: usize, timeout: Duration, status: SignalExitStatus, stop: Stop) -> Result<Self> {
+        let state = Arc::new(Mutex::new(State::new(max_count, timeout, status, stop)));
         let mut signals = Signals::new([SIGINT, SIGTERM])?;
         let handle = signals.handle();
-        log::debug!("signal handler installed");
-
-        let thread = spawn(move || {
-            let mut interrupts = InterruptCounter::new(max_count, timeout, Instant::now());
-            for signal in &mut signals {
-                match signal {
-                    SIGINT => {
-                        log::info!("received SIGINT");
-                        if interrupts.hit(Instant::now()) {
-                            shutdown(signal, status);
+        let thread = spawn({
+            let state = state.clone();
+            move || {
+                for signal in &mut signals {
+                    let end = match signal {
+                        SIGINT => {
+                            log::info!("received SIGINT");
+                            lock(&state).interrupt(Instant::now())
                         }
+                        // SIGTERM is a request to terminate, so it is never ignored.
+                        SIGTERM => {
+                            log::info!("received SIGTERM");
+                            Some(lock(&state).terminate())
+                        }
+                        _ => unreachable!(),
+                    };
+                    if let Some((status, stop)) = end {
+                        shutdown(signal, status, &stop);
                     }
-                    // SIGTERM is a request to terminate, so it is never ignored.
-                    SIGTERM => {
-                        log::info!("received SIGTERM");
-                        shutdown(signal, status);
-                    }
-                    _ => unreachable!(),
                 }
             }
         });
 
         Ok(Self {
+            state,
             signals: handle,
             thread: Some(thread),
         })
+    }
+
+    /// Sets the number of interrupts to ignore and how the process reports its exit after a signal.
+    pub fn configure(&self, max_count: usize, status: SignalExitStatus) {
+        lock(&self.state).configure(max_count, status);
     }
 }
 
