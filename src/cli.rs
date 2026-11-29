@@ -55,8 +55,9 @@ pub struct BootstrapOpt {
 }
 
 impl BootstrapOpt {
-    pub fn parse() -> Self {
-        Self::parse_from(Self::args())
+    /// Parses the options that are needed before the configuration is loaded.
+    pub fn try_parse() -> Result<Self, clap::Error> {
+        Self::try_parse_from(Self::args())
     }
 
     pub fn args() -> Vec<String> {

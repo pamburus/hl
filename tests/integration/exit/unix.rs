@@ -1,0 +1,111 @@
+//! Exit codes of `hl` on Unix.
+
+use std::{
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+};
+
+use rstest::rstest;
+use tempfile::TempDir;
+
+use super::{TIMEOUT, entry, wait_for_file};
+use crate::support::hl::Hl;
+
+/// Returns a pager that reads the first line of its input, creates `done`, and exits with `code`.
+pub fn exiting_pager(done: &Path, code: i32) -> String {
+    format!(
+        "sh -c 'head -n 1 >/dev/null; touch \"{}\"; exit {code}'",
+        done.display()
+    )
+}
+
+/// Writes a pager to `dir` that reads its input with the shell command `read`, then creates `ready` in `dir` and runs
+/// until `done` is created there.
+fn held_pager(dir: &Path, read: &str) -> String {
+    let script = dir.join("pager.sh");
+    fs::write(
+        &script,
+        format!(
+            "{read}\ntouch '{dir}/ready'\nwhile [ ! -e '{dir}/done' ]; do sleep 0.01; done\n",
+            dir = dir.display()
+        ),
+    )
+    .unwrap();
+    format!("sh '{}'", script.display())
+}
+
+/// Ends the pager of [`held_pager`] when released or dropped, so that it does not outlive a failed test.
+struct Release(PathBuf);
+
+impl Release {
+    fn release(&self) {
+        fs::write(&self.0, "").unwrap();
+    }
+}
+
+impl Drop for Release {
+    fn drop(&mut self) {
+        fs::write(&self.0, "").ok();
+    }
+}
+
+// ---
+
+#[rstest]
+#[case::interrupted(&[], libc::SIGINT, 130)]
+#[case::terminated(&[], libc::SIGTERM, 143)]
+#[case::interrupted_while_following(&["--follow"], libc::SIGINT, 0)]
+#[case::terminated_while_following(&["--follow"], libc::SIGTERM, 0)]
+fn test_exit_code_after_signal(#[case] args: &[&str], #[case] signal: libc::c_int, #[case] expected: i32) {
+    let args = args.iter().copied().chain(["--interrupt-ignore-count", "0"]);
+    let (mut hl, mut stdin) = Hl::spawn_with_stdin(args);
+    stdin.write_all(entry("ready").as_bytes()).unwrap();
+    // Once an entry is shown, the signals are handled as the options ask, such as in follow mode.
+    hl.wait_entry("ready", TIMEOUT).expect("the record was not shown");
+
+    hl.signal(signal);
+    let status = hl.wait_exit(|| {}).expect("hl did not exit after the signal");
+    assert_eq!(status.code(), Some(expected), "unexpected exit status {status}");
+}
+
+/// An interrupt while a pager runs is ignored, so `hl` ends when the pager does: while it waits for the pager to exit
+/// after it has written everything, while the pager shows the help, and while it follows its input.
+///
+/// FR-043 of `specs/010-pager/spec.md`.
+#[rstest]
+#[case::view(&[], "cat >/dev/null")]
+#[case::help(&["--help"], "cat >/dev/null")]
+#[case::follow(&["--follow"], "head -n 1 >/dev/null")]
+fn test_interrupt_ignored_while_pager_runs(#[case] args: &[&str], #[case] read: &str) {
+    let dir = TempDir::new().unwrap();
+    let pager = held_pager(dir.path(), read);
+    let follow = args.contains(&"--follow");
+    let args = args
+        .iter()
+        .copied()
+        .chain(["--paging", "always", "--interrupt-ignore-count", "3"]);
+    let (mut hl, mut stdin) = Hl::spawn_with_stdin_and_env(args, &[("HL_PAGER", &pager), ("HL_FOLLOW_PAGER", &pager)]);
+    // Dropped before `hl`, which waits for the output of the pager to close.
+    let release = Release(dir.path().join("done"));
+    stdin.write_all(entry("shown").as_bytes()).unwrap();
+    // While following, the input stays open, so that `hl` keeps following until the pager exits.
+    let _stdin = follow.then_some(stdin);
+    // The pager has read what it waits for, so `hl` has written the entry.
+    wait_for_file(&dir.path().join("ready"));
+
+    hl.signal(libc::SIGINT);
+    // The pager runs for a few more polls, which gives an interrupt that is not ignored the time to end `hl` first.
+    let mut polls = 0;
+    let status = hl
+        .wait_exit(|| {
+            polls += 1;
+            if polls == 3 {
+                release.release();
+            }
+        })
+        .expect("hl did not exit after the pager");
+    // While following, an interrupt that is not ignored ends `hl` with success too, so it is told apart by the time.
+    assert!(polls >= 3, "hl exited before its pager, with status {status}");
+    assert_eq!(status.code(), Some(0), "unexpected exit status {status}");
+}

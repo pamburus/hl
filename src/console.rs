@@ -1,4 +1,17 @@
+//! Setting up the console that hl writes to.
+
 use thiserror::Error;
+
+#[cfg(unix)]
+mod unix;
+#[cfg(unix)]
+use unix as imp;
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+use windows as imp;
+
+pub use imp::{enable_ansi_support, hold_console_utf8};
 
 /// ConsoleError is an error which may occur in initialization of windows console.
 #[derive(Error, Debug)]
@@ -9,19 +22,5 @@ pub enum ConsoleError {
     FailedToSetConsoleMode(std::io::Error),
 }
 
-#[cfg(windows)]
-pub fn enable_ansi_support() -> Result<(), ConsoleError> {
-    use winapi_util::console::Console;
-
-    let mut console = Console::stdout().map_err(ConsoleError::FailedToGetStandardOutputHandle)?;
-    console
-        .set_virtual_terminal_processing(true)
-        .map_err(ConsoleError::FailedToSetConsoleMode)?;
-
-    Ok(())
-}
-
-#[cfg(not(windows))]
-pub fn enable_ansi_support() -> Result<(), ConsoleError> {
-    Ok(())
-}
+#[cfg(test)]
+mod tests;

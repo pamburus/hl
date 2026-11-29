@@ -18,6 +18,7 @@ pub mod output;
 pub mod pager;
 pub mod query;
 pub mod settings;
+pub mod stop;
 pub mod syntax;
 pub mod theme;
 pub mod themecfg;
@@ -29,7 +30,6 @@ pub mod types;
 // private modules
 mod console;
 mod eseq;
-mod exit;
 mod filtering;
 mod model;
 mod number;
@@ -55,7 +55,6 @@ pub mod signal;
 // public uses
 pub use app::{App, FieldOptions, Options, SegmentProcessor};
 pub use datefmt::{DateTimeFormatter, LinuxDateFormat};
-pub use exit::exit;
 pub use filtering::DefaultNormalizing;
 pub use formatting::RecordFormatter;
 pub use model::{FieldFilterSet, Filter, Level, Origin, Parser, ParserSettings, RecordFilter};
@@ -65,7 +64,7 @@ pub use settings::Settings;
 pub use theme::Theme;
 
 // public uses (platform-specific)
-pub use console::enable_ansi_support;
+pub use console::{enable_ansi_support, hold_console_utf8};
 
 // public type aliases
 pub type IncludeExcludeKeyFilter = filtering::IncludeExcludeKeyFilter<DefaultNormalizing>;
