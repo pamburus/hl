@@ -212,6 +212,7 @@ just bench
 
 - Format the code with `just fmt`. Rust code is formatted with nightly `rustfmt`, because `rustfmt.toml` uses unstable options; stable `cargo fmt` ignores them, including the exclusion of generated code
 - Resolve everything that `just lint` reports
+- Configure Rust lints in `[workspace.lints]` of the root `Cargo.toml`, not in a single crate. Every crate inherits them with `lints.workspace = true`, so a new crate needs that too
 - Write clear, descriptive variable and function names
 - Add comments for complex logic or non-obvious behavior
 - Keep platform-specific code in platform modules, see [Platform-Specific Code](#platform-specific-code)
