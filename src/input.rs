@@ -66,6 +66,11 @@ impl InputPath {
         Ok(Self { original, canonical })
     }
 
+    /// Returns the name of the file as shown to the user.
+    pub fn name(&self) -> String {
+        self.original.to_string_lossy().into_owned()
+    }
+
     /// Creates an ephemeral path.
     pub fn ephemeral(original: PathBuf) -> Self {
         Self {
@@ -102,7 +107,7 @@ impl InputReference {
     /// Holds the input as [`InputReference::hold`] does, opening the file with `options`.
     pub fn hold_with(&self, options: &fsio::OpenOptions) -> io::Result<InputHolder> {
         match self {
-            Self::Stdin => Ok(InputHolder::new(self.clone(), None)),
+            Self::Stdin => Ok(InputHolder { held: Held::Stdin }),
             Self::File(path) => {
                 let file = options.open(&path.canonical).map_err(|e| match e.kind() {
                     io::ErrorKind::IsADirectory => {
@@ -112,9 +117,7 @@ impl InputReference {
                 })?;
 
                 Ok(InputHolder {
-                    reference: self.clone(),
-                    stream: None,
-                    file: Some(file),
+                    held: Held::File(path.clone(), file),
                 })
             }
         }
@@ -139,11 +142,16 @@ impl InputReference {
         io::Error::new(e.kind(), format!("failed to open {}: {}", self.description(), e))
     }
 
+    /// Returns `e`, an error following the input, with the input it is about, so that it is told apart from the others.
+    pub fn follow_error(&self, e: io::Error) -> io::Error {
+        io::Error::new(e.kind(), format!("failed to follow {}: {e}", self.description()))
+    }
+
     /// Returns the name of the input as shown to the user.
     pub fn name(&self) -> String {
         match self {
             Self::Stdin => "<stdin>".to_owned(),
-            Self::File(path) => path.original.to_string_lossy().into_owned(),
+            Self::File(path) => path.name(),
         }
     }
 
@@ -188,6 +196,13 @@ impl<'a> From<(usize, &'a InputReference)> for InputDescriptor {
     /// Creates a descriptor from an index and an input reference, as produced by enumerating inputs.
     fn from((index, input): (usize, &'a InputReference)) -> Self {
         (index, input.name()).into()
+    }
+}
+
+impl<'a> From<(usize, &'a InputHolder)> for InputDescriptor {
+    /// Creates a descriptor from an index and an input holder, as produced by enumerating inputs.
+    fn from((index, input): (usize, &'a InputHolder)) -> Self {
+        (index, input.held.name()).into()
     }
 }
 
@@ -242,71 +257,57 @@ impl<T: Meta> Meta for Mutex<T> {
 
 // ---
 
-type InputStream = Box<dyn ReadSeekMeta + Send + Sync>;
-
-/// A holder of an input file.
-/// It can be used to ensure the input file is not suddenly deleting while it is needed.
-pub struct InputHolder {
-    pub reference: InputReference,
-    pub stream: Option<InputStream>,
-    /// The file held open, if there is no `stream`.
-    file: Option<File>,
+/// What an [`InputHolder`] holds of its input, together with the input it is of.
+enum Held {
+    /// The standard input, which is opened only once it is read.
+    Stdin,
+    /// A file held open by [`InputReference::hold`] or [`InputReference::hold_with`].
+    File(InputPath, File),
+    /// A file that is opened only once the input is.
+    Pending(InputPath),
+    /// A stream given as is, which is read in place of the input it refers to.
+    Stream(InputReference, RandomAccessStream),
 }
 
-impl InputHolder {
-    /// Creates a new input holder.
-    pub fn new(reference: InputReference, stream: Option<InputStream>) -> Self {
-        Self {
-            reference,
-            stream,
-            file: None,
+impl Held {
+    /// Builds a reference to the input this is of.
+    fn reference(&self) -> InputReference {
+        match self {
+            Self::Stdin => InputReference::Stdin,
+            Self::File(path, _) | Self::Pending(path) => InputReference::File(path.clone()),
+            Self::Stream(reference, _) => reference.clone(),
         }
     }
 
-    /// Returns the file held open, if the input was held by [`InputReference::hold`].
-    pub fn file(&self) -> Option<&File> {
-        self.file.as_ref()
-    }
-
-    /// Returns the file held open, if the input was held by [`InputReference::hold`], or the holder itself otherwise.
-    pub fn into_file(self) -> std::result::Result<File, Self> {
-        match self.file {
-            Some(file) => Ok(file),
-            None => Err(self),
+    /// Returns the name of the input this is of, as shown to the user.
+    fn name(&self) -> String {
+        match self {
+            Self::Stdin => InputReference::Stdin.name(),
+            Self::File(path, _) | Self::Pending(path) => path.name(),
+            Self::Stream(reference, _) => reference.name(),
         }
     }
 
-    /// Opens the input file for reading.
+    /// Opens the input for reading.
     /// This includes decoding compressed files if needed.
-    pub fn open(self) -> io::Result<Input> {
-        // Only a file reference is held as a file.
-        let stream = match (self.stream, self.file) {
-            (None, Some(file)) => Self::file_stream(&self.reference, file)?,
-            (stream, _) => Self::stream(&self.reference, stream)?,
+    fn open(self) -> io::Result<Input> {
+        let (reference, stream) = match self {
+            Self::Stdin => (InputReference::Stdin, Stream::Sequential(Box::new(stdin()))),
+            Self::File(path, file) => {
+                let reference = InputReference::File(path);
+                let stream = Self::file_stream(&reference, file)?;
+                (reference, stream)
+            }
+            Self::Pending(path) => return InputReference::File(path).open(),
+            Self::Stream(reference, stream) => {
+                let stream = match reference {
+                    InputReference::Stdin => Stream::Sequential(Stream::RandomAccess(stream).into_sequential()),
+                    InputReference::File(_) => Stream::RandomAccess(stream),
+                };
+                (reference, stream)
+            }
         };
-        Ok(Input::new(self.reference, stream))
-    }
-
-    /// Indexes the input file and returns IndexedInput that can be used to access the data in random order.
-    pub fn index<FS>(self, indexer: &Indexer<FS>, delimiter: Delimiter) -> Result<IndexedInput>
-    where
-        FS: FileSystem + Sync,
-        FS::Metadata: SourceMetadata,
-    {
-        self.open()?.indexed(indexer, delimiter)
-    }
-
-    fn stream(reference: &InputReference, stream: Option<InputStream>) -> io::Result<Stream> {
-        Ok(match &reference {
-            InputReference::Stdin => match stream {
-                Some(stream) => Stream::Sequential(Stream::RandomAccess(stream).into_sequential()),
-                None => Stream::Sequential(Self::stdin(stream)),
-            },
-            InputReference::File(_) => match stream {
-                Some(stream) => Stream::RandomAccess(stream),
-                None => Self::file_stream(reference, reference.hold()?.file.unwrap())?,
-            },
-        })
+        Ok(Input::new(reference, stream))
     }
 
     /// Returns the stream of `file`, with random access only to a regular file.
@@ -324,10 +325,106 @@ impl InputHolder {
         })
     }
 
-    fn stdin(stream: Option<InputStream>) -> SequentialStream {
-        stream
-            .map(|s| Box::new(StreamOver(s)) as SequentialStream)
-            .unwrap_or_else(|| Box::new(stdin()))
+    /// Prepares the held `file` to be followed from its last `entries` entries.
+    ///
+    /// A regular file is read from where its last entries start, unless it is compressed, which is decoded from its
+    /// start. Any other file, such as a FIFO, a device or a Windows named pipe, is decoded from where it is.
+    fn follow_file(path: InputPath, file: File, entries: u64, delimiter: Delimiter) -> io::Result<Following> {
+        // A link is followed as given, so that it is resolved again once it points at another file, as with `tail -F`.
+        // A named pipe tells it is a file on Windows, so the type of its handle tells it apart.
+        if !fsio::is_regular_file(&file)? {
+            return Ok(Following::File {
+                path: path.original,
+                file,
+                start: 0,
+                decode: true,
+            });
+        }
+        let original = path.original.clone();
+        // The clone shares the position of the file, so it is where the tail starts.
+        let mut clone = file.try_clone()?;
+        let mut input = Self::File(path, file).open()?.tail(entries, delimiter)?;
+        let position = input.position()?;
+        // A compressed file is decoded as a sequential stream, from its start.
+        let decode = matches!(input.stream, Stream::Sequential(_));
+        drop(input);
+        let start = if decode {
+            clone.seek(SeekFrom::Start(0))?
+        } else {
+            position
+        };
+        Ok(Following::File {
+            path: original,
+            file: clone,
+            start,
+            decode,
+        })
+    }
+}
+
+/// How an input is read when it is followed.
+pub enum Following {
+    /// A stream given as is, at its last entries, which is read once to its end.
+    Once(Input),
+    /// The standard input, which is decoded as it is read.
+    Stdin,
+    /// A file held open, read from `start`, and decoded if `decode` is set.
+    File {
+        path: PathBuf,
+        file: File,
+        start: u64,
+        decode: bool,
+    },
+    /// A file that is waited for, and read from its start once it can be opened.
+    Waiting(PathBuf),
+}
+
+/// A holder of an input file.
+/// It can be used to ensure the input file is not suddenly deleting while it is needed.
+pub struct InputHolder {
+    held: Held,
+}
+
+impl InputHolder {
+    /// Creates a new input holder, which holds `stream` if it is given, or nothing yet otherwise.
+    pub fn new(reference: InputReference, stream: Option<RandomAccessStream>) -> Self {
+        let held = match (reference, stream) {
+            (reference, Some(stream)) => Held::Stream(reference, stream),
+            (InputReference::Stdin, None) => Held::Stdin,
+            (InputReference::File(path), None) => Held::Pending(path),
+        };
+        Self { held }
+    }
+
+    /// Prepares the input to be followed from its last `entries` entries, and returns it with a reference to it.
+    ///
+    /// An error preparing a held file tells it is about following it.
+    pub fn into_follow(self, entries: u64, delimiter: Delimiter) -> io::Result<(InputReference, Following)> {
+        let reference = self.held.reference();
+        let following = match self.held {
+            held @ Held::Stream(..) => Following::Once(held.open()?.tail(entries, delimiter)?),
+            Held::Stdin => Following::Stdin,
+            Held::File(path, file) => {
+                Held::follow_file(path, file, entries, delimiter).map_err(|e| reference.follow_error(e))?
+            }
+            Held::Pending(path) => Following::Waiting(path.original),
+        };
+        Ok((reference, following))
+    }
+
+    /// Opens the input file for reading.
+    /// This includes decoding compressed files if needed.
+    pub fn open(self) -> io::Result<Input> {
+        self.held.open()
+    }
+
+    /// Indexes the input file and returns IndexedInput that can be used to access the data in random order.
+    pub fn index<FS>(self, indexer: &Indexer<FS>, delimiter: Delimiter) -> Result<IndexedInput>
+    where
+        FS: FileSystem + Sync,
+        FS::Metadata: SourceMetadata,
+    {
+        self.open()?.indexed(indexer, delimiter)
     }
 }
 

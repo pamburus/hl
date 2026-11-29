@@ -18,6 +18,7 @@ use rstest::rstest;
 use crate::{
     LinuxDateFormat,
     filtering::MatchOptions,
+    input::InputReference,
     level::{InfallibleLevel, Level},
     model::{FieldFilterSet, RecordWithSource},
     output::{BufFactory, Chunk},
