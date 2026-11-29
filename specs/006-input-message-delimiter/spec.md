@@ -3,7 +3,7 @@
 **Feature Name:** Input Message Delimiter  
 **Feature ID:** 006-input-message-delimiter  
 **Status:** Existing Implementation (Documented)  
-**Last Updated:** 2025-11-02, 2026-11-28 (issue #1775: raw content in following mode and with `--input-format`), 2026-11-28 (issue #1816: whitespace-only lines are not continuation lines), 2026-11-29 (issue #1842: CR-only line endings are not split in auto mode), 2026-11-29 (issue #1862: JSON objects larger than the buffer), 2026-11-29 (issue #1865: JSON objects larger than the buffer, at the start of a part), 2026-11-29 (issue #1843: only the named delimiters are accepted)  
+**Last Updated:** 2025-11-02, 2026-11-28 (issue #1775: raw content in following mode and with `--input-format`), 2026-11-28 (issue #1816: whitespace-only lines are not continuation lines), 2026-11-29 (issue #1842: CR-only line endings are not split in auto mode), 2026-11-29 (issue #1862: JSON objects larger than the buffer), 2026-11-29 (issue #1865: JSON objects larger than the buffer, at the start of a part), 2026-11-29 (issue #1843: only the named delimiters are accepted), 2026-11-29 (issue #1870: continuation lines after a read that ends at a line break)  
 
 **Amendment input** (issue #1775): "Several input specs say that in following mode, lines that are not records, empty lines and records with unrecognized timestamps are discarded, the same as in sorting mode. Follow mode on `develop` shows all of them, so the specs and the code disagree. [...] So in follow mode the rule depends on filters and on the input format, as in concatenation mode, and not on the mode the way it does when sorting. [...] Following mode: the follow mode spec. That spec is not on `develop` yet, so until it lands, the fix can state the follow mode rule above in the input specs, and the follow mode work then moves it into its spec."
 
@@ -23,6 +23,10 @@
 
 **Amendment input** (issue #1843, maintainer): "We don't need custom delimiters at this point." The spec is narrowed to the named delimiters.
 
+**Amendment input** (issue #1870): "In auto mode, an indented line that continues a message becomes a message of its own when a read ends right after the line break before it. [...] Read at once, the input below is one message up to `z`."
+
+**Amendment input** (issue #1870, maintainer): "I don't want to delay, introduce any additional latency into scanning procedure. For example, if a line ends with a regular \n character, we should not wait for the next line to appear before we decide if it is a complete message or not. So we should focus only on properly formatted JSON messages, like JSON-L or pretty formatted JSON." The fix is narrowed to pretty-printed JSON objects, recognized by their layout.
+
 ## Clarifications
 
 ### Session 2025-11-02
@@ -40,6 +44,7 @@
 
 - Q: Does the default (auto) delimiter split CR-only line endings? → A: No. In auto mode, messages are split on LF and CRLF only. A CR that is not followed by LF is message content, so input with CR-only line endings is one message; `--delimiter cr` splits it. Splitting on a lone CR would cut apart messages that contain one, such as captured progress output. The user story, the default behavior and the testing requirements that said auto mode also splits CR-only line endings contradicted the answer of Session 2025-11-02 and did not describe the implemented behavior (issue #1842).
 - Q: Does `--delimiter` accept a custom string? → A: No. It accepts only the named delimiters `auto`, `cr`, `lf`, `crlf`, `newline` and `nul`, spelled in lowercase, and rejects any other value with an error. Custom string delimiters are not needed for now and are listed under Future Enhancements. The user story and the rules that required custom strings, and the uppercase spellings of the names, did not describe the implemented behavior (issue #1843).
+- Q: In auto mode, when a read ends right after a line break, is the message waited for until the next line shows whether it continues the message? → A: Only for a pretty-printed JSON object that goes on, which the line before the line break shows by its layout: it starts and ends with `{`, or it is indented and the first line of its message starts and ends with `{` and no line of the message starts with `}`. Any other message, including JSON-L, also when indented lines continue it, a pretty-printed object closed by a `}` at the start of a line, and plain text with indented lines, ends at the line break at once, so that no entry waits for data that may come much later. A continuation line of such a message that comes in a later read is a message of its own. Telling the end of a pretty-printed object by its braces would need to track JSON strings, which is too slow for the scanner (issue #1870).
 
 ## Overview
 
@@ -153,6 +158,7 @@ Removed in issue #1843: `--delimiter` accepts only the named delimiters, and cus
 - A CR that is not followed by LF is message content, not a delimiter, so input with CR-only line endings is one message; `--delimiter cr` splits it
 - A line that starts with `}`, a space or a tab continues the message before it, so that pretty-printed JSON objects are read as one message
 - A line holding only spaces and tabs is an empty message, as a completely blank line is, and does not continue the message before it; this also ends a pretty-printed JSON object that contains such a line
+- When a read ends right after a line break, the message ends there at once, unless the line before the line break shows that a pretty-printed JSON object goes on: the line starts and ends with `{`, or it starts with a space or a tab and the first line of its message starts and ends with `{` and no line of the message starts with `}`. A line that starts with `}` ends the object, as the content of a pretty-printed object is indented, also when indented lines follow it. So a pretty-printed object that fits in the buffer is one message however it is read, while a JSON-L record, which ends with `}` on its first line, ends at once also when indented lines continue it, and no other message waits for the next line; a continuation line of another message that comes in a later read is a message of its own (issue #1870). The part of an object larger than the buffer that such a read ends is not held, as its first line is in an earlier part (issue #1883)
 
 **JSON Objects:**
 - With `--input-format json` and without `--allow-prefix`, the default delimiter splits messages between JSON objects instead of at each line break, so that pretty-printed JSON objects are read as one message
@@ -244,6 +250,7 @@ The values are case-sensitive: only the lowercase spelling is accepted.
 - Delimiter at start or end of input
 - CRLF delimiter with orphaned CR or LF: orphaned characters treated as content, not delimiters
 - Delimiter contained within message data (test message integrity)
+- Auto-detection, a read that ends right after a line break: a pretty-printed JSON object that goes on and fits in the buffer is one message; JSON-L, a closed pretty-printed object and plain text, also with indented lines, end at once
 
 ## Interactions with Other Features
 

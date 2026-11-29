@@ -14,6 +14,40 @@ impl Read for FailingReader {
     }
 }
 
+/// Delivers each of its chunks in a read of its own, as a pipe does with data written in parts, and then fails, so that
+/// a scanner that reads after the last chunk before returning what it holds is caught. A chunk larger than the space
+/// left in the buffer is delivered in as many reads as it takes, as a pipe does.
+struct ChunkedReader(VecDeque<&'static [u8]>);
+
+impl Read for ChunkedReader {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let chunk = self
+            .0
+            .pop_front()
+            .ok_or_else(|| io::Error::other("read after the last chunk"))?;
+        let (head, tail) = chunk.split_at(chunk.len().min(buf.len()));
+        buf[..head.len()].copy_from_slice(head);
+        if !tail.is_empty() {
+            self.0.push_front(tail);
+        }
+        Ok(head.len())
+    }
+}
+
+/// Checks that the first segments the auto delimiter gives for `chunks`, read one by one, hold the `expected` data.
+fn assert_auto_chunked_segments(chunks: &[&'static str], live: bool, expected: &[&str]) {
+    let scanner = Scanner::new(Arc::new(SegmentBufFactory::new(1024)), Delimiter::PrettyCompatible);
+    let mut stream = ChunkedReader(chunks.iter().map(|chunk| chunk.as_bytes()).collect());
+    let items = scanner.items(&mut stream);
+    let items = if live { items.live() } else { items };
+    let data: Vec<_> = items
+        .take(expected.len())
+        .map(|segment| segment.unwrap().data().to_vec())
+        .collect();
+    let expected: Vec<_> = expected.iter().map(|entry| entry.as_bytes()).collect();
+    assert_eq!(data, expected);
+}
+
 /// Checks that `input`, read with `delimiter` in parts of 8 bytes and joined into segments of up to 64 bytes, gives
 /// complete segments with the `expected` data.
 fn assert_jumbo_segments(delimiter: Delimiter, input: &str, expected: &[&str]) {
@@ -148,6 +182,51 @@ fn test_live_scanner_does_not_split_at_full_buffer() {
 
     let first = scanner.items(&mut stream).live().next().unwrap().unwrap();
     assert!(matches!(first, Segment::Incomplete(..)), "split at {:?}", first.data());
+}
+
+/// A pretty-printed JSON object whose read ends at the line break after its opening line or after an indented line is
+/// one entry, as when it is read at once, see spec 006, Auto-Detection.
+#[rstest]
+#[case::open_line(&["{\n", "  \"a\": 1\n}\n"], &["{\n  \"a\": 1\n}\n"])]
+#[case::field(&["{\n  \"a\": 1\n", "}\n"], &["{\n  \"a\": 1\n}\n"])]
+#[case::each_line(&["{\n", "  \"a\": 1,\n", "  \"b\": {\n", "    \"c\": 2\n", "  }\n", "}\n"], &["{\n  \"a\": 1,\n  \"b\": {\n    \"c\": 2\n  }\n}\n"])]
+#[case::after_entry(&["x\n{\n  \"a\": 1\n", "}\n"], &["x\n", "{\n  \"a\": 1\n}\n"])]
+#[case::crlf(&["{\r", "\n  \"a\": 1\r\n", "}\r\n"], &["{\r\n  \"a\": 1\r\n}\r\n"])]
+fn test_auto_scanner_joins_object_read_by_lines(
+    #[case] chunks: &[&'static str],
+    #[case] expected: &[&str],
+    #[values(false, true)] live: bool,
+) {
+    assert_auto_chunked_segments(chunks, live, expected);
+}
+
+/// A pretty-printed JSON object whose read fills the buffer and ends at the line break after an indented line is one
+/// entry, joined from its parts, see spec 006, Auto-Detection.
+#[rstest]
+fn test_auto_scanner_joins_object_filling_buffer(#[values(false, true)] live: bool) {
+    let head = b"{\n  \"a\": 1\n";
+    let scanner = Scanner::new(
+        Arc::new(SegmentBufFactory::new(head.len())),
+        Delimiter::PrettyCompatible,
+    );
+    let mut stream = Cursor::new(&head[..]).chain(Cursor::new(&b"}\n"[..]));
+    let items = scanner.items(&mut stream);
+    let items = if live { items.live() } else { items };
+    let segments = items.with_max_segment_size(64).collect::<Result<Vec<_>>>().unwrap();
+    assert_eq!(segments, [Segment::Complete(b"{\n  \"a\": 1\n}\n".into())]);
+}
+
+/// An entry whose read ends at a line break is returned before more is read, unless it is a pretty-printed JSON
+/// object that goes on, also for an indented line, see spec 006, Auto-Detection.
+#[rstest]
+#[case::json_line("{\"a\":1}\n")]
+#[case::closed_object("{\n  \"a\": 1\n}\n")]
+#[case::indented_text("Error\n  at foo()\n")]
+#[case::json_line_with_indented_text("{\"a\":1}\n  at foo()\n")]
+#[case::closed_object_with_indented_text("{\n  \"a\": 1\n}\n  at foo()\n")]
+#[case::text_ending_with_brace("fn main() {\n")]
+fn test_auto_scanner_returns_entry_before_reading_more(#[case] chunk: &'static str, #[values(false, true)] live: bool) {
+    assert_auto_chunked_segments(&[chunk], live, &[chunk]);
 }
 
 #[test]

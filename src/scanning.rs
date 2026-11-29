@@ -946,7 +946,9 @@ impl<'a, 'b, D: Delimit> ScannerIter<'a, 'b, D> {
     /// Takes the end of the data read so far as the end of the input when searching for the delimiter, as for a
     /// stream that is still written to, so that an entry at its end is returned before more is read, which may
     /// come much later, also with a delimiter that otherwise waits for what comes next. A read that fills the buffer
-    /// is not taken as the end, as more may follow at once.
+    /// is not taken as the end, as more may follow at once. An entry that fits in the buffer and that the data read
+    /// so far shows to go on is still held until its end is read, as with a pretty-printed JSON object for the auto
+    /// delimiter, see [`Search::search_r`] of [`auto::PrettyCompatibleSearcher`].
     #[inline]
     pub fn live(mut self) -> Self {
         self.live = true;
