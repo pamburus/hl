@@ -7,7 +7,7 @@ use std::ops::{Deref, Range};
 use std::sync::Arc;
 
 // third-party imports
-use memchr::{memchr, memrchr};
+use memchr::{memchr, memmem, memrchr};
 use serde::{Deserialize, Serialize};
 
 // local imports
@@ -256,6 +256,43 @@ impl Delimit for Newline {
 
 // ---
 
+/// Describes the data after a buffer, as far as a searcher needs it to decide on a delimiter at the end of the buffer.
+///
+/// A reader that reads data backwards in blocks makes it with [`Search::lookahead`] from the blocks it has read, so
+/// that it finds the delimiters it would find in all of the data at once.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Lookahead {
+    /// Nothing after the buffer belongs to the entry it ends with, as the buffer ends at the end of the data, or right
+    /// before a delimiter the searcher found before.
+    End,
+    /// More data follows the buffer, which a searcher whose delimiters do not depend on the data after them keeps
+    /// nothing of.
+    More,
+    /// The data after the buffer for [`JsonDelimitSearcher`](json::JsonDelimitSearcher).
+    Json(json::Lookahead),
+    /// The data after the buffer for [`PrettyCompatibleSearcher`](auto::PrettyCompatibleSearcher).
+    Auto(auto::Lookahead),
+    /// The data after the buffer for a searcher of a fixed sequence of bytes.
+    Bytes(BytesLookahead),
+}
+
+/// Holds the first bytes of the data after a buffer, as many as a delimiter that starts in the buffer can reach.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BytesLookahead {
+    prefix: Vec<u8>,
+}
+
+impl Lookahead {
+    /// Checks in a debug build that the lookahead is [`Lookahead::End`] or, as `own` tells, one that the searcher makes
+    /// itself, as a lookahead of another searcher is a mistake of the caller.
+    #[inline]
+    fn debug_check(&self, own: bool) {
+        debug_assert!(own || *self == Self::End, "lookahead of another searcher: {self:?}");
+    }
+}
+
+// ---
+
 /// Defines a token delimiter search algorithm.
 pub trait Search {
     /// Searches for the delimiter in the buffer from the right.
@@ -268,15 +305,26 @@ pub trait Search {
     /// Searches for the delimiter in the buffer from the right, telling apart what is known about each edge of it.
     ///
     /// The `start` flag tells that the buffer starts at the start of the data.
-    /// The `end` flag tells that nothing after the buffer belongs to the line it ends with, as the buffer ends at the
-    /// end of the data, or right before a delimiter this searcher found before. Unlike `edge`, which a reader also
-    /// passes once it has read all the data available so far, it means that the line ends there.
-    /// A searcher that does not need one of the flags to decide a delimiter may ignore it.
+    /// The `after` lookahead describes the data after the buffer, see [`Lookahead`]. A delimiter that the data after
+    /// the buffer completes or decides starts in the buffer, and its range ends after it.
+    /// A searcher that does not need `start` or `after` to decide a delimiter may ignore them.
     #[must_use]
     #[inline]
-    fn search_r_within(&self, buf: &[u8], start: bool, end: bool) -> Option<Range<usize>> {
+    fn search_r_within(&self, buf: &[u8], start: bool, after: &Lookahead) -> Option<Range<usize>> {
         _ = start;
-        self.search_r(buf, end)
+        after.debug_check(*after == Lookahead::More);
+        self.search_r(buf, *after == Lookahead::End)
+    }
+
+    /// Returns the lookahead for the data that starts with `buf` and goes on as `after` describes.
+    ///
+    /// The default keeps nothing of the data, for a searcher whose delimiters do not depend on the data after them.
+    #[must_use]
+    #[inline]
+    fn lookahead(&self, buf: &[u8], after: &Lookahead) -> Lookahead {
+        _ = buf;
+        after.debug_check(*after == Lookahead::More);
+        Lookahead::More
     }
 
     /// Searches for the delimiter in the buffer from the left.
@@ -338,8 +386,13 @@ impl Search for Box<dyn Search> {
     }
 
     #[inline(always)]
-    fn search_r_within(&self, buf: &[u8], start: bool, end: bool) -> Option<Range<usize>> {
-        self.as_ref().search_r_within(buf, start, end)
+    fn search_r_within(&self, buf: &[u8], start: bool, after: &Lookahead) -> Option<Range<usize>> {
+        self.as_ref().search_r_within(buf, start, after)
+    }
+
+    #[inline(always)]
+    fn lookahead(&self, buf: &[u8], after: &Lookahead) -> Lookahead {
+        self.as_ref().lookahead(buf, after)
     }
 
     #[inline(always)]
@@ -365,8 +418,13 @@ impl Search for Arc<dyn Search> {
     }
 
     #[inline(always)]
-    fn search_r_within(&self, buf: &[u8], start: bool, end: bool) -> Option<Range<usize>> {
-        self.as_ref().search_r_within(buf, start, end)
+    fn search_r_within(&self, buf: &[u8], start: bool, after: &Lookahead) -> Option<Range<usize>> {
+        self.as_ref().search_r_within(buf, start, after)
+    }
+
+    #[inline(always)]
+    fn lookahead(&self, buf: &[u8], after: &Lookahead) -> Lookahead {
+        self.as_ref().lookahead(buf, after)
     }
 
     #[inline(always)]
@@ -479,6 +537,38 @@ where
                 return Some(pos..pos + needle.len());
             }
         }
+    }
+
+    /// Also finds a delimiter that starts at the end of the buffer and ends in the bytes after it.
+    #[inline]
+    fn search_r_within(&self, buf: &[u8], _start: bool, after: &Lookahead) -> Option<Range<usize>> {
+        after.debug_check(matches!(after, Lookahead::Bytes(_)));
+        let needle = self.delimiter.deref().as_ref();
+        // A delimiter shorter than two bytes cannot be split by the end of the buffer.
+        if needle.len() > 1
+            && let Lookahead::Bytes(after) = after
+        {
+            // Neither the end of the buffer nor the lookahead holds a whole delimiter, so any delimiter found in them
+            // together starts in the buffer and ends after it.
+            let tail = &buf[buf.len() - min(needle.len().saturating_sub(1), buf.len())..];
+            if let Some(i) = memmem::rfind(&[tail, &after.prefix].concat(), needle) {
+                let start = buf.len() - tail.len() + i;
+                return Some(start..start + needle.len());
+            }
+        }
+        self.search_r(buf, false)
+    }
+
+    #[inline]
+    fn lookahead(&self, buf: &[u8], after: &Lookahead) -> Lookahead {
+        let n = self.len().saturating_sub(1);
+        let mut prefix = buf[..min(n, buf.len())].to_vec();
+        after.debug_check(matches!(after, Lookahead::Bytes(_)));
+        if let Lookahead::Bytes(after) = after {
+            let rest = n - prefix.len();
+            prefix.extend_from_slice(&after.prefix[..min(rest, after.prefix.len())]);
+        }
+        Lookahead::Bytes(BytesLookahead { prefix })
     }
 
     #[inline]

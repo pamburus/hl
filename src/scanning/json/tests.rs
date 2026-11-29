@@ -21,7 +21,7 @@ use const_str::concat_bytes;
 use rstest::rstest;
 
 use super::JsonDelimitSearcher;
-use crate::scanning::{Search, SearchExt};
+use crate::scanning::{Lookahead, Search, SearchExt};
 
 // search_l tests
 #[rstest]
@@ -421,18 +421,38 @@ fn test_json_scanner_simulation() {
     }
 }
 
-// The start of the buffer decides on a boundary before a `{`, and a boundary after a `}` needs the next object.
+// The start of the buffer decides on a boundary before a `{`, and a boundary after a `}` needs the next object, or
+// something else than JSON, which the data after the buffer may hold.
 #[rstest]
-#[case::start_edge_before_open(b"\n{}", true, false, Some(0..1))]
-#[case::start_inside_before_open(b"\n{}", false, true, None)]
-#[case::end_edge_after_close(b"{}\n", true, true, None)]
-#[case::end_edge_after_close_blank_line(b"{}\n\n", true, true, None)]
-#[case::both_inside_between(b"{}\n{}", false, false, Some(2..3))]
+#[case::start_edge_before_open(b"\n{}", true, b"", Some(0..1))]
+#[case::start_inside_before_open(b"\n{}", false, b"", None)]
+#[case::end_edge_after_close(b"{}\n", true, b"", None)]
+#[case::end_edge_after_close_blank_line(b"{}\n\n", true, b"", None)]
+#[case::both_inside_between(b"{}\n{}", false, b"", Some(2..3))]
+#[case::close_before_newline_and_open(b"{}", false, b"\n{}", Some(2..3))]
+#[case::close_and_spaces_before_newline_and_open(b"{} ", false, b" \n {}", Some(2..6))]
+#[case::close_and_newline_before_open(b"{}\n", false, b" {}", Some(2..4))]
+#[case::close_before_text(b"{}\n", false, b"x", Some(2..3))]
+#[case::close_before_comma(b"{}\n", false, b",{}", None)]
+#[case::close_before_open_on_same_line(b"{}", false, b" {}", None)]
+#[case::text_before_open(b"x", false, b"\n{}", Some(1..2))]
+#[case::comma_before_open(b"[{},", false, b"\n{}]", None)]
+#[case::start_whitespace_before_open(b" ", true, b"\n{}", Some(0..2))]
+#[case::inside_whitespace_before_open(b" ", false, b"\n{}", None)]
 fn test_json_search_r_within(
     #[case] input: &[u8],
     #[case] start: bool,
-    #[case] end: bool,
+    #[case] after: &[u8],
     #[case] expected: Option<Range<usize>>,
 ) {
-    assert_eq!(JsonDelimitSearcher.search_r_within(input, start, end), expected);
+    let after = JsonDelimitSearcher.lookahead(after, &Lookahead::End);
+    assert_eq!(JsonDelimitSearcher.search_r_within(input, start, &after), expected);
+}
+
+// A lookahead of another searcher is a mistake of the caller.
+#[cfg(debug_assertions)]
+#[test]
+#[should_panic(expected = "lookahead of another searcher")]
+fn test_json_lookahead_of_another_searcher() {
+    _ = JsonDelimitSearcher.search_r_within(b"{}", false, &Lookahead::Bytes(Default::default()));
 }

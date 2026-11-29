@@ -23,7 +23,7 @@ use crate::{
     index::{Index, Indexer, SourceBlock, SourceMetadata},
     iox::ReadFill,
     replay::{ReplayBufCreator, ReplayBufReader, ReplaySeekReader},
-    scanning::{Delimiter, Search},
+    scanning::{Delimiter, Lookahead, Search},
     tee::TeeReader,
     vfs::{FileSystem, LocalFileSystem},
     xerr::HighlightQuoted,
@@ -421,13 +421,25 @@ impl Input {
 
     /// Returns the position of the last `entries` entries of `stream`, found by reading it backwards from its end.
     fn tail_position<S: Read + Seek>(stream: &mut S, entries: u64, delimiter: Delimiter) -> io::Result<u64> {
+        Self::tail_position_in_blocks(stream, entries, delimiter, &mut [0; Self::TAIL_BLOCK_SIZE])
+    }
+
+    /// Returns the position of the last `entries` entries of `stream`, found by reading it backwards from its end in
+    /// blocks of the size of `scratch`.
+    fn tail_position_in_blocks<S: Read + Seek>(
+        stream: &mut S,
+        entries: u64,
+        delimiter: Delimiter,
+        scratch: &mut [u8],
+    ) -> io::Result<u64> {
         let searcher = delimiter.into_searcher();
-        let mut scratch = [0; Self::TAIL_BLOCK_SIZE];
         let mut count: u64 = 0;
         let mut pos = stream.seek(SeekFrom::End(0))?;
         let file_size = pos;
+        // Describes the data after the block, which decides on a delimiter that the block ends with.
+        let mut after = Lookahead::End;
         while pos != 0 {
-            let n = min(Self::TAIL_BLOCK_SIZE as u64, pos);
+            let n = min(scratch.len() as u64, pos);
             pos -= n;
             pos = stream.seek(SeekFrom::Start(pos))?;
             let bn = n as usize;
@@ -436,9 +448,11 @@ impl Input {
             stream.read_exact(buf)?;
 
             let mut r = bn;
-            // The slice ends right before a delimiter, or at the end of the block, which is the end of the file
-            // or is followed by more data.
-            while let Some(i) = searcher.search_r_within(&buf[..r], pos == 0, r != bn || pos + n == file_size) {
+            // The slice is followed by the data that `after` describes until a delimiter is found, and then ends
+            // right before it, even when the delimiter starts at the end of the block.
+            let mut next = &after;
+            while let Some(i) = searcher.search_r_within(&buf[..r], pos == 0, next) {
+                next = &Lookahead::End;
                 // Skip trailing delimiter at EOF
                 if pos + i.end as u64 == file_size {
                     r = i.start;
@@ -451,14 +465,7 @@ impl Input {
                 r = i.start;
             }
 
-            // A partial match that ends the block would end the next block where this one ends, and read it again.
-            if r != 0
-                && pos != 0
-                && let Some(i) = searcher.partial_match_r(&buf[..r])
-                && i != bn
-            {
-                pos += i as u64;
-            }
+            after = searcher.lookahead(&buf[..r], next);
         }
         Ok(pos)
     }
