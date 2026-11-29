@@ -38,7 +38,7 @@ impl Search for JsonDelimitSearcher {
         let after = Lookahead::from(after).fold(&buf[t..]);
         if let Some(newline) = after.newline {
             match (t.checked_sub(1).map(|i| buf[i]), after.next) {
-                (Some(b',' | b'[' | b':'), _) => {}
+                (Some(c), _) if continues_value(c) => {}
                 (Some(_), Next::Open(open)) => return Some(t..t.saturating_add(open)),
                 (Some(b'}'), Next::Other) => return Some(t..t.saturating_add(newline)),
                 (None, Next::Open(open)) if start => return Some(t..t.saturating_add(open)),
@@ -68,6 +68,15 @@ impl Search for JsonDelimitSearcher {
             }
         }
         None
+    }
+
+    /// Whitespace before a `{` at the start of the data after `buf` is no boundary after a byte that
+    /// [`continues_value`], and a `buf` that holds only whitespace keeps `start`.
+    #[inline]
+    fn start_after(&self, buf: &[u8], start: bool) -> bool {
+        buf.iter()
+            .rfind(|&&c| !whitespace(c))
+            .map_or(start, |&c| !continues_value(c))
     }
 
     #[inline]
@@ -109,6 +118,12 @@ fn whitespace_only(s: &[u8]) -> bool {
 #[inline]
 fn whitespace(c: u8) -> bool {
     matches!(c, b' ' | b'\t' | b'\n' | b'\r')
+}
+
+/// Tells that a JSON value goes on after `c`, so that whitespace after it, before a `{`, is no boundary.
+#[inline]
+fn continues_value(c: u8) -> bool {
+    matches!(c, b',' | b'[' | b':')
 }
 
 /// Describes the start of the data after a buffer, see [`AnyLookahead`]: the whitespace it starts with, and what comes
@@ -200,7 +215,7 @@ fn find_left_boundary_begin(s: &[u8], edge: bool) -> Option<usize> {
                     first_newline = Some(i);
                 }
             }
-            b',' | b'[' | b':' => return None,
+            c if continues_value(c) => return None,
             _ => return first_newline,
         }
     }

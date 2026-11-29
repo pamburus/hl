@@ -336,7 +336,8 @@ pub trait Search {
 
     /// Searches for the delimiter in the buffer from the left, telling apart what is known about each edge of it.
     ///
-    /// The `start` flag tells that the buffer starts at the start of the data.
+    /// The `start` flag tells that a delimiter at the start of the buffer is one, as at the start of the data, or in a
+    /// part of a large entry after what [`Search::start_after`] tells.
     /// The `end` flag tells that the buffer ends at the end of the data, as the `edge` of [`Search::search_r`] does,
     /// and not, as in a part of a large entry, that the data may go on after it.
     /// The default calls [`Search::search_l`] with `start`, for a searcher that does not need `end` to decide a
@@ -346,6 +347,16 @@ pub trait Search {
     fn search_l_within(&self, buf: &[u8], start: bool, end: bool) -> Option<Range<usize>> {
         _ = end;
         self.search_l(buf, start)
+    }
+
+    /// Returns the `start` of [`Search::search_l_within`] for the data after `buf`, where `start` is the one for `buf`.
+    ///
+    /// The default returns true, for a searcher whose delimiter does not depend on the data before it.
+    #[must_use]
+    #[inline]
+    fn start_after(&self, buf: &[u8], start: bool) -> bool {
+        _ = (buf, start);
+        true
     }
 
     /// Searches for a partial match of the delimiter at the right edge of the buffer.
@@ -423,6 +434,11 @@ impl Search for Box<dyn Search> {
     }
 
     #[inline(always)]
+    fn start_after(&self, buf: &[u8], start: bool) -> bool {
+        self.as_ref().start_after(buf, start)
+    }
+
+    #[inline(always)]
     fn partial_match_r(&self, buf: &[u8]) -> Option<usize> {
         self.as_ref().partial_match_r(buf)
     }
@@ -457,6 +473,11 @@ impl Search for Arc<dyn Search> {
     #[inline(always)]
     fn search_l_within(&self, buf: &[u8], start: bool, end: bool) -> Option<Range<usize>> {
         self.as_ref().search_l_within(buf, start, end)
+    }
+
+    #[inline(always)]
+    fn start_after(&self, buf: &[u8], start: bool) -> bool {
+        self.as_ref().start_after(buf, start)
     }
 
     #[inline(always)]
@@ -912,6 +933,8 @@ pub struct ScannerIter<'a, 'b, D: Delimit> {
     next: SegmentBuf,
     searcher: D::Searcher,
     placement: Option<PartialPlacement>,
+    /// The `start` of [`Search::search_l_within`] for `next`, see [`Search::start_after`].
+    start: bool,
     pending: bool,
     done: bool,
     live: bool,
@@ -941,6 +964,7 @@ impl<'a, 'b, D: Delimit> ScannerIter<'a, 'b, D> {
             next: scanner.sf.new_segment(),
             searcher: scanner.delimiter.clone().into_searcher(),
             placement: None,
+            start: true,
             pending: false,
             done: false,
             live: false,
@@ -960,7 +984,7 @@ impl<'a, 'b, D: Delimit> ScannerIter<'a, 'b, D> {
         // An incomplete token ends at the first delimiter, and the tokens after it start a new segment.
         // The rest of the token may follow the buffer, so its end is the end of the data only with `edge`.
         let found = if self.placement.is_some() {
-            self.searcher.search_l_within(buf, true, edge)
+            self.searcher.search_l_within(buf, self.start, edge)
         } else {
             self.searcher.search_r(buf, edge)
         };
@@ -974,6 +998,17 @@ impl<'a, 'b, D: Delimit> ScannerIter<'a, 'b, D> {
                 }
             })
             .and_then(|(n, delimiter)| self.split_n(bs - n).map(|sb| (sb, delimiter)))
+    }
+
+    /// Moves on to the part after the one that `next` holds, of a token that goes on after it.
+    #[inline]
+    fn next_part(&mut self) -> Option<PartialPlacement> {
+        self.start = self.searcher.start_after(self.next.data(), self.start);
+        self.placement = self
+            .placement
+            .and(Some(PartialPlacement::Next))
+            .or(Some(PartialPlacement::First));
+        self.placement
     }
 
     #[inline]
@@ -1036,24 +1071,15 @@ impl<'a, 'b, D: Delimit> Iterator for ScannerIter<'a, 'b, D> {
                         self.pending = self.placement.is_some() && next.len() != 0;
                         let result = (next, self.placement.and(Some(PartialPlacement::Last)), delimiter);
                         self.placement = None;
+                        self.start = true;
                         result
                     }
-                    Some((next, None)) => {
-                        self.placement = self
-                            .placement
-                            .and(Some(PartialPlacement::Next))
-                            .or(Some(PartialPlacement::First));
-                        (next, self.placement, 0)
-                    }
+                    Some((next, None)) => (next, self.next_part(), 0),
                     None => {
                         if !full {
                             continue;
                         }
-                        self.placement = self
-                            .placement
-                            .and(Some(PartialPlacement::Next))
-                            .or(Some(PartialPlacement::First));
-                        (self.scanner.sf.new_segment(), self.placement, 0)
+                        (self.scanner.sf.new_segment(), self.next_part(), 0)
                     }
                 }
             };

@@ -456,3 +456,19 @@ fn test_json_search_r_within(
 fn test_json_lookahead_of_another_searcher() {
     _ = JsonDelimitSearcher.search_r_within(b"{}", false, &Lookahead::Bytes(Default::default()));
 }
+
+// Whitespace before a `{` at the start of the data after the buffer is a boundary unless the buffer ends with a `,`,
+// `[` or `:`, and a buffer of whitespace only keeps what the data before it tells.
+#[rstest]
+#[case::close(b"{}", false, true)]
+#[case::close_and_whitespace(b"{} \n ", false, true)]
+#[case::text(b"x", false, true)]
+#[case::comma(b"[1, \n", true, false)]
+#[case::bracket(b"[", true, false)]
+#[case::colon(b"{\"a\":", true, false)]
+#[case::whitespace_after_boundary(b" \n", true, true)]
+#[case::whitespace_after_comma(b" \n", false, false)]
+#[case::empty(b"", false, false)]
+fn test_json_start_after(#[case] buf: &[u8], #[case] start: bool, #[case] expected: bool) {
+    assert_eq!(JsonDelimitSearcher.start_after(buf, start), expected);
+}

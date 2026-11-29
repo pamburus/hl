@@ -3,7 +3,7 @@
 **Feature Name:** Input Message Delimiter  
 **Feature ID:** 006-input-message-delimiter  
 **Status:** Existing Implementation (Documented)  
-**Last Updated:** 2025-11-02, 2026-11-28 (issue #1775: raw content in following mode and with `--input-format`), 2026-11-28 (issue #1816: whitespace-only lines are not continuation lines), 2026-11-29 (issue #1842: CR-only line endings are not split in auto mode), 2026-11-29 (issue #1862: JSON objects larger than the buffer)  
+**Last Updated:** 2025-11-02, 2026-11-28 (issue #1775: raw content in following mode and with `--input-format`), 2026-11-28 (issue #1816: whitespace-only lines are not continuation lines), 2026-11-29 (issue #1842: CR-only line endings are not split in auto mode), 2026-11-29 (issue #1862: JSON objects larger than the buffer), 2026-11-29 (issue #1865: JSON objects larger than the buffer, at the start of a part)  
 
 **Amendment input** (issue #1775): "Several input specs say that in following mode, lines that are not records, empty lines and records with unrecognized timestamps are discarded, the same as in sorting mode. Follow mode on `develop` shows all of them, so the specs and the code disagree. [...] So in follow mode the rule depends on filters and on the input format, as in concatenation mode, and not on the mode the way it does when sorting. [...] Following mode: the follow mode spec. That spec is not on `develop` yet, so until it lands, the fix can state the follow mode rule above in the input specs, and the follow mode work then moves it into its spec."
 
@@ -16,6 +16,8 @@
 **Amendment input** (issue #1842, maintainer): "Doc-only, specs and other places where it is misdocumented."
 
 **Amendment input** (issue #1862): "With `--input-format json`, a pretty-printed JSON entry that is larger than the buffer is dropped, or cut in two, when a read part of it ends right after an inner `}` and a newline. [...] The entry is shown as one record, as v0.36.5 does."
+
+**Amendment input** (issue #1865): "With `--input-format json`, a pretty-printed JSON entry that is larger than the buffer is cut in two when a read part of it ends right after an inner `[` and the next part starts with a line break and a `{`. [...] The entry is shown as one record, as v0.36.5 does."
 
 ## Clarifications
 
@@ -162,6 +164,7 @@ This feature operates at the input layer before any parsing, allowing flexibilit
 - With `--input-format json` and without `--allow-prefix`, the default delimiter splits messages between JSON objects instead of at each line break, so that pretty-printed JSON objects are read as one message
 - A message ends at whitespace that holds a line break and comes after a `}` or before a `{`, unless the JSON around it shows that the object goes on: a `,`, `[`, `]` or `}` after the whitespace, or a `,`, `[` or `:` before it
 - Outside follow mode, when a message larger than the buffer (`--buffer-size`) is read in parts, a `}` at the end of a part followed by a line break ends the message only when what follows the line break does, as it would if the message were read at once
+- When a message larger than the buffer is read in parts, whitespace with a line break at the start of a part before a `{` ends the message unless the last character other than whitespace before it, in the part before or earlier, is a `,`, `[` or `:`, as it would if the message were read at once
 
 ### Processing Pipeline
 
