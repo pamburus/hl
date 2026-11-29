@@ -12,23 +12,31 @@ name: Label resolved issues
 # closes is left alone.
 #
 # The label stays when the release closes the issue. When the issue is reopened, it is removed unless unreleased commits
-# still close the issue. The `issues` trigger runs from master, so it takes effect with a release.
+# still close the issue.
+#
+# The job then sets the issue statuses to match, see scripts/sync-issue-statuses.sh. Pull request events only update the
+# statuses. Issue statuses are in public preview, so a failure to set them does not fail the job.
+#
+# Removing the label by hand moves the issue back as well, unless unreleased commits still close it, in which case the
+# label is added again.
+#
+# The `issues` trigger runs from master, so changes to it take effect with a release. The `pull_request_target` trigger
+# runs from the base branch of the pull request. The job never checks out the code of a pull request; it only reads pull
+# requests through the API.
 
 "on":
   push:
     branches: [develop, "release/*"]
   issues:
-    types: [reopened]
+    types: [reopened, unlabeled]
+  pull_request_target:
+    types: [opened, reopened, edited, synchronize, ready_for_review, converted_to_draft, closed]
   workflow_dispatch:
 
 permissions:
   contents: read
   issues: write
-
-# Each run scans everything, so a pending scan can be replaced by a newer one, but not a run for a reopened issue.
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event.issue.number || 'scan' }}
-  cancel-in-progress: false
+  pull-requests: read
 
 defaults:
   run:
@@ -37,19 +45,57 @@ defaults:
 jobs:
   label:
     name: Label resolved issues
+    # Events of a merged pull request leave the statuses as they are, and so do an edit that keeps the description and
+    # the removal of another label.
+    if: >-
+      !github.event.pull_request.merged &&
+      (github.event.action != 'unlabeled' || github.event.label.name == 'resolved') &&
+      (github.event.action != 'edited' || github.event.changes.body)
+    # Each run covers everything, so a pending scan or status update can be replaced by a newer one of the same kind, but
+    # not a run for a reopened issue, a closed pull request or an edited description, which each carry a change to act on.
+    # The group is set on the job, so that a run skipped by the condition above does not replace a pending one.
+    concurrency:
+      group: >-
+        ${{ github.workflow }}-${{
+          (github.event.issue.number && format('issue-{0}', github.event.issue.number)) ||
+          ((github.event.action == 'closed' || github.event.action == 'edited') && format('run-{0}', github.run_id)) ||
+          (github.event_name == 'pull_request_target' && 'statuses') ||
+          'scan'
+        }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
+          # Only the labeling needs the history.
+          fetch-depth: ${{ github.event_name == 'pull_request_target' && 1 || 0 }}
           filter: tree:0
 
       - name: Update labels of issues closed by unreleased commits
+        id: label
+        if: github.event_name != 'pull_request_target'
         run: ./scripts/label-resolved-issues.sh "${REPO:?}"
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          REOPENED: ${{ github.event.issue.number }}
+          REOPENED: ${{ github.event.action == 'reopened' && github.event.issue.number || '' }}
           # The partial clone would otherwise fetch commits it lacks, one at a time, instead of reporting them missing.
           GIT_NO_LAZY_FETCH: 1
+
+      - name: Update statuses of open issues
+        # A failed labeling still reports the issues it has unlabeled. An issue whose label has been removed by hand is
+        # moved back unless the labeling has added the label again.
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: ./scripts/sync-issue-statuses.sh "${REPO:?}"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          UNLABELED: >-
+            ${{ steps.label.outputs.unlabeled }}
+            ${{ github.event.action == 'unlabeled' && github.event.issue.number || '' }}
+          CLOSED_PR: ${{ github.event.action == 'closed' && github.event.pull_request.number || '' }}
+          EDITED_PR: ${{ github.event.action == 'edited' && github.event.pull_request.number || '' }}
+          PREVIOUS_BODY: ${{ github.event.action == 'edited' && github.event.changes.body.from || '' }}
+          BODY: ${{ github.event.action == 'edited' && github.event.pull_request.body || '' }}

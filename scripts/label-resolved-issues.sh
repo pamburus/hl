@@ -6,9 +6,11 @@
 # Usage: label-resolved-issues.sh <owner/repo>
 #
 # Environment:
-#   LABEL     label to manage (default: resolved)
-#   REOPENED  number of a reopened issue, from which the label is removed unless unreleased commits still close it
-#   DRY_RUN   print the changes instead of making them when set to 1
+#   LABEL          label to manage (default: resolved)
+#   REOPENED       number of a reopened issue, from which the label is removed unless unreleased commits still close it
+#   DRY_RUN        print the changes instead of making them when set to 1
+#   GITHUB_OUTPUT  file to which `unlabeled=<numbers>` is appended, listing the issues the run removes the label from,
+#                  separated by spaces, as GitHub Actions sets it for step outputs
 #
 # Release lines are read from the remote-tracking branches of `origin`, so run `git fetch --prune origin` first.
 #
@@ -22,11 +24,6 @@
 # backported from. When a revert of a backport is merged forward into the line of the original, the original keeps the
 # label. Remove the label by hand in that case as well.
 
-if ((BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 4))); then
-	echo "$0: bash 4.4 or newer is required" >&2
-	exit 1
-fi
-
 set -euo pipefail
 shopt -s nocasematch
 
@@ -35,17 +32,11 @@ export LABEL=${LABEL:-resolved}
 reopened=${REOPENED:-}
 dry_run=${DRY_RUN:-0}
 
-repo_re=${repo//./\\.}
-# GitHub closing keywords, optionally followed by a colon, referring to an issue of this repository.
-closing_re="(^|[^[:alnum:]_])(close[sd]?|fix(e[sd])?|resolve[sd]?):?[[:space:]]+(#|${repo_re}#|https://github\\.com/${repo_re}/issues/)([0-9]+)([^[:alnum:]_]|$)"
-# The start of a line, also of one listed in the message of a squashed pull request.
-line_start="(^|"$'\n'")[[:space:]*-]*"
-# A full or abbreviated commit hash.
-hash_re='[0-9a-f]{7,40}'
-# Lines written by `git revert`, which quote the reverted subject, closing keywords included: the subject, also when
-# listed in the message of a squashed pull request, and the references to the reverted commit and, for a merge, to its
-# parent made with `--reference`.
-revert_subject_re="${line_start}((Revert|Reapply) \"|This reverts commit |changes made to ${hash_re} \\()"
+# shellcheck source=lib/common.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
+# shellcheck source=lib/closing-keywords.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/closing-keywords.sh"
+
 # The start of the line written by `git revert`, also when reworded.
 revert_start_re="${line_start}This reverts commit (${hash_re})"
 # Written by `git revert`, with a full or abbreviated hash, followed by the subject and date with `--reference`; the
@@ -55,32 +46,6 @@ revert_re="${revert_start_re}(( \\([^"$'\n'"]*\\))?,[[:space:]]+reversing[[:spac
 cherry_pick_re="${line_start}\(cherry picked from commit ([0-9a-f]{40})\)"
 
 declare -A resolved=() reverted=()
-
-# Calls a function for each match of a pattern in a text, with the groups of the match in BASH_REMATCH.
-for_each_match() {
-	local pattern=$1 rest=$2 callback=$3 match
-	while [[ ${rest} =~ ${pattern} ]]; do
-		match=${BASH_REMATCH[0]}
-		"${callback}"
-		rest=${rest#*"${match}"}
-	done
-}
-
-# Adds the issues that a commit message closes to the named associative array.
-collect_closed() {
-	# shellcheck disable=SC2034 # Used by add_closed, which it calls.
-	local -n closed=$1
-	local line
-	while IFS= read -r line; do
-		[[ ${line} =~ ${revert_subject_re} ]] || for_each_match "${closing_re}" "${line}" add_closed
-	done <<< "$2"
-}
-
-# shellcheck disable=SC2329 # Called by for_each_match.
-add_closed() {
-	# shellcheck disable=SC2004,SC2034 # A nameref to an associative array, which shellcheck does not follow.
-	closed[${BASH_REMATCH[5]}]=1
-}
 
 # shellcheck disable=SC2329 # Called by for_each_match.
 add_identity() {
@@ -219,16 +184,8 @@ done < <(gh issue list --repo "${repo}" --state open --limit 10000 --json number
 	--jq '.[] | "\(.number) \(any(.labels[]; .name == env.LABEL))"')
 wait $!
 
-failed=0
-
-# Runs a command, or prints it in a dry run, and records a failure instead of stopping.
-apply() {
-	if [[ ${dry_run} == 1 ]]; then
-		echo "  (dry run) $*"
-	elif ! "$@"; then
-		failed=1
-	fi
-}
+# Open issues that lose the label in this run, which the issue status sync moves back.
+declare -A unlabeled=()
 
 for number in $(printf '%s\n' "${!resolved[@]}" | sort -n); do
 	if [[ ${open[${number}]:-} == false ]]; then
@@ -242,12 +199,16 @@ for number in $(printf '%s\n' "${!reverted[@]}" | sort -n); do
 		echo "Unlabeling #${number}: its closing commits have been reverted"
 		apply gh issue edit "${number}" --repo "${repo}" --remove-label "${LABEL}"
 		open[${number}]=false
+		unlabeled[${number}]=1
 	fi
 done
 
 if [[ -n ${reopened} && -z ${resolved[${reopened}]:-} && ${open[${reopened}]:-} == true ]]; then
 	echo "Unlabeling #${reopened}: it has been reopened and no unreleased commit closes it"
 	apply gh issue edit "${reopened}" --repo "${repo}" --remove-label "${LABEL}"
+	unlabeled[${reopened}]=1
 fi
+
+echo "unlabeled=$(printf '%s\n' "${!unlabeled[@]}" | sort -n | xargs)" >> "${GITHUB_OUTPUT:-/dev/null}"
 
 exit "${failed}"
