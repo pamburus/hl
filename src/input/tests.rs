@@ -669,3 +669,19 @@ fn test_input_tail_with_any_block_size(
 
     assert_eq!(position(block), position(data.len()));
 }
+
+// A whitespace-only line that ends the file without a trailing newline is an entry of its own, as it is when reading
+// the file forwards, so the last `--tail` entries start with the record before it (spec 006, Auto-Detection).
+#[test]
+fn test_input_tail_with_auto_delimiter_and_whitespace_only_line_at_end() {
+    let input = Input::new(
+        InputReference::Stdin,
+        Stream::RandomAccess(Box::new(Cursor::new(b"msg=x\nmsg=a\n   ".to_vec()))),
+    );
+
+    let input = input.tail(2, Delimiter::PrettyCompatible).unwrap();
+    let mut buf = Vec::new();
+    input.stream.into_sequential().read_to_end(&mut buf).unwrap();
+
+    assert_eq!(buf, b"msg=a\n   ");
+}

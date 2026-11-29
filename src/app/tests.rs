@@ -3779,13 +3779,16 @@ fn test_sort_passes_record_origin_across_blocks() {
 }
 
 // A whitespace-only line is an empty line, which is raw content of its own, and does not
-// make the logfmt record before it raw content too, also in follow mode (spec 005, Empty Records and Whitespace-Only
-// Lines; spec 006, Empty Messages).
+// make the logfmt record before it raw content too, also at the end of the input without a trailing newline, and in
+// follow mode (spec 005, Empty Records and Whitespace-Only Lines; spec 006, Empty Messages).
 #[rstest]
 #[case::spaces_auto("msg=a\n   \nmsg=b\n", None, "a\n   \nb\n")]
 #[case::tab_crlf_auto("msg=a\r\n \t\r\nmsg=b\r\n", None, "a\n \t\nb\n")]
 #[case::spaces_logfmt("msg=a\n   \nmsg=b\n", Some(InputFormat::Logfmt), "a\nb\n")]
 #[case::tab_crlf_logfmt("msg=a\r\n \t\r\nmsg=b\r\n", Some(InputFormat::Logfmt), "a\nb\n")]
+#[case::spaces_at_end_auto("msg=a\n   ", None, "a\n   \n")]
+#[case::tab_crlf_at_end_auto("msg=a\r\n \t", None, "a\n \t\n")]
+#[case::spaces_at_end_logfmt("msg=a\n   ", Some(InputFormat::Logfmt), "a\n")]
 fn test_whitespace_only_line_after_logfmt_record(
     #[case] data: &str,
     #[case] input_format: Option<InputFormat>,
@@ -3803,10 +3806,12 @@ fn test_whitespace_only_line_after_logfmt_record(
     assert_eq!(std::str::from_utf8(&output).unwrap(), expected);
 }
 
-// With a filter, the whitespace-only line is discarded as raw content, and the records before and after it are kept
-// (spec 005, Empty Records and Whitespace-Only Lines).
-#[test]
-fn test_whitespace_only_line_after_logfmt_record_with_filter() {
+// With a filter, the whitespace-only line is discarded as raw content, and the records before and after it are kept,
+// also when it ends the input without a trailing newline (spec 005, Empty Records and Whitespace-Only Lines).
+#[rstest]
+#[case::between("level=info msg=a\n   \nlevel=info msg=b\n", "|INF| a\n|INF| b\n")]
+#[case::at_end("level=info msg=a\n   ", "|INF| a\n")]
+fn test_whitespace_only_line_after_logfmt_record_with_filter(#[case] data: &str, #[case] expected: &str) {
     let mut output = Vec::new();
     let app = App::new(
         Options {
@@ -3821,7 +3826,61 @@ fn test_whitespace_only_line_after_logfmt_record_with_filter() {
             .into(),
         ),
     );
-    app.run(vec![input("level=info msg=a\n   \nlevel=info msg=b\n")], &mut output)
+    app.run(vec![input(data)], &mut output).unwrap();
+    assert_eq!(std::str::from_utf8(&output).unwrap(), expected);
+}
+
+// Sorting discards the whitespace-only line as raw content, and keeps the records before and after it, also when it
+// ends the input without a trailing newline (spec 005, Empty Records and Whitespace-Only Lines).
+#[rstest]
+#[case::between(
+    "time=2024-01-01T00:00:01Z level=info msg=b\n   \ntime=2024-01-01T00:00:00Z level=info msg=a\n",
+    "2024-01-01 00:00:00.000 |INF| a\n2024-01-01 00:00:01.000 |INF| b\n"
+)]
+#[case::at_end(
+    "time=2024-01-01T00:00:00Z level=info msg=a\n   ",
+    "2024-01-01 00:00:00.000 |INF| a\n"
+)]
+fn test_whitespace_only_line_after_logfmt_record_sorted(#[case] data: &str, #[case] expected: &str) {
+    let mut output = Vec::new();
+    let app = App::new(Options {
+        delimiter: Delimiter::PrettyCompatible,
+        sort: true,
+        ..options()
+    });
+    app.run(vec![input(data)], &mut output).unwrap();
+    assert_eq!(std::str::from_utf8(&output).unwrap(), expected);
+}
+
+// A record that is larger than the buffer, and so read in parts, keeps the whitespace-only line that ends the input
+// without a trailing newline as an entry of its own, wherever the parts end (spec 006, Auto-Detection).
+#[rstest]
+fn test_whitespace_only_line_after_large_logfmt_record(#[values(12, 13, 14, 15, 16, 17, 18, 19, 20)] n: usize) {
+    let message = "x".repeat(n);
+    let mut output = Vec::new();
+    let app = App::new(Options {
+        buffer_size: NonZeroUsize::new(16).unwrap(),
+        max_message_size: NonZeroUsize::new(64).unwrap(),
+        delimiter: Delimiter::PrettyCompatible,
+        ..options()
+    });
+    app.run(vec![input(format!("msg={message}\n   "))], &mut output)
         .unwrap();
-    assert_eq!(std::str::from_utf8(&output).unwrap(), "|INF| a\n|INF| b\n");
+    assert_eq!(std::str::from_utf8(&output).unwrap(), format!("{message}\n   \n"));
+}
+
+// `--tail` counts a whitespace-only line that ends the input without a trailing newline as an entry of its own, as
+// reading the input does, so it shows as many entries as asked for (spec 006, Auto-Detection).
+#[test]
+fn test_follow_tail_with_whitespace_only_line_at_end() {
+    let mut output = Vec::new();
+    let app = App::new(Options {
+        delimiter: Delimiter::PrettyCompatible,
+        follow: true,
+        tail: 2,
+        ..options()
+    });
+    app.run(vec![file_input("test.log", "msg=x\nmsg=a\n   ")], &mut output)
+        .unwrap();
+    assert_eq!(std::str::from_utf8(&output).unwrap(), "a\n   \n");
 }

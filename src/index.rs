@@ -1190,7 +1190,7 @@ fn level_mask_higher_or_eq(flag: u64) -> u64 {
 }
 
 const VALID_MAGIC: u64 = 0x484c2d494e444558;
-const CURRENT_VERSION: u64 = 6;
+const CURRENT_VERSION: u64 = 7;
 
 /*
 ---

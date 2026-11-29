@@ -250,7 +250,7 @@ fn test_auto_search_r_whitespace_only_line(
 
 // The data after the buffer decides whether the line that the buffer ends with continues the line before it, and
 // spaces and tabs that run up to the end of the data are a whitespace-only line, while a `\r` that is not a part of a
-// `\r\n` is content (spec 006, Default Behavior, and the clarification that makes LF the canonical delimiter in auto
+// `\r\n` is content (spec 006, Auto-Detection, and the clarification that makes LF the canonical delimiter in auto
 // mode).
 #[rstest]
 #[case::spaces_before_text(b"a\n  ", b"x", None)]
@@ -303,16 +303,49 @@ fn test_auto_search_r_within_empty_before_newline(#[case] start: bool, #[case] e
     assert_eq!(searcher.search_r_within(b"", start, &after), expected);
 }
 
+// With `edge`, the buffer holds whole entries, so spaces and tabs that run up to its end are a whitespace-only line,
+// while a `\r` that is not a part of a `\r\n` is content (spec 006, Auto-Detection).
 #[rstest]
 #[case(b"a\n \nb", Some(1..2))]
 #[case(b"a\n\t \r\nb", Some(1..2))]
 #[case(b"a\r\n  \nb", Some(1..3))]
 #[case(b"a\n \rb\nc", Some(5..6))]
-#[case(b"a\n  ", None)]
+#[case(b"a\n  ", Some(1..2))]
+#[case(b"a\r\n \t", Some(1..3))]
 #[case(b"a\n  \r", None)]
+#[case(b"a\n b", None)]
 fn test_auto_search_l_whitespace_only_line(#[case] input: &[u8], #[case] expected: Option<Range<usize>>) {
     let searcher = PrettyCompatibleSearcher;
     assert_eq!(searcher.search_l(input, true), expected);
+}
+
+// Spaces and tabs that run up to the end of the buffer are a whitespace-only line only when the buffer ends at the end
+// of the data, as the line may otherwise go on after it, as in a part of a large entry.
+#[rstest]
+#[case::spaces_end(b"a\n  ", true, Some(1..2))]
+#[case::spaces_more(b"a\n  ", false, None)]
+#[case::crlf_tab_end(b"a\r\n \t", true, Some(1..3))]
+#[case::crlf_tab_more(b"a\r\n \t", false, None)]
+#[case::text_end(b"a\n b", true, None)]
+#[case::whitespace_only_line_more(b"a\n \nb", false, Some(1..2))]
+fn test_auto_search_l_within_whitespace_only_line(
+    #[case] input: &[u8],
+    #[case] end: bool,
+    #[case] expected: Option<Range<usize>>,
+) {
+    let searcher = PrettyCompatibleSearcher;
+    assert_eq!(searcher.search_l_within(input, true, end), expected);
+}
+
+// A `\n` that starts the buffer is found only when `start` tells that nothing is before it.
+#[rstest]
+#[case::start(true, Some(0..1))]
+#[case::inside(false, Some(2..3))]
+fn test_auto_search_l_within_newline_at_start(#[case] start: bool, #[case] expected: Option<Range<usize>>) {
+    assert_eq!(
+        PrettyCompatibleSearcher.search_l_within(b"\nb\nc", start, false),
+        expected
+    );
 }
 
 // Test all continuation characters systematically

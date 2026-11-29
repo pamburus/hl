@@ -125,6 +125,7 @@ fn test_arc_searcher_partial_match_l() {
 #[case::search_r_within(|s: &dyn Search, buf: &[u8]| s.search_r_within(buf, false, &Lookahead::End).map(|r| r.start), b"{\"a\":1}\n{\"b\":2}", Some(7))]
 #[case::lookahead(|s: &dyn Search, buf: &[u8]| s.search_r_within(b"{}", false, &s.lookahead(buf, &Lookahead::End)).map(|r| r.start), b"\n{}", Some(2))]
 #[case::search_l(|s: &dyn Search, buf: &[u8]| s.search_l(buf, false).map(|r| r.start), b"{\"a\":1}\n{\"b\":2}", Some(7))]
+#[case::search_l_within(|s: &dyn Search, buf: &[u8]| s.search_l_within(buf, false, true).map(|r| r.start), b"{\"a\":1}\n{\"b\":2}", Some(7))]
 #[case::partial_match_r(|s: &dyn Search, buf: &[u8]| s.partial_match_r(buf), b"}  ", Some(1))]
 #[case::partial_match_l(|s: &dyn Search, buf: &[u8]| s.partial_match_l(buf), b"  {", Some(2))]
 fn test_box_searcher_forwards(
@@ -137,6 +138,19 @@ fn test_box_searcher_forwards(
     assert_eq!(call(&JsonDelimitSearcher, buf), expected);
     assert_eq!(call(&boxed, buf), expected);
     assert_eq!(call(&shared, buf), expected);
+}
+
+/// A boxed or shared searcher passes `end` on to the searcher in it, so indentation at the end of a buffer whose data
+/// continues is not taken for a whitespace-only line.
+#[test]
+fn test_box_searcher_forwards_search_l_within_end() {
+    use super::auto::PrettyCompatibleSearcher;
+
+    let boxed: Box<dyn Search> = Box::new(PrettyCompatibleSearcher);
+    let shared: Arc<dyn Search> = Arc::new(PrettyCompatibleSearcher);
+    assert_eq!(PrettyCompatibleSearcher.search_l_within(b"a\n  ", true, false), None);
+    assert_eq!(boxed.search_l_within(b"a\n  ", true, false), None);
+    assert_eq!(shared.search_l_within(b"a\n  ", true, false), None);
 }
 
 #[test]
@@ -540,6 +554,25 @@ fn test_jumbo_reaches_limit_before_last_part() {
             Segment::Incomplete(b"def".into(), PartialPlacement::Next, 0),
             Segment::Incomplete(b"g\n".into(), PartialPlacement::Last, 1),
             Segment::Complete(b"x\n".into()),
+        ]
+    );
+}
+
+/// A part of a large entry that ends inside the indentation of a line does not end the entry there, as the line may go
+/// on in the next part (spec 006, Auto-Detection).
+#[test]
+fn test_jumbo_auto_part_ends_inside_indentation() {
+    let sf = Arc::new(SegmentBufFactory::new(4));
+    let scanner = Scanner::new(sf.clone(), Delimiter::PrettyCompatible);
+    let mut data = Cursor::new(b"abcdef\n  x\ny\n");
+    let tokens = scanner.items(&mut data).collect::<Result<Vec<_>>>().unwrap();
+    assert_eq!(
+        tokens,
+        vec![
+            Segment::Incomplete(b"abcd".into(), PartialPlacement::First, 0),
+            Segment::Incomplete(b"ef\n ".into(), PartialPlacement::Next, 0),
+            Segment::Incomplete(b" x\n".into(), PartialPlacement::Last, 1),
+            Segment::Complete(b"y\n".into()),
         ]
     );
 }
