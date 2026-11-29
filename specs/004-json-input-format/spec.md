@@ -3,11 +3,13 @@
 **Feature Name:** JSON Input Format Support  
 **Feature ID:** 004-json-input-format
 **Status:** Existing Implementation (Documented)
-**Last Updated:** 2025-11-02, 2026-11-28 (issue #1775: raw content in following mode and with `--input-format`)
+**Last Updated:** 2025-11-02, 2026-11-28 (issue #1775: raw content in following mode and with `--input-format`), 2026-11-29 (issue #1842: line endings that separate lines by default)
 
 **Amendment input** (issue #1775): "Several input specs say that in following mode, lines that are not records, empty lines and records with unrecognized timestamps are discarded, the same as in sorting mode. Follow mode on `develop` shows all of them, so the specs and the code disagree. [...] So in follow mode the rule depends on filters and on the input format, as in concatenation mode, and not on the mode the way it does when sorting. [...] Following mode: the follow mode spec. That spec is not on `develop` yet, so until it lands, the fix can state the follow mode rule above in the input specs, and the follow mode work then moves it into its spec."
 
 **Amendment input** (issue #1775, maintainer): "With `--input-format json`, concatenation mode also drops lines that are not records and empty lines, and so does follow mode. No spec describes that yet. [...] Can we fix this?"
+
+**Amendment input** (issue #1842, maintainer): "Doc-only, specs and other places where it is misdocumented."
 
 ## Clarifications
 
@@ -142,7 +144,7 @@ This feature works with line-delimited JSON (NDJSON/JSONL) where each line is a 
 
 **NDJSON (Newline-Delimited JSON):**
 - Each line is a complete JSON object
-- Lines are separated by newline (LF, CR, or CRLF depending on configuration)
+- Lines are separated by LF or CRLF by default; `--delimiter` selects another delimiter, such as CR, see [Input Message Delimiter](../006-input-message-delimiter/spec.md)
 - Each record is processed independently
 
 **JSON Structure:**
