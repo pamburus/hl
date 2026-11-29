@@ -12,3 +12,6 @@ memchr.workspace = true
 
 [dev-dependencies]
 rstest.workspace = true
+
+[lints]
+workspace = true
