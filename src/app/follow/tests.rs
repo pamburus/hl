@@ -10,6 +10,10 @@ use crate::{
 };
 
 const INTERVAL: Duration = Duration::from_millis(100);
+/// Just short of the sync interval, so that nothing is due yet.
+const ALMOST_INTERVAL: Duration = INTERVAL
+    .checked_sub(Duration::from_millis(1))
+    .expect("the sync interval is longer than 1 ms");
 
 fn ts(sec: i64) -> Timestamp {
     Timestamp { sec, nsec: 0 }
@@ -118,7 +122,7 @@ fn test_merge_window_gives_out_entries_by_time() {
 
 #[rstest]
 #[case::received(Duration::ZERO, &[])]
-#[case::almost_due(INTERVAL - Duration::from_millis(1), &[])]
+#[case::almost_due(ALMOST_INTERVAL, &[])]
 #[case::due(INTERVAL, &["  1"])]
 fn test_merge_window_pop_due_after_sync_interval(#[case] elapsed: Duration, #[case] expected: &[&str]) {
     let mut window = window(usize::MAX);
@@ -350,7 +354,7 @@ fn test_merge_window_ends_split_entry_out_of_time_order_while_rest_of_another_wa
 }
 
 #[rstest]
-#[case::awaited(false, None, INTERVAL - Duration::from_millis(1), &[])]
+#[case::awaited(false, None, ALMOST_INTERVAL, &[])]
 #[case::by_next_block(true, None, Duration::ZERO, &["|"])]
 #[case::late_with_nothing_else_due(false, None, INTERVAL * 10, &[])]
 #[case::late_before_other_input_is_due(false, Some(Duration::from_millis(50)), INTERVAL, &[])]
