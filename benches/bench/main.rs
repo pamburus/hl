@@ -87,7 +87,7 @@ impl<'a> BencherExt for Bencher<'a> {
                 }
                 let overhead = start.elapsed();
 
-                total += elapsed - min(elapsed, overhead);
+                total += elapsed.saturating_sub(overhead);
 
                 n -= k as u64;
             }
@@ -126,7 +126,7 @@ impl<'a> BencherExt for Bencher<'a> {
                 }
                 let overhead = start.elapsed();
 
-                total += elapsed - min(elapsed, overhead);
+                total += elapsed.saturating_sub(overhead);
 
                 black_box(inputs);
 
