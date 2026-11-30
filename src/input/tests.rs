@@ -514,7 +514,7 @@ fn test_input_holder_of_stdin_follows_stdin() {
 #[test]
 fn test_input_reference_follow_error_tells_the_input() {
     let reference = InputReference::File(InputPath::ephemeral("a.log".into()));
-    let err = reference.follow_error(io::Error::new(io::ErrorKind::PermissionDenied, "denied"));
+    let err = reference.follow_error(&io::Error::new(io::ErrorKind::PermissionDenied, "denied"));
     assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
     assert_eq!(
         err.to_string(),

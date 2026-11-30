@@ -665,12 +665,13 @@ impl App {
             }
             drop(txi);
 
-            // spawn processing threads
+            // spawn processing threads, each with clones of the channel ends of its own, which are dropped as it ends,
+            // so that the merger sees the end of the output once all of them have ended
             let mut workers = Vec::with_capacity(n);
             for _ in 0..n {
                 let worker = scope.spawn(
                     closure!(ref bfo, ref parser, ref badges, ref descriptors, clone rxi, clone txo, |_| {
-                        self.process_segments(parser, bfo, badges, descriptors, rxi, txo);
+                        self.process_segments(parser, bfo, badges, descriptors, &rxi, &txo);
                     }),
                 );
                 workers.push(worker);
@@ -722,7 +723,7 @@ impl App {
         let scanner = Scanner::new(sfi.clone(), delimiter.clone());
         let mut blocks = BlockScanner::new(&scanner, self.options.max_message_size.into(), credits);
         let (reference, following) = holder.into_follow(self.options.tail, delimiter.clone())?;
-        let context = |e: io::Error| reference.follow_error(e);
+        let context = |e: io::Error| reference.follow_error(&e);
 
         let (mut input, mut start, mut decode) = match following {
             // A stream given as is, rather than held by its reference, is read once to its end.
@@ -773,8 +774,8 @@ impl App {
         bfo: &Arc<BufFactory>,
         badges: &FollowBadges,
         inputs: &[InputDescriptor],
-        rxi: Receiver<(usize, usize, u64, Segment)>,
-        txo: Sender<(usize, Chunk, TimestampIndex)>,
+        rxi: &Receiver<(usize, usize, u64, Segment)>,
+        txo: &Sender<(usize, Chunk, TimestampIndex)>,
     ) {
         let mut processor = self.new_segment_processor(parser);
         for (i, j, offset, segment) in rxi.iter() {
@@ -812,6 +813,10 @@ impl App {
         }
     }
 
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "the receiver and the credits are dropped as the merger returns, before the inputs are stopped, so that the readers stop waiting for them"
+    )]
     fn merge_segments(
         &self,
         badges: &FollowBadges,

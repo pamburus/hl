@@ -102,7 +102,7 @@ impl<N: KeyNormalize> IncludeExcludeKeyFilter<N> {
         let (head, tail) = self.split(key);
 
         if Self::is_pattern(&head) {
-            return self.add_pattern(head, tail);
+            return self.add_pattern(&head, tail);
         }
 
         self.set_fallback(self.setting);
@@ -199,7 +199,7 @@ impl<N: KeyNormalize> IncludeExcludeKeyFilter<N> {
         b.contains(&(b'*')) || b.contains(&(b'?'))
     }
 
-    fn add_pattern<'a>(&'a mut self, key: Key, tail: Option<&'a str>) -> &'a mut IncludeExcludeKeyFilter<N> {
+    fn add_pattern<'a>(&'a mut self, key: &Key, tail: Option<&'a str>) -> &'a mut IncludeExcludeKeyFilter<N> {
         let pattern = Pattern::new(key.to_string());
         self.children.retain(|k, _| !pattern.matches(k.as_str()));
         let item = match self.patterns.iter().position(|(p, _)| p == &pattern) {

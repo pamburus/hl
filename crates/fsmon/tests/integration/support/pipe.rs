@@ -67,7 +67,7 @@ pub fn serve_until(path: &Path, data: String, disconnect: bool, release: Arc<Bar
     let mut pipe = server(path, PIPE_ACCESS_OUTBOUND);
     thread::spawn(move || {
         // A client that has closed the pipe, before it is served or while it is, has taken its only connection.
-        fn left(err: io::Error) -> ! {
+        fn left(err: &io::Error) -> ! {
             panic!("the client closed the pipe before it was served, so it was opened more than once: {err}")
         }
         // SAFETY: the handle of `pipe` is an open named pipe, and the call waits for a client, as no overlapped is given.
@@ -75,13 +75,13 @@ pub fn serve_until(path: &Path, data: String, disconnect: bool, release: Arc<Bar
             let err = io::Error::last_os_error();
             match err.raw_os_error() {
                 Some(code) if code == ERROR_PIPE_CONNECTED as i32 => {}
-                Some(code) if code == ERROR_NO_DATA as i32 => left(err),
+                Some(code) if code == ERROR_NO_DATA as i32 => left(&err),
                 _ => panic!("{err}"),
             }
         }
-        pipe.write_all(data.as_bytes()).unwrap_or_else(|err| left(err));
+        pipe.write_all(data.as_bytes()).unwrap_or_else(|err| left(&err));
         // Closing or disconnecting the pipe drops what the client has not read yet, so this waits until it has read it all.
-        pipe.sync_all().unwrap_or_else(|err| left(err));
+        pipe.sync_all().unwrap_or_else(|err| left(&err));
         release.wait();
         // SAFETY: the handle of `pipe` is an open named pipe.
         if disconnect && unsafe { DisconnectNamedPipe(pipe.as_raw_handle()) } == 0 {

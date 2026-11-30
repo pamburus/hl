@@ -2132,8 +2132,8 @@ fn test_process_segments() {
         &bfo,
         &badges,
         &[InputDescriptor::new(0, "<stdin>")],
-        rxi,
-        txo.clone(),
+        &rxi,
+        &txo,
     );
     drop(txo);
 
@@ -2190,8 +2190,8 @@ fn test_process_segments_incomplete(
         &bfo,
         &badges,
         &[InputDescriptor::new(0, "<stdin>")],
-        rxi,
-        txo.clone(),
+        &rxi,
+        &txo,
     );
     drop(txo);
 
@@ -2297,7 +2297,14 @@ fn test_process_segments_receiver_dropped(#[case] segment: Segment) {
     txi.send((0, 0, 0, segment)).unwrap();
     drop(txi);
 
-    app.process_segments(&parser, &bfo, &badges, &[InputDescriptor::new(0, "<stdin>")], rxi, txo);
+    app.process_segments(
+        &parser,
+        &bfo,
+        &badges,
+        &[InputDescriptor::new(0, "<stdin>")],
+        &rxi,
+        &txo,
+    );
 }
 
 #[test]
@@ -3660,7 +3667,8 @@ fn test_process_segments_passes_record_origin() {
     txi.send((0, 0, 200, segment(A1))).unwrap();
     drop(txi);
 
-    app.process_segments(&parser, &bfo, &badges, &inputs, rxi, txo);
+    app.process_segments(&parser, &bfo, &badges, &inputs, &rxi, &txo);
+    drop(txo);
 
     let n = A1.len() as u64;
     assert_eq!(rxo.iter().count(), 2);

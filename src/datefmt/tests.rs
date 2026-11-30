@@ -80,7 +80,7 @@ fn test_reformat_rfc3339() {
                 let buf = Vec::<u8>::with_capacity(128);
                 let format = LinuxDateFormat::new(fmt).compile();
                 let formatter = DateTimeFormatter::new(format, tz(*tzv));
-                (formatter, buf, tsr.clone())
+                (formatter, buf, tsr)
             };
             let payload = |(formatter, mut buf, tsr): (DateTimeFormatter, Vec<u8>, rfc3339::Timestamp)| {
                 formatter.reformat_rfc3339(&mut buf, tsr);
@@ -143,7 +143,7 @@ fn test_year_padding_flags_rfc3339() {
     let format = LinuxDateFormat::new("%-Y").compile();
     let formatter = DateTimeFormatter::new(format, tz(0));
     let mut buf = Vec::new();
-    formatter.reformat_rfc3339(&mut buf, tsr.clone());
+    formatter.reformat_rfc3339(&mut buf, tsr);
     let result = String::from_utf8(buf).unwrap();
     assert_eq!(result, "2023"); // Should trigger NoPadding branch
 
