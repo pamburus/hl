@@ -113,7 +113,13 @@ impl Version {
                 if i == start && c == b'0' && end - start > 1 {
                     return None;
                 }
-                result = result * 10 + (c - b'0') as u32;
+                let Some(next) = result.checked_mul(10) else {
+                    return None;
+                };
+                let Some(next) = next.checked_add((c - b'0') as u32) else {
+                    return None;
+                };
+                result = next;
                 i += 1;
             }
             Some(result)
