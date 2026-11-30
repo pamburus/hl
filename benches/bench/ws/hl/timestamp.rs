@@ -170,7 +170,7 @@ pub mod formatting {
                     let buf = Vec::<u8>::with_capacity(128);
                     let format = LinuxDateFormat::new(fmt).compile();
                     let formatter = DateTimeFormatter::new(format, tz(*tzv));
-                    (formatter, buf, tsr.clone())
+                    (formatter, buf, tsr)
                 };
                 let routine = |(formatter, mut buf, tsr): (DateTimeFormatter, Vec<u8>, rfc3339::Timestamp)| {
                     formatter.reformat_rfc3339(&mut buf, tsr);

@@ -89,15 +89,15 @@ fn bootstrap(stop: &Stop) -> Result<Settings> {
     Ok(settings)
 }
 
-fn run(stop: Stop) -> Result<()> {
+fn run(stop: &Stop) -> Result<()> {
     // Signals are handled for the whole run, also while a pager shows the help or is waited for, so that a signal
     // always ends hl through `stop`. It is created first, so that it is dropped last. Until the options are parsed,
     // the first interrupt ends hl.
     let signals = SignalHandler::new(0, INTERRUPT_TIMEOUT, SignalExitStatus::Conventional, stop.clone())?;
 
-    let settings = bootstrap(&stop)?;
+    let settings = bootstrap(stop)?;
 
-    let opt = parsed(cli::Opt::try_parse_from(wild::args()), &stop);
+    let opt = parsed(cli::Opt::try_parse_from(wild::args()), stop);
 
     let color_supported = if stdout().is_terminal() {
         if let Err(err) = hl::enable_ansi_support() {
@@ -489,7 +489,7 @@ fn main() -> ExitCode {
     // It is held here, as the process always ends by returning from here, so the code page is restored on every exit.
     let _utf8_guard = hl::hold_console_utf8();
 
-    match hl::stop::run(run) {
+    match hl::stop::run(|stop| run(&stop)) {
         Outcome::Done(Ok(())) => {
             log::info!("shutdown complete");
             ExitCode::SUCCESS

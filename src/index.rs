@@ -319,7 +319,7 @@ where
             return Ok(index.unwrap());
         }
 
-        self.build_index_from_stream(&mut stream, &source_path, &meta, &index_path, index)
+        self.build_index_from_stream(&mut stream, &source_path, &meta, &index_path, index.as_ref())
     }
 
     /// Builds index for the given file represented by a stream.
@@ -333,7 +333,7 @@ where
             return Ok(index.unwrap());
         }
 
-        self.build_index_from_stream(stream, source_path, meta, &index_path, index)
+        self.build_index_from_stream(stream, source_path, meta, &index_path, index.as_ref())
     }
 
     /// Builds an in-memory index for the given stream.
@@ -393,7 +393,7 @@ where
         source_path: &Path,
         meta: &Metadata,
         index_path: &Path,
-        existing_index: Option<Index>,
+        existing_index: Option<&Index>,
     ) -> Result<Index> {
         let mut output = match self.fs.create(index_path) {
             Ok(output) => output,
@@ -414,7 +414,7 @@ where
         metadata: &Metadata,
         input: &mut Reader,
         output: &mut Writer,
-        existing_index: Option<Index>,
+        existing_index: Option<&Index>,
     ) -> Result<Index> {
         let n = self.concurrency;
         let sfi = Arc::new(SegmentBufFactory::new(self.buffer_size.try_into()?));
@@ -442,13 +442,12 @@ where
             }));
             // spawn processing threads
             for (rxi, txo) in izip!(rxi, txo) {
-                scope.spawn(closure!(ref existing_index, |_| {
+                scope.spawn(closure!(clone existing_index, |_| {
                     for (sn, segment) in rxi.iter() {
                         let (stat, chronology, segment, hash) = match segment {
                             Segment::Complete(segment) => {
                                 let hash = Hash::WyHash(wyhash::wyhash(segment.data(), 0));
                                 let (stat, chronology) = existing_index
-                                    .as_ref()
                                     .and_then(|index| Self::match_segment(index, sn, &hash))
                                     .unwrap_or_else(|| self.process_segment(&segment));
                                 (stat, chronology, segment, Some(hash))

@@ -303,15 +303,16 @@ where
 {
     #[inline]
     fn new(out: &'a mut O, padding: Padding<T>, alignment: Alignment) -> Self {
+        let buf = if padding.width <= 64 {
+            AlignerBuffer::Static(heapless::Vec::new())
+        } else {
+            AlignerBuffer::Dynamic(Vec::with_capacity(padding.width))
+        };
         Self {
             out,
-            padding: padding.clone(),
+            padding,
             alignment,
-            buf: if padding.width <= 64 {
-                AlignerBuffer::Static(heapless::Vec::new())
-            } else {
-                AlignerBuffer::Dynamic(Vec::with_capacity(padding.width))
-            },
+            buf,
         }
     }
 

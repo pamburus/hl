@@ -1367,6 +1367,7 @@ fn push_key_plain<B: Push<u8>>(buf: &mut B, key: &[u8], prettify: bool) {
 
 // ---
 
+#[derive(Clone, Copy)]
 enum FormattedFieldVariant {
     Normal { flatten: bool },
     Flattened(usize),

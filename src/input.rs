@@ -113,7 +113,7 @@ impl InputReference {
                     io::ErrorKind::IsADirectory => {
                         io::Error::new(e.kind(), format!("{} is a directory", self.description()))
                     }
-                    _ => self.open_error(e),
+                    _ => self.open_error(&e),
                 })?;
 
                 Ok(InputHolder {
@@ -138,12 +138,12 @@ impl InputReference {
     }
 
     /// Returns `e`, an error opening the input, with the input it is about, so that it is told apart from the others.
-    fn open_error(&self, e: io::Error) -> io::Error {
+    fn open_error(&self, e: &io::Error) -> io::Error {
         io::Error::new(e.kind(), format!("failed to open {}: {}", self.description(), e))
     }
 
     /// Returns `e`, an error following the input, with the input it is about, so that it is told apart from the others.
-    pub fn follow_error(&self, e: io::Error) -> io::Error {
+    pub fn follow_error(&self, e: &io::Error) -> io::Error {
         io::Error::new(e.kind(), format!("failed to follow {}: {e}", self.description()))
     }
 
@@ -318,7 +318,7 @@ impl Held {
     /// The stream of any other file has no metadata, so it is indexed in memory: its size and modification time do not
     /// change with what it gives, so they cannot tell whether an index saved earlier still describes it.
     fn file_stream(reference: &InputReference, file: fs::File) -> io::Result<Stream> {
-        Ok(if fsio::is_regular_file(&file).map_err(|e| reference.open_error(e))? {
+        Ok(if fsio::is_regular_file(&file).map_err(|e| reference.open_error(&e))? {
             Stream::RandomAccess(Box::new(file))
         } else {
             Stream::Sequential(Box::new(file.with_metadata(None)))
@@ -405,7 +405,7 @@ impl InputHolder {
             held @ Held::Stream(..) => Following::Once(held.open()?.tail(entries, delimiter)?),
             Held::Stdin => Following::Stdin,
             Held::File(path, file) => {
-                Held::follow_file(path, file, entries, delimiter).map_err(|e| reference.follow_error(e))?
+                Held::follow_file(path, file, entries, delimiter).map_err(|e| reference.follow_error(&e))?
             }
             Held::Pending(path) => Following::Waiting(path.original),
         };

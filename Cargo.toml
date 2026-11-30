@@ -157,7 +157,7 @@ wyhash = "0.6"
 yaml = { package = "yaml-peg", version = "1" }
 
 [workspace.package]
-version = "0.37.0-alpha.52"
+version = "0.37.0-alpha.53"
 edition = "2024"
 repository = "https://github.com/pamburus/hl"
 license = "MIT"
@@ -172,6 +172,7 @@ unused_lifetimes = "warn"
 dbg_macro = "warn"
 implicit_clone = "warn"
 manual_let_else = "warn"
+needless_pass_by_value = "warn"
 should_panic_without_expect = "warn"
 todo = "warn"
 unchecked_time_subtraction = "warn"

@@ -1477,7 +1477,7 @@ impl ValueMatchPolicy {
 
 // ---
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 pub enum FieldFilterKey<S> {
     Predefined(FieldKind),
     Custom(S),
@@ -1495,10 +1495,10 @@ impl FieldFilterKey<String> {
 
 impl FieldFilterKey<&str> {
     #[inline]
-    pub fn to_owned(&self) -> FieldFilterKey<String> {
+    pub fn into_owned(self) -> FieldFilterKey<String> {
         match self {
-            FieldFilterKey::Predefined(kind) => FieldFilterKey::Predefined(*kind),
-            FieldFilterKey::Custom(key) => FieldFilterKey::Custom((*key).to_owned()),
+            FieldFilterKey::Predefined(kind) => FieldFilterKey::Predefined(kind),
+            FieldFilterKey::Custom(key) => FieldFilterKey::Custom(key.to_owned()),
         }
     }
 

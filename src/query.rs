@@ -198,12 +198,14 @@ fn field_expr_filter(pair: Pair<Rule>) -> Result<Query> {
             ValueMatchPolicy::Numerically(NumericOp::In(parse_number_set(rhs)?)),
             op == Rule::op_not_in,
         ),
-        (Rule::op_equal, Rule::number) => (ValueMatchPolicy::Numerically(NumericOp::Eq(parse_number(rhs)?)), false),
-        (Rule::op_not_equal, Rule::number) => (ValueMatchPolicy::Numerically(NumericOp::Ne(parse_number(rhs)?)), false),
-        (Rule::op_ge, Rule::number) => (ValueMatchPolicy::Numerically(NumericOp::Ge(parse_number(rhs)?)), false),
-        (Rule::op_gt, Rule::number) => (ValueMatchPolicy::Numerically(NumericOp::Gt(parse_number(rhs)?)), false),
-        (Rule::op_le, Rule::number) => (ValueMatchPolicy::Numerically(NumericOp::Le(parse_number(rhs)?)), false),
-        (Rule::op_lt, Rule::number) => (ValueMatchPolicy::Numerically(NumericOp::Lt(parse_number(rhs)?)), false),
+        (Rule::op_equal, Rule::number) => (ValueMatchPolicy::Numerically(NumericOp::Eq(parse_number(&rhs)?)), false),
+        (Rule::op_not_equal, Rule::number) => {
+            (ValueMatchPolicy::Numerically(NumericOp::Ne(parse_number(&rhs)?)), false)
+        }
+        (Rule::op_ge, Rule::number) => (ValueMatchPolicy::Numerically(NumericOp::Ge(parse_number(&rhs)?)), false),
+        (Rule::op_gt, Rule::number) => (ValueMatchPolicy::Numerically(NumericOp::Gt(parse_number(&rhs)?)), false),
+        (Rule::op_le, Rule::number) => (ValueMatchPolicy::Numerically(NumericOp::Le(parse_number(&rhs)?)), false),
+        (Rule::op_lt, Rule::number) => (ValueMatchPolicy::Numerically(NumericOp::Lt(parse_number(&rhs)?)), false),
         _ => unreachable!(),
     };
 
@@ -329,7 +331,7 @@ fn read_string_set(reader: impl BufRead) -> Result<Vec<String>> {
         .collect::<Result<Vec<_>>>()
 }
 
-fn parse_number(pair: Pair<Rule>) -> Result<Number> {
+fn parse_number(pair: &Pair<Rule>) -> Result<Number> {
     assert_eq!(pair.as_rule(), Rule::number);
 
     let inner = pair.as_str();
@@ -340,7 +342,7 @@ fn parse_number_set(pair: Pair<Rule>) -> Result<Vec<Number>> {
     assert_eq!(pair.as_rule(), Rule::number_set);
 
     let inner = pair.into_inner();
-    inner.map(|p| parse_number(p)).collect::<Result<Vec<_>>>()
+    inner.map(|p| parse_number(&p)).collect::<Result<Vec<_>>>()
 }
 
 fn parse_level(pair: Pair<Rule>) -> Result<Level> {
@@ -357,7 +359,7 @@ fn parse_field_name(pair: Pair<Rule>) -> Result<FieldFilterKey<String>> {
     let inner = pair.into_inner().next().unwrap();
     Ok(match inner.as_rule() {
         Rule::json_string => FieldFilterKey::Custom(json::from_str(inner.as_str())?),
-        _ => FieldFilterKey::parse(inner.as_str())?.to_owned(),
+        _ => FieldFilterKey::parse(inner.as_str())?.into_owned(),
     })
 }
 
