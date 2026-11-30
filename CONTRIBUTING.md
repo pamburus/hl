@@ -109,6 +109,22 @@ The `master` branch holds only the latest release and does not accept pull reque
 
 ### Pull Request Guidelines
 
+#### Responsibility for automated contributions
+
+You may use automation to prepare and submit issues, pull requests, comments, and reviews. Review each submission yourself before it is posted. You are responsible for its accuracy and for answering questions or making revisions during review.
+
+Describe the problem your pull request addresses and how you verified the change. Maintainers may close a submission if its description is too vague to support review, refers to code that does not exist, or reports results from checks the contributor did not run.
+
+#### First-time contributors
+
+Until hl has merged your first pull request, keep only one pull request open at a time. Submit revisions on the same branch so reviewers can follow the changes.
+
+Maintainers close a pull request when a reviewer's question or requested change has gone unanswered for seven calendar days. A response can be an answer, a revision that addresses the feedback, or a request for clarification. If a revision needs more time, explain the work involved and when you expect to follow up.
+
+Maintainers also close a pull request when the replies indicate unattended automation and leave the reviewer's concerns unresolved. Examples include posting the same acknowledgment in response to distinct questions or repeatedly reporting fixes that are absent from the proposed changes.
+
+#### Preparing your pull request
+
 - **Keep changes focused**: One feature or bug fix per pull request
 - **Follow existing code style**: Match the style of the existing codebase
 - **Choose the commit type by its effect**. Reserve `feat` for new capabilities available to hl users and `fix` for corrections to problems they experience. Follow the [commit type and breaking change rules](docs/guidelines/commits.md#commit-types) when writing the pull request title and commit message.
