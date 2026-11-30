@@ -150,31 +150,31 @@ fn test_append_sequence_with_quotes() {
 }
 
 #[test]
-#[should_panic]
+#[should_panic(expected = "invalid JSON encoded string")]
 fn test_invalid_json_string_empty() {
     JsonEncodedString::new("");
 }
 
 #[test]
-#[should_panic]
+#[should_panic(expected = "invalid JSON encoded string")]
 fn test_invalid_json_single_quote() {
     JsonEncodedString::new(r#"""#);
 }
 
 #[test]
-#[should_panic]
+#[should_panic(expected = "invalid JSON encoded string")]
 fn test_invalid_json_string_no_quotes() {
     JsonEncodedString::new("hello, world");
 }
 
 #[test]
-#[should_panic]
+#[should_panic(expected = "invalid JSON encoded string")]
 fn test_invalid_json_string_no_closing_quote() {
     JsonEncodedString::new(r#""hello, world"#);
 }
 
 #[test]
-#[should_panic]
+#[should_panic(expected = "invalid JSON encoded string")]
 fn test_invalid_json_string_no_opening_quote() {
     JsonEncodedString::new(r#"hello, world""#);
 }
