@@ -19,6 +19,24 @@ fn test_format_grouped_list() {
 }
 
 #[test]
+fn test_format_grouped_list_on_narrow_terminal() {
+    // FR-030a in specs/007-theme-config-system/spec.md.
+    for width in [0, 15, 17, 18] {
+        let mut buf = Vec::new();
+        let mut f = Formatter::with_width(&mut buf, Some(width));
+
+        f.format_grouped_list([("Stock", ["fourteen-chars", "short"])]).unwrap();
+
+        let output = String::from_utf8(buf).unwrap();
+        assert_eq!(
+            output.lines().map(str::trim_end).collect::<Vec<_>>(),
+            ["\u{1b}[1mStock\u{1b}[0m:", "• fourteen-chars", "• short"],
+            "terminal width {width}"
+        );
+    }
+}
+
+#[test]
 fn test_format_trait_grouped_list() {
     let mut buf = Vec::new();
     let mut f = Formatter::with_width(&mut buf, Some(80));
