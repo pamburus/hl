@@ -2,8 +2,10 @@
 
 **Feature Branch**: `007-theme-config-system`
 **Created**: 2024-12-25  
+**Updated**: 2026-11-30 (issue #1923: reject overflowing version components)\
 **Status**: Draft  
-**Input**: Define the complete theme configuration system including loading, validation, inheritance semantics, and versioning for both v0 (existing) and v1 (new) theme formats.
+**Input**: Define the complete theme configuration system including loading, validation, inheritance semantics, and versioning for both v0 (existing) and v1 (new) theme formats.\
+**Amendment input**: Issue #1923 reports that oversized version components can overflow during parsing instead of being rejected.
 
 ## Clarifications
 
@@ -764,7 +766,7 @@ Theme authors using v1 can define semantic roles (like "warning", "error", "succ
 
 - **FR-034**: System MUST support version field with format "major.minor" where major=1 and minor is non-negative integer without leading zeros (e.g., "1.0")
 
-- **FR-035**: System MUST validate version string against pattern `^1\.(0|[1-9][0-9]*)$` and reject malformed versions
+- **FR-035**: System MUST validate version string against pattern `^1\.(0|[1-9][0-9]*)$` and reject malformed versions, including components that exceed the supported unsigned 32-bit integer range
 
 - **FR-036**: System MUST support only version="1.0" initially; reject v1.1+ with error "Unsupported theme version 1.X, only version 1.0 is currently supported"; reject v2.0+ with error "Unsupported theme version 2.0, maximum supported major version is 1"
 
