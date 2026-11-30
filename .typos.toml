@@ -27,6 +27,8 @@ tagg = "tagg"
 [type.rust.extend-identifiers]
 # The delimiter of the names of the benchmarks.
 ND = "ND"
+# The numerator field of Mach's timebase.
+numer = "numer"
 
 [type.yaml.extend-identifiers]
 # A crate, named in the Dependabot configuration.
