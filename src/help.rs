@@ -69,7 +69,7 @@ where
             .max()
             .unwrap_or(0);
 
-        let columns = width / (max_len + 4);
+        let columns = (width / (max_len + 4)).max(1);
 
         for (group, items) in groups.iter_mut() {
             writeln!(out, "{}:", group.bold())?;

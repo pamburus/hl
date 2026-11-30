@@ -655,6 +655,7 @@ Theme overlays allow you to apply multiple theme modifications on top of your ba
 * Overlays are applied in the specified order, allowing fine-grained control over theme composition
 * Empty array `[]` or omitting `theme-overlays` means no overlays are applied
 * Overlay themes are typically tagged with `overlay` and excluded from default theme listings (use `--list-themes=overlay` to view them)
+* On narrow terminals, `--list-themes` falls back to one theme per row.
 
 #### Selecting themes with preview
 

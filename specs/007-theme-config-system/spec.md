@@ -2,10 +2,10 @@
 
 **Feature Branch**: `007-theme-config-system`
 **Created**: 2024-12-25  
-**Updated**: 2026-11-30 (issue #1923: reject overflowing version components)\
+**Updated**: 2026-11-30 (issues #1923 and #1821)\
 **Status**: Draft  
 **Input**: Define the complete theme configuration system including loading, validation, inheritance semantics, and versioning for both v0 (existing) and v1 (new) theme formats.\
-**Amendment input**: Issue #1923 reports that oversized version components can overflow during parsing instead of being rejected.
+**Amendment input**: Issue #1923 reports that oversized version components can overflow during parsing instead of being rejected. Issue #1821 requests one item per row when the terminal is too narrow to fit a column.
 
 ## Clarifications
 
@@ -736,7 +736,7 @@ Theme authors using v1 can define semantic roles (like "warning", "error", "succ
 
 - **FR-030**: System MUST provide theme listing grouped by origin (stock/custom) showing theme names only in compact multi-column layout with bullets (no tags or paths in listing output) when output is a terminal; when output is not a terminal (pipe/redirect), output plain list with one theme name per line without grouping or styling
 
-- **FR-030a**: System MUST detect whether output is a terminal and adjust theme listing format accordingly: terminal output uses terminal-width-aware multi-column layout with alphabetical sorting within each group; non-terminal output uses plain list format (one name per line) without grouping
+- **FR-030a**: System MUST detect whether output is a terminal and adjust theme listing format accordingly. Terminal output uses a width-aware column count with a minimum of one column, preserving group headings, bullets, and alphabetical sorting within each group. When the terminal is too narrow to fit a padded column, each theme is printed on its own row. Non-terminal output uses plain list format (one name per line) without grouping.
 
 - **FR-030b**: System MUST display each theme by stem name only once in theme listings, even when multiple file formats exist for the same stem (e.g., if both theme.yaml and theme.toml exist, list shows "theme" once, representing the loadable theme per extension priority)
 
