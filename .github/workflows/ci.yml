@@ -143,24 +143,7 @@ jobs:
       - name: Run Check
         run: cargo +${{ steps.msrv.outputs.version }} check --locked --workspace --all-targets --all-features
 
-  # Checks the release notes with the version of git-cliff that the release workflow uses, see
-  # scripts/test-release-notes.py.
-  release-notes:
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Setup git-cliff
-        uses: ./.github/actions/setup-git-cliff
-
-      - name: Check release notes
-        timeout-minutes: 2
-        run: scripts/test-release-notes.py
-
-  # Lints, type checks and checks the formatting of the Python scripts, see scripts/README.md.
-  python-lint:
+  repository-checks:
     runs-on: ubuntu-latest
 
     steps:
@@ -168,53 +151,43 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install uv
+        id: uv
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
-          # The linter and the type checker are pinned in the script that runs them.
+          # The tools are pinned in the scripts that run them.
           enable-cache: true
-          cache-dependency-glob: scripts/lint-python.py
+          cache-dependency-glob: |
+            scripts/lint-python.py
+            scripts/lint-shell.py
+            scripts/lint-spelling.py
 
+      # Check only the prerequisites so each check runs even if another check fails.
       - name: Lint Python scripts
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' }}
         timeout-minutes: 5
         run: scripts/lint-python.py
 
-  # Lints the workflows with actionlint and the shell scripts with shellcheck, see scripts/README.md.
-  shell-lint:
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
-        with:
-          # The linters are pinned in the script that runs them.
-          enable-cache: true
-          cache-dependency-glob: scripts/lint-shell.py
-
       - name: Lint workflows and shell scripts
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' }}
         timeout-minutes: 5
         run: scripts/lint-shell.py
 
-  # Checks the spelling with typos, see scripts/README.md.
-  spelling-lint:
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
-        with:
-          # The spell checker is pinned in the script that runs it.
-          enable-cache: true
-          cache-dependency-glob: scripts/lint-spelling.py
-
       - name: Check spelling
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' }}
         timeout-minutes: 5
         run: scripts/lint-spelling.py
+
+      - name: Setup git-cliff
+        id: git-cliff
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' }}
+        uses: ./.github/actions/setup-git-cliff
+        with:
+          install-uv: 'false'
+
+      - name: Check release notes
+        if: ${{ !cancelled() && steps.git-cliff.outcome == 'success' }}
+        timeout-minutes: 2
+        run: scripts/test-release-notes.py
 
   stress-test:
     runs-on: ubuntu-latest
