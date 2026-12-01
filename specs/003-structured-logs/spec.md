@@ -8,6 +8,8 @@
 
 **Input**: Document how hl recognizes predefined fields in structured logs.
 
+**Amendment input** (issue #1908): "A relative time that reaches past the range of dates that hl can represent makes hl panic instead of reporting an error: `hl --since -300000y -P`. Expected: An error saying the time is out of range, as for any other value that `--since` and `--until` don't accept."
+
 ## Clarifications
 
 ### Session 2025-11-02
@@ -20,6 +22,10 @@
 ### Session 2026-11-28
 
 - Q: What happens to raw content (lines that are not records, empty lines) and to records with no usable timestamp in following mode, and when `--input-format` is set? → A: In following mode, the same as in concatenation mode: raw content passes through unless filters are applied or `--input-format` is set to a format other than `auto`, and records with no usable timestamp are kept and filtered as any other record. Where following mode shows them is defined in [Robust File Following](../011-file-following/spec.md) (FR-027, FR-029). Sorting mode discards both. What a forced input format discards is defined by the raw content fallback strategy of [JSON Input Format Support](../004-json-input-format/spec.md#error-handling). The earlier answers, which grouped following mode with sorting mode, did not describe the implemented behavior (issue #1775).
+
+### Session 2026-11-30
+
+- Q: What happens when a relative `--since` or `--until` offset exceeds the supported date range? → A: In either direction, hl reports an error indicating that the time cannot be recognized and exits with a non-zero exit code instead of panicking.
 
 ## Overview
 
@@ -385,6 +391,7 @@ hide = ["exact field names to hide"]
 - Field name that matches multiple configured patterns: first match used
 - Record with level value that doesn't match any configured variant: handling depends on `level.show` setting
 - Record with level filtering applied and unrecognized level: record is discarded from output
+- Relative `--since` or `--until` offset that exceeds the supported date range: hl reports an unrecognized time error instead of panicking
 
 ## Interactions with Other Features
 
