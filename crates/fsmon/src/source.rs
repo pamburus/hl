@@ -248,7 +248,7 @@ impl Ctx {
         if !is_pipe_path(path) {
             let meta = fs::metadata(path)?;
             if !meta.is_file() && !is_fifo(&meta) && !is_device(&meta) {
-                return Ok(Opened::Unsupported(meta));
+                return Ok(Opened::Unsupported(Box::new(meta)));
             }
         }
         // The path may be replaced by another kind of file before it is opened, so the kind of the file opened is
@@ -259,7 +259,7 @@ impl Ctx {
         if is_regular(&file, &meta) {
             return Ok(Opened::File(file));
         }
-        Ok(imp::special(path, file, &meta).map_or(Opened::Unsupported(meta), Opened::Special))
+        Ok(imp::special(path, file, &meta).map_or_else(|| Opened::Unsupported(Box::new(meta)), Opened::Special))
     }
 
     /// Waits for a file to appear at `path` and returns its stream from the start.
@@ -361,7 +361,7 @@ enum Opened {
     /// A file read as it comes, such as a FIFO or a character device on Unix, or a named pipe on Windows.
     Special(Special),
     /// A file that cannot be followed, such as a directory, which is not opened.
-    Unsupported(Metadata),
+    Unsupported(Box<Metadata>),
 }
 
 fn unsupported(path: &Path, meta: &Metadata) -> io::Error {
