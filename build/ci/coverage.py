@@ -23,8 +23,9 @@ from typing import IO, Final, NoReturn, TypedDict
 WINDOWS = sys.platform == "win32"
 EXE_SUFFIX = ".exe" if WINDOWS else ""
 
-MAIN_EXECUTABLE = f"target/coverage/debug/hl{EXE_SUFFIX}"
-LLVM_PROFILE_PATTERN = "target/coverage/test-*.profraw"
+COVERAGE_DIR = Path("target/coverage")
+MAIN_EXECUTABLE = str(COVERAGE_DIR / "debug" / f"hl{EXE_SUFFIX}")
+LLVM_PROFILE_PATTERN = "test-*.profraw"
 PROFDATA_FILE = "target/coverage.profdata"
 HL = [MAIN_EXECUTABLE, "--config", "-"]
 
@@ -188,19 +189,15 @@ def executables() -> list[str]:
     return [MAIN_EXECUTABLE, *tests]
 
 
-PROFILE_PATTERNS = [LLVM_PROFILE_PATTERN, f"crates/*/{LLVM_PROFILE_PATTERN}"]
-
-
-def profiles() -> dict[str, list[Path]]:
-    """Return the profiles that the runs wrote, by pattern."""
-    return {pattern: sorted(Path().glob(pattern)) for pattern in PROFILE_PATTERNS}
+def profiles() -> list[Path]:
+    """Return the profiles that the runs wrote."""
+    return sorted(COVERAGE_DIR.glob(LLVM_PROFILE_PATTERN))
 
 
 def clean() -> None:
     """Remove the profiles of earlier runs."""
-    for paths in profiles().values():
-        for path in paths:
-            path.unlink()
+    for path in profiles():
+        path.unlink()
 
 
 def hl(
@@ -388,12 +385,9 @@ def test() -> None:
 
 def merge(bin_dir: Path) -> None:
     """Merge the profiles."""
-    found = []
-    # As with a shell glob that matches nothing, a location without profiles fails the merge.
-    for pattern, paths in profiles().items():
-        if not paths:
-            sys.exit(f"The runs wrote no profiles matching {pattern}")
-        found.extend(paths)
+    found = profiles()
+    if not found:
+        sys.exit(f"The runs wrote no profiles matching {COVERAGE_DIR / LLVM_PROFILE_PATTERN}")
     proc = subprocess.run(
         [str(bin_dir / f"llvm-profdata{EXE_SUFFIX}"), "merge", "-o", PROFDATA_FILE, "-sparse", *map(str, found)],
         check=False,
@@ -420,8 +414,9 @@ def merge(bin_dir: Path) -> None:
 def main() -> None:
     """Run everything with coverage and report it."""
     os.environ["RUSTFLAGS"] = "-C instrument-coverage"
-    os.environ["CARGO_TARGET_DIR"] = "target/coverage"
-    os.environ["LLVM_PROFILE_FILE"] = "target/coverage/test-%m-%p.profraw"
+    os.environ["CARGO_TARGET_DIR"] = str(COVERAGE_DIR)
+    # Cargo can run instrumented build scripts from dependency directories.
+    os.environ["LLVM_PROFILE_FILE"] = str(COVERAGE_DIR.resolve() / "test-%m-%p.profraw")
     os.environ["MAIN_EXECUTABLE"] = MAIN_EXECUTABLE
     os.environ.pop("HL_PAGER", None)
     os.environ.pop("PAGER", None)
@@ -432,11 +427,11 @@ def main() -> None:
             *(f"--ignore-filename-regex={pattern}" for pattern in ignored()),
             f"--instr-profile={PROFDATA_FILE}",
         ]
+        clean()
         for executable in executables():
             flags += ["-object", executable]
         llvm_cov = str(bin_dir / f"llvm-cov{EXE_SUFFIX}")
 
-        clean()
         test()
         merge(bin_dir)
         summary = ["--show-region-summary=false", "--show-branch-summary=false", "--summary-only"]
