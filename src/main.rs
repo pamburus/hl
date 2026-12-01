@@ -1,7 +1,7 @@
 // std imports
 use std::{
     default::Default,
-    io::{IsTerminal, Write, stdin, stdout},
+    io::{ErrorKind, IsTerminal, Write, stdin, stdout},
     path::PathBuf,
     process::ExitCode,
     sync::Arc,
@@ -151,7 +151,9 @@ fn run(stop: &Stop) -> Result<()> {
             true => anstream::ColorChoice::Always,
             false => anstream::ColorChoice::Never,
         };
-        let output: OutputStream = match start_pager(PagerRole::View)? {
+        let pager = start_pager(PagerRole::View)?;
+        let using_pager = pager.is_some();
+        let output: OutputStream = match pager {
             Some((pager, _)) => Box::new(pager),
             None => Box::new(stdout()),
         };
@@ -160,7 +162,7 @@ fn run(stop: &Stop) -> Result<()> {
             cli::HelpVerbosity::Short => command().render_help(),
             cli::HelpVerbosity::Long => command().render_long_help(),
         };
-        return write!(&mut out, "{}", help.ansi()).map_err(Error::Io);
+        return help_write_result(write!(&mut out, "{}", help.ansi()), using_pager);
     }
 
     if let Some(shell) = opt.shell_completions {
@@ -333,7 +335,7 @@ fn run(stop: &Stop) -> Result<()> {
     if inputs.is_empty() {
         if stdin().is_terminal() {
             let mut cmd = cli::Opt::command();
-            return cmd.print_help().map_err(Error::Io);
+            return help_write_result(cmd.print_help(), false);
         }
         inputs.push(InputReference::Stdin);
     }
@@ -460,6 +462,13 @@ fn run(stop: &Stop) -> Result<()> {
         Ok(()) => Ok(()),
         Err(Error::Io(ref e)) if e.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
         Err(err) => Err(err),
+    }
+}
+
+fn help_write_result(result: std::io::Result<()>, using_pager: bool) -> Result<()> {
+    match result {
+        Err(err) if !using_pager && err.kind() == ErrorKind::BrokenPipe => Ok(()),
+        result => result.map_err(Error::Io),
     }
 }
 
