@@ -366,8 +366,11 @@ fn run(stop: &Stop) -> Result<()> {
 
     let mut _pager_watcher = None;
     let mut pager_delimiter = None;
-    let (output, using_pager): (OutputStream, bool) = match &opt.output {
-        Some(output) => (Box::new(std::fs::File::create(PathBuf::from(output))?), false),
+    let (output, target): (OutputStream, OutputTarget) = match &opt.output {
+        Some(output) => (
+            Box::new(std::fs::File::create(PathBuf::from(output))?),
+            OutputTarget::File,
+        ),
         None => match start_pager(role)? {
             Some((mut pager, delimiter)) => {
                 pager_delimiter = delimiter;
@@ -383,7 +386,7 @@ fn run(stop: &Stop) -> Result<()> {
                         }
                     }))
                 });
-                (Box::new(pager), true)
+                (Box::new(pager), OutputTarget::Pager)
             }
             None => {
                 // Following may write nothing for a long time, so a closed output would otherwise be found only at
@@ -392,14 +395,15 @@ fn run(stop: &Stop) -> Result<()> {
                 if opt.follow && hl::output::on_stdout_closed(move || stop.exit(0)) {
                     log::debug!("monitoring standard output");
                 }
-                (Box::new(stdout()), false)
+                (Box::new(stdout()), OutputTarget::Stdout)
             }
         },
     };
 
+    let using_pager = matches!(target, OutputTarget::Pager);
     signals.configure(interrupt_ignore_count(&opt, using_pager), signal_exit_status(&opt));
 
-    let mut output: OutputStream = Box::new(ExitOnWriteError::new(output, using_pager, stop.clone()));
+    let mut output: OutputStream = Box::new(ExitOnWriteError::new(output, target, stop.clone()));
 
     // Create app.
     let app = hl::App::new(hl::Options {
@@ -524,24 +528,36 @@ impl AppInfoProvider for AppInfo {
 
 // ---
 
+enum OutputTarget {
+    File,
+    Pager,
+    Stdout,
+}
+
 struct ExitOnWriteError<W> {
     inner: W,
-    exit_code: u8,
+    target: OutputTarget,
     stop: Stop,
 }
 
 impl<W> ExitOnWriteError<W> {
-    fn new(inner: W, using_pager: bool, stop: Stop) -> Self {
-        // Exit with 141 (128 + SIGPIPE) when writing to pager fails
-        // This matches git and other tools' behavior
-        let exit_code = if using_pager { 141 } else { 0 };
-        Self { inner, exit_code, stop }
+    fn new(inner: W, target: OutputTarget, stop: Stop) -> Self {
+        Self { inner, target, stop }
     }
 
     fn inspect<R>(&self, res: std::io::Result<R>) -> std::io::Result<R> {
-        res.inspect_err(|err| {
+        res.map_err(|err| {
             log::debug!("write error: {}", err);
-            self.stop.exit(self.exit_code);
+            let exit_code = match self.target {
+                OutputTarget::File => {
+                    Error::Io(err).log(&AppInfo);
+                    1
+                }
+                // Follow the SIGPIPE convention for a failed write to the pager.
+                OutputTarget::Pager => 141,
+                OutputTarget::Stdout => 0,
+            };
+            self.stop.exit(exit_code);
         })
     }
 }

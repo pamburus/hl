@@ -75,6 +75,7 @@ When a user runs the log viewer application and the output contains more lines t
 2. **Given** the application runs with paging enabled, **When** the user quits the pager, **Then** the application exits cleanly without hanging
 3. **Given** the user specifies an output file via `--output <file>` or `-o <file>`, **When** running the application, **Then** paging is disabled and output writes directly to the file
 4. **Given** stdout is redirected or piped (not a TTY), **When** paging is set to "auto", **Then** paging is disabled and output writes directly to stdout
+5. **Given** the user specifies an output file, **When** writing to it fails, **Then** hl reports the error on stderr and exits with status 1
 
 ---
 
@@ -276,6 +277,7 @@ As a user migrating from other tools, I want `hl` to respect the standard `PAGER
 - **FR-003b**: System MUST respect user-specified paging preferences through the `--paging` option (always, never, auto)
 - **FR-004**: System MUST provide `--output` (or `-o`) command-line option to specify an output file
 - **FR-004a**: System MUST disable paging when output is explicitly directed to a file via `--output` or `-o` option
+- **FR-004b**: System MUST report write and flush errors to the destination specified by `--output` or `-o` on stderr and exit with status 1, including when that destination is a pipe whose reader has closed it.
 
 #### Pager Execution and Security
 

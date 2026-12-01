@@ -171,7 +171,7 @@ max_message_size = "64 MiB"
 - A terminal given by its path on Unix is read without becoming the controlling terminal of the process, so that its hangups and job control signals do not reach it
 
 **Handling of stdin Failures:**
-- Broken pipe errors indicate the consumer (e.g., pager) has closed; processing terminates gracefully
+- When the standard output reader closes its pipe, processing terminates quietly with status 0. For a failed write to a destination specified by `--output` or `-o`, see FR-004b in the [pager specification](../010-pager/spec.md).
 - Other IO errors are reported to the user
 
 ### Performance Characteristics
