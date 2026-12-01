@@ -56,8 +56,12 @@ pub enum Error {
     },
 
     /// Invalid theme version format.
-    #[error("invalid version format: {format}", format=.0.hlq())]
+    #[error("invalid theme version {version}, expected major.minor (e.g., 1.0, 1.1, 1.2)", version=.0.hlq())]
     InvalidVersion(Arc<str>),
+
+    /// A theme version component exceeds the supported integer range.
+    #[error("theme version {version} has a component outside the range 0 to 4294967295", version=.0.hlq())]
+    VersionComponentOutOfRange(Arc<str>),
 }
 
 /// Theme loading and resolution errors.
