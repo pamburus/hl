@@ -416,7 +416,15 @@ def main() -> None:
     os.environ["RUSTFLAGS"] = "-C instrument-coverage"
     os.environ["CARGO_TARGET_DIR"] = str(COVERAGE_DIR)
     # Cargo can run instrumented build scripts from dependency directories.
-    os.environ["LLVM_PROFILE_FILE"] = str(COVERAGE_DIR.resolve() / "test-%m-%p.profraw")
+    profile_dir = str(COVERAGE_DIR.resolve())
+    profile_name = "test-%m-%p.profraw"
+    if "%" in profile_dir:
+        # LLVM inserts TMPDIR for %t without interpreting tokens in the inserted path.
+        COVERAGE_DIR.mkdir(parents=True, exist_ok=True)
+        os.environ["TMPDIR"] = profile_dir
+        os.environ["LLVM_PROFILE_FILE"] = f"%t{profile_name}"
+    else:
+        os.environ["LLVM_PROFILE_FILE"] = str(Path(profile_dir) / profile_name)
     os.environ["MAIN_EXECUTABLE"] = MAIN_EXECUTABLE
     os.environ.pop("HL_PAGER", None)
     os.environ.pop("PAGER", None)
