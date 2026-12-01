@@ -80,4 +80,4 @@ body:
     id: last-working-version
     attributes:
       label: Last Working Version
-      description: If you verified that an earlier hl version worked, enter that version number (for example, 0.35.0).
+      description: If you verified that an earlier hl version worked, enter the full version with all three version components (for example, 0.35.0).

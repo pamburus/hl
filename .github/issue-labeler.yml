@@ -11,7 +11,7 @@ testing: '^\s*### Maintenance Area[ \t]*\r?\n\s*Testing[ \t]*(?:\r?\n|$)'
 refactoring: '^\s*### Maintenance Area[ \t]*\r?\n\s*Refactoring[ \t]*(?:\r?\n|$)'
 dependencies: '^\s*### Maintenance Area[ \t]*\r?\n\s*Dependencies[ \t]*(?:\r?\n|$)'
 
-# The optional last working version is at the end of the bug form.
+# The version section can end at the next form field or at the end of the body.
 regression:
   - '^\s*### Bug Description[ \t]*(?:\r?\n|$)'
-  - '(?:^|\n)### Last Working Version[ \t]*\r?\n\s*v?\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?\s*$'
+  - '(?:^|\n)### Last Working Version[ \t]*\r?\n\s*v?\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?(?=\s*(?:\n### |$))'
