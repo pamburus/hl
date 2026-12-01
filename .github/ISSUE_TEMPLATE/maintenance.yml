@@ -10,7 +10,7 @@ body:
         - Testing
         - Refactoring
         - Dependencies
-        - General maintenance
+        - Maintenance
     validations:
       required: true
 

@@ -65,7 +65,7 @@ Write the body in Markdown using the field labels and prompts from the matching 
 | Documentation | `### Documentation Issue` |
 | Project maintenance | `### Maintenance Area` |
 
-For project maintenance, put exactly one of `CI`, `Testing`, `Refactoring`, `Dependencies`, or `General maintenance` below the first heading. General maintenance goes to triage. If you verified a bug against a previously working version, put the version number on its own line under `### Last Working Version`. GitHub adds matching labels when the issue opens.
+For project maintenance, put exactly one of `CI`, `Testing`, `Refactoring`, `Dependencies`, or `Maintenance` below the first heading. Issues filed under `Maintenance` go to triage. If you verified a bug against a previously working version, put the version number on its own line under `### Last Working Version`. GitHub adds matching labels when the issue opens.
 
 ## Reporting Bugs
 
