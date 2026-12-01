@@ -91,6 +91,7 @@ Users need explicit control over when paging occurs, allowing them to disable au
 1. **Given** the user specifies `--paging never`, **When** running the application, **Then** output writes directly to stdout without launching a pager regardless of TTY status
 2. **Given** the user specifies `--paging always`, **When** running the application, **Then** output is piped to a pager regardless of TTY status or output length
 3. **Given** the user specifies `--paging auto` or omits the flag (default), **When** stdout is a TTY and no output file is specified, **Then** a pager is launched
+4. **Given** short or long help is sent directly to a stdout pipe, **When** the reader closes the pipe before all help is written, **Then** hl exits with status 0 and writes no error to stderr (FR-044).
 
 ---
 
@@ -259,6 +260,9 @@ As a user migrating from other tools, I want `hl` to respect the standard `PAGER
 - What happens when the user presses Ctrl-C while the pager shows the help, or after hl has written everything and waits for the pager?
   - hl ignores the interrupt as it does while it writes to the pager (FR-043), and exits when the pager exits.
 
+- What happens if a reader closes the stdout pipe before it reads any help?
+  - hl exits successfully without reporting an error, as it does when the reader closes the pipe partway through the help (FR-044).
+
 ## Requirements *(mandatory)*
 
 ### Functional Requirements
@@ -391,6 +395,7 @@ As a user migrating from other tools, I want `hl` to respect the standard `PAGER
 - **FR-042**: System MUST write an error message to stderr in the format "hl: unable to launch pager: <pager_name>: <system_error_message>" when the specified pager program is not found or cannot be executed.
 - **FR-042a**: System MUST disable paging and fall back to direct stdout output when the specified pager program is not found or cannot be executed.
 - **FR-043**: While a pager runs, including when it shows the help and while the system waits for it to exit, the system MUST ignore as many interrupts as `--interrupt-ignore-count` allows, and MUST NOT exit before the pager on an ignored interrupt.
+- **FR-044**: When writing help directly to standard output fails because the pipe reader closed, hl MUST exit with status 0 without reporting an error.
 
 ### Key Entities
 
@@ -407,6 +412,7 @@ As a user migrating from other tools, I want `hl` to respect the standard `PAGER
 - **SC-002**: Application exits within 1 second of pager termination in 100% of normal cases
 - **SC-003**: No zombie processes remain after application exit in follow mode with pager
 - **SC-004**: Users can successfully pipe output to other tools by disabling paging
+- **SC-004a**: Both short and long help exit with status 0 without an error when a tool closes the stdout pipe early.
 - **SC-005**: Application works with all common pager programs (less, most, fzf) without modification
 - **SC-006**: Test coverage for pager-related code must not be less than the current test coverage on the target branch
 - **SC-007**: Users can configure a pager profile and have it work on first use without additional setup

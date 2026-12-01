@@ -1,7 +1,7 @@
 // std imports
 use std::{
     default::Default,
-    io::{IsTerminal, Write, stdin, stdout},
+    io::{ErrorKind, IsTerminal, Write, stdin, stdout},
     path::PathBuf,
     process::ExitCode,
     sync::Arc,
@@ -151,7 +151,9 @@ fn run(stop: &Stop) -> Result<()> {
             true => anstream::ColorChoice::Always,
             false => anstream::ColorChoice::Never,
         };
-        let output: OutputStream = match start_pager(PagerRole::View)? {
+        let pager = start_pager(PagerRole::View)?;
+        let using_pager = pager.is_some();
+        let output: OutputStream = match pager {
             Some((pager, _)) => Box::new(pager),
             None => Box::new(stdout()),
         };
@@ -160,7 +162,10 @@ fn run(stop: &Stop) -> Result<()> {
             cli::HelpVerbosity::Short => command().render_help(),
             cli::HelpVerbosity::Long => command().render_long_help(),
         };
-        return write!(&mut out, "{}", help.ansi()).map_err(Error::Io);
+        return match write!(&mut out, "{}", help.ansi()) {
+            Err(err) if !using_pager && err.kind() == ErrorKind::BrokenPipe => Ok(()),
+            result => result.map_err(Error::Io),
+        };
     }
 
     if let Some(shell) = opt.shell_completions {

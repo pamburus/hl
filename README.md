@@ -777,6 +777,8 @@ For complete theme configuration reference, see __[Theme Configuration Guide](do
 
 ### Complete set of options and flags
 
+When the reader closes a pipe carrying help from standard output, hl exits successfully and quietly.
+
 ```text
 JSON and logfmt log converter to human readable representation
 

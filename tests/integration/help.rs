@@ -1,8 +1,13 @@
-//! Formatting of help lists for outputs of the OS.
+//! Help formatting and output.
 
-use std::io::{Read, Seek};
+use std::{
+    env,
+    io::{Read, Seek, pipe},
+    process::Command,
+};
 
 use hl::help::Formatter;
+use rstest::rstest;
 
 #[test]
 fn test_non_terminal_output_lists_items_without_groups() {
@@ -17,4 +22,27 @@ fn test_non_terminal_output_lists_items_without_groups() {
     file.rewind().unwrap();
     file.read_to_string(&mut output).unwrap();
     assert_eq!(output, "Item 1\nItem 2\nItem 3\nItem 4\n");
+}
+
+// FR-044 of `specs/010-pager/spec.md`.
+#[rstest]
+#[case::short("--help")]
+#[case::long("--help=long")]
+fn test_help_exits_quietly_when_stdout_is_closed(#[case] help: &str) {
+    let (reader, writer) = pipe().unwrap();
+    drop(reader);
+
+    let environment =
+        env::vars_os().filter(|(name, _)| !name.to_string_lossy().to_ascii_uppercase().starts_with("HL_"));
+    let output = Command::new(env!("CARGO_BIN_EXE_hl"))
+        .env_clear()
+        .envs(environment)
+        .args(["--config", "-", "--paging", "never", help])
+        .stdout(writer)
+        .output()
+        .unwrap();
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "{stderr}");
+    assert!(stderr.is_empty(), "{stderr}");
 }
