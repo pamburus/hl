@@ -2,10 +2,11 @@
 
 **Feature Branch**: `007-theme-config-system`
 **Created**: 2024-12-25  
-**Updated**: 2026-11-30 (issue #1821: single-column theme listing on narrow terminals), 2026-11-30 (issue #1923: reject overflowing version components)\
+**Updated**: 2026-11-30 (issue #1821: single-column theme listing on narrow terminals), 2026-11-30 (issue #1905: theme version diagnostics), 2026-11-30 (issue #1923: reject overflowing version components)\
 **Status**: Draft  
 **Input**: Define the complete theme configuration system including loading, validation, inheritance semantics, and versioning for both v0 (existing) and v1 (new) theme formats.\
-**Amendment input**: Issue #1821 requests one item per row when the terminal is too narrow to fit a column.
+**Amendment input**: Issue #1821 requests one item per row when the terminal is too narrow to fit a column.\
+**Amendment input**: Issue #1905 requests format guidance when a theme version is malformed.
 **Amendment input**: Issue #1923 reports that oversized version components can overflow during parsing instead of being rejected.
 
 ## Clarifications
@@ -470,11 +471,11 @@ Theme authors can specify theme version (e.g., "1.0") to opt into new v1 feature
 
 3. **Given** a theme file with version="2.0"
    **When** the user attempts to load it
-   **Then** the system rejects it with error "Unsupported theme version 2.0, maximum supported is 1.x"
+   **Then** the system rejects the theme and reports the requested and latest supported versions
 
 4. **Given** a theme file with version="1.03" (invalid - leading zero in minor)
    **When** the user attempts to load it
-   **Then** the system rejects it with error "Invalid version format, expected 1.0, 1.1, 1.2, etc."
+   **Then** the system rejects the theme, identifies the malformed value, and shows examples of well-formed versions
 
 ---
 
@@ -765,15 +766,15 @@ Theme authors using v1 can define semantic roles (like "warning", "error", "succ
 
 - **FR-033**: System MUST treat themes without `version` field as v0
 
-- **FR-034**: System MUST support version field with format "major.minor" where major=1 and minor is non-negative integer without leading zeros (e.g., "1.0")
+- **FR-034**: A well-formed theme version string MUST use `major.minor`, with two non-negative decimal integers without leading zeros. Each component MUST be in the range 0 through 4294967295 inclusive. If the syntax is valid but either component exceeds the range, the system MUST reject the value and report the accepted range before checking version compatibility.
 
-- **FR-035**: System MUST validate version string against pattern `^1\.(0|[1-9][0-9]*)$` and reject malformed versions, including components that exceed the supported unsigned 32-bit integer range
+- **FR-035**: System MUST reject malformed theme version strings, identify the rejected value, and show examples of well-formed versions
 
-- **FR-036**: System MUST support only version="1.0" initially; reject v1.1+ with error "Unsupported theme version 1.X, only version 1.0 is currently supported"; reject v2.0+ with error "Unsupported theme version 2.0, maximum supported major version is 1"
+- **FR-036**: System MUST support version="1.0" as the initial v1 format and reject unsupported newer versions
 
 - **FR-036a**: System MUST treat future minor versions (v1.1, v1.2, etc.) as unsupported until explicitly implemented; version support can be extended in future releases
 
-- **FR-037**: System MUST provide version-specific error messages: for v1.1+: "Unsupported theme version 1.X, only version 1.0 is currently supported"; for v2.0+: "Unsupported theme version 2.Y, maximum supported major version is 1"
+- **FR-037**: System MUST identify the requested version and the latest supported version when rejecting an unsupported version
 
 #### V1 Enhanced Inheritance (Future)
 
