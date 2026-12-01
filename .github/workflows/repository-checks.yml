@@ -1,0 +1,77 @@
+name: Repository checks
+
+on:
+  push:
+    branches: [develop, release/*]
+  pull_request:
+    types: [opened, reopened, synchronize, edited, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: repository-checks-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash -euo pipefail {0}
+
+jobs:
+  repository-checks:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
+          persist-credentials: false
+
+      - name: Check issue references and follow-up actions
+        if: >-
+          ${{ !cancelled() && steps.checkout.outcome == 'success' &&
+              github.event_name == 'pull_request' &&
+              github.event.pull_request.user.login != 'dependabot[bot]' }}
+        run: python3 scripts/check-pr-issues.py
+
+      - name: Install uv
+        id: uv
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          # The tools are pinned in the scripts that run them.
+          enable-cache: true
+          cache-dependency-glob: |
+            scripts/lint-python.py
+            scripts/lint-shell.py
+            scripts/lint-spelling.py
+
+      # Check only the prerequisites so each check runs even if another check fails.
+      - name: Lint Python scripts
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' }}
+        timeout-minutes: 5
+        run: scripts/lint-python.py
+
+      - name: Lint workflows and shell scripts
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' }}
+        timeout-minutes: 5
+        run: scripts/lint-shell.py
+
+      - name: Check spelling
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' }}
+        timeout-minutes: 5
+        run: scripts/lint-spelling.py
+
+      - name: Setup git-cliff
+        id: git-cliff
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' }}
+        uses: ./.github/actions/setup-git-cliff
+        with:
+          install-uv: 'false'
+
+      - name: Check release notes
+        if: ${{ !cancelled() && steps.git-cliff.outcome == 'success' }}
+        timeout-minutes: 2
+        run: scripts/test-release-notes.py

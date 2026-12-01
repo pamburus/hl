@@ -128,7 +128,7 @@ Maintainers also close a pull request when the replies indicate unattended autom
 - **Keep changes focused**: One feature or bug fix per pull request
 - **Follow existing code style**: Match the style of the existing codebase
 - **Choose the commit type by its effect**. Reserve `feat` for new capabilities available to hl users and `fix` for corrections to problems they experience. Follow the [commit type and breaking change rules](docs/guidelines/commits.md#commit-types) when writing the pull request title and commit message.
-- **Close issues from the commit message**: End the message with a `Closes: #N` footer when the commit resolves issue N. The issue closes when the release containing the commit reaches `master`; a `Closes` line in the pull request description has no effect, because pull requests target `develop`
+- **Track issues in the pull request and commits**: Add a `Closes: #N` line to the description and a matching commit footer for each issue resolved. Use `Issue: #N` and a `Refs: #N` commit footer for an issue left open, with a checklist of remaining actions. See [Issue references](docs/guidelines/commits.md#issue-references) for the format.
 - **Bump the version** when the change can affect the built program, see [Versioning of pull requests](docs/guidelines/branches-and-versioning.md#versioning-of-pull-requests)
 - **Update the specifications**: Every change of behavior, including a bug fix, leaves the specs under `specs/` describing the behavior after it, see [Specifications](docs/guidelines/specifications.md#behavior-changes)
 - **Update documentation**: If your changes affect user-facing behavior
