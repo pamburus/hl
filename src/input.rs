@@ -11,10 +11,7 @@ use std::{
 };
 
 // third-party imports
-use deko::Format;
-
-// Replaced by `deko::bufread::AnyDecoder` once a release of deko has the fix, see the module.
-use crate::workarounds::deko::AnyDecoder;
+use deko::{Format, bufread::AnyDecoder};
 
 // local imports
 use crate::{
