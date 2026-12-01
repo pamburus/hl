@@ -1,13 +1,12 @@
 # Feature Specification: Theme Configuration System
 
 **Feature Branch**: `007-theme-config-system`
-**Created**: 2024-12-25  
-**Updated**: 2026-11-30 (issue #1821: single-column theme listing on narrow terminals), 2026-11-30 (issue #1905: theme version diagnostics), 2026-11-30 (issue #1923: reject overflowing version components)\
-**Status**: Draft  
-**Input**: Define the complete theme configuration system including loading, validation, inheritance semantics, and versioning for both v0 (existing) and v1 (new) theme formats.\
-**Amendment input**: Issue #1821 requests one item per row when the terminal is too narrow to fit a column.\
-**Amendment input**: Issue #1905 requests format guidance when a theme version is malformed.
-**Amendment input**: Issue #1923 reports that oversized version components can overflow during parsing instead of being rejected.
+
+**Created**: 2024-12-25
+
+**Status**: Draft
+
+**Input**: Define the complete theme configuration system including loading, validation, inheritance semantics, and versioning for both v0 (existing) and v1 (new) theme formats.
 
 ## Clarifications
 

@@ -1,6 +1,6 @@
 # Specifications
 
-The specifications under [`specs/`](../../specs) describe how hl behaves: one directory per feature, named `NNN-feature-name`, with the requirements, scenarios and edge cases in its `spec.md`. They are the reference for what hl is meant to do. To keep them that way, every change of behavior updates them, and every bug report is checked against them.
+The specifications under [`specs/`](../../specs) describe how hl behaves. They are the reference for what hl is meant to do. To keep them that way, every change of behavior updates them, and every bug report is checked against them.
 
 ## Behavior changes
 
@@ -9,32 +9,10 @@ A change of behavior is anything a user can observe: output, accepted input, com
 A pull request that changes behavior MUST leave the specifications describing the behavior after it, including the cases it fixes:
 
 * If a spec covers the behavior, update its requirements, scenarios and edge cases to match the change. Do not leave a requirement that the change contradicts.
-* If no spec covers the behavior, add it to the spec of the feature it belongs to. If there is no such spec, create one as described in [New specs](#new-specs). A new spec MAY cover only the part of the feature that the change touches; it grows with later changes.
+* If no spec covers the behavior, add it to the spec of the feature it belongs to. If there is no such spec, create one. A new spec MAY cover only the part of the feature that the change touches; it grows with later changes.
 * If a spec already describes the fixed behavior correctly, and the code did not follow it, the spec needs no change. Mention the requirement the fix restores in the pull request.
 
-When a spec is amended, record the change in its header:
-
-* Add an entry with the date of the change and the issue it comes from, as `2026-11-02 (issue #N: summary)`, to its `**Updated**` line, after the entries of earlier amendments. Without an issue, use the pull request, as `(PR #N: summary)`, once it is opened. A spec with a `**Last Updated:**` line instead gets the entry there, after the date it already has. A spec with neither gets an `**Updated**` line after its `**Created**` line, or at the end of its header if it has none.
-* Add the request as an `**Amendment input**` line, after those of earlier amendments, or at the end of the header for the first one.
-* If decisions were taken along the way, add them as a new session under `## Clarifications`, and create that section after the header if it does not exist.
-
-[Field Key Display](../../specs/009-key-prettification/spec.md) shows how a bug fix amends an existing spec. With `#N` and `#M` standing for the issue numbers, a spec amended twice has:
-
-```markdown
-**Updated**: 2026-10-21 (issue #N: quoting of ambiguous keys), 2026-11-02 (issue #M: ...)
-```
-
-### New specs
-
-Create a new spec on the current branch, with `/speckit-specify` or from [the template](../../.specify/templates/spec-template.md):
-
-* Name its directory `NNN-feature-name`, where `NNN` is one above the highest number ever used on any branch of the hl repository, also by specs removed since, so that no number is reused. With `origin` being the hl repository (in a fork, replace each `origin` with the remote that points to it), `git fetch origin '+refs/heads/*:refs/remotes/origin/*' && git log --full-history --remotes='origin/*' --format= --name-only -- specs | grep -o '^specs/[0-9]*' | sort -uV | tail -1` prints that highest number, as `specs/NNN`; in a shallow clone, add `--unshallow` to the fetch. `/speckit-specify` counts only the local `specs/`, so check the number it picks.
-* Put the directory name in its `**Feature Branch**` line.
-* Check that no other open pull request adds a spec with the same number, because git does not report it as a conflict. `gh pr list --repo pamburus/hl --state open --limit 1000 --json number,files --jq '.[] | {number, specs: ([.files[].path | capture("^specs/(?<n>[0-9]+)").n] | unique)} | select(.specs != []) | "#\(.number): specs/\(.specs | join(", specs/"))"'` lists each open pull request that touches specs, with the numbers it uses. If another pull request uses yours, the pull request that merges later renumbers its spec and updates the references to it, as described in [the constitution](../../.specify/memory/constitution.md#vi-specification--cross-reference-integrity).
-
-### Other rules
-
-Add new requirements without renumbering existing ones, as [the constitution](../../.specify/memory/constitution.md#vi-specification--cross-reference-integrity) requires. Describe behavior that belongs to another feature in that feature's spec and link to it, as described in [Cross-Feature References](cross-feature-guidelines.md).
+Contributors MUST use the repository’s Spec Kit workflow to write or amend specifications. Start with [`speckit-specify`](../../.agents/skills/speckit-specify/SKILL.md) and follow the [project constitution](../../.specify/memory/constitution.md#vi-specification--cross-reference-integrity).
 
 Changes that do not change behavior, such as refactoring, performance improvements, dependency updates, tests, CI and documentation outside the program, such as the README, need no spec changes, unless a spec states a requirement that they affect. Built-in help is output of the program, so a change of it is a change of behavior. Documentation that contradicts a spec is a bug, either of the documentation or of the spec.
 

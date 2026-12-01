@@ -1,15 +1,12 @@
 # Feature Specification: Compressed Input Support
 
-**Feature Name:** Compressed Input Support
-**Feature ID:** 002-compressed-input
-**Status:** Existing Implementation (Documented)
-**Last Updated:** 2025-11-02, 2026-11-28 (issue #1775: raw content in following mode and with `--input-format`), 2026-11-28 (issue #1805: a short first entry of a live input is shown at once)
+**Feature Branch**: `002-compressed-input`
 
-**Amendment input** (issue #1775): "Several input specs say that in following mode, lines that are not records, empty lines and records with unrecognized timestamps are discarded, the same as in sorting mode. Follow mode on `develop` shows all of them, so the specs and the code disagree. [...] So in follow mode the rule depends on filters and on the input format, as in concatenation mode, and not on the mode the way it does when sorting. [...] Following mode: the follow mode spec. That spec is not on `develop` yet, so until it lands, the fix can state the follow mode rule above in the input specs, and the follow mode work then moves it into its spec."
+**Created**: 2025-11-03
 
-**Amendment input** (issue #1775, maintainer): "With `--input-format json`, concatenation mode also drops lines that are not records and empty lines, and so does follow mode. No spec describes that yet. [...] Can we fix this?"
+**Status**: Existing Implementation (Documented)
 
-**Amendment input** (issue #1805): "A log entry shorter than 6 bytes at the start of an input is not shown until more data comes or the input ends. With `--follow`, it can stay hidden indefinitely. [...] What has been read is shown without waiting for more, as `tail -f` does."
+**Input**: Document transparent decompression of compressed log inputs.
 
 ## Clarifications
 

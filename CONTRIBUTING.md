@@ -95,7 +95,9 @@ The project [constitution](.specify/memory/constitution.md) is mandatory and tak
 
 - [Branches and Versioning](docs/guidelines/branches-and-versioning.md): which branch to target and how to bump the version
 - [Commits](docs/guidelines/commits.md): validation before committing, commit types, breaking changes, and issue references
-- [Specifications](docs/guidelines/specifications.md): keeping the specs in line with every change of behavior, and checking bug reports against them
+- [Specifications](docs/guidelines/specifications.md): when to update a spec, where to find the Spec Kit workflow, and how to check bug reports against the specs
+
+Contributors MUST use the repository’s [Spec Kit workflow](.agents/skills/speckit-specify/SKILL.md) for every new or amended specification under `specs/`.
 
 ### Getting Started
 

@@ -1,12 +1,12 @@
 # Feature Specification: Field Key Display
 
 **Feature Branch**: `009-key-prettification`
-**Created**: 2026-02-04
-**Updated**: 2026-10-21 (issue #1609: quoting of ambiguous keys)
-**Status**: Draft
-**Input**: User description: "Add an option to the config file for turning off the automatic replacement of underscores with hyphens in the field keys when formatting the output."
 
-**Amendment input** (issue #1609): "In the default output, field keys are printed as is, even when they contain spaces, `=` or other special characters, or are empty. This makes the output ambiguous. A key is quoted when it is empty or contains characters that make the output ambiguous, such as spaces, `=`, quotes or control characters. Keys use the same quoting style as values, including the choice of quote character. For nested fields, each path segment is quoted on its own (`n.\"inner key\"`). Plain keys stay unquoted, so typical output does not change."
+**Created**: 2026-02-04
+
+**Status**: Draft
+
+**Input**: User description: "Add an option to the config file for turning off the automatic replacement of underscores with hyphens in the field keys when formatting the output."
 
 ## Clarifications
 
