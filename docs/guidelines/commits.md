@@ -50,7 +50,20 @@ Closes: #N
 
 This is a valid Conventional Commits footer and a GitHub closing keyword. Pull requests target `develop` rather than the default branch, so a closing keyword in a pull request description has no effect. The footer closes the issue when the release workflow fast-forwards `master` to a release that contains the commit, which is when the change becomes available to users.
 
-Other footers, such as `Refs: #N` for related issues, MAY be added alongside it.
+Use `Refs: #N` in a commit footer when the pull request advances issue N and leaves work to do. List multiple issues on separate footer lines or separate them with commas in a `Refs:` footer.
+
+In the pull request description, add a standalone `Closes: #N` line for each issue resolved by a commit and an `Issue: #N` line for each issue left open. Each declared issue needs a corresponding footer in at least one commit. For standalone work, add `Issue: none`. Automated Dependabot pull requests are exempt.
+
+For every issue with a `Refs:` footer and no `Closes:` footer in the pull request, describe the remaining work in an unchecked Markdown checklist. Prefix each action with the issue number so CI can match it to the right issue.
+
+```markdown
+Issue: #123
+
+- [ ] #123: Verify the revised behavior on Windows
+- [ ] #123: Update the migration guide
+```
+
+CI checks the description and commit footers when either changes. Reviewers check that the listed actions cover the work that remains. When squash merging, preserve the issue footers in the final commit message.
 
 A `fix` commit for an unreleased regression SHOULD have a `Regressed-by: #N` footer when the cause is known, where N is the number of the pull request that landed the commit introducing the regression, not the hash of that commit. The pull request description links that pull request as well:
 
