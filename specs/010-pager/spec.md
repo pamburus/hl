@@ -91,7 +91,7 @@ Users need explicit control over when paging occurs, allowing them to disable au
 1. **Given** the user specifies `--paging never`, **When** running the application, **Then** output writes directly to stdout without launching a pager regardless of TTY status
 2. **Given** the user specifies `--paging always`, **When** running the application, **Then** output is piped to a pager regardless of TTY status or output length
 3. **Given** the user specifies `--paging auto` or omits the flag (default), **When** stdout is a TTY and no output file is specified, **Then** a pager is launched
-4. **Given** short or long help is sent directly to a stdout pipe, **When** the reader closes the pipe before all help is written, **Then** hl exits with status 0 and writes no error to stderr (FR-044).
+4. **Given** hl sends help directly to a stdout pipe, either on request or because it starts with terminal input and no input files, **When** the reader closes the pipe before all help is written, **Then** hl exits with status 0 and writes no error to stderr (FR-044).
 
 ---
 
@@ -412,7 +412,7 @@ As a user migrating from other tools, I want `hl` to respect the standard `PAGER
 - **SC-002**: Application exits within 1 second of pager termination in 100% of normal cases
 - **SC-003**: No zombie processes remain after application exit in follow mode with pager
 - **SC-004**: Users can successfully pipe output to other tools by disabling paging
-- **SC-004a**: Both short and long help exit with status 0 without an error when a tool closes the stdout pipe early.
+- **SC-004a**: The exit status is 0 and stderr is empty when a tool closes the stdout pipe early for short help, long help, or help shown automatically.
 - **SC-005**: Application works with all common pager programs (less, most, fzf) without modification
 - **SC-006**: Test coverage for pager-related code must not be less than the current test coverage on the target branch
 - **SC-007**: Users can configure a pager profile and have it work on first use without additional setup

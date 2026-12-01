@@ -59,7 +59,7 @@ All validation items pass. The specification is ready for `/speckit.clarify` or 
 
 ## Closed help output (issue #1859)
 
-- [x] The acceptance scenario covers both short and long help sent directly to a pipe.
+- [x] The acceptance scenario covers requested and automatic help sent directly to a pipe.
 - [x] FR-044 defines the behavior when the reader closes the pipe, including before it reads any help.
 - [x] SC-004a is verifiable from the exit status and stderr.
 - [x] The amendment describes observable behavior and contains no unresolved clarifications.

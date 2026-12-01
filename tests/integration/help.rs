@@ -9,6 +9,28 @@ use std::{
 use hl::help::Formatter;
 use rstest::rstest;
 
+#[cfg(unix)]
+mod unix;
+
+fn assert_help_exits_quietly_with_closed_stdout(mut command: Command) {
+    let (reader, writer) = pipe().unwrap();
+    drop(reader);
+
+    let environment =
+        env::vars_os().filter(|(name, _)| !name.to_string_lossy().to_ascii_uppercase().starts_with("HL_"));
+    let output = command
+        .env_clear()
+        .envs(environment)
+        .args(["--config", "-", "--paging", "never"])
+        .stdout(writer)
+        .output()
+        .unwrap();
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "{stderr}");
+    assert!(stderr.is_empty(), "{stderr}");
+}
+
 #[test]
 fn test_non_terminal_output_lists_items_without_groups() {
     // A file is never a terminal.
@@ -29,20 +51,7 @@ fn test_non_terminal_output_lists_items_without_groups() {
 #[case::short("--help")]
 #[case::long("--help=long")]
 fn test_help_exits_quietly_when_stdout_is_closed(#[case] help: &str) {
-    let (reader, writer) = pipe().unwrap();
-    drop(reader);
-
-    let environment =
-        env::vars_os().filter(|(name, _)| !name.to_string_lossy().to_ascii_uppercase().starts_with("HL_"));
-    let output = Command::new(env!("CARGO_BIN_EXE_hl"))
-        .env_clear()
-        .envs(environment)
-        .args(["--config", "-", "--paging", "never", help])
-        .stdout(writer)
-        .output()
-        .unwrap();
-
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert_eq!(output.status.code(), Some(0), "{stderr}");
-    assert!(stderr.is_empty(), "{stderr}");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_hl"));
+    command.arg(help);
+    assert_help_exits_quietly_with_closed_stdout(command);
 }
