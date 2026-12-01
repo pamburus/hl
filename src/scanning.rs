@@ -730,6 +730,7 @@ impl Search for NewlineSearcher {
 pub struct SegmentBuf {
     buf: Pooled<SegmentBufRecycler>,
     size: usize,
+    trailing_delimiter_len: usize,
 }
 
 impl SegmentBuf {
@@ -737,6 +738,12 @@ impl SegmentBuf {
     #[inline]
     pub fn data(&self) -> &[u8] {
         &self.buf[..self.size]
+    }
+
+    /// Returns the delimiter that ended a complete segment, if the scanner found one.
+    #[inline]
+    pub(crate) fn trailing_delimiter(&self) -> &[u8] {
+        &self.data()[self.size - self.trailing_delimiter_len..]
     }
 
     /// Returns data size.
@@ -755,7 +762,10 @@ impl SegmentBuf {
     /// Has no effect if the data is already shorter.
     #[inline]
     pub fn truncate(&mut self, len: usize) {
-        self.size = self.size.min(len);
+        if len < self.size {
+            self.trailing_delimiter_len = 0;
+            self.size = len;
+        }
     }
 
     /// Appends the given data, growing the buffer only if it does not fit.
@@ -771,6 +781,7 @@ impl SegmentBuf {
         }
         self.buf[self.size..end].copy_from_slice(data);
         self.size = end;
+        self.trailing_delimiter_len = 0;
     }
 
     #[inline]
@@ -778,6 +789,7 @@ impl SegmentBuf {
         Self {
             buf: Pooled::detached(Vec::new()),
             size: 0,
+            trailing_delimiter_len: 0,
         }
     }
 
@@ -815,6 +827,7 @@ impl From<Vec<u8>> for SegmentBuf {
         Self {
             buf: Pooled::detached(data),
             size,
+            trailing_delimiter_len: 0,
         }
     }
 }
@@ -859,10 +872,11 @@ impl Segment {
 
     /// Returns a new Segment containing the given SegmentBuf.
     #[inline]
-    fn new(buf: SegmentBuf, placement: Option<PartialPlacement>, delimiter: usize) -> Self {
+    fn new(mut buf: SegmentBuf, placement: Option<PartialPlacement>, delimiter: usize) -> Self {
         if let Some(placement) = placement {
             Self::Incomplete(buf, placement, delimiter)
         } else {
+            buf.trailing_delimiter_len = delimiter;
             Self::Complete(buf)
         }
     }
@@ -896,6 +910,7 @@ impl SegmentBufFactory {
         SegmentBuf {
             buf: self.take(),
             size: 0,
+            trailing_delimiter_len: 0,
         }
     }
 }
@@ -1147,11 +1162,12 @@ impl<'a, 'b, D: Delimit> ScannerJumboIter<'a, 'b, D> {
         for (part, ..) in &self.fetched {
             buf.extend_from_slice(part.data());
         }
+        let delimiter = self.fetched.back().unwrap().2;
         // The parts return to their pool.
         self.fetched.clear();
 
         // From<Vec<u8>> moves the joined Vec in, without another copy.
-        Some(Ok(Segment::Complete(SegmentBuf::from(buf))))
+        Some(Ok(Segment::new(buf.into(), None, delimiter)))
     }
 }
 

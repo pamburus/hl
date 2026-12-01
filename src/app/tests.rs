@@ -3625,6 +3625,47 @@ fn test_cat_passes_record_origin_across_segments() {
 }
 
 #[test]
+fn test_cat_passes_record_origin_after_indented_json_separator() {
+    let (app, capture) = app_with_origin_capture(Options {
+        buffer_size: NonZeroUsize::new(12).unwrap(),
+        delimiter: Delimiter::Json,
+        ..options()
+    });
+    let mut output = Vec::new();
+    app.run(vec![input("unparsed text\n  {\"msg\":\"m\"}\n")], &mut output)
+        .unwrap();
+
+    assert_eq!(
+        *capture.origins.lock().unwrap(),
+        vec![(descriptor(0, "<stdin>"), 16..27)]
+    );
+}
+
+#[test]
+fn test_follow_passes_record_origin_after_indented_json_separator() {
+    let (app, capture) = app_with_origin_capture(Options {
+        delimiter: Delimiter::Json,
+        ..options()
+    });
+    let scanner = Scanner::new(Arc::new(SegmentBufFactory::new(12)), Delimiter::Json);
+    let (txi, rxi) = channel::unbounded();
+    let (txo, rxo) = channel::unbounded();
+    let mut blocks = BlockScanner::new(&scanner, 32, credits());
+    blocks
+        .scan(&mut Cursor::new(b"unparsed text\n  {\"msg\":\"m\"}\n"), 0, &txi)
+        .unwrap();
+    drop(txi);
+
+    let inputs = [descriptor(0, "<stdin>")];
+    let bfo = Arc::new(BufFactory::new(32));
+    app.process_segments(&app.parser(), &bfo, &test_badges(1), &inputs, &rxi, &txo);
+    drop(txo);
+
+    assert_eq!(rxo.iter().count(), 2);
+    assert_eq!(*capture.origins.lock().unwrap(), vec![(inputs[0].clone(), 16..27)]);
+}
+
+#[test]
 fn test_sort_passes_record_origin() {
     let (app, capture) = app_with_origin_capture(options().with_sort(true));
 
