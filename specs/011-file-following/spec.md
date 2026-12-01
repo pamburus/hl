@@ -1,16 +1,12 @@
 # Feature Specification: Robust File Following (`tail -F` Parity)
 
 **Feature Branch**: `011-file-following`
+
 **Created**: 2026-06-08
-**Updated**: 2026-11-28 (issue #1775: records with no timestamp to be ordered by), 2026-11-28 (issue #1815: sync indicator of entries with no timestamp), 2026-11-29 (issue #1798: named pipes on Windows)
+
 **Status**: Draft
+
 **Input**: User description: "Replicate GNU `tail -F` follow behavior in hl: use OS-native filesystem notifications when they are reliable, and automatically fall back to polling when notifications are unreliable (network drives, FUSE mounts, or any filesystem whose reliability cannot be confirmed). All watcher/engine-selection/classification/platform logic must live in a new reusable standalone workspace crate with a simple, default-driven interface."
-
-**Amendment input** (issue #1775): "Several input specs say that in following mode, lines that are not records, empty lines and records with unrecognized timestamps are discarded, the same as in sorting mode. Follow mode on `develop` shows all of them, so the specs and the code disagree. [...] Following mode: the follow mode spec."
-
-**Amendment input** (issue #1815): "In follow mode, text that is not a record gets the sync indicator, and can show `!` (out of sync). FR-028 says text that is not a record starts with a blank placeholder instead. Records with no timestamp to be ordered by (missing or not recognized) get the indicator too. They can show `!` even though they have no timestamp to be out of order. FR-028 doesn't say what they should start with."
-
-**Amendment input** (issue #1798): "In follow mode on Windows, a named pipe given by path (`\\.\pipe\<name>`) shows nothing. [...] A pipe server with a single instance is already taken by the first open [...]. The named pipe is read through the handle hl already opened, as a FIFO is on Unix, and its records are shown."
 
 ## Clarifications
 

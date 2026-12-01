@@ -1,31 +1,12 @@
 # Feature Specification: Input Message Delimiter
 
-**Feature Name:** Input Message Delimiter  
-**Feature ID:** 006-input-message-delimiter  
-**Status:** Existing Implementation (Documented)  
-**Last Updated:** 2025-11-02, 2026-11-28 (issue #1775: raw content in following mode and with `--input-format`), 2026-11-28 (issue #1816: whitespace-only lines are not continuation lines), 2026-11-29 (issue #1842: CR-only line endings are not split in auto mode), 2026-11-29 (issue #1862: JSON objects larger than the buffer), 2026-11-29 (issue #1865: JSON objects larger than the buffer, at the start of a part), 2026-11-29 (issue #1843: only the named delimiters are accepted), 2026-11-29 (issue #1870: continuation lines after a read that ends at a line break)  
+**Feature Branch**: `006-input-message-delimiter`
 
-**Amendment input** (issue #1775): "Several input specs say that in following mode, lines that are not records, empty lines and records with unrecognized timestamps are discarded, the same as in sorting mode. Follow mode on `develop` shows all of them, so the specs and the code disagree. [...] So in follow mode the rule depends on filters and on the input format, as in concatenation mode, and not on the mode the way it does when sorting. [...] Following mode: the follow mode spec. That spec is not on `develop` yet, so until it lands, the fix can state the follow mode rule above in the input specs, and the follow mode work then moves it into its spec."
+**Created**: 2025-11-03
 
-**Amendment input** (issue #1775, maintainer): "With `--input-format json`, concatenation mode also drops lines that are not records and empty lines, and so does follow mode. No spec describes that yet. [...] Can we fix this?"
+**Status**: Existing Implementation (Documented)
 
-**Amendment input** (issue #1816): "A line holding only whitespace is joined to the logfmt record before it, so that record is not parsed. [...] Record `a` is formatted, and the whitespace-only line is raw content of its own."
-
-**Amendment input** (issue #1842): "Spec 006 contradicts itself on CR-only line endings in the default (auto) mode. [...] The code follows the clarification: in auto mode a lone `\r` is never a delimiter, so CR-only input is one message. [...] The spec says which behaviour is meant, and the code follows it."
-
-**Amendment input** (issue #1842, maintainer): "Doc-only, specs and other places where it is misdocumented."
-
-**Amendment input** (issue #1862): "With `--input-format json`, a pretty-printed JSON entry that is larger than the buffer is dropped, or cut in two, when a read part of it ends right after an inner `}` and a newline. [...] The entry is shown as one record, as v0.36.5 does."
-
-**Amendment input** (issue #1865): "With `--input-format json`, a pretty-printed JSON entry that is larger than the buffer is cut in two when a read part of it ends right after an inner `[` and the next part starts with a line break and a `{`. [...] The entry is shown as one record, as v0.36.5 does."
-
-**Amendment input** (issue #1843): "Spec 006 user story 7 and the custom delimiter rules require `--delimiter` to accept a custom multi-byte string, and line 187 lists it among the values. The option accepts only the named values."
-
-**Amendment input** (issue #1843, maintainer): "We don't need custom delimiters at this point." The spec is narrowed to the named delimiters.
-
-**Amendment input** (issue #1870): "In auto mode, an indented line that continues a message becomes a message of its own when a read ends right after the line break before it. [...] Read at once, the input below is one message up to `z`."
-
-**Amendment input** (issue #1870, maintainer): "I don't want to delay, introduce any additional latency into scanning procedure. For example, if a line ends with a regular \n character, we should not wait for the next line to appear before we decide if it is a complete message or not. So we should focus only on properly formatted JSON messages, like JSON-L or pretty formatted JSON." The fix is narrowed to pretty-printed JSON objects, recognized by their layout.
+**Input**: Document how hl splits input into individual log messages.
 
 ## Clarifications
 

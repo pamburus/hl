@@ -1,11 +1,12 @@
 # Feature Specification: Pager Integration and Configuration
 
 **Feature Branch**: `010-pager`
+
 **Created**: 2025-01-15
-**Updated**: 2026-11-29 (issue #1799: interrupts while a pager shows the help or is waited for)
+
 **Status**: Draft
+
 **Input**: User description: "Add feature describing how pager is handled, with configurable pager profiles, priority-based selection, and role-specific arguments for view and follow modes"
-**Amendment input**: Issue #1799: an interrupt while a pager shows the help, or while hl waits for the pager, is handled as while hl writes to the pager, instead of killing hl and leaving the pager running.
 
 ## Clarifications
 
