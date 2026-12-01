@@ -1,12 +1,12 @@
 name: ✨ Feature Request
 description: Suggest a new feature or enhancement for hl
-title: "[Feature]: "
 labels: ["enhancement"]
 body:
   - type: markdown
     attributes:
       value: |
         Thank you for suggesting a feature! Before submitting, please search existing feature requests and discussions to avoid duplicates.
+        In the title, state the capability you want.
 
   - type: textarea
     id: feature-description
