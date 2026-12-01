@@ -636,7 +636,7 @@ Theme authors using v1 can define semantic roles (like "warning", "error", "succ
 
 - **FR-010d**: System MUST reject themes with unsupported version numbers (e.g., `1.2` or `2.0`) before parsing sections; if version is unsupported, exit with error without processing unknown sections
 
-- **FR-010e**: System MUST treat level names in the `levels` section as case-sensitive. The v0 loader ignores unrecognized names (FR-018a). The v1 loader rejects unrecognized names and supports the `unknown` key introduced in v1.1 (FR-036).
+- **FR-010e**: System MUST treat level names in the `levels` section as case-sensitive. The v0 loader validates each level’s style pack before discarding entries with unrecognized names (FR-018a). Invalid style packs cause loading to fail. The v1 loader rejects unrecognized names and supports the `unknown` key introduced in v1.1 (FR-036).
 
 - **FR-010f**: System MUST recognize that v0 theme schema does NOT include a `styles` section (only v1 and later versions support styles); if a v0 theme file contains a `styles` section, the system MUST ignore it silently per the forward compatibility rule for unknown top-level sections (FR-010c); this ensures v0 themes cannot accidentally define styles, and style deduction (FR-031) remains the only mechanism for creating style roles in v0 themes
 
@@ -677,7 +677,7 @@ Theme authors using v1 can define semantic roles (like "warning", "error", "succ
 
 - **FR-018**: System MUST treat empty modes array `[]` identically to absent modes field (both inherit from parent)
 
-- **FR-018a**: System MUST treat level names in the `levels` section as case-sensitive (valid: trace, debug, info, warning, error); unknown or invalid level names (e.g., "critical", "Error") are silently ignored and not loaded
+- **FR-018a**: System MUST treat level names in the `levels` section as case-sensitive (valid: trace, debug, info, warning, error); entries with unrecognized names (e.g., "critical", "Error") are discarded after style-pack validation (FR-010e)
 
 - **FR-018b**: In v1, system MUST treat empty modes array `[]` identically to absent modes field (both inherit from parent/role); since v1 modes are diff operations (add/remove), an empty array means "no mode operations specified" which results in inheriting all modes from the base style/role; v1 modes never replace the whole set, only modify it through +/- operations
 
@@ -902,7 +902,7 @@ Theme authors using v1 can define semantic roles (like "warning", "error", "succ
 
 - **SC-006**: All v0 inheritance edge cases documented in this spec have corresponding passing unit tests
 
-- **SC-007**: Version validation correctly accepts supported v1 versions and distinguishes unsupported version numbers from malformed version strings
+- **SC-007**: Version validation MUST accept 100% of supported v1 version declarations and report the correct error category for 100% of rejected declarations, distinguishing unsupported versions, malformed strings, and out-of-range components
 
 - **SC-008**: Theme schema validation via tombi/taplo produces zero false positives for valid v0 themes
 
