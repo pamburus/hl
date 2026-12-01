@@ -636,7 +636,7 @@ Theme authors using v1 can define semantic roles (like "warning", "error", "succ
 
 - **FR-010d**: System MUST reject themes with unsupported version numbers (e.g., `1.2` or `2.0`) before parsing sections; if version is unsupported, exit with error without processing unknown sections
 
-- **FR-010e**: System MUST treat level names in the `levels` section as case-sensitive. The v0 loader validates each level’s style pack before discarding entries with unrecognized names (FR-018a). Invalid style packs cause loading to fail. The v1 loader rejects unrecognized names and supports the `unknown` key introduced in v1.1 (FR-036).
+- **FR-010e**: System MUST treat level names in the `levels` section as case-sensitive. The v0 loader validates each level’s style pack before discarding entries with unrecognized names (FR-018a). Invalid style packs cause loading to fail. In a v0 theme, a valid `levels.unknown` style pack is discarded without applying an override. The v1 loader rejects unrecognized names and supports the `unknown` key introduced in v1.1 (FR-036).
 
 - **FR-010f**: System MUST recognize that v0 theme schema does NOT include a `styles` section (only v1 and later versions support styles); if a v0 theme file contains a `styles` section, the system MUST ignore it silently per the forward compatibility rule for unknown top-level sections (FR-010c); this ensures v0 themes cannot accidentally define styles, and style deduction (FR-031) remains the only mechanism for creating style roles in v0 themes
 
