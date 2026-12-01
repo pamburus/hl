@@ -33,6 +33,55 @@ pub type RandomAccessStream = Box<dyn ReadSeekMeta + Send + Sync>;
 
 // ---
 
+/// Decodes input while preserving the bytes already buffered during format detection.
+pub(crate) struct InputDecoder<R: Read>(AnyDecoder<BufReader<RetryInterrupted<R>>>);
+
+impl<R: Read> InputDecoder<R> {
+    pub(crate) fn new(source: R) -> Self {
+        Self(AnyDecoder::new(BufReader::new(RetryInterrupted(source))))
+    }
+
+    fn kind(&mut self) -> io::Result<Format> {
+        self.0.kind()
+    }
+
+    pub(crate) fn source_mut(&mut self) -> &mut impl Read {
+        self.0.get_mut()
+    }
+}
+
+impl<R: Read> Read for InputDecoder<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let n = self.0.read(buf)?;
+        // Deko can return the detection prefix by itself. Include any buffered plain
+        // bytes so a live scanner can see a continuation after a trailing newline.
+        if n == buf.len() || self.0.get_ref().buffer().is_empty() || self.kind()? != Format::Verbatim {
+            return Ok(n);
+        }
+        let source = self.0.get_mut();
+        let extra = min(buf.len() - n, source.buffer().len());
+        buf[n..n + extra].copy_from_slice(&source.buffer()[..extra]);
+        source.consume(extra);
+        Ok(n + extra)
+    }
+}
+
+struct RetryInterrupted<R>(R);
+
+impl<R: Read> Read for RetryInterrupted<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        // Retry at the source so an interruption cannot leave deko's detector without its reader.
+        loop {
+            match self.0.read(buf) {
+                Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+                result => return result,
+            }
+        }
+    }
+}
+
+// ---
+
 /// The path to an input file.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct InputPath {
@@ -580,13 +629,13 @@ impl Stream {
         match self {
             Self::Sequential(stream) => {
                 let meta = stream.metadata().ok().flatten();
-                Self::Sequential(Box::new(AnyDecoder::new(BufReader::new(stream)).with_metadata(meta)))
+                Self::Sequential(Box::new(InputDecoder::new(stream).with_metadata(meta)))
             }
             Self::RandomAccess(mut stream) => {
                 if let Ok(size) = stream.stream_position() {
                     log::debug!("detecting format of random access stream");
                     let meta = stream.metadata().ok().flatten();
-                    let kind = AnyDecoder::new(BufReader::new(&mut stream)).kind().ok();
+                    let kind = InputDecoder::new(&mut stream).kind().ok();
                     log::debug!("format detected: {:?}", &kind);
                     stream.seek(SeekFrom::Start(size)).ok();
                     match kind {
@@ -595,7 +644,7 @@ impl Stream {
                         }
                         Some(_) => {
                             log::debug!("creating decoder");
-                            let dec = AnyDecoder::new(BufReader::new(stream));
+                            let dec = InputDecoder::new(stream);
                             log::debug!("decoder created");
                             return Self::Sequential(Box::new(dec.with_metadata(meta)));
                         }

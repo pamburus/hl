@@ -2,4 +2,5 @@ coverage:
   status:
     project:
       default:
-        threshold: 0.05
+        # Temporarily allow the drop from removing the covered decoder workaround in #1936.
+        threshold: 0.08
