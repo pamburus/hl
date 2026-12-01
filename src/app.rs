@@ -3,7 +3,7 @@ use std::{
     cmp::{Reverse, max},
     convert::{TryFrom, TryInto},
     fs,
-    io::{self, BufReader, BufWriter, Read, Write},
+    io::{self, BufWriter, Read, Write},
     num::NonZeroUsize,
     ops::Range,
     path::PathBuf,
@@ -23,9 +23,6 @@ use serde::{Deserialize, Serialize};
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
-// Replaced by `deko::bufread::AnyDecoder` once a release of deko has the fix, see the module.
-use crate::workarounds::deko::AnyDecoder;
-
 // local imports
 use crate::{
     ExactIncludeExcludeKeyFilter, IncludeExcludeKeyFilter,
@@ -39,7 +36,7 @@ use crate::{
     },
     help,
     index::{Indexer, IndexerSettings, Timestamp},
-    input::{BlockEntry, Following, InputDescriptor, InputHolder, TaggedStream},
+    input::{BlockEntry, Following, InputDecoder, InputDescriptor, InputHolder, TaggedStream},
     model::{Filter, Origin, Parser, ParserSettings, RawRecord, Record, RecordFilter, RecordWithSourceConstructor},
     output::{BufFactory, Chunk},
     query::Query,
@@ -749,13 +746,13 @@ impl App {
             // An unterminated entry at the end of a stream is complete, as nothing more can come to finish it, and so
             // is one at the end of the decoded data.
             if decode {
-                let mut decoder = AnyDecoder::new(BufReader::new(stream));
+                let mut decoder = InputDecoder::new(stream);
                 blocks.scan(&mut TaggedStream::new(reference.clone(), &mut decoder), i, txi)?;
                 // The decoded data of some formats, such as bzip2, ends where the compressed data does, which may come
                 // before the end of the file, whose rest is skipped, so that the file is not taken as replaced and
                 // read again.
                 io::copy(
-                    &mut TaggedStream::new(reference.clone(), decoder.get_mut()),
+                    &mut TaggedStream::new(reference.clone(), decoder.source_mut()),
                     &mut io::sink(),
                 )?;
             } else {

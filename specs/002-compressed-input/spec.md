@@ -150,7 +150,7 @@ This feature works with any input source that supports compression detection and
 - Compression format is detected from file magic bytes (file header signatures), not file extensions
 - This allows processing of files with non-standard or missing extensions
 - Unknown formats are treated as uncompressed and passed through as-is
-- Detection waits for no more bytes than it needs: once the bytes read so far rule out every supported format, the input is treated as uncompressed, so a short first entry of an input that stays open with no more data, such as a pipe or a followed file, is shown at once; an input whose first bytes match a signature or a zlib header still waits for 6 bytes, the length of the longest signature, or for the input to end
+- Detection waits only while more bytes could change the format. Once the bytes identify a supported format, decompression begins. Once they rule out every supported format, the input is treated as uncompressed, so a short first entry from an open pipe or a followed file is shown without waiting for more input.
 
 **Process:**
 1. Open file and read initial bytes

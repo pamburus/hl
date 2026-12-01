@@ -5,6 +5,17 @@ use itertools::Itertools;
 use super::*;
 use crate::{index::IndexerSettings, vfs::LocalFileSystem};
 
+struct ChunkedReader<I>(I);
+
+impl<'a, I: Iterator<Item = io::Result<&'a [u8]>>> Read for ChunkedReader<I> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let chunk = self.0.next().transpose()?.unwrap_or_default();
+        assert!(chunk.len() <= buf.len());
+        buf[..chunk.len()].copy_from_slice(chunk);
+        Ok(chunk.len())
+    }
+}
+
 struct FailingReader;
 
 impl Read for FailingReader {
@@ -148,6 +159,24 @@ fn test_input_read_error() {
     let err = result.unwrap_err();
     assert_eq!(err.kind(), io::ErrorKind::Other);
     assert!(err.to_string().contains("test.log"));
+}
+
+#[test]
+fn test_detection_retries_interrupted_first_read() {
+    let source = ChunkedReader([Err(io::ErrorKind::Interrupted.into()), Ok(&b"ok\n"[..])].into_iter());
+    let mut stream = Stream::Sequential(Box::new(source.with_metadata(None))).decoded();
+    let mut buf = [0; 32];
+    let n = stream.read(&mut buf).unwrap();
+    assert_eq!(&buf[..n], b"ok\n");
+}
+
+#[test]
+fn test_detection_returns_prefix_with_buffered_continuation() {
+    let source = ChunkedReader([Ok(&b"B"[..]), Ok(&b"1234\n  continuation\n"[..])].into_iter());
+    let mut stream = Stream::Sequential(Box::new(source.with_metadata(None))).decoded();
+    let mut buf = [0; 32];
+    let n = stream.read(&mut buf).unwrap();
+    assert_eq!(&buf[..n], b"B1234\n  continuation\n");
 }
 
 #[test]

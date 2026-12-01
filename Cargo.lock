@@ -703,9 +703,9 @@ dependencies = [
 
 [[package]]
 name = "deko"
-version = "0.6.0"
+version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "83c5c3f0ad826f7b26482496465352171d43af06a0d4b7b8ad3680169a6ec7cb"
+checksum = "c05ec2450d57e4edaa373a956da69504239ab3461134a31db134d3e76d80ba12"
 dependencies = [
  "bzip2",
  "flate2",
@@ -1205,7 +1205,7 @@ checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
 
 [[package]]
 name = "hl"
-version = "0.37.0-alpha.56"
+version = "0.37.0-alpha.57"
 dependencies = [
  "anstream",
  "anyhow",
