@@ -662,8 +662,8 @@ impl App {
             }
             drop(txi);
 
-            // spawn processing threads, each with clones of the channel ends of its own, which are dropped as it ends,
-            // so that the merger sees the end of the output once all of them have ended
+            // Only the workers keep these channel ends, so the readers and merger both see them disconnect when the
+            // last worker exits.
             let mut workers = Vec::with_capacity(n);
             for _ in 0..n {
                 let worker = scope.spawn(
@@ -673,6 +673,7 @@ impl App {
                 );
                 workers.push(worker);
             }
+            drop(rxi);
             drop(txo);
 
             // spawn merger thread
