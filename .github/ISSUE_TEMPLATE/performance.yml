@@ -1,0 +1,33 @@
+name: Performance Report
+description: Report slow execution, high resource use, or a performance regression in hl
+labels: ["performance"]
+body:
+  - type: textarea
+    id: performance-issue
+    attributes:
+      label: Performance Issue
+      description: Describe the workload and the cost you observed or want to reduce. Mention both in the title.
+    validations:
+      required: true
+
+  - type: textarea
+    id: workload
+    attributes:
+      label: Workload
+      description: Include the command, relevant configuration, and input size and shape so we can reproduce the workload.
+    validations:
+      required: true
+
+  - type: textarea
+    id: measurements
+    attributes:
+      label: Measurements
+      description: Share any timings or resource measurements, how you got them, and a baseline for comparison if available.
+
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment Details
+      description: Include the hl version, OS, and any hardware details relevant to the workload.
+    validations:
+      required: true

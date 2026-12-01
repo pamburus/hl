@@ -5,6 +5,7 @@ Thank you for your interest in contributing to hl! This document provides guidel
 ## Table of Contents
 
 - [Issues vs Discussions](#issues-vs-discussions)
+- [Creating an Issue](#creating-an-issue)
 - [Reporting Bugs](#reporting-bugs)
 - [Requesting Features](#requesting-features)
 - [Contributing Code](#contributing-code)
@@ -21,17 +22,13 @@ To keep the issue tracker focused and organized, we use **Issues** for actionabl
 |--------------------------------|------------|-----------------|
 | 🐛 Bug reports                 | ✅ Yes     | ❌ No           |
 | ✨ Feature requests            | ✅ Yes     | ❌ No           |
+| Performance reports            | ✅ Yes     | ❌ No           |
+| Documentation changes          | ✅ Yes     | ❌ No           |
+| Project maintenance            | ✅ Yes     | ❌ No           |
 | ❓ Questions ("How do I...?")  | ❌ No      | ✅ Yes          |
 | 💡 Ideas & brainstorming       | ❌ No      | ✅ Yes          |
 | 💬 General discussions         | ❌ No      | ✅ Yes          |
 | 🆘 Help & support              | ❌ No      | ✅ Yes          |
-
-### When to Use Issues
-
-Use **Issues** for:
-
-- **Bug reports**: Something is broken or does not behave as its [specification](docs/guidelines/specifications.md#bug-reports) or documentation says, or the specification itself is defective
-- **Feature requests**: Concrete proposals for new features or enhancements
 
 ### When to Use Discussions
 
@@ -42,6 +39,34 @@ Use **[Discussions](https://github.com/pamburus/hl/discussions)** for:
 - **General feedback**: Sharing thoughts, experiences, or use cases
 - **Community support**: Getting help from other users
 
+## Creating an Issue
+
+Search the [existing issues](https://github.com/pamburus/hl/issues?q=is%3Aissue) for the same report, including closed issues. Choose the form that fits the work and use its prompts for the description. Write a specific title without a category prefix.
+
+| Form | What to put in the title | Example |
+| --- | --- | --- |
+| [Bug report](https://github.com/pamburus/hl/issues/new?template=bug.yml) | Describe the observed failure and, if known, what triggers it. | `hl exits successfully when writing to --output fails` |
+| [Feature request](https://github.com/pamburus/hl/issues/new?template=feature.yml) | State the capability you want. | `Support filtering by nested JSON keys` |
+| [Performance report](https://github.com/pamburus/hl/issues/new?template=performance.yml) | Name the workload and the cost you observed or want to reduce. | `Follow mode wakes every follower thread when any watched file changes` |
+| [Documentation](https://github.com/pamburus/hl/issues/new?template=documentation.yml) | Identify the misleading or missing information. | `Document how to configure custom themes` |
+| [Project maintenance](https://github.com/pamburus/hl/issues/new?template=maintenance.yml) | Name the concrete change to the project's tooling or internals. | `Combine lightweight repository checks into one CI job` |
+
+Use the bug form when behavior violates its specification or the specification itself is defective. See [how to check a bug report against the specifications](#checking-the-expected-behavior).
+
+### Filing with the CLI or API
+
+Write the body in Markdown using the field labels and prompts from the matching form. Start with the exact heading below and put a blank line before the field value. Use subsequent form field labels as level-three headings as well.
+
+| Form | First heading |
+| --- | --- |
+| Bug report | `### Bug Description` |
+| Feature request | `### Feature Description` |
+| Performance report | `### Performance Issue` |
+| Documentation | `### Documentation Issue` |
+| Project maintenance | `### Maintenance Area` |
+
+For project maintenance, put exactly one of `CI`, `Testing`, `Refactoring`, `Dependencies`, or `Maintenance` below the first heading. Issues filed under `Maintenance` go to triage. If you verified a bug against a previously working version, put the full version on its own line under `### Last Working Version`, including all three version components (for example, `0.35.0`). GitHub adds matching labels when the issue opens.
+
 ## Reporting Bugs
 
 If you've found a bug, please [create a bug report](https://github.com/pamburus/hl/issues/new?template=bug.yml) using our bug report template.
@@ -51,22 +76,17 @@ If you've found a bug, please [create a bug report](https://github.com/pamburus/
 1. **Search existing issues** to see if the bug has already been reported
 2. **Check Discussions** to see if others have encountered the same problem
 3. **Update to the latest version** of hl to see if the bug has been fixed
-4. **Check the [specifications](docs/guidelines/specifications.md#bug-reports)** of that version to see whether the behavior is a bug at all, or a request to change specified behavior
+4. **[Check the expected behavior](#checking-the-expected-behavior)** for the version that shows the problem
 5. **Try to reproduce** the bug with minimal steps
 
-### What to Include in a Bug Report
+### Checking the Expected Behavior
 
-- **Clear description**: What is the bug?
-- **Steps to reproduce**: Detailed steps to reproduce the behavior
-- **Expected behavior**: What you expected to happen, and, if you found a spec that covers the behavior, the requirement it violates or the defect of the spec itself
-- **Actual behavior**: What actually happened
-- **Environment details**:
-  - hl version (`hl --version`)
-  - Operating system and version
-  - Terminal emulator
-  - Shell (bash, zsh, fish, etc.)
-- **Logs or error messages**: Any relevant output or error messages
-- **Sample data**: If possible, provide a minimal log file that reproduces the issue
+Before reporting or treating behavior as a bug, check it against the specifications for the version that shows the problem. The [specs on `master`](https://github.com/pamburus/hl/tree/master/specs) describe the latest release. For another release, select its tag on GitHub. In a checkout, search that tag with `git grep -il '<keyword>' <tag-or-commit> -- 'specs/*/spec.md'`.
+
+- If the behavior contradicts the spec, file a bug and cite the requirement or scenario in the expected behavior field.
+- If the spec contradicts itself or another spec, or requires harmful behavior such as data loss, file a bug against the spec. If the documentation is misleading, use the documentation form.
+- If the behavior follows a sound spec and you want a different outcome, file a [feature request](#requesting-features).
+- If no spec covers the behavior, check the README, built-in help, and related features. Say in the bug report that you found no spec covering the behavior.
 
 ## Requesting Features
 
@@ -78,13 +98,6 @@ If you have an idea for a new feature or enhancement, please [create a feature r
 2. **Consider starting a discussion first** if you want feedback on your idea
 3. **Think about the use case**: How would this feature benefit you and other users?
 
-### What to Include in a Feature Request
-
-- **Feature description**: Clear and concise description of the feature
-- **Motivation and use case**: Why you need this feature and what problem it solves
-- **Example usage**: Show how you would use the feature (commands, configuration, output)
-- **Alternatives considered**: Any workarounds or alternative solutions you've thought about
-
 ## Contributing Code
 
 We welcome code contributions! The rules in this section apply to every change, whether it is made by a person or by an AI agent.
@@ -95,9 +108,7 @@ The project [constitution](.specify/memory/constitution.md) is mandatory and tak
 
 - [Branches and Versioning](docs/guidelines/branches-and-versioning.md): which branch to target and how to bump the version
 - [Commits](docs/guidelines/commits.md): validation before committing, commit types, breaking changes, and issue references
-- [Specifications](docs/guidelines/specifications.md): when to update a spec, where to find the Spec Kit workflow, and how to check bug reports against the specs
-
-Contributors MUST use the repository’s [Spec Kit workflow](.agents/skills/speckit-specify/SKILL.md) for every new or amended specification under `specs/`.
+- Maintain product specifications through the Spec Kit workflow. Every change that affects the specifications MUST update them in the same pull request. See [Maintaining specifications](docs/guidelines/specifications.md).
 
 ### Getting Started
 
@@ -132,16 +143,16 @@ Maintainers also close a pull request when the replies indicate unattended autom
 - **Choose the commit type by its effect**. Reserve `feat` for new capabilities available to hl users and `fix` for corrections to problems they experience. Follow the [commit type and breaking change rules](docs/guidelines/commits.md#commit-types) when writing the pull request title and commit message.
 - **Track issues in the pull request and commits**: Add a `Closes: #N` line to the description and a matching commit footer for each issue resolved. Use `Issue: #N` and a `Refs: #N` commit footer for an issue left open, with a checklist of remaining actions. See [Issue references](docs/guidelines/commits.md#issue-references) for the format.
 - **Bump the version** when the change can affect the built program, see [Versioning of pull requests](docs/guidelines/branches-and-versioning.md#versioning-of-pull-requests)
-- **Update the specifications**: Every change of behavior, including a bug fix, leaves the specs under `specs/` describing the behavior after it, see [Specifications](docs/guidelines/specifications.md#behavior-changes)
+- **Cite the restored requirement** when a fix brings the program back into line with a specification that already describes the correct behavior.
 - **Update documentation**: If your changes affect user-facing behavior
-- **Add tests**: For new features or bug fixes when applicable, placed and written as the [Test Placement Requirements](.specify/memory/constitution.md#v-test-first-development--quality) of the constitution say: which tests are unit tests and which are integration tests, where each goes, and where their helpers go
+- **Add tests**: For new features or bug fixes when applicable, placed and written as the [Test Placement Requirements](.specify/memory/constitution.md#v-test-first-development--quality) of the constitution say: which tests are unit tests and which are integration tests, where each goes, and where their helpers go. A test of changed behavior should name the requirement or scenario it checks.
 - **Keep the PR description clear**: Explain the problem and your solution
 
 ### Unrelated Issues
 
 If you find an issue that is unrelated to the current change (a bug, a flaky test, outdated documentation, a missing check), file it as a GitHub issue instead of fixing it in the current change:
 
-1. For a bug, check the [specifications](docs/guidelines/specifications.md#bug-reports) first to see whether it is one, and what to file instead if it is not.
+1. For a possible bug, [check the expected behavior](#checking-the-expected-behavior) before filing.
 2. Search the existing issues and comment on a matching issue instead of opening a duplicate.
 3. Otherwise, open a new issue. Describe what you observed, how to reproduce it, and where in the code it happens (file and line), so it can be picked up without the context of the current change.
 
@@ -149,7 +160,7 @@ The unrelated issue gets its own branch and pull request.
 
 ### Bugs Found by New Tests
 
-When a test your change adds fails, first check its expectation against the [specifications](docs/guidelines/specifications.md#bug-reports) as your change leaves them. If your change adds or updates the requirement the test checks, the test checks the new behavior, so the failure is in your change: fix it in the same pull request. If the check shows that the behavior follows a sound spec, or is otherwise not a bug, fix the test. Otherwise, when the bug the test shows may be older than your change, check whether the bug is already on the branch your pull request targets: apply only the test on top of the commit your branch is based on, and run it there. If the test uses code that your change adds, rewrite it without that code for the check; if that is not possible, treat the bug as introduced by your change.
+When a test your change adds fails, first check its expectation against the [product specifications](specs/) as your change leaves them. If your change adds or updates the requirement the test checks, the test checks the new behavior, so the failure is in your change: fix it in the same pull request. If the check shows that the behavior follows a sound spec, or is otherwise not a bug, fix the test. Otherwise, when the bug the test shows may be older than your change, check whether the bug is already on the branch your pull request targets: apply only the test on top of the commit your branch is based on, and run it there. If the test uses code that your change adds, rewrite it without that code for the check; if that is not possible, treat the bug as introduced by your change.
 
 - If the test passes there, your change introduces the bug, so fix it in the same pull request.
 - If the test fails there as well, the bug is pre-existing. Search the existing issues for it and, if it is not reported yet, [report it](#reporting-bugs) with the test as the steps to reproduce it. Mention the issue in your pull request, and mark the test as expected to fail, with a comment that links the issue, so that it does not block your pull request (see below).
@@ -180,6 +191,7 @@ For a performance-sensitive change, run `just bench-compare` once the review has
 
 ### Code Review Process
 
+- Reviewers, including automated reviewers, must check behavior changes against the relevant specifications and verify that the pull request updates them wherever needed to describe the resulting behavior.
 - Maintainers will review your pull request and may suggest changes
 - Address review feedback by pushing additional commits to your branch
 - Once approved, a maintainer will merge your pull request
