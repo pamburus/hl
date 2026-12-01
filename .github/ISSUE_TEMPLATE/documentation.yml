@@ -1,0 +1,19 @@
+name: Documentation
+description: Report missing or misleading documentation
+labels: ["documentation"]
+body:
+  - type: textarea
+    id: documentation-issue
+    attributes:
+      label: Documentation Issue
+      description: Describe what is misleading or what needs to be explained. Summarize it in the title.
+    validations:
+      required: true
+
+  - type: textarea
+    id: location
+    attributes:
+      label: Location
+      description: Link to the relevant page, file, or section, or say where you expected to find the information.
+    validations:
+      required: true

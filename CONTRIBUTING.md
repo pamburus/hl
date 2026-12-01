@@ -5,6 +5,7 @@ Thank you for your interest in contributing to hl! This document provides guidel
 ## Table of Contents
 
 - [Issues vs Discussions](#issues-vs-discussions)
+- [Creating an Issue](#creating-an-issue)
 - [Reporting Bugs](#reporting-bugs)
 - [Requesting Features](#requesting-features)
 - [Contributing Code](#contributing-code)
@@ -21,17 +22,13 @@ To keep the issue tracker focused and organized, we use **Issues** for actionabl
 |--------------------------------|------------|-----------------|
 | 🐛 Bug reports                 | ✅ Yes     | ❌ No           |
 | ✨ Feature requests            | ✅ Yes     | ❌ No           |
+| Performance reports            | ✅ Yes     | ❌ No           |
+| Documentation changes          | ✅ Yes     | ❌ No           |
+| Project maintenance            | ✅ Yes     | ❌ No           |
 | ❓ Questions ("How do I...?")  | ❌ No      | ✅ Yes          |
 | 💡 Ideas & brainstorming       | ❌ No      | ✅ Yes          |
 | 💬 General discussions         | ❌ No      | ✅ Yes          |
 | 🆘 Help & support              | ❌ No      | ✅ Yes          |
-
-### When to Use Issues
-
-Use **Issues** for:
-
-- **Bug reports**: Something is broken or does not behave as its [specification](docs/guidelines/specifications.md#bug-reports) or documentation says, or the specification itself is defective
-- **Feature requests**: Concrete proposals for new features or enhancements
 
 ### When to Use Discussions
 
@@ -41,6 +38,34 @@ Use **[Discussions](https://github.com/pamburus/hl/discussions)** for:
 - **Ideas**: Brainstorming and discussing potential features before creating a formal request
 - **General feedback**: Sharing thoughts, experiences, or use cases
 - **Community support**: Getting help from other users
+
+## Creating an Issue
+
+Search the [existing issues](https://github.com/pamburus/hl/issues?q=is%3Aissue) for the same report, including closed issues. Choose the form that fits the work and use its prompts for the description. Write a specific title without a category prefix.
+
+| Form | What to put in the title | Example |
+| --- | --- | --- |
+| [Bug report](https://github.com/pamburus/hl/issues/new?template=bug.yml) | Describe the observed failure and, if known, what triggers it. | `hl exits successfully when writing to --output fails` |
+| [Feature request](https://github.com/pamburus/hl/issues/new?template=feature.yml) | State the capability you want. | `Support filtering by nested JSON keys` |
+| [Performance report](https://github.com/pamburus/hl/issues/new?template=performance.yml) | Name the workload and the cost you observed or want to reduce. | `Follow mode wakes every follower thread when any watched file changes` |
+| [Documentation](https://github.com/pamburus/hl/issues/new?template=documentation.yml) | Identify the misleading or missing information. | `Document how to configure custom themes` |
+| [Project maintenance](https://github.com/pamburus/hl/issues/new?template=maintenance.yml) | Name the concrete change to the project's tooling or internals. | `Combine lightweight repository checks into one CI job` |
+
+Use the bug form when behavior violates its specification or the specification itself is defective. See [how to check a bug report against the specifications](docs/guidelines/specifications.md#bug-reports).
+
+### Filing with the CLI or API
+
+Write the body in Markdown using the field labels and prompts from the matching form. Start with the exact heading below and put a blank line before the field value. Use subsequent form field labels as level-three headings as well.
+
+| Form | First heading |
+| --- | --- |
+| Bug report | `### Bug Description` |
+| Feature request | `### Feature Description` |
+| Performance report | `### Performance Issue` |
+| Documentation | `### Documentation Issue` |
+| Project maintenance | `### Maintenance Area` |
+
+For project maintenance, put exactly one of `CI`, `Testing`, `Refactoring`, `Dependencies`, or `General maintenance` below the first heading. General maintenance goes to triage. If you verified a bug against a previously working version, put the version number on its own line under `### Last Working Version`. GitHub adds matching labels when the issue opens.
 
 ## Reporting Bugs
 
@@ -54,20 +79,6 @@ If you've found a bug, please [create a bug report](https://github.com/pamburus/
 4. **Check the [specifications](docs/guidelines/specifications.md#bug-reports)** of that version to see whether the behavior is a bug at all, or a request to change specified behavior
 5. **Try to reproduce** the bug with minimal steps
 
-### What to Include in a Bug Report
-
-- **Clear description**: What is the bug?
-- **Steps to reproduce**: Detailed steps to reproduce the behavior
-- **Expected behavior**: What you expected to happen, and, if you found a spec that covers the behavior, the requirement it violates or the defect of the spec itself
-- **Actual behavior**: What actually happened
-- **Environment details**:
-  - hl version (`hl --version`)
-  - Operating system and version
-  - Terminal emulator
-  - Shell (bash, zsh, fish, etc.)
-- **Logs or error messages**: Any relevant output or error messages
-- **Sample data**: If possible, provide a minimal log file that reproduces the issue
-
 ## Requesting Features
 
 If you have an idea for a new feature or enhancement, please [create a feature request](https://github.com/pamburus/hl/issues/new?template=feature.yml) using our feature request template.
@@ -77,13 +88,6 @@ If you have an idea for a new feature or enhancement, please [create a feature r
 1. **Search existing issues and discussions** to see if the feature has been requested
 2. **Consider starting a discussion first** if you want feedback on your idea
 3. **Think about the use case**: How would this feature benefit you and other users?
-
-### What to Include in a Feature Request
-
-- **Feature description**: Clear and concise description of the feature
-- **Motivation and use case**: Why you need this feature and what problem it solves
-- **Example usage**: Show how you would use the feature (commands, configuration, output)
-- **Alternatives considered**: Any workarounds or alternative solutions you've thought about
 
 ## Contributing Code
 
