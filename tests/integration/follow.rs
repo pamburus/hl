@@ -3,11 +3,20 @@
 use std::{
     ffi::OsString,
     fs,
+    io::{self, Cursor, Read, Seek, SeekFrom, Write},
+    num::NonZeroUsize,
     path::{Path, PathBuf},
+    sync::Arc,
     thread,
     time::{Duration, Instant},
 };
 
+use crossbeam_channel::{Receiver, Sender, bounded};
+use hl::{
+    App, LinuxDateFormat, Options, Theme,
+    input::{InputHolder, InputReference, Meta},
+    timezone::Tz,
+};
 use rstest::rstest;
 use tempfile::TempDir;
 
@@ -102,6 +111,42 @@ fn write_compressed(path: &Path, encoder: Encoder, data: &str) {
     encoder.write_all(data.as_bytes()).unwrap();
     // The encoder finishes its data when it is dropped.
     drop(encoder);
+}
+
+/// Releases the waiting inputs as the merger's first write fails.
+struct ClosedOutput(Option<Sender<()>>);
+
+impl Write for ClosedOutput {
+    fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+        drop(self.0.take());
+        Err(io::ErrorKind::BrokenPipe.into())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Supplies one record once the output fails.
+struct WaitingInput(Cursor<String>, Receiver<()>);
+
+impl Read for WaitingInput {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let _ = self.1.recv();
+        self.0.read(buf)
+    }
+}
+
+impl Seek for WaitingInput {
+    fn seek(&mut self, pos: SeekFrom) -> io::Result<u64> {
+        self.0.seek(pos)
+    }
+}
+
+impl Meta for WaitingInput {
+    fn metadata(&self) -> io::Result<Option<fs::Metadata>> {
+        Ok(None)
+    }
 }
 
 /// FR-003, FR-008: a file is followed from its last entries, as many as `--tail` asks for, and then from what is appended to it,
@@ -747,4 +792,60 @@ fn test_exits_once_output_is_closed() {
         status.is_some() && elapsed < LIMIT,
         "hl did not exit within {LIMIT:?} once its output was closed"
     );
+}
+
+/// FR-035: a failed write ends following even while the readers still have segments to send.
+#[test]
+fn test_follow_returns_on_write_error_with_pending_input() {
+    let (close, closed) = bounded(0);
+    let (done, result) = bounded(1);
+    thread::spawn(move || {
+        let app = App::new(Options {
+            theme: Arc::new(Theme::none()),
+            time_format: LinuxDateFormat::new("%Y-%m-%d %T").compile(),
+            raw: false,
+            raw_fields: false,
+            allow_prefix: false,
+            buffer_size: NonZeroUsize::new(4096).unwrap(),
+            max_message_size: NonZeroUsize::new(4096).unwrap(),
+            concurrency: 1,
+            filter: Default::default(),
+            fields: Default::default(),
+            formatting: Default::default(),
+            time_zone: Tz::IANA(chrono_tz::UTC),
+            hide_empty_fields: false,
+            sort: false,
+            follow: true,
+            sync_interval: Duration::ZERO,
+            input_info: Default::default(),
+            input_format: None,
+            dump_index: false,
+            app_dirs: None,
+            tail: 0,
+            delimiter: Default::default(),
+            unix_ts_unit: None,
+            flatten: false,
+            ascii: hl::settings::AsciiMode::Off,
+            expand: Default::default(),
+            output_delimiter: "\n".into(),
+        });
+        let data = || Cursor::new(record("2026-07-06T10:00:00Z", "entry"));
+        let mut inputs = vec![InputHolder::new(InputReference::Stdin, Some(Box::new(data())))];
+        // The first input triggers the failed write. Each waiting input has a credit of its own, so all four
+        // can send once released. The worker can take at most two segments before it sees the merger leave,
+        // and the input queue holds just one more.
+        inputs.extend((0..4).map(|_| {
+            let stream = WaitingInput(data(), closed.clone());
+            InputHolder::new(InputReference::Stdin, Some(Box::new(stream)))
+        }));
+
+        let mut output = ClosedOutput(Some(close));
+        let _ = done.send(app.run(inputs, &mut output));
+    });
+
+    let err = result
+        .recv_timeout(TIMEOUT)
+        .expect("following did not end after the output write failed")
+        .unwrap_err();
+    assert!(matches!(err, hl::error::Error::Io(err) if err.kind() == io::ErrorKind::BrokenPipe));
 }
