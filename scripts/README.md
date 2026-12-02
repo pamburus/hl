@@ -36,7 +36,7 @@ Cases and size profiles live in [`stress-test.toml`](stress-test.toml). A check 
 ### Running
 
 ```bash
-# Quick profile, under a minute (also part of `just ci` and the CI workflow)
+# Quick profile, under a minute (also run by the hosted CI workflow)
 just stress-test
 
 # Full profile, with larger lines, limits and inputs; takes several minutes

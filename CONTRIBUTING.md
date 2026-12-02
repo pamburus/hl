@@ -279,7 +279,7 @@ Some existing code still has platform conditions inline. It may stay as it is. C
 
 ### Before Committing
 
-Run all checks of the CI workflow locally and resolve everything they report:
+Run the standard local CI checks and resolve everything they report:
 
 ```bash
 just ci
