@@ -216,7 +216,7 @@
 
 - Q: Can theme names contain special characters like spaces, dots, unicode, or other non-ASCII characters? → A: Theme names can contain any valid filename characters per platform filesystem rules (no restrictions beyond filesystem limitations like /, \, null); however, the recommendation is to use lowercase kebab-case style (e.g., "my-theme", "dark-blue") for consistency and portability across platforms; dots in names are allowed but may create ambiguity with extensions (e.g., "theme.backup.yaml" has stem "theme.backup")
 
-- Q: What happens if no theme names meet the Jaro similarity threshold of 0.75 for suggestions? → A: Omit suggestions entirely - if no themes meet the 0.75 threshold, the error message shows only "Theme not found" without a suggestions section; showing an empty suggestion list or lowering the threshold doesn't help the user, so suggestions are only included when at least one theme meets the quality threshold
+- Q: What happens if no theme names meet the Jaro similarity threshold of 0.75 for suggestions? → A: Report which theme could not be found and omit the suggestions section entirely.
 
 ### Session 2025-12-28 (Sixteenth Pass)
 
@@ -537,7 +537,7 @@ Theme authors using v1 can define semantic roles (like "warning", "error", "succ
 - What happens if the embedded configuration file is missing, corrupted, or doesn't have a theme setting? (Answer: Build validation error if missing/corrupted; runtime error if missing theme field per FR-005a - exits with "failed to load configuration: missing configuration field 'theme'")
 - What error message is shown when role inheritance depth exceeds 64 levels? (Answer: Specific error per FR-046a: "Role inheritance depth exceeded: maximum 64 levels (chain: role1 → role2 → ... → roleN)" with depth info and affected roles)
 - Can theme names contain special characters like spaces, dots, unicode, or other non-ASCII characters? (Answer: Yes per FR-002d - any valid filename characters allowed; recommendation is lowercase kebab-case for portability)
-- What happens if no theme names meet the Jaro similarity threshold of 0.75 for suggestions? (Answer: Omit suggestions entirely per FR-006c - error shows only "Theme not found" without suggestions section if none meet threshold)
+- What happens if no theme names meet the Jaro similarity threshold of 0.75 for suggestions? (Answer: Report which theme could not be found and omit the suggestions section entirely, per FR-006c.)
 - Can inner elements be defined without corresponding parent elements? (Answer: Yes - inner elements are valid on their own; in v1 they fall back to @base theme's parent element, in v0 they use empty/terminal default for the parent)
 - What happens when the theme directory doesn't exist or isn't readable? (Answer: Skip custom themes silently, continue with stock themes only - no error, no directory creation)
 - How does a custom @base theme merge with the embedded @base theme? (Answer: Custom @base merges like any other theme - elements from custom theme completely replace embedded @base elements at theme merge level; property-level merging happens during resolution; merge strategy depends on custom theme version per FR-016 (v0) or FR-041 (v1))
@@ -617,7 +617,7 @@ Theme authors using v1 can define semantic roles (like "warning", "error", "succ
 
 - **FR-006b**: System MUST exit with specific error message to stderr when a user explicitly specifies a theme file with an unsupported extension (any extension other than .yaml, .yml, .toml, or .json): "Unsupported theme file extension '.ext' - supported extensions are: .yaml, .yml, .toml, .json"
 
-- **FR-006c**: System MUST omit the suggestions section entirely from the error message if no theme names meet the Jaro similarity threshold of 0.75; when no themes meet the quality threshold, the error message shows only `Theme not found: <theme-name>` without including a suggestions section; suggestions are only included when at least one theme meets the 0.75 threshold, ensuring that only helpful suggestions are shown to users
+- **FR-006c**: When a theme cannot be found, the error message MUST identify the requested theme and indicate that it could not be found. The system MUST omit the suggestions section entirely if no theme names meet the Jaro similarity threshold of 0.75.
 
 - **FR-007**: System MUST exit with error to stderr when filesystem operations fail during theme loading, reporting the specific error (permission denied, I/O error, disk read failure, etc.); this applies both when a requested theme file exists but cannot be read due to permissions, and when other I/O errors occur during the read operation
 
