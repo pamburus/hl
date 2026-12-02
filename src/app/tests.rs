@@ -755,18 +755,27 @@ fn test_unparsed_line_output_delimiter(
 }
 
 #[rstest]
-fn test_overlong_unparsed_line_before_json_object(
-    #[values("", "  ")] indent: &str,
+#[case::below_message_limit(8, 13, "       ")]
+#[case::indent_spans_multiple_buffers(8, 13, "                    ")]
+#[case::overlong_before_buffer_end(32, 61, "  ")]
+#[case::overlong_newline_and_indent_at_buffer_end(32, 62, "  ")]
+#[case::overlong_newline_at_buffer_end(32, 63, "")]
+#[case::overlong_indent_at_buffer_start(32, 63, "  ")]
+#[case::overlong_line_at_buffer_end(32, 64, "")]
+#[case::overlong_line_at_buffer_end_with_indent(32, 64, "  ")]
+fn test_unparsed_line_before_json_object(
+    #[case] buffer_size: usize,
+    #[case] line_len: usize,
+    #[case] indent: &str,
     #[values(false, true)] follow: bool,
 ) {
-    // The delimiter before an object can only be told from text by what follows it.
-    // The line fills whole buffers, as a delimiter that ends a buffer after text is not found yet, see #1710.
-    let line = "x".repeat(64);
+    // Spec 006, JSON Objects: a line break before an opening brace delimits the object.
+    let line = "x".repeat(line_len);
     let data = format!("{line}\n{indent}{{\"msg\":\"m\"}}\n");
 
     let mut output = Vec::new();
     let app = App::new(Options {
-        buffer_size: NonZeroUsize::new(32).unwrap(),
+        buffer_size: NonZeroUsize::new(buffer_size).unwrap(),
         max_message_size: NonZeroUsize::new(32).unwrap(),
         delimiter: Delimiter::Json,
         follow,
@@ -774,6 +783,42 @@ fn test_overlong_unparsed_line_before_json_object(
     });
     app.run(vec![input(data)], &mut output).unwrap();
     assert_eq!(std::str::from_utf8(&output).unwrap(), format!("{line}\nm\n"));
+}
+
+#[rstest]
+fn test_json_object_after_whitespace_over_message_limit(#[values(false, true)] follow: bool) {
+    let data = format!("xxxxxxxxxxxxx\n{}{{\"msg\":\"m\"}}\n", " ".repeat(64));
+    let mut output = Vec::new();
+    let app = App::new(Options {
+        buffer_size: NonZeroUsize::new(8).unwrap(),
+        max_message_size: NonZeroUsize::new(32).unwrap(),
+        delimiter: Delimiter::Json,
+        input_format: Some(InputFormat::Json),
+        follow,
+        ..options()
+    });
+    app.run(vec![input(data)], &mut output).unwrap();
+    assert_eq!(output, b"m\n");
+}
+
+#[rstest]
+fn test_json_objects_after_grown_buffer_is_split(#[values(false, true)] follow: bool) {
+    let data = format!(
+        "xxxxxxxxxxxxx\n{}x}}{}\n{{\"msg\":\"m\"}}\n{{\"msg\":\"n\"}}\n",
+        " ".repeat(15),
+        " ".repeat(14)
+    );
+    let mut output = Vec::new();
+    let app = App::new(Options {
+        buffer_size: NonZeroUsize::new(8).unwrap(),
+        max_message_size: NonZeroUsize::new(32).unwrap(),
+        delimiter: Delimiter::Json,
+        input_format: Some(InputFormat::Json),
+        follow,
+        ..options()
+    });
+    app.run(vec![input(data)], &mut output).unwrap();
+    assert_eq!(output, b"m\nn\n");
 }
 
 #[rstest]

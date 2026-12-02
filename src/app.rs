@@ -345,7 +345,7 @@ impl App {
                             Segment::Complete(segment) => {
                                 let mut buf = bfo.new_buf();
                                 let origin = Origin::new(&descriptors[i], offset, segment.data().len());
-                                processor.process(segment.data(), &mut buf, origin, prefix, None, &mut RecordIgnorer{});
+                                processor.process(segment.message_data(), &mut buf, origin, prefix, None, &mut RecordIgnorer{});
                                 drop(segment);
                                 if txo.send((i, Chunk::Output(buf))).is_err() {
                                     break;
@@ -785,7 +785,14 @@ impl App {
                         result: TimestampIndex::new(j),
                     };
                     let origin = Origin::new(&inputs[i], offset, segment.data().len());
-                    processor.process(segment.data(), &mut buf, origin, prefix, None, &mut index_builder);
+                    processor.process(
+                        segment.message_data(),
+                        &mut buf,
+                        origin,
+                        prefix,
+                        None,
+                        &mut index_builder,
+                    );
                     drop(segment);
                     if txo.send((i, Chunk::Output(buf), index_builder.result)).is_err() {
                         return;

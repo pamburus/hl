@@ -257,6 +257,9 @@ fn test_arc_searcher_partial_match_l() {
 #[case::search_l(|s: &dyn Search, buf: &[u8]| s.search_l(buf, false).map(|r| r.start), b"{\"a\":1}\n{\"b\":2}", Some(7))]
 #[case::search_l_within(|s: &dyn Search, buf: &[u8]| s.search_l_within(buf, true, false).map(|r| r.start), b"{\"a\":1}\n", None)]
 #[case::start_after(|s: &dyn Search, buf: &[u8]| Some(usize::from(s.start_after(buf, true))), b"[", Some(0))]
+#[case::search_l_after(|s: &dyn Search, buf: &[u8]| s.search_l_after(buf, Start::AfterLineBreak, false).map(|r| r.start), b"{}", Some(0))]
+#[case::context_after(|s: &dyn Search, buf: &[u8]| Some(usize::from(s.context_after(buf, Start::Allowed) == Start::AfterLineBreak)), b"x\n", Some(1))]
+#[case::extends_partial_match(|s: &dyn Search, buf: &[u8]| s.extends_partial_match(buf).map(usize::from), b" ", Some(1))]
 #[case::partial_match_r(|s: &dyn Search, buf: &[u8]| s.partial_match_r(buf), b"}  ", Some(1))]
 #[case::partial_match_l(|s: &dyn Search, buf: &[u8]| s.partial_match_l(buf), b"  {", Some(2))]
 fn test_box_searcher_forwards(
@@ -1071,6 +1074,7 @@ fn test_partial_match_r_position_semantics() {
     let result = searcher.partial_match_r(buf);
     // Should return position where "ab" starts (3)
     assert_eq!(result, Some(3));
+    assert_eq!(searcher.extends_partial_match(b"c"), None);
 
     if let Some(n) = result {
         let bs = buf.len(); // 5
@@ -1143,6 +1147,45 @@ fn test_jumbo_json_part_ends_after_inner_brace() {
 #[case::after_text("abcdefgh\n{\"x\":1}\n", &["abcdefgh\n", "{\"x\":1}\n"])]
 fn test_jumbo_json_part_starts_with_object(#[case] input: &str, #[case] expected: &[&str]) {
     assert_jumbo_segments(Delimiter::Json, input, expected);
+}
+
+/// Spec 006, JSON Objects: short reads across indentation keep the boundary pending until the next non-space byte.
+#[rstest]
+#[case::object(b"{}", &["xxxxxxxxxxxxx", "{}"])]
+#[case::text(b"tail", &["xxxxxxxxxxxxx\n          tail"])]
+fn test_jumbo_json_delimiter_extended_by_short_reads(#[case] tail: &'static [u8], #[case] expected: &[&str]) {
+    let scanner = Scanner::new(Arc::new(SegmentBufFactory::new(8)), Delimiter::Json);
+    let mut input = ChunkedReader(
+        [
+            b"xxxxxxxx".as_slice(),
+            b"xxxxx\n  ",
+            b"     ",
+            b" ",
+            b" ",
+            b" ",
+            tail,
+            b"",
+        ]
+        .into(),
+    )
+    .chain(io::empty());
+    let segments = scanner
+        .items(&mut input)
+        .live()
+        .with_max_segment_size(32)
+        .collect::<Result<Vec<_>>>()
+        .unwrap();
+    let messages: Vec<_> = segments
+        .iter()
+        .map(|segment| match segment {
+            Segment::Complete(buf) => buf.message_data(),
+            segment => panic!("unexpected incomplete segment {segment:?}"),
+        })
+        .collect();
+    assert_eq!(
+        messages,
+        expected.iter().map(|entry| entry.as_bytes()).collect::<Vec<_>>()
+    );
 }
 
 /// A part of an auto-mode message larger than the buffer that starts with the line break before a line continues the

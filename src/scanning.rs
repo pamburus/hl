@@ -293,6 +293,31 @@ impl Lookahead {
 
 // ---
 
+/// Context carried from the preceding part of a message into a forward search.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Start {
+    /// A delimiter can start at the left edge.
+    Allowed,
+    /// The preceding part shows that the message continues across the left edge.
+    Blocked,
+    /// An LF and any whitespace after it were emitted with preceding parts.
+    AfterLineBreak,
+}
+
+impl Start {
+    #[inline]
+    fn allows_boundary(self) -> bool {
+        self != Self::Blocked
+    }
+}
+
+impl From<bool> for Start {
+    #[inline]
+    fn from(allowed: bool) -> Self {
+        if allowed { Self::Allowed } else { Self::Blocked }
+    }
+}
+
 /// Defines a token delimiter search algorithm.
 pub trait Search {
     /// Searches for the delimiter in the buffer from the right.
@@ -336,10 +361,8 @@ pub trait Search {
 
     /// Searches for the delimiter in the buffer from the left, telling apart what is known about each edge of it.
     ///
-    /// The `start` flag tells that a delimiter at the start of the buffer is found as anywhere else in it, not taken as
-    /// the end of one that begins before the buffer, as at the start of the data, or in a part of a large entry after
-    /// what [`Search::start_after`] tells. Whether it ends a message is then up to the searcher, as for any other
-    /// delimiter it finds.
+    /// The `start` flag tells whether the data before the buffer allows a delimiter at its left edge,
+    /// see [`Search::start_after`].
     /// The `end` flag tells that the buffer ends at the end of the data, as the `edge` of [`Search::search_r`] does,
     /// and not, as in a part of a large entry, that the data may go on after it.
     /// The default calls [`Search::search_l`] with `start`, for a searcher that does not need `end` to decide a
@@ -351,14 +374,28 @@ pub trait Search {
         self.search_l(buf, start)
     }
 
+    /// Searches forward using the context from the preceding part of a message.
+    #[must_use]
+    #[inline]
+    fn search_l_after(&self, buf: &[u8], start: Start, end: bool) -> Option<Range<usize>> {
+        self.search_l_within(buf, start.allows_boundary(), end)
+    }
+
     /// Returns the `start` of [`Search::search_l_within`] for the data after `buf`, where `start` is the one for `buf`.
     ///
-    /// The default returns true, for a searcher whose delimiter does not depend on the data before it.
+    /// The default allows a delimiter, for a searcher whose delimiter does not depend on the data before it.
     #[must_use]
     #[inline]
     fn start_after(&self, buf: &[u8], start: bool) -> bool {
         _ = (buf, start);
         true
+    }
+
+    /// Returns the context to carry after the emitted part of an unfinished message.
+    #[must_use]
+    #[inline]
+    fn context_after(&self, buf: &[u8], start: Start) -> Start {
+        self.start_after(buf, start.allows_boundary()).into()
     }
 
     /// Searches for a partial match of the delimiter at the right edge of the buffer.
@@ -372,6 +409,15 @@ pub trait Search {
     /// Used in Scanner as: `bs - position` to calculate the length of bytes to extract.
     #[must_use]
     fn partial_match_r(&self, buf: &[u8]) -> Option<usize>;
+
+    /// For a partial match filling the previous buffer, tells whether new bytes extend it without deciding it.
+    /// Returns `None` if the searcher needs to inspect the combined bytes.
+    #[must_use]
+    #[inline]
+    fn extends_partial_match(&self, buf: &[u8]) -> Option<bool> {
+        _ = buf;
+        None
+    }
 
     /// Searches for a partial match of the delimiter at the left edge of the buffer.
     ///
@@ -436,13 +482,28 @@ impl Search for Box<dyn Search> {
     }
 
     #[inline(always)]
+    fn search_l_after(&self, buf: &[u8], start: Start, end: bool) -> Option<Range<usize>> {
+        self.as_ref().search_l_after(buf, start, end)
+    }
+
+    #[inline(always)]
     fn start_after(&self, buf: &[u8], start: bool) -> bool {
         self.as_ref().start_after(buf, start)
     }
 
     #[inline(always)]
+    fn context_after(&self, buf: &[u8], start: Start) -> Start {
+        self.as_ref().context_after(buf, start)
+    }
+
+    #[inline(always)]
     fn partial_match_r(&self, buf: &[u8]) -> Option<usize> {
         self.as_ref().partial_match_r(buf)
+    }
+
+    #[inline(always)]
+    fn extends_partial_match(&self, buf: &[u8]) -> Option<bool> {
+        self.as_ref().extends_partial_match(buf)
     }
 
     #[inline(always)]
@@ -478,13 +539,28 @@ impl Search for Arc<dyn Search> {
     }
 
     #[inline(always)]
+    fn search_l_after(&self, buf: &[u8], start: Start, end: bool) -> Option<Range<usize>> {
+        self.as_ref().search_l_after(buf, start, end)
+    }
+
+    #[inline(always)]
     fn start_after(&self, buf: &[u8], start: bool) -> bool {
         self.as_ref().start_after(buf, start)
     }
 
     #[inline(always)]
+    fn context_after(&self, buf: &[u8], start: Start) -> Start {
+        self.as_ref().context_after(buf, start)
+    }
+
+    #[inline(always)]
     fn partial_match_r(&self, buf: &[u8]) -> Option<usize> {
         self.as_ref().partial_match_r(buf)
+    }
+
+    #[inline(always)]
+    fn extends_partial_match(&self, buf: &[u8]) -> Option<bool> {
+        self.as_ref().extends_partial_match(buf)
     }
 
     #[inline(always)]
@@ -730,6 +806,7 @@ impl Search for NewlineSearcher {
 pub struct SegmentBuf {
     buf: Pooled<SegmentBufRecycler>,
     size: usize,
+    trailing_delimiter: usize,
 }
 
 impl SegmentBuf {
@@ -737,6 +814,13 @@ impl SegmentBuf {
     #[inline]
     pub fn data(&self) -> &[u8] {
         &self.buf[..self.size]
+    }
+
+    /// Returns the data to process, excluding the known delimiter of a reassembled message.
+    /// The delimiter stays in the buffer so that offsets into the input still count its bytes.
+    #[inline]
+    pub fn message_data(&self) -> &[u8] {
+        &self.data()[..self.size - self.trailing_delimiter]
     }
 
     /// Returns data size.
@@ -778,6 +862,7 @@ impl SegmentBuf {
         Self {
             buf: Pooled::detached(Vec::new()),
             size: 0,
+            trailing_delimiter: 0,
         }
     }
 
@@ -815,6 +900,7 @@ impl From<Vec<u8>> for SegmentBuf {
         Self {
             buf: Pooled::detached(data),
             size,
+            trailing_delimiter: 0,
         }
     }
 }
@@ -896,6 +982,7 @@ impl SegmentBufFactory {
         SegmentBuf {
             buf: self.take(),
             size: 0,
+            trailing_delimiter: 0,
         }
     }
 }
@@ -933,10 +1020,11 @@ pub struct ScannerIter<'a, 'b, D: Delimit> {
     scanner: &'a Scanner<D>,
     input: &'b mut dyn Read,
     next: SegmentBuf,
+    partial_limit: usize,
     searcher: D::Searcher,
     placement: Option<PartialPlacement>,
-    /// The `start` of [`Search::search_l_within`] for `next`, see [`Search::start_after`].
-    start: bool,
+    /// The context of [`Search::search_l_after`] for `next`, see [`Search::context_after`].
+    start: Start,
     pending: bool,
     done: bool,
     live: bool,
@@ -956,19 +1044,23 @@ impl<'a, 'b, D: Delimit> ScannerIter<'a, 'b, D> {
     }
 
     #[inline]
-    pub fn with_max_segment_size(self, max_segment_size: usize) -> ScannerJumboIter<'a, 'b, D> {
+    pub fn with_max_segment_size(mut self, max_segment_size: usize) -> ScannerJumboIter<'a, 'b, D> {
+        self.partial_limit = self.partial_limit.max(max_segment_size.saturating_add(1));
         ScannerJumboIter::new(self, max_segment_size)
     }
 
     #[inline]
     fn new(scanner: &'a Scanner<D>, input: &'b mut dyn Read) -> Self {
+        let next = scanner.sf.new_segment();
         Self {
             scanner,
             input,
-            next: scanner.sf.new_segment(),
+            // Always leave room for a byte that can decide a delimiter filling a whole read.
+            partial_limit: next.capacity().saturating_add(1),
+            next,
             searcher: scanner.delimiter.clone().into_searcher(),
             placement: None,
-            start: true,
+            start: Start::Allowed,
             pending: false,
             done: false,
             live: false,
@@ -978,7 +1070,7 @@ impl<'a, 'b, D: Delimit> ScannerIter<'a, 'b, D> {
     /// Splits off the data after the last token, or after an incomplete token,
     /// returning it along with the length of the delimiter it was split at, if any.
     #[inline]
-    fn split(&mut self, full: bool, edge: bool) -> Option<(SegmentBuf, Option<usize>)> {
+    fn split(&mut self, flush: bool, edge: bool) -> Option<(SegmentBuf, Option<usize>)> {
         if self.next.len() < 1 {
             return None;
         }
@@ -988,26 +1080,32 @@ impl<'a, 'b, D: Delimit> ScannerIter<'a, 'b, D> {
         // An incomplete token ends at the first delimiter, and the tokens after it start a new segment.
         // The rest of the token may follow the buffer, so its end is the end of the data only with `edge`.
         let found = if self.placement.is_some() {
-            self.searcher.search_l_within(buf, self.start, edge)
+            self.searcher.search_l_after(buf, self.start, edge)
         } else {
             self.searcher.search_r(buf, edge)
         };
-        found
-            .map(|range| (range.end, Some(range.len())))
-            .or_else(|| {
-                if full {
-                    self.searcher.partial_match_r(buf).map(|n| (n, None))
-                } else {
-                    None
-                }
-            })
-            .and_then(|(n, delimiter)| self.split_n(bs - n).map(|sb| (sb, delimiter)))
+        let (n, delimiter) = if let Some(range) = found {
+            (range.end, Some(range.len()))
+        } else if flush {
+            let n = self.searcher.partial_match_r(buf)?;
+            if n == 0 && bs == self.next.capacity() && bs < self.partial_limit {
+                // Keep the possible delimiter until a read decides it or it reaches the size limit.
+                self.next.buf.resize(bs.saturating_mul(2).min(self.partial_limit), 0);
+            }
+            (n, None)
+        } else {
+            return None;
+        };
+        if n == 0 && delimiter.is_none() {
+            return None;
+        }
+        Some((self.split_n(bs - n), delimiter))
     }
 
     /// Moves on to the part after the one that `next` holds, of a token that goes on after it.
     #[inline]
     fn next_part(&mut self) -> Option<PartialPlacement> {
-        self.start = self.searcher.start_after(self.next.data(), self.start);
+        self.start = self.searcher.context_after(self.next.data(), self.start);
         self.placement = self
             .placement
             .and(Some(PartialPlacement::Next))
@@ -1016,15 +1114,13 @@ impl<'a, 'b, D: Delimit> ScannerIter<'a, 'b, D> {
     }
 
     #[inline]
-    fn split_n(&mut self, n: usize) -> Option<SegmentBuf> {
+    fn split_n(&mut self, n: usize) -> SegmentBuf {
         let bs = self.next.len();
-        if n == bs {
-            return None;
-        }
 
         let mut result = self.scanner.sf.new_segment();
-        if result.buf.len() < n {
-            result.buf.resize(n, 0);
+        if result.buf.len() <= n {
+            // A suffix from a grown buffer can fill the new one. Leave room for a real read.
+            result.buf.resize(n + 1, 0);
         }
 
         if n > 0 {
@@ -1033,7 +1129,7 @@ impl<'a, 'b, D: Delimit> ScannerIter<'a, 'b, D> {
             self.next.size -= n;
         }
 
-        Some(result)
+        result
     }
 }
 
@@ -1041,11 +1137,15 @@ impl<'a, 'b, D: Delimit> Iterator for ScannerIter<'a, 'b, D> {
     type Item = Result<Segment>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        let bs = self.next.buf.len();
+        if self.next.capacity() == 0 {
+            return None;
+        }
+
+        let mut holding_partial = false;
 
         loop {
             let begin = self.next.size;
-            let end = bs;
+            let end = self.next.capacity();
             // Tokens left after an incomplete token are split before reading more input.
             let n = if std::mem::take(&mut self.pending) {
                 None
@@ -1062,6 +1162,19 @@ impl<'a, 'b, D: Delimit> Iterator for ScannerIter<'a, 'b, D> {
             self.next.size += n.unwrap_or(0);
             let full = self.next.size == end;
 
+            // Short reads can extend a retained delimiter many times. Only check the newly read bytes
+            // until one decides it or the buffer is full again.
+            let extension = if holding_partial && !full && self.next.size > begin {
+                self.searcher
+                    .extends_partial_match(&self.next.buf[begin..self.next.size])
+            } else {
+                None
+            };
+            if extension == Some(true) {
+                continue;
+            }
+            let decided = extension == Some(false);
+
             let (next, placement, delimiter) = if n == Some(0) {
                 self.done = true;
                 (
@@ -1070,17 +1183,19 @@ impl<'a, 'b, D: Delimit> Iterator for ScannerIter<'a, 'b, D> {
                     0,
                 )
             } else {
-                match self.split(full, self.done || (self.live && !full)) {
+                match self.split(full || decided, self.done || (self.live && !full)) {
                     Some((next, Some(delimiter))) => {
                         self.pending = self.placement.is_some() && next.len() != 0;
                         let result = (next, self.placement.and(Some(PartialPlacement::Last)), delimiter);
                         self.placement = None;
-                        self.start = true;
+                        self.start = Start::Allowed;
                         result
                     }
                     Some((next, None)) => (next, self.next_part(), 0),
                     None => {
-                        if !full {
+                        // Once the retained suffix is decided, send it on instead of scanning it again.
+                        if self.next.size < self.next.capacity() && !decided {
+                            holding_partial |= full;
                             continue;
                         }
                         (self.scanner.sf.new_segment(), self.next_part(), 0)
@@ -1147,11 +1262,14 @@ impl<'a, 'b, D: Delimit> ScannerJumboIter<'a, 'b, D> {
         for (part, ..) in &self.fetched {
             buf.extend_from_slice(part.data());
         }
+        let trailing_delimiter = self.fetched.back().unwrap().2;
         // The parts return to their pool.
         self.fetched.clear();
 
         // From<Vec<u8>> moves the joined Vec in, without another copy.
-        Some(Ok(Segment::Complete(SegmentBuf::from(buf))))
+        let mut buf = SegmentBuf::from(buf);
+        buf.trailing_delimiter = trailing_delimiter;
+        Some(Ok(Segment::Complete(buf)))
     }
 }
 

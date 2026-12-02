@@ -6,7 +6,7 @@ use memchr::{memchr, memchr2_iter, memrchr, memrchr2_iter};
 
 // relative imports
 use super::Lookahead as AnyLookahead;
-use super::{Delimit, Search};
+use super::{Delimit, Search, Start};
 
 #[derive(Clone)]
 pub struct JsonDelimiter;
@@ -70,13 +70,45 @@ impl Search for JsonDelimitSearcher {
         None
     }
 
-    /// Whitespace before a `{` at the start of the data after `buf` is no boundary after a byte that
-    /// [`continues_value`], and a `buf` that holds only whitespace keeps `start`.
+    #[inline]
+    fn search_l_after(&self, buf: &[u8], start: Start, end: bool) -> Option<Range<usize>> {
+        if start == Start::AfterLineBreak
+            && let Some(i) = memchr(b'{', buf)
+            && whitespace_only(&buf[..i])
+        {
+            // The delimiter is longer than the scanner could hold. These are the bytes still available of it.
+            return Some(find_left_boundary_begin(&buf[..i], true).unwrap_or(0)..i);
+        }
+        self.search_l_within(buf, start.allows_boundary(), end)
+    }
+
     #[inline]
     fn start_after(&self, buf: &[u8], start: bool) -> bool {
-        buf.iter()
-            .rfind(|&&c| !whitespace(c))
-            .map_or(start, |&c| !continues_value(c))
+        self.context_after(buf, start.into()).allows_boundary()
+    }
+
+    /// Whitespace before a `{` is no boundary after a byte that [`continues_value`]. Otherwise, keep a trailing LF
+    /// as context when its whitespace is too long to fit in the scanner's buffer.
+    #[inline]
+    fn context_after(&self, buf: &[u8], start: Start) -> Start {
+        let mut newline = false;
+        for &c in buf.iter().rev() {
+            if !whitespace(c) {
+                return if continues_value(c) {
+                    Start::Blocked
+                } else if newline {
+                    Start::AfterLineBreak
+                } else {
+                    Start::Allowed
+                };
+            }
+            newline |= c == b'\n';
+        }
+        if newline && start.allows_boundary() {
+            Start::AfterLineBreak
+        } else {
+            start
+        }
     }
 
     #[inline]
@@ -86,7 +118,16 @@ impl Search for JsonDelimitSearcher {
         {
             return Some(i + 1);
         }
-        None
+        // A following opening brace can make the trailing line break and indentation a delimiter.
+        find_left_boundary_begin(buf, true).or_else(|| {
+            // The LF of a CRLF may be in the next read.
+            (buf.last() == Some(&b'\r')).then(|| buf.len() - 1)
+        })
+    }
+
+    #[inline]
+    fn extends_partial_match(&self, buf: &[u8]) -> Option<bool> {
+        Some(whitespace_only(buf))
     }
 
     #[inline]
