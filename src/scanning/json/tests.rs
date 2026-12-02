@@ -21,7 +21,7 @@ use const_str::concat_bytes;
 use rstest::rstest;
 
 use super::JsonDelimitSearcher;
-use crate::scanning::{Lookahead, Search, SearchExt};
+use crate::scanning::{Lookahead, Search, SearchExt, Start};
 
 // search_l tests
 #[rstest]
@@ -102,6 +102,13 @@ fn test_json_search_r_multiple_objects(
 #[case(b"", None)]
 #[case(b"abc", None)]
 #[case(b"   ", None)]
+#[case(b"text\n", Some(4))]
+#[case(b"text\r\n \t", Some(4))]
+#[case(b"text\r", Some(4))]
+#[case(b"text\n \n \t", Some(6))]
+#[case(b"\n   ", Some(0))]
+#[case(b"{\"a\":\n ", None)]
+#[case(b"[1,\n ", None)]
 fn test_json_partial_match_r(#[case] input: &[u8], #[case] expected: Option<usize>) {
     let searcher = JsonDelimitSearcher;
     assert_eq!(searcher.partial_match_r(input), expected);
@@ -460,15 +467,33 @@ fn test_json_lookahead_of_another_searcher() {
 // Whitespace before a `{` at the start of the data after the buffer is a boundary unless the buffer ends with a `,`,
 // `[` or `:`, and a buffer of whitespace only keeps what the data before it tells.
 #[rstest]
-#[case::close(b"{}", false, true)]
-#[case::close_and_whitespace(b"{} \n ", false, true)]
-#[case::text(b"x", false, true)]
-#[case::comma(b"[1, \n", true, false)]
-#[case::bracket(b"[", true, false)]
-#[case::colon(b"{\"a\":", true, false)]
-#[case::whitespace_after_boundary(b" \n", true, true)]
-#[case::whitespace_after_comma(b" \n", false, false)]
-#[case::empty(b"", false, false)]
-fn test_json_start_after(#[case] buf: &[u8], #[case] start: bool, #[case] expected: bool) {
-    assert_eq!(JsonDelimitSearcher.start_after(buf, start), expected);
+#[case::close(b"{}", Start::Blocked, Start::Allowed)]
+#[case::close_and_whitespace(b"{} \n ", Start::Blocked, Start::AfterLineBreak)]
+#[case::text(b"x", Start::AfterLineBreak, Start::Allowed)]
+#[case::comma(b"[1, \n", Start::Allowed, Start::Blocked)]
+#[case::bracket(b"[", Start::Allowed, Start::Blocked)]
+#[case::colon(b"{\"a\":", Start::Allowed, Start::Blocked)]
+#[case::whitespace_after_boundary(b" \n", Start::Allowed, Start::AfterLineBreak)]
+#[case::whitespace_after_comma(b" \n", Start::Blocked, Start::Blocked)]
+#[case::indent_after_line_break(b"  ", Start::AfterLineBreak, Start::AfterLineBreak)]
+#[case::empty(b"", Start::Blocked, Start::Blocked)]
+fn test_json_context_after(#[case] buf: &[u8], #[case] start: Start, #[case] expected: Start) {
+    assert_eq!(JsonDelimitSearcher.context_after(buf, start), expected);
+    assert_eq!(
+        JsonDelimitSearcher.start_after(buf, start.allows_boundary()),
+        expected.allows_boundary()
+    );
+}
+
+#[rstest]
+#[case::brace_at_start(b"{}", Some(0..0))]
+#[case::indent(b"  {}", Some(0..2))]
+#[case::later_line_break(b" \r\n  {}", Some(1..5))]
+#[case::whitespace_only(b"  ", None)]
+#[case::intervening_text(b"x{}", None)]
+fn test_json_search_after_line_break(#[case] buf: &[u8], #[case] expected: Option<Range<usize>>) {
+    assert_eq!(
+        JsonDelimitSearcher.search_l_after(buf, Start::AfterLineBreak, false),
+        expected
+    );
 }
