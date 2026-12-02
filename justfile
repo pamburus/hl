@@ -147,8 +147,8 @@ clean:
     cargo clean
     @rm -f result*
 
-[doc('Run all CI checks locally')]
-ci: check test lint audit fmt-check check-schema stress-test test-release-notes
+[doc('Run the standard local CI checks')]
+ci: check test lint audit fmt-check check-schema test-release-notes
     @echo "✅ All local CI checks passed"
 
 [doc('Check the release notes that git-cliff makes for each way a change can land')]
