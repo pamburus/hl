@@ -654,7 +654,10 @@ impl RecordFormatter {
                                 MultilineExpansion::Standard => ExtendedSpaceAction::Abort,
                                 MultilineExpansion::Inline => ExtendedSpaceAction::Inline,
                             };
-                            let result = self.message_format.format(value, buf, xsa.into()).unwrap();
+                            let result = self
+                                .message_format
+                                .format(value, buf, xsa.into())
+                                .expect("record message must decode");
                             match result {
                                 string::FormatResult::Ok(_) => Ok(()),
                                 string::FormatResult::Aborted => Err(MessageFormatError::ExpansionNeeded),
@@ -1047,7 +1050,9 @@ impl<'a> FieldFormatter<'a> {
                             (false, MultilineExpansion::Disabled) => ExtendedSpaceAction::Escape,
                             (false, MultilineExpansion::Standard) => ExtendedSpaceAction::Abort,
                         };
-                        ValueFormatAuto.format(value, buf, xsa.into()).unwrap()
+                        ValueFormatAuto
+                            .format(value, buf, xsa.into())
+                            .expect("field string must decode")
                     })
                 });
                 match result {
@@ -1070,7 +1075,7 @@ impl<'a> FieldFormatter<'a> {
                 s.element(Element::Null, |s| s.batch(|buf| buf.extend(b"null")));
             }
             RawValue::Object(value) => {
-                let item = value.parse().unwrap();
+                let item = value.parse().expect("field object must parse");
                 if !fs.flatten && (!fs.expanded || value.is_empty()) {
                     s.element(Element::Object, |s| {
                         s.batch(|buf| buf.push(b'{'));
@@ -1136,7 +1141,7 @@ impl<'a> FieldFormatter<'a> {
                         &ExpansionProfile::NEVER
                     },
                 );
-                let item = value.parse::<32>().unwrap();
+                let item = value.parse::<32>().expect("field array must parse");
                 s.element(Element::Array, |s| {
                     s.batch(|buf| buf.push(b'['));
                     let mut first = true;

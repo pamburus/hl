@@ -288,7 +288,11 @@ impl<'de> MapAccess<'de> for OwnedRawDeserializer {
     where
         V: de::DeserializeSeed<'de>,
     {
-        seed.deserialize(self.raw_value.take().unwrap().into_deserializer())
+        let value = self
+            .raw_value
+            .take()
+            .ok_or_else(|| de::Error::custom("no raw value remaining"))?;
+        seed.deserialize(value.into_deserializer())
     }
 }
 
@@ -313,7 +317,11 @@ impl<'de> MapAccess<'de> for BorrowedRawDeserializer<'de> {
     where
         V: de::DeserializeSeed<'de>,
     {
-        seed.deserialize(BorrowedStrDeserializer::new(self.raw_value.take().unwrap()))
+        let value = self
+            .raw_value
+            .take()
+            .ok_or_else(|| de::Error::custom("no raw value remaining"))?;
+        seed.deserialize(BorrowedStrDeserializer::new(value))
     }
 }
 

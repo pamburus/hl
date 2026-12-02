@@ -88,6 +88,31 @@ fn test_replay_buf_reader() {
 }
 
 #[test]
+// Fails because of https://github.com/pamburus/hl/issues/1963.
+#[should_panic(expected = "assertion `left == right` failed\n  left: 3\n right: 0")]
+fn test_replay_buf_appends_after_flushing_partial_segment() {
+    let mut writer = ReplayBufCreator::new();
+    writer.write_all(b"abc").unwrap();
+    writer.flush().unwrap();
+    writer.write_all(b"def").unwrap();
+    writer.write_all(b"ghi").unwrap();
+
+    let mut reader = ReplayBufReader::new(writer.result().unwrap());
+    let mut data = Vec::new();
+    reader.read_to_end(&mut data).unwrap();
+    assert_eq!(data, b"abcdefghi");
+}
+
+#[test]
+// Fails because of https://github.com/pamburus/hl/issues/1962.
+#[should_panic(expected = "LRU cache timestamp has no buffer")]
+fn test_lru_cache_retries_after_failed_fill() {
+    let mut cache = LruCache::new(3);
+    assert!(cache.cache(1_u64, || Err(Error::other("fill failed"))).is_err());
+    assert_eq!(cache.cache(1, || Ok(vec![7])).expect("retry returns the value"), &[7]);
+}
+
+#[test]
 fn test_rewinding_reader_default() {
     test_rewinding_reader(|block_size, data| {
         let data = data.as_bytes().to_vec();

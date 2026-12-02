@@ -1,3 +1,5 @@
+#![allow(clippy::unwrap_used, reason = "benchmarks require successful setup and execution")]
+
 // std imports
 use std::{
     alloc::System,

@@ -4,6 +4,8 @@
 //! All of them are in one test binary, so the crate is linked once.
 //! Each area of behaviour has a module of its own, and helpers shared by the modules are in `support`.
 
+#![cfg(test)]
+
 mod support;
 
 mod files;

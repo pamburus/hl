@@ -297,7 +297,9 @@ impl<T> Meta for Cursor<T> {
 impl<T: Meta> Meta for Mutex<T> {
     #[inline]
     fn metadata(&self) -> io::Result<Option<Metadata>> {
-        self.lock().unwrap().metadata()
+        self.lock()
+            .map_err(|_| io::Error::other("metadata lock is poisoned"))?
+            .metadata()
     }
 }
 
@@ -997,7 +999,11 @@ impl BlockEntries<IndexedInput> {
             let mut buf = Vec::new();
             let source_block = block.source_block();
             buf.resize(source_block.size.try_into()?, 0);
-            let mut stream = block.input.stream.lock().unwrap();
+            let mut stream = block
+                .input
+                .stream
+                .lock()
+                .map_err(|_| io::Error::other("input stream lock is poisoned"))?;
             stream.seek(SeekFrom::Start(source_block.offset))?;
             stream.read_fill(&mut buf)?;
             let total = (source_block.stat.entries_valid + source_block.stat.entries_invalid).try_into()?;
@@ -1114,18 +1120,13 @@ where
 {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         loop {
-            if self.item.is_none() {
-                match self.iter.next() {
-                    None => {
-                        return Ok(0);
-                    }
-                    Some(result) => {
-                        self.item = Some(result?);
-                    }
-                };
-            }
-
-            let input = self.item.as_mut().unwrap();
+            let input = match &mut self.item {
+                Some(input) => input,
+                None => match self.iter.next() {
+                    Some(result) => self.item.insert(result?),
+                    None => return Ok(0),
+                },
+            };
             let n = input.stream.read(buf).map_err(|e| {
                 io::Error::new(
                     e.kind(),

@@ -3,6 +3,8 @@
 //!
 //! All of them are in one test binary, so the crate is linked once.
 
+#![cfg(test)]
+
 mod open;
 mod paths;
 #[cfg(unix)]

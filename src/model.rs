@@ -103,7 +103,7 @@ impl<'a> RawValue<'a> {
     #[inline]
     pub fn format_readable(&self, buf: &mut Vec<u8>) {
         match self {
-            Self::String(value) => value.decode(buf).unwrap(),
+            Self::String(value) => value.decode(buf).expect("raw string value must decode"),
             Self::Null => buf.extend(b"null"),
             Self::Boolean(true) => buf.extend(b"true"),
             Self::Boolean(false) => buf.extend(b"false"),

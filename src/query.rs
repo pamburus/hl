@@ -7,7 +7,10 @@ use std::{
 
 // third-party imports
 use closure::closure;
-use pest::{Parser, iterators::Pair};
+use pest::{
+    Parser,
+    iterators::{Pair, Pairs},
+};
 use pest_derive::Parser;
 use wildcard::Pattern;
 
@@ -35,7 +38,7 @@ pub struct Query {
 impl Query {
     pub fn parse(str: impl AsRef<str>) -> Result<Self> {
         let mut pairs = QueryParser::parse(Rule::input, str.as_ref())?;
-        expression(pairs.next().unwrap())
+        expression(required_pair(&mut pairs))
     }
 
     pub fn and(self, rhs: Query) -> Query {
@@ -102,6 +105,11 @@ impl Default for &'static Query {
 
 // ---
 
+#[track_caller]
+fn required_pair<'i>(pairs: &mut Pairs<'i, Rule>) -> Pair<'i, Rule> {
+    pairs.next().expect("query grammar omitted a required pair")
+}
+
 fn expression(pair: Pair<Rule>) -> Result<Query> {
     match pair.as_rule() {
         Rule::expr_or => binary_op::<OpOr>(pair),
@@ -114,7 +122,7 @@ fn expression(pair: Pair<Rule>) -> Result<Query> {
 
 fn binary_op<Op: BinaryOp + Sync + Send + 'static>(pair: Pair<Rule>) -> Result<Query> {
     let mut inner = pair.into_inner();
-    let mut result = expression(inner.next().unwrap())?;
+    let mut result = expression(required_pair(&mut inner))?;
     for inner in inner {
         result = Query::new(Op::new(result, expression(inner)?));
     }
@@ -125,14 +133,14 @@ fn not(pair: Pair<Rule>) -> Result<Query> {
     assert_eq!(pair.as_rule(), Rule::expr_not);
 
     Ok(Query::new(OpNot {
-        arg: expression(pair.into_inner().next().unwrap())?,
+        arg: expression(required_pair(&mut pair.into_inner()))?,
     }))
 }
 
 fn primary(pair: Pair<Rule>) -> Result<Query> {
     assert_eq!(pair.as_rule(), Rule::primary);
 
-    let inner = pair.into_inner().next().unwrap();
+    let inner = required_pair(&mut pair.into_inner());
     match inner.as_rule() {
         Rule::term => term(inner),
         _ => expression(inner),
@@ -142,7 +150,7 @@ fn primary(pair: Pair<Rule>) -> Result<Query> {
 fn term(pair: Pair<Rule>) -> Result<Query> {
     assert_eq!(pair.as_rule(), Rule::term);
 
-    let inner = pair.into_inner().next().unwrap();
+    let inner = required_pair(&mut pair.into_inner());
     match inner.as_rule() {
         Rule::field_filter => field_filter(inner),
         Rule::level_filter => level_filter(inner),
@@ -153,7 +161,7 @@ fn term(pair: Pair<Rule>) -> Result<Query> {
 fn field_filter(pair: Pair<Rule>) -> Result<Query> {
     assert_eq!(pair.as_rule(), Rule::field_filter);
 
-    let inner = pair.into_inner().next().unwrap();
+    let inner = required_pair(&mut pair.into_inner());
     match inner.as_rule() {
         Rule::field_expr_filter => field_expr_filter(inner),
         Rule::field_exists_filter => field_exists_filter(inner),
@@ -165,14 +173,14 @@ fn field_expr_filter(pair: Pair<Rule>) -> Result<Query> {
     assert_eq!(pair.as_rule(), Rule::field_expr_filter);
 
     let mut inner = pair.into_inner();
-    let lhs = inner.next().unwrap();
+    let lhs = required_pair(&mut inner);
 
-    let (op, has_include_absent_flag) = match inner.next().unwrap().as_rule() {
-        Rule::include_absent_flag => (inner.next().unwrap().as_rule(), true),
+    let (op, has_include_absent_flag) = match required_pair(&mut inner).as_rule() {
+        Rule::include_absent_flag => (required_pair(&mut inner).as_rule(), true),
         v => (v, false),
     };
 
-    let rhs = inner.next().unwrap();
+    let rhs = required_pair(&mut inner);
 
     let (match_policy, negated) = match (op, rhs.as_rule()) {
         (Rule::op_in | Rule::op_not_in, Rule::string_set) => (
@@ -254,8 +262,8 @@ fn level_filter(pair: Pair<Rule>) -> Result<Query> {
 
     let mut inner = pair.into_inner();
 
-    let op = inner.next().unwrap().as_rule();
-    let level = parse_level(inner.next().unwrap())?;
+    let op = required_pair(&mut inner).as_rule();
+    let level = parse_level(required_pair(&mut inner))?;
     Ok(match op {
         Rule::op_equal => LevelFilter::query(closure!(clone level, | l | l == level)),
         Rule::op_not_equal => LevelFilter::query(closure!(clone level, | l | l != level)),
@@ -270,7 +278,7 @@ fn level_filter(pair: Pair<Rule>) -> Result<Query> {
 fn parse_string(pair: Pair<Rule>) -> Result<String> {
     assert_eq!(pair.as_rule(), Rule::string);
 
-    let inner = pair.into_inner().next().unwrap();
+    let inner = required_pair(&mut pair.into_inner());
     Ok(match inner.as_rule() {
         Rule::json_string => json::from_str(inner.as_str())?,
         Rule::simple_string => inner.as_str().into(),
@@ -281,7 +289,7 @@ fn parse_string(pair: Pair<Rule>) -> Result<String> {
 fn parse_string_set(pair: Pair<Rule>) -> Result<Vec<String>> {
     assert_eq!(pair.as_rule(), Rule::string_set);
 
-    let inner = pair.into_inner().next().unwrap();
+    let inner = required_pair(&mut pair.into_inner());
     Ok(match inner.as_rule() {
         Rule::string_set_literal => parse_string_set_literal(inner)?,
         Rule::string_set_file => parse_string_set_file(inner)?,
@@ -299,7 +307,7 @@ fn parse_string_set_literal(pair: Pair<Rule>) -> Result<Vec<String>> {
 fn parse_string_set_file(pair: Pair<Rule>) -> Result<Vec<String>> {
     assert_eq!(pair.as_rule(), Rule::string_set_file);
 
-    let inner = pair.into_inner().next().unwrap();
+    let inner = required_pair(&mut pair.into_inner());
     let filename = parse_string(inner)?;
     let stream: Box<dyn Read> = if filename == "-" {
         Box::new(std::io::stdin())
@@ -349,14 +357,14 @@ fn parse_level(pair: Pair<Rule>) -> Result<Level> {
     assert_eq!(pair.as_rule(), Rule::level);
 
     let mut inner = pair.into_inner();
-    let level = parse_string(inner.next().unwrap())?;
+    let level = parse_string(required_pair(&mut inner))?;
     Ok(RelaxedLevel::try_from(level.as_str())?.into())
 }
 
 fn parse_field_name(pair: Pair<Rule>) -> Result<FieldFilterKey<String>> {
     assert_eq!(pair.as_rule(), Rule::field_name);
 
-    let inner = pair.into_inner().next().unwrap();
+    let inner = required_pair(&mut pair.into_inner());
     Ok(match inner.as_rule() {
         Rule::json_string => FieldFilterKey::Custom(json::from_str(inner.as_str())?),
         _ => FieldFilterKey::parse(inner.as_str())?.into_owned(),

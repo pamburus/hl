@@ -70,8 +70,11 @@ impl SignalHandler {
 impl Drop for SignalHandler {
     fn drop(&mut self) {
         self.signals.close();
-        if let Some(thread) = self.thread.take() {
-            thread.join().unwrap();
+        if let Some(thread) = self.thread.take()
+            && let Err(panic) = thread.join()
+            && !std::thread::panicking()
+        {
+            std::panic::resume_unwind(panic);
         }
     }
 }

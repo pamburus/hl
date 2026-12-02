@@ -135,6 +135,39 @@ fn test_indexer() {
 }
 
 #[test]
+fn test_indexer_reuses_unchanged_blocks_when_rebuilding() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("test.log");
+    let first = b"ts=2024-01-02T03:04:05Z msg=unchanged\n";
+    let old = b"ts=2024-01-02T03:04:06Z msg=old\n";
+    let changed = b"ts=2024-01-02T03:04:07Z msg=updated\n";
+    fs::write(&source, [first.as_slice(), old].concat()).unwrap();
+
+    let indexer = Indexer::new(
+        1,
+        dir.path().to_path_buf(),
+        IndexerSettings {
+            buffer_size: NonZeroU32::new(first.len().try_into().unwrap()).unwrap().into(),
+            ..IndexerSettings::with_fs(LocalFileSystem)
+        },
+    );
+    let mut cached = indexer.index(&source).unwrap();
+    assert_eq!(cached.source.blocks.len(), 2);
+
+    // Mark both cached blocks so reparsing and cache reuse are distinguishable.
+    cached.source.blocks[0].stat.entries_valid = 10;
+    cached.source.blocks[1].stat.entries_valid = 20;
+    let cache_path = dir.path().join(hex::encode(sha256(cached.source.path.as_bytes())));
+    cached.save(&mut fs::File::create(cache_path).unwrap()).unwrap();
+
+    fs::write(&source, [first.as_slice(), changed].concat()).unwrap();
+    let rebuilt = indexer.index(&source).unwrap();
+    assert_eq!(rebuilt.source.blocks.len(), 2);
+    assert_eq!(rebuilt.source.blocks[0].stat.entries_valid, 10);
+    assert_eq!(rebuilt.source.blocks[1].stat.entries_valid, 1);
+}
+
+#[test]
 fn test_timestamp() {
     let ts = Timestamp::from((1701680467, 91243000));
     assert_eq!(ts.sec, 1701680467);

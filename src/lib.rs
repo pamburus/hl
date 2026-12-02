@@ -10,6 +10,10 @@ pub mod fmtx;
 pub mod formatting;
 pub mod help;
 pub mod index;
+#[allow(
+    clippy::unwrap_used,
+    reason = "Cap'n Proto generates pointer setters that call unwrap"
+)]
 pub mod index_capnp;
 pub mod input;
 pub mod iox;
