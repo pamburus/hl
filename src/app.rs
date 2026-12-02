@@ -42,6 +42,7 @@ use crate::{
     query::Query,
     scanning::{
         Delimit, Delimiter, Newline, PartialPlacement, Scanner, SearchExt, Segment, SegmentBuf, SegmentBufFactory,
+        SplitIter,
     },
     settings::{AsciiMode, ExpansionMode, FieldShowOption, Fields, Formatting, InputInfo, ResolvedPunctuation},
     theme::{Element, StylingPush, SyncIndicatorPack, Theme},
@@ -337,15 +338,15 @@ impl App {
             // spawn processing threads
             for (rxi, txo) in izip!(rxi, txo) {
                 scope.spawn(closure!(ref bfo, ref parser, ref descriptors, ref input_badges, |_| {
-                    let mut processor = self.new_segment_processor(parser);
+                    let processor = self.new_segment_processor(parser);
                     let show_unparsed = self.allow_unparsed_data();
                     for (i, offset, segment) in rxi.iter() {
                         let prefix = input_badges.as_ref().map(|b|b[i].as_str()).unwrap_or("");
                         match segment {
-                            Segment::Complete(segment) => {
+                            Segment::Complete(segment, separator_len) => {
                                 let mut buf = bfo.new_buf();
                                 let origin = Origin::new(&descriptors[i], offset, segment.data().len());
-                                processor.process(segment.data(), &mut buf, origin, prefix, None, &mut RecordIgnorer{});
+                                processor.process_scanned(&segment, separator_len, &mut buf, &origin, prefix, &mut RecordIgnorer{});
                                 drop(segment);
                                 if txo.send((i, Chunk::Output(buf))).is_err() {
                                     break;
@@ -775,17 +776,17 @@ impl App {
         rxi: &Receiver<(usize, usize, u64, Segment)>,
         txo: &Sender<(usize, Chunk, TimestampIndex)>,
     ) {
-        let mut processor = self.new_segment_processor(parser);
+        let processor = self.new_segment_processor(parser);
         for (i, j, offset, segment) in rxi.iter() {
             let prefix = badges.prefix(i);
             match segment {
-                Segment::Complete(segment) => {
+                Segment::Complete(segment, separator_len) => {
                     let mut buf = bfo.new_buf();
                     let mut index_builder = TimestampIndexBuilder {
                         result: TimestampIndex::new(j),
                     };
                     let origin = Origin::new(&inputs[i], offset, segment.data().len());
-                    processor.process(segment.data(), &mut buf, origin, prefix, None, &mut index_builder);
+                    processor.process_scanned(&segment, separator_len, &mut buf, &origin, prefix, &mut index_builder);
                     drop(segment);
                     if txo.send((i, Chunk::Output(buf), index_builder.result)).is_err() {
                         return;
@@ -1007,7 +1008,10 @@ impl App {
         self.options.filter.is_empty() && self.options.input_format.is_none()
     }
 
-    fn new_segment_processor<'a>(&'a self, parser: &'a Parser) -> impl SegmentProcess + 'a {
+    fn new_segment_processor<'a>(
+        &'a self,
+        parser: &'a Parser,
+    ) -> SegmentProcessor<'a, DynRecordWithSourceFormatter, Query> {
         let options = SegmentProcessorOptions {
             allow_prefix: self.options.allow_prefix,
             allow_unparsed_data: self.allow_unparsed_data(),
@@ -1121,26 +1125,34 @@ impl<'a, Formatter: RecordWithSourceFormatter, Filter: RecordFilter> SegmentProc
     fn show_unparsed(&self) -> bool {
         self.options.allow_unparsed_data
     }
-}
 
-impl<'a, Formatter: RecordWithSourceFormatter, Filter: RecordFilter> SegmentProcess
-    for SegmentProcessor<'a, Formatter, Filter>
-{
-    fn process<O>(
-        &mut self,
-        data: &[u8],
+    fn process_scanned<O: RecordObserver>(
+        &self,
+        segment: &SegmentBuf,
+        separator_len: usize,
         buf: &mut Vec<u8>,
-        origin: Origin<'_>,
+        origin: &Origin<'_>,
+        prefix: &str,
+        observer: &mut O,
+    ) {
+        let entries = self.delim.split_batch(segment.data(), separator_len);
+        self.process_entries(entries, buf, origin, prefix, None, observer);
+    }
+
+    fn process_entries<O: RecordObserver>(
+        &self,
+        mut entries: SplitIter<'_, '_, <Delimiter as Delimit>::Searcher>,
+        buf: &mut Vec<u8>,
+        origin: &Origin<'_>,
         prefix: &str,
         limit: Option<usize>,
         observer: &mut O,
-    ) where
-        O: RecordObserver,
-    {
+    ) {
         let mut i = 0;
         let limit = limit.unwrap_or(usize::MAX);
+        let data = entries.data();
 
-        for chunk in self.delim.split(data) {
+        while let Some((chunk, separator)) = entries.next_entry() {
             let chunk_offset = chunk.as_ptr() as usize - data.as_ptr() as usize;
             if chunk.is_empty() {
                 if self.show_unparsed() {
@@ -1210,11 +1222,36 @@ impl<'a, Formatter: RecordWithSourceFormatter, Filter: RecordFilter> SegmentProc
                         buf.extend_from_slice(line);
                         buf.extend(self.options.output_delimiter.as_bytes());
                     }
+                    // A JSON separator before an opening brace starts at the last line break.
+                    // If the payload itself ends at a line break, that separator ends a blank line.
+                    if matches!(self.options.delimiter, Delimiter::Json)
+                        && remainder.ends_with(b"\n")
+                        && (separator.starts_with(b"\n") || separator.starts_with(b"\r\n"))
+                    {
+                        buf.extend(prefix.as_bytes());
+                        buf.extend(self.options.output_delimiter.as_bytes());
+                    }
                 }
             } else if produced_some {
                 buf.extend(self.options.output_delimiter.as_bytes());
             }
         }
+    }
+}
+
+impl<'a, Formatter: RecordWithSourceFormatter, Filter: RecordFilter> SegmentProcess
+    for SegmentProcessor<'a, Formatter, Filter>
+{
+    fn process<O: RecordObserver>(
+        &mut self,
+        data: &[u8],
+        buf: &mut Vec<u8>,
+        origin: Origin<'_>,
+        prefix: &str,
+        limit: Option<usize>,
+        observer: &mut O,
+    ) {
+        self.process_entries(self.delim.split(data), buf, &origin, prefix, limit, observer);
     }
 }
 

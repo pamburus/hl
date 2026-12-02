@@ -6,7 +6,7 @@ use memchr::{memchr, memchr2_iter, memrchr, memrchr2_iter};
 
 // relative imports
 use super::Lookahead as AnyLookahead;
-use super::{Delimit, Search};
+use super::{Delimit, NewlineSearcher, Search};
 
 #[derive(Clone)]
 pub struct JsonDelimiter;
@@ -70,6 +70,16 @@ impl Search for JsonDelimitSearcher {
         None
     }
 
+    #[inline]
+    fn search_l_at_eof(&self, buf: &[u8], start: bool, previous: Option<u8>) -> Option<Range<usize>> {
+        if previous == Some(b'}')
+            && let Some(end) = find_right_boundary_end(buf, true)
+        {
+            return Some(0..end);
+        }
+        self.search_l_within(buf, start, true)
+    }
+
     /// Whitespace before a `{` at the start of the data after `buf` is no boundary after a byte that
     /// [`continues_value`], and a `buf` that holds only whitespace keeps `start`.
     #[inline]
@@ -86,7 +96,8 @@ impl Search for JsonDelimitSearcher {
         {
             return Some(i + 1);
         }
-        None
+        // The next read can complete this CRLF and reveal an opening brace after it.
+        NewlineSearcher.partial_match_r(buf)
     }
 
     #[inline]

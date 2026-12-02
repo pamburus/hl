@@ -58,11 +58,15 @@ fn assert_jumbo_segments(delimiter: Delimiter, input: &str, expected: &[&str]) {
         .with_max_segment_size(64)
         .collect::<Result<Vec<_>>>()
         .unwrap();
-    let expected: Vec<_> = expected
+    let raw: Vec<_> = joined
         .iter()
-        .map(|entry| Segment::Complete(entry.as_bytes().into()))
+        .map(|entry| match entry {
+            Segment::Complete(buf, _) => buf.data(),
+            Segment::Incomplete(..) => panic!("expected a complete batch"),
+        })
         .collect();
-    assert_eq!(joined, expected);
+    let expected: Vec<_> = expected.iter().map(|entry| entry.as_bytes()).collect();
+    assert_eq!(raw, expected);
 }
 
 /// Limits each read to the next scheduled split or delivery boundary, as well as the space the scanner offers.
@@ -114,8 +118,7 @@ const fn message(payload: &[u8], offset: usize, separator: Range<usize>) -> Mess
     }
 }
 
-/// Complete segments may hold several messages, so use the worker's forward search on those. For unjoined parts,
-/// retain the scanner's delimiter length instead of searching the reconstructed bytes for a boundary it missed.
+/// Use the reader's separator for each batch's last entry and for the last part of an oversized entry.
 fn logical_messages(segments: impl Iterator<Item = Result<Segment>>, delimiter: Delimiter) -> Vec<Message<Vec<u8>>> {
     let searcher = delimiter.into_searcher();
     let mut messages = Vec::new();
@@ -132,13 +135,11 @@ fn logical_messages(segments: impl Iterator<Item = Result<Segment>>, delimiter: 
     };
     for segment in segments {
         match segment.expect("scanning succeeds") {
-            Segment::Complete(buf) => {
+            Segment::Complete(buf, separator_len) => {
                 assert!(pending.is_none(), "complete segment before the last part");
-                let mut data = buf.data();
-                while !data.is_empty() {
-                    let separator = searcher.search_l(data, true).unwrap_or(data.len()..data.len());
-                    push(data[..separator.start].to_vec(), separator.len());
-                    data = &data[separator.end..];
+                let mut entries = searcher.split_batch(buf.data(), separator_len);
+                while let Some((payload, separator)) = entries.next_entry() {
+                    push(payload.to_vec(), separator.len());
                 }
             }
             Segment::Incomplete(buf, PartialPlacement::First, _) => {
@@ -272,7 +273,7 @@ fn test_live_scanner_returns_entry_before_reading_more(
 
     let first = scanner.items(&mut stream).live().next().unwrap().unwrap();
     assert!(
-        matches!(first, Segment::Complete(_)),
+        matches!(first, Segment::Complete(..)),
         "the record was not returned whole"
     );
     assert_eq!(first.data(), data);
@@ -304,7 +305,7 @@ fn test_live_scanner_returns_large_json_entry_before_reading_more() {
         .next()
         .unwrap()
         .unwrap();
-    assert_eq!(first, Segment::Complete(data.into()));
+    assert_eq!(first, Segment::Complete(data.into(), 1));
 }
 
 /// A large record whose part on a live stream ends inside the indentation of a continuation line is one entry once its
@@ -321,7 +322,7 @@ fn test_live_scanner_joins_large_record_split_inside_indentation() {
         .next()
         .unwrap()
         .unwrap();
-    assert_eq!(first, Segment::Complete(b"abcde\n  x\n".into()));
+    assert_eq!(first, Segment::Complete(b"abcde\n  x\n".into(), 1));
 }
 
 /// A live stream is not split where a read fills the buffer, as more of the record may follow at once.
@@ -365,7 +366,7 @@ fn test_auto_scanner_joins_object_filling_buffer(#[values(false, true)] live: bo
     let items = scanner.items(&mut stream);
     let items = if live { items.live() } else { items };
     let segments = items.with_max_segment_size(64).collect::<Result<Vec<_>>>().unwrap();
-    assert_eq!(segments, [Segment::Complete(b"{\n  \"a\": 1\n}\n".into())]);
+    assert_eq!(segments, [Segment::Complete(b"{\n  \"a\": 1\n}\n".into(), 1)]);
 }
 
 /// An entry whose read ends at a line break is returned before more is read, unless it is a pretty-printed JSON
@@ -408,6 +409,7 @@ fn test_arc_searcher_partial_match_l() {
 #[case::lookahead(|s: &dyn Search, buf: &[u8]| s.search_r_within(b"{}", false, &s.lookahead(buf, &Lookahead::End)).map(|r| r.start), b"\n{}", Some(2))]
 #[case::search_l(|s: &dyn Search, buf: &[u8]| s.search_l(buf, false).map(|r| r.start), b"{\"a\":1}\n{\"b\":2}", Some(7))]
 #[case::search_l_within(|s: &dyn Search, buf: &[u8]| s.search_l_within(buf, true, false).map(|r| r.start), b"{\"a\":1}\n", None)]
+#[case::search_l_at_eof(|s: &dyn Search, buf: &[u8]| s.search_l_at_eof(buf, true, Some(b'}')).map(|r| r.end), b"\r\n", Some(2))]
 #[case::start_after(|s: &dyn Search, buf: &[u8]| Some(usize::from(s.start_after(buf, true))), b"[", Some(0))]
 #[case::partial_match_r(|s: &dyn Search, buf: &[u8]| s.partial_match_r(buf), b"}  ", Some(1))]
 #[case::partial_match_l(|s: &dyn Search, buf: &[u8]| s.partial_match_l(buf), b"  {", Some(2))]
@@ -636,7 +638,7 @@ fn test_small_token() {
     let scanner = Scanner::new(sf.clone(), b'/');
     let mut data = std::io::Cursor::new(b"token");
     let tokens = scanner.items(&mut data).collect::<Result<Vec<_>>>().unwrap();
-    assert_eq!(tokens, vec![Segment::Complete(b"token".into())])
+    assert_eq!(tokens, vec![Segment::Complete(b"token".into(), 0)])
 }
 
 #[test]
@@ -647,7 +649,7 @@ fn test_empty_token_and_small_token() {
     let tokens = scanner.items(&mut data).collect::<Result<Vec<_>>>().unwrap();
     assert_eq!(
         tokens,
-        vec![Segment::Complete(b"/".into()), Segment::Complete(b"token".into())]
+        vec![Segment::Complete(b"/".into(), 1), Segment::Complete(b"token".into(), 0)]
     )
 }
 
@@ -657,7 +659,7 @@ fn test_small_token_and_empty_token() {
     let scanner = Scanner::new(sf.clone(), b'/');
     let mut data = std::io::Cursor::new(b"token/");
     let tokens = scanner.items(&mut data).collect::<Result<Vec<_>>>().unwrap();
-    assert_eq!(tokens, vec![Segment::Complete(b"token/".into())])
+    assert_eq!(tokens, vec![Segment::Complete(b"token/".into(), 1)])
 }
 
 #[test]
@@ -666,7 +668,7 @@ fn test_two_small_tokens() {
     let scanner = Scanner::new(sf.clone(), b'/');
     let mut data = std::io::Cursor::new(b"test/token/");
     let tokens = scanner.items(&mut data).collect::<Result<Vec<_>>>().unwrap();
-    assert_eq!(tokens, vec![Segment::Complete(b"test/token/".into())])
+    assert_eq!(tokens, vec![Segment::Complete(b"test/token/".into(), 1)])
 }
 
 #[test]
@@ -677,7 +679,10 @@ fn test_two_tokens_over_segment_size() {
     let tokens = scanner.items(&mut data).collect::<Result<Vec<_>>>().unwrap();
     assert_eq!(
         tokens,
-        vec![Segment::Complete(b"test/".into()), Segment::Complete(b"token/".into())]
+        vec![
+            Segment::Complete(b"test/".into(), 1),
+            Segment::Complete(b"token/".into(), 1)
+        ]
     )
 }
 
@@ -694,10 +699,10 @@ fn test_jumbo_1() {
     assert_eq!(
         tokens,
         vec![
-            Segment::Complete(b"test/".into()),
-            Segment::Complete(b"token/".into()),
-            Segment::Complete(b"very/".into()),
-            Segment::Complete(b"large/".into()),
+            Segment::Complete(b"test/".into(), 1),
+            Segment::Complete(b"token/".into(), 1),
+            Segment::Complete(b"very/".into(), 1),
+            Segment::Complete(b"large/".into(), 1),
         ]
     )
 }
@@ -715,11 +720,11 @@ fn test_jumbo_2() {
     assert_eq!(
         tokens,
         vec![
-            Segment::Complete(b"test/:".into()),
-            Segment::Complete(b"token/:".into()),
-            Segment::Complete(b"very/:".into()),
-            Segment::Complete(b"large/:".into()),
-            Segment::Complete(b"x/".into()),
+            Segment::Complete(b"test/:".into(), 2),
+            Segment::Complete(b"token/:".into(), 2),
+            Segment::Complete(b"very/:".into(), 2),
+            Segment::Complete(b"large/:".into(), 2),
+            Segment::Complete(b"x/".into(), 0),
         ]
     )
 }
@@ -763,11 +768,11 @@ fn test_jumbo_smart_new_line() {
     assert_eq!(
         tokens,
         vec![
-            Segment::Complete(b"test\r\n".into()),
-            Segment::Complete(b"token\r\n".into()),
-            Segment::Complete(b"very\r\n".into()),
-            Segment::Complete(b"large\n".into()),
-            Segment::Complete(b"x/".into()),
+            Segment::Complete(b"test\r\n".into(), 2),
+            Segment::Complete(b"token\r\n".into(), 2),
+            Segment::Complete(b"very\r\n".into(), 2),
+            Segment::Complete(b"large\n".into(), 1),
+            Segment::Complete(b"x/".into(), 0),
         ]
     )
 }
@@ -789,15 +794,15 @@ fn test_jumbo_smart_new_line_2() {
             Segment::Incomplete(b"t t".into(), PartialPlacement::Next, 0),
             Segment::Incomplete(b"oke".into(), PartialPlacement::Next, 0),
             Segment::Incomplete(b"n\r\n".into(), PartialPlacement::Last, 2),
-            Segment::Complete(b"eof\r\n".into()),
+            Segment::Complete(b"eof\r\n".into(), 2),
         ]
     )
 }
 
 #[rstest]
 #[case::too_long(4, &[Segment::Incomplete(b"abc".into(), PartialPlacement::First, 0), Segment::Incomplete(b"def".into(), PartialPlacement::Next, 0), Segment::Incomplete(b"".into(), PartialPlacement::Last, 0)])]
-#[case::fits(7, &[Segment::Complete(b"abcdef".into())])]
-#[case::fits_exactly(6, &[Segment::Complete(b"abcdef".into())])]
+#[case::fits(7, &[Segment::Complete(b"abcdef".into(), 0)])]
+#[case::fits_exactly(6, &[Segment::Complete(b"abcdef".into(), 0)])]
 fn test_jumbo_ends_on_buffer_boundary(#[case] max_segment_size: usize, #[case] expected: &[Segment]) {
     let sf = Arc::new(SegmentBufFactory::new(3));
     let scanner = Scanner::new(sf.clone(), b'\n');
@@ -823,7 +828,7 @@ fn test_jumbo_reaches_limit_before_last_part() {
             Segment::Incomplete(b"abc".into(), PartialPlacement::First, 0),
             Segment::Incomplete(b"def".into(), PartialPlacement::Next, 0),
             Segment::Incomplete(b"g\n".into(), PartialPlacement::Last, 1),
-            Segment::Complete(b"x\n".into()),
+            Segment::Complete(b"x\n".into(), 1),
         ]
     );
 }
@@ -842,7 +847,7 @@ fn test_jumbo_auto_part_ends_inside_indentation() {
             Segment::Incomplete(b"abcd".into(), PartialPlacement::First, 0),
             Segment::Incomplete(b"ef\n ".into(), PartialPlacement::Next, 0),
             Segment::Incomplete(b" x\n".into(), PartialPlacement::Last, 1),
-            Segment::Complete(b"y\n".into()),
+            Segment::Complete(b"y\n".into(), 1),
         ]
     );
 }
@@ -861,8 +866,8 @@ fn test_jumbo_fits_exactly_before_delimiter_part() {
     assert_eq!(
         tokens,
         vec![
-            Segment::Complete(b"{\"a\":\"xxxxxxx\"}\n".into()),
-            Segment::Complete(b"{\"b\":1}\n".into()),
+            Segment::Complete(b"{\"a\":\"xxxxxxx\"}\n".into(), 1),
+            Segment::Complete(b"{\"b\":1}\n".into(), 1),
         ]
     );
 }
@@ -896,13 +901,13 @@ fn test_jumbo_joined_entry_is_sized_exactly() {
         .unwrap()
         .into_iter();
     let joined = match tokens.next() {
-        Some(Segment::Complete(joined)) => joined,
+        Some(Segment::Complete(joined, 1)) => joined,
         other => panic!("expected a complete segment, got {:?}", other),
     };
     assert_eq!(joined.data(), b"abcdefg\n");
     // The Vec itself, not SegmentBuf::capacity (the buffer's length): allocated once at its exact size.
     assert_eq!(joined.buf.capacity(), joined.len());
-    assert_eq!(tokens.next(), Some(Segment::Complete(b"x\n".into())));
+    assert_eq!(tokens.next(), Some(Segment::Complete(b"x\n".into(), 1)));
 }
 
 #[test]
@@ -1273,7 +1278,7 @@ fn test_jumbo_json_part_ends_after_inner_brace() {
         vec![
             Segment::Incomplete(b"{\"a\":{\"b".into(), PartialPlacement::First, 0),
             Segment::Incomplete(b"bbb\":1}".into(), PartialPlacement::Next, 0),
-            Segment::Incomplete(b"\n }\n".into(), PartialPlacement::Last, 0),
+            Segment::Incomplete(b"\n }\n".into(), PartialPlacement::Last, 1),
         ]
     );
     let joined = scanner
@@ -1281,7 +1286,7 @@ fn test_jumbo_json_part_ends_after_inner_brace() {
         .with_max_segment_size(64)
         .collect::<Result<Vec<_>>>()
         .unwrap();
-    assert_eq!(joined, vec![Segment::Complete(input.as_slice().into())]);
+    assert_eq!(joined, vec![Segment::Complete(input.as_slice().into(), 1)]);
 }
 
 /// A part of a JSON entry larger than the buffer that starts with a line break and a `{` starts a new entry, unless the
@@ -1322,8 +1327,8 @@ fn test_tokens_after_long_token() {
         vec![
             Segment::Incomplete(b"abcdefgh".into(), PartialPlacement::First, 0),
             Segment::Incomplete(b"ij/".into(), PartialPlacement::Last, 1),
-            Segment::Complete(b"x/y/".into()),
-            Segment::Complete(b"z".into()),
+            Segment::Complete(b"x/y/".into(), 1),
+            Segment::Complete(b"z".into(), 0),
         ]
     )
 }
@@ -1342,7 +1347,7 @@ fn test_tokens_after_long_token_without_more_input() {
         tokens.next().unwrap().unwrap(),
         Segment::Incomplete(b"ij/".into(), PartialPlacement::Last, 1)
     );
-    assert_eq!(tokens.next().unwrap().unwrap(), Segment::Complete(b"x/y/".into()));
+    assert_eq!(tokens.next().unwrap().unwrap(), Segment::Complete(b"x/y/".into(), 1));
     assert!(tokens.next().unwrap().is_err());
 }
 
@@ -1359,9 +1364,9 @@ fn test_jumbo_tokens_after_long_token() {
     assert_eq!(
         tokens,
         vec![
-            Segment::Complete(b"abcdefghij\r\n".into()),
-            Segment::Complete(b"x\r\n".into()),
-            Segment::Complete(b"y\n".into()),
+            Segment::Complete(b"abcdefghij\r\n".into(), 2),
+            Segment::Complete(b"x\r\n".into(), 2),
+            Segment::Complete(b"y\n".into(), 1),
         ]
     )
 }
@@ -1399,6 +1404,52 @@ fn test_message_boundary_at_eof_after_full_part(#[values(4, 8)] buffer: usize, #
         expected: &[message(b"abcdefgh", 0, 8..8)],
     }
     .check_splits(&[buffer], &[limit]);
+}
+
+/// The next opening brace and the closing brace before EOF can be outside the worker's view of the separator.
+#[test]
+fn test_resolved_json_message_boundaries() {
+    let case = ScanCase {
+        delimiter: Delimiter::Json,
+        data: b"unparsed text\r\n\r\n \t{}\r\n",
+        deliveries: &[],
+        expected: &[message(b"unparsed text\r\n", 0, 15..19), message(b"{}", 19, 21..23)],
+    };
+    case.check_splits(&[12, 23, 64], &[32, 64]);
+}
+
+/// A CR at the end of a full buffer can be the start of the separator before an opening brace.
+#[test]
+fn test_json_separator_starts_at_cr_before_read_split() {
+    ScanCase {
+        delimiter: Delimiter::Json,
+        data: b"xxxxxxx\n\r\n{}",
+        deliveries: &[],
+        expected: &[message(b"xxxxxxx\n", 0, 8..10), message(b"{}", 10, 12..12)],
+    }
+    .check_splits(&[9, 64], &[32, 64]);
+}
+
+/// EOF settles a separator after a closing brace already sent in a part.
+#[test]
+fn test_json_separator_at_eof_after_full_part() {
+    ScanCase {
+        delimiter: Delimiter::Json,
+        data: b"{\"b\":1}\n",
+        deliveries: &[],
+        expected: &[message(b"{\"b\":1}", 0, 7..8)],
+    }
+    .check_splits(&[7, 8, 16], &[7, 16]);
+}
+
+/// A complete batch can end with an unterminated payload even if a worker sees a potential separator there.
+#[test]
+fn test_split_batch_keeps_an_unterminated_tail() {
+    let searcher = b'\n'.into_searcher();
+    let mut entries = searcher.split_batch(b"a\nb\n", 0);
+    assert_eq!(entries.next_entry(), Some((&b"a"[..], &b"\n"[..])));
+    assert_eq!(entries.next_entry(), Some((&b"b\n"[..], &b""[..])));
+    assert_eq!(entries.next_entry(), None);
 }
 
 /// Auto indentation and blank lines, including a whitespace-only line (spec 006, Auto-Detection).
