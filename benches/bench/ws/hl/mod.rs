@@ -5,6 +5,8 @@ use criterion::criterion_group;
 // local imports
 use super::{BencherExt, ND, hash, reference, samples};
 
+mod app;
+mod cat;
 mod combined;
 mod delimiter;
 mod follow;
@@ -14,6 +16,7 @@ mod timestamp;
 
 criterion_group!(
     benches,
+    cat::bench,
     combined::bench,
     delimiter::bench,
     follow::bench,
