@@ -754,6 +754,31 @@ fn test_unparsed_line_output_delimiter(
     );
 }
 
+// Fails because of https://github.com/pamburus/hl/issues/1709.
+#[rstest]
+#[case::line_break_ends_part(62)]
+#[case::cr_ends_part(63)]
+#[should_panic(expected = "one output terminator after the overlong NUL-delimited entry")]
+fn test_overlong_nul_delimited_line_with_split_crlf(#[case] len: usize, #[values(false, true)] follow: bool) {
+    let line = "x".repeat(len);
+    let data = format!("{line}\r\n\0n\0");
+    let app = App::new(Options {
+        buffer_size: NonZeroUsize::new(32).unwrap(),
+        max_message_size: NonZeroUsize::new(32).unwrap(),
+        delimiter: Delimiter::Byte(0),
+        follow,
+        ..options()
+    });
+
+    let mut output = Vec::new();
+    app.run(vec![input(data)], &mut output).unwrap();
+    assert_eq!(
+        std::str::from_utf8(&output).unwrap(),
+        format!("{line}\nn\n"),
+        "one output terminator after the overlong NUL-delimited entry",
+    );
+}
+
 #[rstest]
 fn test_overlong_unparsed_line_before_json_object(
     #[values("", "  ")] indent: &str,

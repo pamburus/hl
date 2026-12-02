@@ -940,6 +940,9 @@ pub struct ScannerIter<'a, 'b, D: Delimit> {
     pending: bool,
     done: bool,
     live: bool,
+    /// Tests can signal delivery independently of the length returned by Read.
+    #[cfg(test)]
+    delivery_edge: Option<&'b std::cell::Cell<bool>>,
 }
 
 impl<'a, 'b, D: Delimit> ScannerIter<'a, 'b, D> {
@@ -972,7 +975,18 @@ impl<'a, 'b, D: Delimit> ScannerIter<'a, 'b, D> {
             pending: false,
             done: false,
             live: false,
+            #[cfg(test)]
+            delivery_edge: None,
         }
+    }
+
+    #[inline]
+    fn at_live_edge(&self, full: bool) -> bool {
+        #[cfg(test)]
+        if let Some(delivery) = self.delivery_edge {
+            return delivery.get();
+        }
+        self.live && !full
     }
 
     /// Splits off the data after the last token, or after an incomplete token,
@@ -1070,7 +1084,7 @@ impl<'a, 'b, D: Delimit> Iterator for ScannerIter<'a, 'b, D> {
                     0,
                 )
             } else {
-                match self.split(full, self.done || (self.live && !full)) {
+                match self.split(full, self.done || self.at_live_edge(full)) {
                     Some((next, Some(delimiter))) => {
                         self.pending = self.placement.is_some() && next.len() != 0;
                         let result = (next, self.placement.and(Some(PartialPlacement::Last)), delimiter);
