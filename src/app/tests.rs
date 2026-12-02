@@ -3681,6 +3681,25 @@ fn test_json_separator_output_and_origin(
     assert_eq!(output, expected);
 }
 
+#[rstest]
+fn test_json_separator_does_not_leave_trailing_space(
+    #[values(7, 64)] buffer_size: usize,
+    #[values(false, true)] follow: bool,
+) {
+    let (app, _) = app_with_origin_capture(Options {
+        buffer_size: NonZeroUsize::new(buffer_size).unwrap(),
+        delimiter: Delimiter::Json,
+        output_delimiter: "\0".into(),
+        follow,
+        ..options()
+    });
+    let mut output = Vec::new();
+    app.run(vec![input("{\"a\":1} \n{\"a\":1}\n{\"b\":2}")], &mut output)
+        .unwrap();
+
+    assert_eq!(output, b"{\"a\":1}\0{\"a\":1}\0{\"b\":2}\0");
+}
+
 #[test]
 fn test_sort_passes_record_origin() {
     let (app, capture) = app_with_origin_capture(options().with_sort(true));

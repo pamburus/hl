@@ -409,7 +409,7 @@ fn test_arc_searcher_partial_match_l() {
 #[case::lookahead(|s: &dyn Search, buf: &[u8]| s.search_r_within(b"{}", false, &s.lookahead(buf, &Lookahead::End)).map(|r| r.start), b"\n{}", Some(2))]
 #[case::search_l(|s: &dyn Search, buf: &[u8]| s.search_l(buf, false).map(|r| r.start), b"{\"a\":1}\n{\"b\":2}", Some(7))]
 #[case::search_l_within(|s: &dyn Search, buf: &[u8]| s.search_l_within(buf, true, false).map(|r| r.start), b"{\"a\":1}\n", None)]
-#[case::search_l_at_eof(|s: &dyn Search, buf: &[u8]| s.search_l_at_eof(buf, true, Some(b'}')).map(|r| r.end), b"\r\n", Some(2))]
+#[case::search_l_after(|s: &dyn Search, buf: &[u8]| s.search_l_after(buf, true, true, Some(b'}')).map(|r| r.end), b"\r\n", Some(2))]
 #[case::start_after(|s: &dyn Search, buf: &[u8]| Some(usize::from(s.start_after(buf, true))), b"[", Some(0))]
 #[case::partial_match_r(|s: &dyn Search, buf: &[u8]| s.partial_match_r(buf), b"}  ", Some(1))]
 #[case::partial_match_l(|s: &dyn Search, buf: &[u8]| s.partial_match_l(buf), b"  {", Some(2))]
@@ -1416,6 +1416,25 @@ fn test_resolved_json_message_boundaries() {
         expected: &[message(b"unparsed text\r\n", 0, 15..19), message(b"{}", 19, 21..23)],
     };
     case.check_splits(&[12, 23, 64], &[32, 64]);
+}
+
+/// Whitespace after a closing brace belongs to the separator even when the brace fills a part.
+#[rstest]
+#[case(b" \n", 9)]
+#[case(b" \r\n\t", 11)]
+fn test_json_separator_after_full_part_before_object(#[case] separator: &[u8], #[case] next: usize) {
+    let data = [b"{\"a\":1}".as_slice(), separator, b"{\"b\":2}\n{\"c\":3}"].concat();
+    ScanCase {
+        delimiter: Delimiter::Json,
+        data: &data,
+        deliveries: &[],
+        expected: &[
+            message(b"{\"a\":1}", 0, 7..next),
+            message(b"{\"b\":2}", next, next + 7..next + 8),
+            message(b"{\"c\":3}", next + 8, next + 15..next + 15),
+        ],
+    }
+    .check_splits(&[7, 8, 9, 64], &[32]);
 }
 
 /// A CR at the end of a full buffer can be the start of the separator before an opening brace.

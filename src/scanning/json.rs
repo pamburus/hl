@@ -71,13 +71,13 @@ impl Search for JsonDelimitSearcher {
     }
 
     #[inline]
-    fn search_l_at_eof(&self, buf: &[u8], start: bool, previous: Option<u8>) -> Option<Range<usize>> {
+    fn search_l_after(&self, buf: &[u8], start: bool, end: bool, previous: Option<u8>) -> Option<Range<usize>> {
         if previous == Some(b'}')
-            && let Some(end) = find_right_boundary_end(buf, true)
+            && let Some(end) = find_right_boundary_end(buf, end)
         {
             return Some(0..end);
         }
-        self.search_l_within(buf, start, true)
+        self.search_l_within(buf, start, end)
     }
 
     /// Whitespace before a `{` at the start of the data after `buf` is no boundary after a byte that
@@ -213,12 +213,15 @@ impl From<&AnyLookahead> for Lookahead {
 #[inline]
 fn find_left_boundary_begin(s: &[u8], edge: bool) -> Option<usize> {
     let mut first_newline = None;
+    let mut blank_lines = false;
     for (i, &c) in s.iter().enumerate().rev() {
         match c {
             b' ' | b'\t' => {}
             b'\n' => {
                 if first_newline.is_none() {
-                    first_newline = Some(i)
+                    first_newline = Some(i);
+                } else {
+                    blank_lines = true;
                 }
             }
             b'\r' => {
@@ -226,6 +229,8 @@ fn find_left_boundary_begin(s: &[u8], edge: bool) -> Option<usize> {
                     first_newline = Some(i);
                 }
             }
+            // With one line break between braces, both searches own the whole separator.
+            b'}' if !blank_lines => return first_newline.map(|_| i + 1),
             c if continues_value(c) => return None,
             _ => return first_newline,
         }
@@ -236,14 +241,18 @@ fn find_left_boundary_begin(s: &[u8], edge: bool) -> Option<usize> {
 #[inline]
 fn find_right_boundary_end(s: &[u8], edge: bool) -> Option<usize> {
     let mut first_newline = None;
+    let mut blank_lines = false;
     for (i, &c) in s.iter().enumerate() {
         match c {
             b' ' | b'\t' | b'\r' => {}
             b'\n' => {
                 if first_newline.is_none() {
                     first_newline = Some(i + 1);
+                } else {
+                    blank_lines = true;
                 }
             }
+            b'{' if !blank_lines => return first_newline.map(|_| i),
             b',' | b'[' | b']' | b'}' => return None,
             _ => return first_newline,
         }
