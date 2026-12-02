@@ -778,6 +778,7 @@ For complete theme configuration reference, see __[Theme Configuration Guide](do
 ### Complete set of options and flags
 
 When the reader closes a pipe carrying help from standard output, hl exits successfully and quietly.
+If writing to a destination specified with `--output` or `-o` fails, hl reports the error on stderr and exits with status 1.
 
 ```text
 JSON and logfmt log converter to human readable representation

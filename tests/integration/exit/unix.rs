@@ -2,14 +2,16 @@
 
 use std::{
     fs,
-    io::Write,
+    io::{ErrorKind, Read, Write},
+    os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
+    process::Command,
 };
 
 use rstest::rstest;
 use tempfile::TempDir;
 
-use super::{TIMEOUT, entry, wait_for_file};
+use super::{TIMEOUT, entry, large_file, wait_for_file};
 use crate::support::hl::Hl;
 
 /// Returns a pager that reads the first line of its input, creates `done`, and exits with `code`.
@@ -52,6 +54,41 @@ impl Drop for Release {
 
 // ---
 
+/// A failed write to an explicit output destination is reported even when it is a broken pipe (FR-004b).
+#[test]
+fn test_exit_code_after_output_file_write_fails() {
+    let dir = TempDir::new().unwrap();
+    let output = dir.path().join("output");
+    assert!(Command::new("mkfifo").arg(&output).status().unwrap().success());
+
+    let mut reader = Some(
+        fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(&output)
+            .unwrap(),
+    );
+    let mut hl = Hl::spawn([large_file(&dir).as_os_str(), "--output".as_ref(), output.as_os_str()]);
+    let status = hl
+        .wait_exit(|| {
+            if let Some(pipe) = &mut reader {
+                match pipe.read(&mut [0]) {
+                    // An empty pipe returns EOF until the writer opens it.
+                    Ok(0) => {}
+                    // Receiving data or WouldBlock means the writer has opened the pipe.
+                    Ok(_) => reader = None,
+                    Err(err) if err.kind() == ErrorKind::WouldBlock => reader = None,
+                    Err(err) => panic!("failed to read the output pipe: {err}"),
+                }
+            }
+        })
+        .expect("hl did not exit after the output write failed");
+    assert_eq!(status.code(), Some(1), "unexpected exit status {status}");
+    let errors = hl.errors();
+    let error = std::io::Error::from_raw_os_error(libc::EPIPE);
+    assert!(errors.contains(&error.to_string()), "{errors}");
+}
+
 #[rstest]
 #[case::interrupted(&[], libc::SIGINT, 130)]
 #[case::terminated(&[], libc::SIGTERM, 143)]
@@ -67,6 +104,24 @@ fn test_exit_code_after_signal(#[case] args: &[&str], #[case] signal: libc::c_in
     hl.signal(signal);
     let status = hl.wait_exit(|| {}).expect("hl did not exit after the signal");
     assert_eq!(status.code(), Some(expected), "unexpected exit status {status}");
+}
+
+/// Closing the pager's stdin while it is still running makes a failed write exit with 141 (FR-036).
+#[test]
+fn test_exit_code_after_pager_closes_stdin() {
+    let dir = TempDir::new().unwrap();
+    let pager = held_pager(dir.path(), "read -r line; exec 0<&-");
+    let input = large_file(&dir);
+    let mut hl = Hl::spawn_with_env(
+        ["--paging".as_ref(), "always".as_ref(), input.as_os_str()],
+        &[("HL_PAGER", &pager)],
+    );
+    // Keep the pager alive until hl exits, so its process status cannot determine hl's exit status.
+    let _release = Release(dir.path().join("done"));
+    let status = hl
+        .wait_exit(|| {})
+        .expect("hl did not exit after the pager closed its input");
+    assert_eq!(status.code(), Some(141), "unexpected exit status {status}");
 }
 
 /// An interrupt while a pager runs is ignored, so `hl` ends when the pager does: while it waits for the pager to exit
