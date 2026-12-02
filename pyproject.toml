@@ -57,3 +57,13 @@ enable_error_code = [
   "unused-awaitable",
 ]
 exclude = ["^\\.specify/"]
+
+[tool.pylint.main]
+persistent = false
+
+[tool.pylint.messages_control]
+disable = ["all"]
+enable = ["redefined-outer-name"]
+
+[tool.pylint.reports]
+score = false

@@ -6,7 +6,7 @@ This directory contains development tools for the HL project.
 
 The Python scripts here, in [`build/ci`](../build/ci) and in [`contrib/bin`](../contrib/bin), are [uv](https://docs.astral.sh/uv/) scripts: each has the `#!/usr/bin/env -S uv run --script` shebang and lists the Python version and the dependencies it requires in its [inline metadata](https://packaging.python.org/en/latest/specifications/inline-script-metadata/), so uv runs it with them, and none has to be installed. The scripts in this directory share code in the [`lib`](lib) package, which they import from their own directory. Where a shebang does not work, as on Windows, run a script with `uv run <script>`.
 
-[`lint-python.py`](lint-python.py) checks all Python files of the repository with [ruff](https://docs.astral.sh/ruff/) and [mypy](https://mypy.readthedocs.io/), as configured in [`pyproject.toml`](../pyproject.toml): ruff with all its rules, except those that conflict with each other or with the scripts, and mypy in strict mode, in an environment with the dependencies of each script. It fails for a Python file outside a package that is not a uv script.
+[`lint-python.py`](lint-python.py) checks all Python files of the repository with [ruff](https://docs.astral.sh/ruff/), [Pylint](https://pylint.readthedocs.io/), and [mypy](https://mypy.readthedocs.io/), as configured in [`pyproject.toml`](../pyproject.toml): ruff with all its rules, except those that conflict with each other or with the scripts, Pylint with only `redefined-outer-name` enabled, and mypy in strict mode, in an environment with the dependencies of each script. It fails for a Python file outside a package that is not a uv script.
 
 ```bash
 # Lint, type check and check the formatting, as `just ci` and the CI workflow do

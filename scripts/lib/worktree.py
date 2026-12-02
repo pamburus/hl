@@ -192,13 +192,13 @@ def changed(git_dir: Path, last: str | None, sha: str) -> list[str]:
 def build[T](  # noqa: PLR0913 # perf-gate passes the directories of its container in place of those of this clone.
     src: Path,
     sha: str,
-    run: Callable[[Path, Path], T],
+    build_base: Callable[[Path, Path], T],
     *,
     target: Path | None = None,
     git_dir: Path | None = None,
     lock: Path | None = None,
 ) -> T:
-    """Run run(src, target) for the worktree src of the commit sha, under the lock, and returns what it returns.
+    """Run build_base(src, target) for the worktree src of the commit sha under the lock and return its result.
 
     Cargo checks the source files of a workspace crate by modification time only, relative to the package root. A base
     worktree whose files are older than the artifacts built from another one would silently reuse those artifacts, even
@@ -219,6 +219,6 @@ def build[T](  # noqa: PLR0913 # perf-gate passes the directories of its contain
                         os.utime(src / name)
             # Until the build completes, the target directory holds crates of both revisions.
             stamp.unlink(missing_ok=True)
-        result = run(src, target)
+        result = build_base(src, target)
         stamp.write_text(sha, encoding="utf-8")
         return result
