@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::io::{self, Cursor, Read};
 use std::sync::Arc;
 
@@ -63,6 +64,157 @@ fn assert_jumbo_segments(delimiter: Delimiter, input: &str, expected: &[&str]) {
         .collect();
     assert_eq!(joined, expected);
 }
+
+/// Limits each read to the next scheduled split or delivery boundary, as well as the space the scanner offers.
+/// Only the end of the input produces EOF.
+struct ScheduledReader<'a> {
+    remaining: &'a [u8],
+    offset: usize,
+    splits: &'a [usize],
+    deliveries: &'a [usize],
+    delivery_edge: &'a Cell<bool>,
+}
+
+impl Read for ScheduledReader<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let next_split = self.splits.first().copied().unwrap_or(usize::MAX);
+        let next_delivery = self.deliveries.first().copied().unwrap_or(usize::MAX);
+        let len = buf
+            .len()
+            .min(self.remaining.len())
+            .min(next_split.min(next_delivery) - self.offset);
+        let (data, remaining) = self.remaining.split_at(len);
+        buf[..len].copy_from_slice(data);
+        self.remaining = remaining;
+        self.offset += len;
+        if self.offset == next_split {
+            self.splits = &self.splits[1..];
+        }
+        let delivered = self.offset == next_delivery;
+        self.delivery_edge.set(delivered);
+        if delivered {
+            self.deliveries = &self.deliveries[1..];
+        }
+        Ok(len)
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct Message<T> {
+    payload: T,
+    offset: usize,
+    separator: Range<usize>,
+}
+
+const fn message(payload: &[u8], offset: usize, separator: Range<usize>) -> Message<&[u8]> {
+    Message {
+        payload,
+        offset,
+        separator,
+    }
+}
+
+/// Complete segments may hold several messages, so use the worker's forward search on those. For unjoined parts,
+/// retain the scanner's delimiter length instead of searching the reconstructed bytes for a boundary it missed.
+fn logical_messages(segments: impl Iterator<Item = Result<Segment>>, delimiter: Delimiter) -> Vec<Message<Vec<u8>>> {
+    let searcher = delimiter.into_searcher();
+    let mut messages = Vec::new();
+    let mut offset = 0;
+    let mut pending: Option<Vec<u8>> = None;
+    let mut push = |payload: Vec<u8>, separator_len| {
+        let end = offset + payload.len();
+        messages.push(Message {
+            payload,
+            offset,
+            separator: end..end + separator_len,
+        });
+        offset = end + separator_len;
+    };
+    for segment in segments {
+        match segment.expect("scanning succeeds") {
+            Segment::Complete(buf) => {
+                assert!(pending.is_none(), "complete segment before the last part");
+                let mut data = buf.data();
+                while !data.is_empty() {
+                    let separator = searcher.search_l(data, true).unwrap_or(data.len()..data.len());
+                    push(data[..separator.start].to_vec(), separator.len());
+                    data = &data[separator.end..];
+                }
+            }
+            Segment::Incomplete(buf, PartialPlacement::First, _) => {
+                assert!(pending.replace(buf.data().to_vec()).is_none(), "duplicate first part");
+            }
+            Segment::Incomplete(buf, PartialPlacement::Next, _) => {
+                pending.as_mut().expect("first part").extend_from_slice(buf.data());
+            }
+            Segment::Incomplete(buf, PartialPlacement::Last, separator_len) => {
+                let mut payload = pending.take().expect("first part");
+                payload.extend_from_slice(&buf.data()[..buf.len() - separator_len]);
+                push(payload, separator_len);
+            }
+        }
+    }
+    assert!(pending.is_none(), "missing last part");
+    messages
+}
+
+struct ScanCase<'a> {
+    delimiter: Delimiter,
+    data: &'a [u8],
+    deliveries: &'a [usize],
+    expected: &'a [Message<&'a [u8]>],
+}
+
+impl ScanCase<'_> {
+    fn check(&self, buffer: usize, limit: usize, splits: &[usize]) {
+        let delivery_edge = Cell::new(false);
+        let mut stream = ScheduledReader {
+            remaining: self.data,
+            offset: 0,
+            splits,
+            deliveries: self.deliveries,
+            delivery_edge: &delivery_edge,
+        };
+        let scanner = Scanner::new(Arc::new(SegmentBufFactory::new(buffer)), self.delimiter.clone());
+        let mut items = scanner.items(&mut stream);
+        items.delivery_edge = Some(&delivery_edge);
+        let messages = logical_messages(items.with_max_segment_size(limit), self.delimiter.clone());
+        let actual: Vec<_> = messages
+            .iter()
+            .map(|entry| message(entry.payload.as_slice(), entry.offset, entry.separator.clone()))
+            .collect();
+        assert_eq!(
+            actual, self.expected,
+            "message boundaries with buffer {buffer}, limit {limit}, splits {splits:?}, deliveries {:?}",
+            self.deliveries,
+        );
+    }
+
+    fn check_splits(&self, buffers: &[usize], limits: &[usize]) {
+        let len = self.data.len();
+        let bytewise: Vec<_> = (1..len).collect();
+        for &buffer in buffers {
+            for &limit in limits {
+                self.check(buffer, limit, &[]);
+                for split in 1..len {
+                    self.check(buffer, limit, &[split]);
+                }
+                self.check(buffer, limit, &[1, len / 2, len - 1]);
+                self.check(buffer, limit, &bytewise);
+            }
+        }
+    }
+}
+
+const NESTED_JSON: ScanCase<'static> = ScanCase {
+    delimiter: Delimiter::Json,
+    data: b"{\n  \"ctx\": {\n  }\n}\n{}\n",
+    deliveries: &[],
+    expected: &[
+        message(b"{\n  \"ctx\": {\n  }\n}", 0, 18..19),
+        message(b"{}", 19, 21..22),
+    ],
+};
 
 #[test]
 fn test_empty() {
@@ -1212,4 +1364,118 @@ fn test_jumbo_tokens_after_long_token() {
             Segment::Complete(b"y\n".into()),
         ]
     )
+}
+
+/// Literal boundaries survive every read split, including between CR and LF and at a live delivery boundary.
+#[rstest]
+#[case::lf(Delimiter::Byte(b'\n'), b"a\n\nbc\ndefg", &[message(b"a", 0, 1..2), message(b"", 2, 2..3), message(b"bc", 3, 5..6), message(b"defg", 6, 10..10)], 6)]
+#[case::newline(Delimiter::Newline, b"a\r\n\r\nbc\ndefg", &[message(b"a", 0, 1..3), message(b"", 3, 3..5), message(b"bc", 5, 7..8), message(b"defg", 8, 12..12)], 8)]
+#[case::nul(Delimiter::Byte(0), b"a\r\n\0\0b\0defg", &[message(b"a\r\n", 0, 3..4), message(b"", 4, 4..5), message(b"b", 5, 6..7), message(b"defg", 7, 11..11)], 7)]
+fn test_literal_message_boundaries(
+    #[case] delimiter: Delimiter,
+    #[case] data: &[u8],
+    #[case] expected: &[Message<&[u8]>],
+    #[case] delivery: usize,
+    #[values(false, true)] live: bool,
+) {
+    let deliveries = [delivery];
+    let deliveries = if live { &deliveries[..] } else { &[] };
+    ScanCase {
+        delimiter,
+        data,
+        deliveries,
+        expected,
+    }
+    .check_splits(&[4, 7, 32], &[4, 9, 64]);
+}
+
+/// A record ending exactly at EOF fills one or more parts and has no separator.
+#[rstest]
+fn test_message_boundary_at_eof_after_full_part(#[values(4, 8)] buffer: usize, #[values(4, 8, 16)] limit: usize) {
+    ScanCase {
+        delimiter: Delimiter::Newline,
+        data: b"abcdefgh",
+        deliveries: &[],
+        expected: &[message(b"abcdefgh", 0, 8..8)],
+    }
+    .check_splits(&[buffer], &[limit]);
+}
+
+/// Auto indentation and blank lines, including a whitespace-only line (spec 006, Auto-Detection).
+#[test]
+fn test_auto_message_boundaries() {
+    ScanCase {
+        delimiter: Delimiter::PrettyCompatible,
+        data: b"{\n  \"a\":1\n}\n \t\nend",
+        deliveries: &[],
+        expected: &[
+            message(b"{\n  \"a\":1\n}", 0, 11..12),
+            message(b" \t", 12, 14..15),
+            message(b"end", 15, 18..18),
+        ],
+    }
+    .check_splits(&[16, 32], &[5, 16, 64]);
+}
+
+/// An inner brace and the following newline remain payload in forced JSON (spec 006, JSON Objects).
+#[test]
+fn test_nested_json_message_boundaries() {
+    NESTED_JSON.check_splits(&[8, 16, 32], &[8, 16, 64]);
+}
+
+/// Complete objects may be delivered separately, with arbitrary reads ending inside individual lines.
+#[test]
+fn test_nested_json_live_delivery_after_outer_brace() {
+    let case = ScanCase {
+        deliveries: &[19, 22],
+        ..NESTED_JSON
+    };
+    case.check_splits(&[8, 16, 19, 32], &[8, 16, 64]);
+    // This schedule has the same read boundaries as the #1780 case below.
+    case.check(32, 64, &[4, 14, 17, 20]);
+}
+
+/// Fails because of https://github.com/pamburus/hl/issues/1780.
+#[test]
+#[should_panic(expected = "message boundaries with buffer 32, limit 64, splits [4, 14, 20], deliveries [17, 19, 22]")]
+fn test_nested_json_live_delivery_after_inner_brace() {
+    ScanCase {
+        deliveries: &[17, 19, 22],
+        ..NESTED_JSON
+    }
+    .check(32, 64, &[4, 14, 20]);
+}
+
+/// Fails because of https://github.com/pamburus/hl/issues/1883.
+#[rstest]
+#[should_panic(expected = "message boundaries with buffer 16, limit 64, splits [23, 32]")]
+fn test_pretty_object_read_in_parts(#[values(false, true)] live: bool) {
+    ScanCase {
+        delimiter: Delimiter::PrettyCompatible,
+        data: b"{\n  \"aaaaaaaaaaaa\": 1,\n  \"b\": 2\n}\n",
+        deliveries: if live { &[23, 32, 34] } else { &[] },
+        expected: &[message(b"{\n  \"aaaaaaaaaaaa\": 1,\n  \"b\": 2\n}", 0, 33..34)],
+    }
+    .check(16, 64, &[23, 32]);
+}
+
+/// The object following overlong text starts after the entire separator (spec 006, JSON Objects).
+#[rstest]
+#[case::line_fills_parts(64)]
+// Fails because of https://github.com/pamburus/hl/issues/1710.
+#[should_panic(expected = "message boundaries with buffer 32, limit 32, splits [63, 64]")]
+#[case::separator_crosses_part(62)]
+fn test_json_message_boundary_after_overlong_text(#[case] len: usize) {
+    let line = vec![b'x'; len];
+    let data = [&line[..], b"\n  {\"msg\":\"m\"}\n"].concat();
+    ScanCase {
+        delimiter: Delimiter::Json,
+        data: &data,
+        deliveries: &[],
+        expected: &[
+            message(&line[..], 0, len..len + 3),
+            message(b"{\"msg\":\"m\"}", len + 3, len + 14..len + 15),
+        ],
+    }
+    .check(32, 32, &[len + 1, len + 2]);
 }
