@@ -293,6 +293,21 @@ impl Lookahead {
 
 // ---
 
+/// Describes what is known about the end of the buffer when searching after an emitted part.
+#[derive(Clone, Copy)]
+pub enum PartEnd {
+    More,
+    Live,
+    Eof,
+}
+
+impl PartEnd {
+    #[inline]
+    fn is_edge(self) -> bool {
+        !matches!(self, Self::More)
+    }
+}
+
 /// Defines a token delimiter search algorithm.
 pub trait Search {
     /// Searches for the delimiter in the buffer from the right.
@@ -355,9 +370,9 @@ pub trait Search {
     ///
     /// The last byte of the previous part can still decide a separator at the start of this one.
     #[inline]
-    fn search_l_after(&self, buf: &[u8], start: bool, end: bool, previous: Option<u8>) -> Option<Range<usize>> {
+    fn search_l_after(&self, buf: &[u8], start: bool, end: PartEnd, previous: Option<u8>) -> Option<Range<usize>> {
         _ = previous;
-        self.search_l_within(buf, start, end)
+        self.search_l_within(buf, start, end.is_edge())
     }
 
     /// Returns the `start` of [`Search::search_l_within`] for the data after `buf`, where `start` is the one for `buf`.
@@ -445,7 +460,7 @@ impl Search for Box<dyn Search> {
     }
 
     #[inline(always)]
-    fn search_l_after(&self, buf: &[u8], start: bool, end: bool, previous: Option<u8>) -> Option<Range<usize>> {
+    fn search_l_after(&self, buf: &[u8], start: bool, end: PartEnd, previous: Option<u8>) -> Option<Range<usize>> {
         self.as_ref().search_l_after(buf, start, end, previous)
     }
 
@@ -492,7 +507,7 @@ impl Search for Arc<dyn Search> {
     }
 
     #[inline(always)]
-    fn search_l_after(&self, buf: &[u8], start: bool, end: bool, previous: Option<u8>) -> Option<Range<usize>> {
+    fn search_l_after(&self, buf: &[u8], start: bool, end: PartEnd, previous: Option<u8>) -> Option<Range<usize>> {
         self.as_ref().search_l_after(buf, start, end, previous)
     }
 
@@ -1062,7 +1077,8 @@ impl<'a, 'b, D: Delimit> ScannerIter<'a, 'b, D> {
         // An incomplete token ends at the first delimiter, and the tokens after it start a new segment.
         // The rest of the token may follow the buffer, so its end is the end of the data only with `edge`.
         let found = if self.placement.is_some() {
-            self.searcher.search_l_after(buf, self.start, edge, self.previous)
+            let end = if edge { PartEnd::Live } else { PartEnd::More };
+            self.searcher.search_l_after(buf, self.start, end, self.previous)
         } else {
             self.searcher.search_r(buf, edge)
         };
@@ -1125,7 +1141,8 @@ impl<'a, 'b, D: Delimit> ScannerIter<'a, 'b, D> {
         let buf = self.next.data();
         if !buf.is_empty() {
             let found = if self.placement.is_some() {
-                self.searcher.search_l_after(buf, self.start, true, self.previous)
+                self.searcher
+                    .search_l_after(buf, self.start, PartEnd::Eof, self.previous)
             } else {
                 self.searcher.search_r(buf, true)
             };

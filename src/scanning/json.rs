@@ -6,7 +6,7 @@ use memchr::{memchr, memchr2_iter, memrchr, memrchr2_iter};
 
 // relative imports
 use super::Lookahead as AnyLookahead;
-use super::{Delimit, NewlineSearcher, Search};
+use super::{Delimit, NewlineSearcher, PartEnd, Search};
 
 #[derive(Clone)]
 pub struct JsonDelimiter;
@@ -71,13 +71,14 @@ impl Search for JsonDelimitSearcher {
     }
 
     #[inline]
-    fn search_l_after(&self, buf: &[u8], start: bool, end: bool, previous: Option<u8>) -> Option<Range<usize>> {
+    fn search_l_after(&self, buf: &[u8], start: bool, end: PartEnd, previous: Option<u8>) -> Option<Range<usize>> {
         if previous == Some(b'}')
-            && let Some(end) = find_right_boundary_end(buf, end)
+            // A live read can end before the outer closing brace arrives.
+            && let Some(end) = find_right_boundary_end(buf, matches!(end, PartEnd::Eof))
         {
             return Some(0..end);
         }
-        self.search_l_within(buf, start, end)
+        self.search_l_within(buf, start, end.is_edge())
     }
 
     /// Whitespace before a `{` at the start of the data after `buf` is no boundary after a byte that

@@ -279,6 +279,36 @@ fn input_credits(readers: Vec<InputCredits>) -> InputCredits {
 /// A stream that returns each of its chunks in a read of its own, as a followed file does with data appended to it between reads.
 struct ChunkedReader(std::collections::VecDeque<Vec<u8>>);
 
+/// A cursor whose reads stop once at a specified delivery boundary.
+struct DeliveryReader {
+    data: Cursor<&'static [u8]>,
+    boundary: u64,
+}
+
+impl Read for DeliveryReader {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let remaining = self.boundary.saturating_sub(self.data.position());
+        let len = if remaining == 0 {
+            buf.len()
+        } else {
+            buf.len().min(remaining as usize)
+        };
+        self.data.read(&mut buf[..len])
+    }
+}
+
+impl std::io::Seek for DeliveryReader {
+    fn seek(&mut self, pos: std::io::SeekFrom) -> std::io::Result<u64> {
+        self.data.seek(pos)
+    }
+}
+
+impl crate::input::Meta for DeliveryReader {
+    fn metadata(&self) -> std::io::Result<Option<std::fs::Metadata>> {
+        self.data.metadata()
+    }
+}
+
 impl ChunkedReader {
     fn new(chunks: &[&[u8]]) -> Self {
         Self(chunks.iter().map(|chunk| chunk.to_vec()).collect())
@@ -3698,6 +3728,31 @@ fn test_json_separator_does_not_leave_trailing_space(
         .unwrap();
 
     assert_eq!(output, b"{\"a\":1}\0{\"a\":1}\0{\"b\":2}\0");
+}
+
+#[test]
+fn test_follow_waits_for_outer_json_brace_after_full_part() {
+    let (app, capture) = app_with_origin_capture(Options {
+        buffer_size: NonZeroUsize::new(7).unwrap(),
+        delimiter: Delimiter::Json,
+        input_format: Some(InputFormat::Json),
+        output_delimiter: "\0".into(),
+        follow: true,
+        ..options()
+    });
+    let stream = DeliveryReader {
+        data: Cursor::new(b"{\"a\":{}\n}\n{\"b\":2}\n"),
+        boundary: 8,
+    };
+    let input = InputHolder::new(InputReference::Stdin, Some(Box::new(stream)));
+    let mut output = Vec::new();
+    app.run(vec![input], &mut output).unwrap();
+
+    assert_eq!(output, b"{\"a\":{}\n}\0{\"b\":2}\0");
+    assert_eq!(
+        *capture.origins.lock().unwrap(),
+        vec![(descriptor(0, "<stdin>"), 0..9), (descriptor(0, "<stdin>"), 10..17)]
+    );
 }
 
 #[test]

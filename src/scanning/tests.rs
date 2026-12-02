@@ -409,7 +409,7 @@ fn test_arc_searcher_partial_match_l() {
 #[case::lookahead(|s: &dyn Search, buf: &[u8]| s.search_r_within(b"{}", false, &s.lookahead(buf, &Lookahead::End)).map(|r| r.start), b"\n{}", Some(2))]
 #[case::search_l(|s: &dyn Search, buf: &[u8]| s.search_l(buf, false).map(|r| r.start), b"{\"a\":1}\n{\"b\":2}", Some(7))]
 #[case::search_l_within(|s: &dyn Search, buf: &[u8]| s.search_l_within(buf, true, false).map(|r| r.start), b"{\"a\":1}\n", None)]
-#[case::search_l_after(|s: &dyn Search, buf: &[u8]| s.search_l_after(buf, true, true, Some(b'}')).map(|r| r.end), b"\r\n", Some(2))]
+#[case::search_l_after(|s: &dyn Search, buf: &[u8]| s.search_l_after(buf, true, PartEnd::Eof, Some(b'}')).map(|r| r.end), b"\r\n", Some(2))]
 #[case::start_after(|s: &dyn Search, buf: &[u8]| Some(usize::from(s.start_after(buf, true))), b"[", Some(0))]
 #[case::partial_match_r(|s: &dyn Search, buf: &[u8]| s.partial_match_r(buf), b"}  ", Some(1))]
 #[case::partial_match_l(|s: &dyn Search, buf: &[u8]| s.partial_match_l(buf), b"  {", Some(2))]
