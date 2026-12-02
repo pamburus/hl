@@ -106,6 +106,24 @@ fn test_exit_code_after_signal(#[case] args: &[&str], #[case] signal: libc::c_in
     assert_eq!(status.code(), Some(expected), "unexpected exit status {status}");
 }
 
+/// Closing the pager's stdin while it is still running makes a failed write exit with 141 (FR-036).
+#[test]
+fn test_exit_code_after_pager_closes_stdin() {
+    let dir = TempDir::new().unwrap();
+    let pager = held_pager(dir.path(), "read -r line; exec 0<&-");
+    let input = large_file(&dir);
+    let mut hl = Hl::spawn_with_env(
+        ["--paging".as_ref(), "always".as_ref(), input.as_os_str()],
+        &[("HL_PAGER", &pager)],
+    );
+    // Keep the pager alive until hl exits, so its process status cannot determine hl's exit status.
+    let _release = Release(dir.path().join("done"));
+    let status = hl
+        .wait_exit(|| {})
+        .expect("hl did not exit after the pager closed its input");
+    assert_eq!(status.code(), Some(141), "unexpected exit status {status}");
+}
+
 /// An interrupt while a pager runs is ignored, so `hl` ends when the pager does: while it waits for the pager to exit
 /// after it has written everything, while the pager shows the help, and while it follows its input.
 ///
