@@ -24,16 +24,18 @@ Requirements:
 
 import argparse
 import contextlib
+import io
 import re
 import subprocess
 import sys
 import textwrap
+from os.path import normpath
 from pathlib import Path
 
 from lib.cmd import UTF8
 
 # The project root, the parent directory of the directory of this script.
-PROJECT_ROOT = str(Path(__file__).absolute().parent.parent)
+PROJECT_ROOT = Path(normpath(__file__)).absolute().parent.parent
 LCOV = Path("target/lcov.info")
 # Coverage gaps under these percentages are excellent and good.
 EXCELLENT_GAP = 5
@@ -199,32 +201,12 @@ def _run_coverage_analysis(*, quiet: bool) -> None:
         raise CoverageDiffError(msg) from e
 
 
-def _is_project_file(file_path: str) -> bool:
-    """Check if a file path is part of the project (not an external library).
-
-    Args:
-        file_path: File path to check.
-
-    Returns:
-        True if the file is part of the project, False if it's external.
-    """
-    return PROJECT_ROOT in file_path
-
-
-def _clean_file_path(file_path: str) -> str:
-    """Clean the file path by removing project root prefix.
-
-    Args:
-        file_path: Absolute or relative file path.
-
-    Returns:
-        Cleaned file path relative to project root.
-    """
-    if file_path.startswith("/") and PROJECT_ROOT in file_path:
-        parts = file_path.split(PROJECT_ROOT + "/")
-        if len(parts) > 1:
-            return parts[-1]
-    return file_path
+def _project_relative_path(file_path: str) -> str | None:
+    """Return the repository-relative LCOV path in Git's slash-separated format."""
+    path = PROJECT_ROOT.with_segments(normpath(file_path))
+    if path.is_relative_to(PROJECT_ROOT):
+        return path.relative_to(PROJECT_ROOT).as_posix()
+    return None
 
 
 def _uncovered_line(line: str) -> int | None:
@@ -263,15 +245,15 @@ def parse_lcov(lcov_path: Path) -> dict[str, str]:
     uncovered_lines: set[int] = set()
 
     def flush() -> None:
-        if current_file and uncovered_lines and _is_project_file(current_file):
-            uncovered_ranges[_clean_file_path(current_file)] = ranges_to_string(uncovered_lines)
+        if current_file and uncovered_lines:
+            uncovered_ranges[current_file] = ranges_to_string(uncovered_lines)
 
     with lcov_path.open(encoding="utf-8") as f:
         for raw in f:
             line = raw.strip()
             if line.startswith("SF:"):
                 flush()
-                current_file, uncovered_lines = line.removeprefix("SF:"), set()
+                current_file, uncovered_lines = _project_relative_path(line.removeprefix("SF:")), set()
             elif (line_num := _uncovered_line(line)) is not None:
                 uncovered_lines.add(line_num)
     flush()
@@ -455,6 +437,9 @@ def print_analysis(  # noqa: PLR0913 # The data of the report, and how to print 
 
 def main() -> None:
     """Run the coverage diff analysis."""
+    # Redirected stdout can use a legacy code page on Windows, which cannot encode the report.
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        sys.stdout.reconfigure(**UTF8)
     parser = argparse.ArgumentParser(
         description="Coverage Diff Analysis Tool - Compare Git commits to find changed but uncovered lines",
         formatter_class=argparse.RawDescriptionHelpFormatter,
