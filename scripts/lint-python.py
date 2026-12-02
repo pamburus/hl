@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.12"
-# dependencies = ["ruff==0.17.6", "mypy==1.19.1"]
+# dependencies = ["ruff==0.17.6", "mypy==1.19.1", "pylint==4.0.5"]
 # ///
 """Lints, type checks or formats the Python files of the repository, as configured in pyproject.toml.
 
@@ -100,6 +100,7 @@ def main() -> None:
         case "check":
             ok = ruff("check", *paths)
             ok = ruff("format", "--check", *paths) and ok
+            ok = passes(sys.executable, "-m", "pylint", f"--rcfile={CONFIG}", *paths, cwd=ROOT) and ok
             ok = mypy(groups) and ok
         case "fix":
             ok = ruff("check", "--fix", *paths)
