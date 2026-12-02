@@ -548,7 +548,6 @@ Theme authors using v1 can define semantic roles (like "warning", "error", "succ
 - What happens when filesystem operations fail (permission denied on theme file, I/O error during read, disk full)? (Answer: Exit with error to stderr per FR-007)
 - What happens when a theme file exists but has restrictive permissions (not readable)? (Answer: Exit with permission denied error to stderr - same as other filesystem errors per FR-007)
 
-
 ## Requirements *(mandatory)*
 
 ### Functional Requirements
@@ -618,7 +617,7 @@ Theme authors using v1 can define semantic roles (like "warning", "error", "succ
 
 - **FR-006b**: System MUST exit with specific error message to stderr when a user explicitly specifies a theme file with an unsupported extension (any extension other than .yaml, .yml, .toml, or .json): "Unsupported theme file extension '.ext' - supported extensions are: .yaml, .yml, .toml, .json"
 
-- **FR-006c**: System MUST omit the suggestions section entirely from the error message if no theme names meet the Jaro similarity threshold of 0.75; when no themes meet the quality threshold, the error message shows only "Theme not found: <theme-name>" without including a suggestions section; suggestions are only included when at least one theme meets the 0.75 threshold, ensuring that only helpful suggestions are shown to users
+- **FR-006c**: System MUST omit the suggestions section entirely from the error message if no theme names meet the Jaro similarity threshold of 0.75; when no themes meet the quality threshold, the error message shows only `Theme not found: <theme-name>` without including a suggestions section; suggestions are only included when at least one theme meets the 0.75 threshold, ensuring that only helpful suggestions are shown to users
 
 - **FR-007**: System MUST exit with error to stderr when filesystem operations fail during theme loading, reporting the specific error (permission denied, I/O error, disk read failure, etc.); this applies both when a requested theme file exists but cannot be read due to permissions, and when other I/O errors occur during the read operation
 
