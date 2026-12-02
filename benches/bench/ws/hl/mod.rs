@@ -8,6 +8,7 @@ use super::{BencherExt, ND, hash, reference, samples};
 mod combined;
 mod delimiter;
 mod follow;
+mod scanner;
 mod theme;
 mod timestamp;
 
@@ -16,6 +17,7 @@ criterion_group!(
     combined::bench,
     delimiter::bench,
     follow::bench,
+    scanner::bench,
     theme::bench,
     timestamp::parsing::bench,
     timestamp::formatting::bench

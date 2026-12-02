@@ -59,6 +59,9 @@ pub use formatting::RecordFormatter;
 pub use model::{FieldFilterSet, Filter, Level, Origin, Parser, ParserSettings, RecordFilter};
 pub use query::Query;
 pub use scanning::{Delimit, Delimiter, SearchExt};
+// Let the Criterion target exercise the same reader as the application.
+#[doc(hidden)]
+pub use scanning::{Scanner, SegmentBufFactory};
 pub use settings::Settings;
 pub use theme::Theme;
 
