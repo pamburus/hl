@@ -27,8 +27,10 @@ A forward merge:
 
 * MUST land as a merge commit, never squashed or rebased. Otherwise the target loses the ancestry, the same conflicts come back on the next forward merge, and `master` can no longer be fast-forwarded.
 * MUST be resolved on a separate branch made from the target, for example `git switch -c merge/release-0.36-into-develop origin/develop && git merge origin/release/0.36`. Do not use the "Resolve conflicts" button on a pull request whose head is the source branch, because it merges the target into the source.
-* MUST bump the target's version as described in [Forward merges](#forward-merges) below.
+* MUST bump the target's version as described in [Forward merges](#forward-merges) below, unless the version of the source is the same as at the merge base. Every change that can affect the built program bumps the version of its line, so such a merge brings none, and keeps the target's version, as a pull request with such changes would.
 * For `nix/binary-hashes.nix`, keeps the target's side on conflict. The file changes only in releases, so a conflict means an older line was released after the target's release.
+
+[`scripts/forward-merge.py`](../../scripts/forward-merge.py) makes such a merge on that branch: it resolves the versions of the crates and `Cargo.lock`, and leaves every other conflict, including one in `nix/binary-hashes.nix`, for a person. See the [scripts](../../scripts/README.md#forward-mergepy-and-test-forward-mergepy).
 
 ## Versioning of pull requests
 
@@ -60,7 +62,10 @@ A forward merge brings only patch-level changes, so the target's version follows
 | A pre-release (`X.Y.Z-alpha.N`) | `X.Y.Z-alpha.(N+1)` (`just bump`) | `develop` at `0.37.0-alpha.3` → `0.37.0-alpha.4` |
 | A release (`X.Y.Z`) | `X.Y.(Z+1)-alpha.1` | `release/0.36` at `0.36.4` → `0.36.5-alpha.1` |
 
-The conflict on the version line is resolved this way, not by taking either side.
+The conflict on the version line is resolved this way, not by taking either side. In addition:
+
+* The source MUST be an older line than the target: the major or minor version of the target is higher. A merge between two lines of the same minor, such as into `develop` at a release of the minor that `release/X.Y` has moved on from, gives the target a version that the source may already have used for other contents. Bump the target to the next minor first.
+* Each other crate of the workspace whose version the source changed since the merge base MUST get the next pre-release of the higher of the target's and the source's versions of that crate, as in the table, so that it is not lower than a version it contains, and every other crate keeps the target's version. A crate that inherits the version of the workspace changes with it, and is not bumped on its own.
 
 ### Rationale
 

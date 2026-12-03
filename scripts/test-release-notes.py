@@ -31,8 +31,6 @@ the notes of the first rendering instead, to update the expected ones.
 
 import argparse
 import difflib
-import os
-import re
 import shutil
 import subprocess
 import sys
@@ -40,6 +38,7 @@ import tempfile
 from pathlib import Path
 
 from lib.cmd import UTF8
+from lib.git import isolated_env
 
 ROOT = Path(__file__).resolve().parent.parent
 PREPROCESSOR = "scripts/cliff-merged-pr.py"
@@ -81,9 +80,6 @@ EXPECTED = """
 
 
 **Full Changelog**: https://github.com///compare/v0.0.1...v0.0.2"""
-# Variables that a git hook sets, such as GIT_DIR or GIT_INDEX_FILE, and CLIFF_TIP, GITHUB_REPO, GITHUB_TOKEN or
-# GIT_CLIFF__*, which change what git-cliff renders.
-CALLER = re.compile(r"GIT_|GITHUB_|CLIFF_")
 
 
 def paragraphs(messages: tuple[str, ...]) -> list[str]:
@@ -101,15 +97,7 @@ class Repo:
         """Make the environment of the commands in a directory, keeping that of the caller out."""
         self.path = path
         self.time = 946684800
-        self.env = {name: value for name, value in os.environ.items() if not CALLER.match(name)}
-        self.env |= {
-            "GIT_CONFIG_GLOBAL": os.devnull,
-            "GIT_CONFIG_NOSYSTEM": "1",
-            "GIT_AUTHOR_NAME": "test",
-            "GIT_AUTHOR_EMAIL": "test@example.invalid",
-            "GIT_COMMITTER_NAME": "test",
-            "GIT_COMMITTER_EMAIL": "test@example.invalid",
-        }
+        self.env = isolated_env()
 
     def run(self, *args: str, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
         """Run a command in the repository, returning its output and errors."""
