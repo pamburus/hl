@@ -151,7 +151,7 @@ wild = "2"
 wildcard = { path = "crates/wildcard" }
 wildmatch = "2"
 winapi-util = { version = "0.1" }
-windows-sys = "0.61"
+windows-sys = "0.101"
 wyhash = "0.6"
 yaml = { package = "yaml-peg", version = "1" }
 
