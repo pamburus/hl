@@ -14,7 +14,6 @@ worktrees of one clone do not race on them.
 """
 
 import fcntl
-import functools
 import os
 import subprocess
 import sys
@@ -24,7 +23,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from lib.cmd import UTF8
-from lib.git import fields
+from lib.git import env, fields
 
 ROOT = Path(__file__).resolve().parents[2]
 PREFIX = "base-"
@@ -35,22 +34,6 @@ LOCK = "hl-base-worktrees.lock"
 USED = "hl-base-last-used"
 # The revision built last in a base target directory.
 BUILT = "hl-base-revision"
-
-
-@functools.cache
-def env() -> dict[str, str]:
-    """Return the environment of the git commands.
-
-    It is without the variables that locate a repository, such as those git sets for hooks, which would take precedence
-    over the worktree or git directory a command names.
-    """
-    local = subprocess.run(
-        ["git", "rev-parse", "--local-env-vars"],
-        check=True,
-        capture_output=True,
-        **UTF8,
-    )
-    return {k: v for k, v in os.environ.items() if k not in local.stdout.split()}
 
 
 def run(*args: str, cwd: Path = ROOT, check: bool = False) -> subprocess.CompletedProcess[str]:

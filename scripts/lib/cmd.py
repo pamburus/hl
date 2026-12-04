@@ -73,14 +73,16 @@ def output(*args: str) -> str:
     return proc.stdout
 
 
-def passes(*args: str | Path, cwd: Path, stdin: str | None = None) -> bool:
+def passes(*args: str | Path, cwd: Path, stdin: str | None = None, env: dict[str, str] | None = None) -> bool:
     """Run a command in a directory, after what has been printed to stdout, and return whether it succeeds.
 
     The command writes its output and errors where this script does, as a linter does for what it reports. It reads
-    `stdin` if it is given, such as a list of files too long for a command line.
+    `stdin` if it is given, such as a list of files too long for a command line, and runs in `env` if it is given.
     """
     sys.stdout.flush()
-    return subprocess.run([str(arg) for arg in args], check=False, cwd=cwd, input=stdin, **UTF8).returncode == 0
+    return (
+        subprocess.run([str(arg) for arg in args], check=False, cwd=cwd, input=stdin, env=env, **UTF8).returncode == 0
+    )
 
 
 def succeeds(*args: str) -> bool:

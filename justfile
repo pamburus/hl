@@ -148,12 +148,16 @@ clean:
     @rm -f result*
 
 [doc('Run the standard local CI checks')]
-ci: check test lint audit fmt-check check-schema test-release-notes
+ci: check test lint audit fmt-check check-schema test-release-notes test-forward-merge
     @echo "✅ All local CI checks passed"
 
 [doc('Check the release notes that git-cliff makes for each way a change can land')]
 test-release-notes: (setup "git-cliff")
     @scripts/test-release-notes.py
+
+[doc('Check the forward merges of release lines that scripts/forward-merge.py makes')]
+test-forward-merge: (setup "cargo-edit")
+    @scripts/test-forward-merge.py
 
 [doc('Generate code coverage')]
 coverage: (setup "coverage")

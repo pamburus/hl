@@ -31,7 +31,7 @@ import sys
 import time
 from pathlib import Path
 
-from lib import worktree
+from lib import git, worktree
 from lib.cmd import UTF8
 from lib.jsonl import records
 
@@ -139,7 +139,7 @@ def main() -> None:
         criterion = worktree.head_target_dir() / "criterion"
         for path in baselines(criterion):
             shutil.rmtree(path)
-        env = dict(worktree.env(), CRITERION_HOME=str(criterion), HL_BENCH_NO_REFERENCE="1")
+        env = dict(git.env(), CRITERION_HOME=str(criterion), HL_BENCH_NO_REFERENCE="1")
         store = worktree.common_dir() / STORE
         expire(store)
 

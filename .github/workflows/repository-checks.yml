@@ -75,3 +75,16 @@ jobs:
         if: ${{ !cancelled() && steps.git-cliff.outcome == 'success' }}
         timeout-minutes: 2
         run: scripts/test-release-notes.py
+
+      - name: Install cargo-edit
+        id: cargo-edit
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' }}
+        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        with:
+          tool: cargo-edit
+
+      # Checks the forward merges of release lines, see scripts/test-forward-merge.py.
+      - name: Check forward merges
+        if: ${{ !cancelled() && steps.cargo-edit.outcome == 'success' }}
+        timeout-minutes: 5
+        run: scripts/test-forward-merge.py
