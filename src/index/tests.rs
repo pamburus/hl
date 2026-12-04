@@ -135,33 +135,95 @@ fn test_indexer() {
 }
 
 #[test]
+fn test_indexer_reports_cache_open_error() {
+    let source_path = Path::new("/tmp/test.log");
+    let cache_dir = PathBuf::from("/tmp/cache");
+    let cache_path = cache_dir.join(hex::encode(sha256(b"/tmp/test.log")));
+    let mut fs = MockFileSystem::<MockSourceMetadata>::new();
+    fs.expect_canonicalize().returning(|path| Ok(path.to_path_buf()));
+    fs.expect_exists().with(eq(cache_path.clone())).returning(|_| Ok(true));
+    fs.expect_open()
+        .with(eq(cache_path.clone()))
+        .returning(|_| Err(io::Error::new(io::ErrorKind::PermissionDenied, "cache is unreadable")));
+
+    let indexer = Indexer::new(1, cache_dir, IndexerSettings::with_fs(fs));
+    let metadata = Metadata {
+        len: 0,
+        modified: (0, 0),
+    };
+    let result = indexer.index_reader(&mut io::empty(), source_path, &metadata);
+    assert_matches!(
+        result,
+        Err(Error::FailedToOpenFileForReading { path, source })
+            if path == cache_path && source.kind() == io::ErrorKind::PermissionDenied
+    );
+}
+
+#[test]
+fn test_load_sha256_hash_checks_length() {
+    let mut message = message::Builder::new_default();
+    let mut hash = message.init_root::<schema::hash::Builder>();
+    hash.set_algorithm(schema::HashAlgorithm::Sha256);
+
+    let digest = [0xab; 32];
+    hash.set_value(&digest);
+    assert!(
+        matches!(Index::load_hash(hash.reborrow().into_reader()), Ok(Some(Hash::Sha256(bytes))) if bytes == digest)
+    );
+
+    hash.set_value(&digest[..31]);
+    assert!(matches!(Index::load_hash(hash.into_reader()), Ok(None)));
+}
+
+#[test]
 fn test_indexer_reuses_unchanged_blocks_when_rebuilding() {
-    let dir = tempfile::tempdir().unwrap();
-    let source = dir.path().join("test.log");
+    let source = Path::new("/tmp/test.log");
     let first = b"ts=2024-01-02T03:04:05Z msg=unchanged\n";
     let old = b"ts=2024-01-02T03:04:06Z msg=old\n";
     let changed = b"ts=2024-01-02T03:04:07Z msg=updated\n";
-    fs::write(&source, [first.as_slice(), old].concat()).unwrap();
-
-    let indexer = Indexer::new(
+    let mut fs = MockFileSystem::<vfs::mem::Metadata>::new();
+    fs.expect_canonicalize().returning(|path| Ok(path.to_path_buf()));
+    fs.expect_exists().returning(|_| Ok(true));
+    fs.expect_create()
+        .returning(|path| vfs::mem::FileSystem::new().create(path));
+    let mut indexer = Indexer::new(
         1,
-        dir.path().to_path_buf(),
+        PathBuf::from("/tmp/cache"),
         IndexerSettings {
             buffer_size: NonZeroU32::new(first.len().try_into().unwrap()).unwrap().into(),
-            ..IndexerSettings::with_fs(LocalFileSystem)
+            ..IndexerSettings::with_fs(fs)
         },
     );
-    let mut cached = indexer.index(&source).unwrap();
+    let old_data = [first.as_slice(), old].concat();
+    let old_meta = Metadata {
+        len: old_data.len() as u64,
+        modified: (0, 0),
+    };
+    let mut cached = indexer
+        .process_file(source, &old_meta, &mut io::Cursor::new(old_data), &mut io::sink(), None)
+        .unwrap();
     assert_eq!(cached.source.blocks.len(), 2);
 
     // Mark both cached blocks so reparsing and cache reuse are distinguishable.
     cached.source.blocks[0].stat.entries_valid = 10;
     cached.source.blocks[1].stat.entries_valid = 20;
-    let cache_path = dir.path().join(hex::encode(sha256(cached.source.path.as_bytes())));
-    cached.save(&mut fs::File::create(cache_path).unwrap()).unwrap();
+    let cache_path = indexer.dir.join(hex::encode(sha256(cached.source.path.as_bytes())));
+    let cache = vfs::mem::FileSystem::new();
+    cached.save(&mut cache.create(&cache_path).unwrap()).unwrap();
+    indexer
+        .fs
+        .expect_open()
+        .with(eq(cache_path))
+        .returning(move |path| cache.open(path));
 
-    fs::write(&source, [first.as_slice(), changed].concat()).unwrap();
-    let rebuilt = indexer.index(&source).unwrap();
+    let changed_data = [first.as_slice(), changed].concat();
+    let changed_meta = Metadata {
+        len: changed_data.len() as u64,
+        ..old_meta
+    };
+    let rebuilt = indexer
+        .index_reader(&mut io::Cursor::new(changed_data), source, &changed_meta)
+        .unwrap();
     assert_eq!(rebuilt.source.blocks.len(), 2);
     assert_eq!(rebuilt.source.blocks[0].stat.entries_valid, 10);
     assert_eq!(rebuilt.source.blocks[1].stat.entries_valid, 1);

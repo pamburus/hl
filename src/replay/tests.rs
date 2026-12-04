@@ -104,6 +104,20 @@ fn test_replay_buf_appends_after_flushing_partial_segment() {
 }
 
 #[test]
+fn test_minimal_cache_retries_failed_replacement() {
+    let mut cache = MinimalCache::new();
+    assert_eq!(cache.cache(1_u64, || Ok(vec![11])).unwrap(), &[11]);
+
+    let error = cache.cache(2, || Err(Error::other("fill failed"))).unwrap_err();
+    assert_eq!(error.to_string(), "fill failed");
+    assert_eq!(
+        cache.cache(1, || panic!("the previous entry is still cached")).unwrap(),
+        &[11]
+    );
+    assert_eq!(cache.cache(2, || Ok(vec![22])).unwrap(), &[22]);
+}
+
+#[test]
 // Fails because of https://github.com/pamburus/hl/issues/1962.
 #[should_panic(expected = "LRU cache timestamp has no buffer")]
 fn test_lru_cache_retries_after_failed_fill() {

@@ -1,6 +1,6 @@
 // std imports
 use std::sync::{Arc, Mutex};
-use std::thread::{JoinHandle, spawn};
+use std::thread::{self, JoinHandle, spawn};
 use std::time::{Duration, Instant};
 
 // third-party imports
@@ -70,11 +70,21 @@ impl SignalHandler {
 impl Drop for SignalHandler {
     fn drop(&mut self) {
         self.signals.close();
-        if let Some(thread) = self.thread.take()
-            && let Err(panic) = thread.join()
-            && !std::thread::panicking()
-        {
-            std::panic::resume_unwind(panic);
+        if let Some(thread) = self.thread.take() {
+            resume_worker_panic(thread.join());
         }
     }
 }
+
+fn resume_worker_panic(result: thread::Result<()>) {
+    // A second panic escaping Drop would abort the process.
+    if let Err(panic) = result
+        && !thread::panicking()
+    {
+        std::panic::resume_unwind(panic);
+    }
+}
+
+#[cfg(test)]
+#[path = "signal_unix/tests.rs"]
+mod tests;

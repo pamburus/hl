@@ -35,6 +35,13 @@ fn test_default_formatter() {
 }
 
 #[test]
+fn test_formatter_max_length_counts_utf8_bytes() {
+    let formatter = DateTimeFormatter::new(format("é %Y-%m-%d"), Tz::IANA(UTC));
+    assert_eq!(formatter.max_length(), "é 2022-06-01".len());
+    assert_eq!(formatter.max_width().chars, "é 2022-06-01".chars().count());
+}
+
+#[test]
 fn test_compile_offset() {
     assert_eq!(format("%:z"), vec![Item::TimeZoneOffset((Flags::empty(), 2))]);
 }
