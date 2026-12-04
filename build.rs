@@ -225,7 +225,7 @@ fn build_capnp() -> Result<()> {
             ..hashes
         };
 
-        std::fs::write(&hash_file, json::to_string_pretty(&hashes).unwrap())?;
+        std::fs::write(&hash_file, json::to_string_pretty(&hashes)?)?;
     }
     Ok(())
 }
@@ -362,7 +362,7 @@ where
                 }
             }
         }
-        Err(last_error.unwrap())
+        Err(last_error.unwrap_or_else(|| anyhow!("no attempts configured for fetching {url}")))
     }
 }
 
@@ -373,7 +373,9 @@ where
 {
     let cache = std::sync::Mutex::new(HashMap::<String, Result<Hash, String>>::new());
     move |url: &str| {
-        let mut cache = cache.lock().unwrap();
+        let mut cache = cache
+            .lock()
+            .map_err(|_| anyhow!("schema download cache lock is poisoned"))?;
         if let Some(cached) = cache.get(url) {
             return cached.clone().map_err(|e| anyhow!("{}", e));
         }

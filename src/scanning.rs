@@ -171,8 +171,10 @@ impl Delimit for char {
     #[inline]
     fn into_searcher(self) -> Self::Searcher {
         let mut buf = [0; 4];
-        self.encode_utf8(&mut buf);
-        SubStrSearcher::new(heapless::Vec::from_slice(&buf[..self.len_utf8()]).unwrap())
+        let len = self.encode_utf8(&mut buf).len();
+        let mut buf = heapless::Vec::from_array(buf);
+        buf.truncate(len);
+        SubStrSearcher::new(buf)
     }
 }
 

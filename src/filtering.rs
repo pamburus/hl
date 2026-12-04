@@ -205,9 +205,10 @@ impl<N: KeyNormalize> IncludeExcludeKeyFilter<N> {
         let item = match self.patterns.iter().position(|(p, _)| p == &pattern) {
             Some(i) => &mut self.patterns[i].1,
             None => {
+                let index = self.patterns.len();
                 self.patterns.push((pattern, Self::new(self.options.clone())));
                 self.update_fallback();
-                &mut self.patterns.last_mut().unwrap().1
+                &mut self.patterns[index].1
             }
         };
         match tail {
@@ -283,7 +284,7 @@ impl Key {
 
     #[inline(always)]
     fn as_str(&self) -> &str {
-        std::str::from_utf8(self.as_bytes()).unwrap()
+        std::str::from_utf8(self.as_bytes()).expect("normalized filter key is UTF-8")
     }
 }
 

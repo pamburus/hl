@@ -9,13 +9,13 @@ use std::{
     path::PathBuf,
     str,
     sync::Arc,
+    thread,
     time::{Duration, Instant},
 };
 
 // third-party imports
 use closure::closure;
 use crossbeam_channel::{self as channel, Receiver, RecvTimeoutError, Sender};
-use crossbeam_utils::thread;
 use enumset::{EnumSet, enum_set};
 use enumset_ext::EnumSetExt;
 use itertools::{Itertools, izip};
@@ -44,6 +44,7 @@ use crate::{
         Delimit, Delimiter, Newline, PartialPlacement, Scanner, SearchExt, Segment, SegmentBuf, SegmentBufFactory,
     },
     settings::{AsciiMode, ExpansionMode, FieldShowOption, Fields, Formatting, InputInfo, ResolvedPunctuation},
+    stop::resume_thread_panic,
     theme::{Element, StylingPush, SyncIndicatorPack, Theme},
     themecfg,
     timezone::Tz,
@@ -318,12 +319,15 @@ impl App {
             // prepare receive/transmit channels for output data
             let (txo, rxo): (Vec<_>, Vec<_>) = (0..n).map(|_| channel::bounded::<(usize, Chunk)>(1)).unzip();
             // spawn reader thread
-            let reader = scope.spawn(closure!(clone sfi, |_| -> Result<()> {
+            let reader = scope.spawn(move || -> Result<()> {
                 let mut tx = StripedSender::new(txi);
                 let scanner = Scanner::new(sfi, &self.options.delimiter);
                 for (i, mut input) in inputs.into_iter().enumerate() {
                     let mut offset = 0;
-                    for item in scanner.items(&mut input.stream.as_sequential()).with_max_segment_size(self.options.max_message_size.into()) {
+                    for item in scanner
+                        .items(&mut input.stream.as_sequential())
+                        .with_max_segment_size(self.options.max_message_size.into())
+                    {
                         let item = item?;
                         let len = item.data().len();
                         if tx.send((i, offset, item)).is_none() {
@@ -333,19 +337,26 @@ impl App {
                     }
                 }
                 Ok(())
-            }));
+            });
             // spawn processing threads
             for (rxi, txo) in izip!(rxi, txo) {
-                scope.spawn(closure!(ref bfo, ref parser, ref descriptors, ref input_badges, |_| {
+                scope.spawn(closure!(ref bfo, ref parser, ref descriptors, ref input_badges, || {
                     let mut processor = self.new_segment_processor(parser);
                     let show_unparsed = self.allow_unparsed_data();
                     for (i, offset, segment) in rxi.iter() {
-                        let prefix = input_badges.as_ref().map(|b|b[i].as_str()).unwrap_or("");
+                        let prefix = input_badges.as_ref().map(|b| b[i].as_str()).unwrap_or("");
                         match segment {
                             Segment::Complete(segment) => {
                                 let mut buf = bfo.new_buf();
                                 let origin = Origin::new(&descriptors[i], offset, segment.data().len());
-                                processor.process(segment.data(), &mut buf, origin, prefix, None, &mut RecordIgnorer{});
+                                processor.process(
+                                    segment.data(),
+                                    &mut buf,
+                                    origin,
+                                    prefix,
+                                    None,
+                                    &mut RecordIgnorer {},
+                                );
                                 drop(segment);
                                 if txo.send((i, Chunk::Output(buf))).is_err() {
                                     break;
@@ -373,20 +384,16 @@ impl App {
                 }));
             }
             // spawn writer thread
-            let writer = scope.spawn(|_| -> Result<()> {
+            let writer = scope.spawn(|| -> Result<()> {
                 for (_, buf) in StripedReceiver::new(rxo) {
                     output.write_all(buf.data())?;
                 }
                 Ok(())
             });
             // collect errors from reader and writer threads
-            reader.join().unwrap()?;
-            writer.join().unwrap()?;
-            Ok(())
+            resume_thread_panic(reader.join())?;
+            resume_thread_panic(writer.join())
         })
-        .unwrap()?;
-
-        Ok(())
     }
 
     fn sort(&self, inputs: Vec<InputHolder>, output: &mut Output) -> Result<()> {
@@ -450,7 +457,7 @@ impl App {
                 .map(|_| channel::bounded::<(OutputBlock, usize, usize)>(1))
                 .unzip();
             // spawn pusher thread
-            let pusher = scope.spawn(closure!(|_| -> Result<()> {
+            let pusher = scope.spawn(move || -> Result<()> {
                 let mut blocks: Vec<_> = inputs
                     .into_iter()
                     .enumerate()
@@ -484,7 +491,7 @@ impl App {
                     })
                     .collect();
 
-                blocks.sort_by(|a, b| (a.1, a.2, a.3, a.4).partial_cmp(&(b.1, b.2, b.3, b.4)).unwrap());
+                blocks.sort_by_key(|block| (block.1, block.2, block.3, block.4));
 
                 let mut output = StripedSender::new(txp);
                 for (j, (block, ts_min, _, i, _)) in blocks.into_iter().enumerate() {
@@ -493,7 +500,7 @@ impl App {
                     }
                 }
                 Ok(())
-            }));
+            });
             // spawn worker threads
             let mut workers = Vec::with_capacity(n);
             for (rxp, txw) in izip!(rxp, txw) {
@@ -501,7 +508,7 @@ impl App {
                     ref parser,
                     ref descriptors,
                     ref input_badges,
-                    |_| -> Result<()> {
+                    || -> Result<()> {
                         let mut processor = self.new_segment_processor(parser);
                         for (block, ts_min, i, j) in rxp.iter() {
                             let block_offset = block.offset();
@@ -545,7 +552,7 @@ impl App {
                 )));
             }
             // spawn merger thread
-            let merger = scope.spawn(|_| -> Result<()> {
+            let merger = scope.spawn(|| -> Result<()> {
                 let mut input = StripedReceiver::new(rxw);
                 let (mut tsi, mut tso) = (None, None);
                 let mut workspace = Vec::new();
@@ -595,17 +602,12 @@ impl App {
                 Ok(())
             });
 
-            pusher.join().unwrap()?;
+            resume_thread_panic(pusher.join())?;
             for worker in workers {
-                worker.join().unwrap()?;
+                resume_thread_panic(worker.join())?;
             }
-            merger.join().unwrap()?;
-
-            Ok(())
+            resume_thread_panic(merger.join())
         })
-        .unwrap()?;
-
-        Ok(())
     }
 
     fn prepare_follow_badges(&self, inputs: &[InputDescriptor]) -> FollowBadges {
@@ -647,7 +649,7 @@ impl App {
             let mut readers = Vec::with_capacity(m);
             for (i, (holder, credits)) in inputs.into_iter().zip(input_credits).enumerate() {
                 let reader = scope.spawn(
-                    closure!(clone sfi, clone txi, ref follow, ref stopper, |_| -> Result<()> {
+                    closure!(clone sfi, clone txi, ref follow, ref stopper, || -> Result<()> {
                         let result = self.follow_input(follow, holder, &sfi, i, &txi, credits);
                         // An error ends following, as a read error does with `tail -F`, while one opening a file is
                         // waited out in the input itself. It is reported only once all the inputs end, so the others
@@ -667,7 +669,7 @@ impl App {
             let mut workers = Vec::with_capacity(n);
             for _ in 0..n {
                 let worker = scope.spawn(
-                    closure!(ref bfo, ref parser, ref badges, ref descriptors, clone rxi, clone txo, |_| {
+                    closure!(ref bfo, ref parser, ref badges, ref descriptors, clone rxi, clone txo, || {
                         self.process_segments(parser, bfo, badges, descriptors, &rxi, &txo);
                     }),
                 );
@@ -677,7 +679,7 @@ impl App {
             drop(txo);
 
             // spawn merger thread
-            let merger = scope.spawn(|_| -> Result<()> {
+            let merger = scope.spawn(|| -> Result<()> {
                 // The credits are dropped as the merger ends, so that the readers stop waiting for them.
                 let result = self.merge_segments(&badges, rxo, output, n, credits);
                 // Nothing more can be shown, so the inputs are not followed any further.
@@ -685,19 +687,19 @@ impl App {
                 result
             });
 
-            let read = readers.into_iter().map(|reader| reader.join().unwrap()).collect_vec();
+            let read = readers
+                .into_iter()
+                .map(|reader| resume_thread_panic(reader.join()))
+                .collect_vec();
 
             for worker in workers {
-                worker.join().unwrap();
+                resume_thread_panic(worker.join());
             }
 
             // An error of the merger is reported first, as it stops the inputs, which may fail because of that.
-            merger.join().unwrap()?;
+            resume_thread_panic(merger.join())?;
             read.into_iter().collect()
         })
-        .unwrap()?;
-
-        Ok(())
     }
 
     /// Reads the input `i` of a follow, sending its segments to `txi`, until it ends or the follow stops.
@@ -996,7 +998,7 @@ impl App {
                 });
             });
 
-            result.push(String::from_utf8(buf).unwrap());
+            result.push(String::from_utf8(buf).expect("input badges contain only text and ANSI escape sequences"));
         }
 
         result

@@ -1,6 +1,38 @@
 use super::*;
 
 #[test]
+fn test_owned_raw_value_deserializer_reports_exhaustion() {
+    let mut raw = OwnedRawDeserializer {
+        raw_value: Some(r#""hello world""#.to_owned()),
+    };
+    assert_eq!(
+        raw.next_entry::<String, String>().unwrap(),
+        Some((TOKEN.to_owned(), r#""hello world""#.to_owned()))
+    );
+    assert!(raw.next_key::<String>().unwrap().is_none());
+    assert_eq!(
+        raw.next_value::<String>().unwrap_err().to_string(),
+        "no raw value remaining"
+    );
+}
+
+#[test]
+fn test_borrowed_raw_value_deserializer_reports_exhaustion() {
+    let mut raw = BorrowedRawDeserializer {
+        raw_value: Some(r#""hello world""#),
+    };
+    assert_eq!(
+        raw.next_entry::<&str, &str>().unwrap(),
+        Some((TOKEN, r#""hello world""#))
+    );
+    assert!(raw.next_key::<&str>().unwrap().is_none());
+    assert_eq!(
+        raw.next_value::<&str>().unwrap_err().to_string(),
+        "no raw value remaining"
+    );
+}
+
+#[test]
 fn test_raw_value_deserialize_bool() {
     let raw = RawValue::from_borrowed("true");
     let result: bool = serde::Deserialize::deserialize(raw).unwrap();

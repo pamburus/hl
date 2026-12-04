@@ -411,7 +411,7 @@ impl Indicator {
         });
 
         Self {
-            value: String::from_utf8(buf).unwrap(),
+            value: String::from_utf8(buf).expect("styled indicator is UTF-8"),
             width: indicator.text.width()
                 + indicator.outer.prefix.width()
                 + indicator.outer.suffix.width()
@@ -476,7 +476,7 @@ fn styled(style: &Style, text: &str) -> String {
     style.with(&mut buf, |buf| {
         buf.extend(text.as_bytes());
     });
-    String::from_utf8(buf).unwrap()
+    String::from_utf8(buf).expect("styled text is UTF-8")
 }
 
 // ---

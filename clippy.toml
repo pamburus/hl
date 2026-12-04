@@ -1,3 +1,6 @@
+allow-unwrap-in-consts = false
+allow-unwrap-in-tests = true
+
 disallowed-methods = [
     { path = "std::process::exit", reason = "return the exit code from `main`, or ask for it with `hl::stop::Stop::exit` on other threads" },
     { path = "clap::Parser::parse", reason = "it exits the process on an error, use `try_parse` and return the exit code from `main`" },

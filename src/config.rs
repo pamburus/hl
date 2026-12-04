@@ -107,11 +107,17 @@ pub mod global {
     use super::*;
 
     static PENDING: Mutex<Option<Settings>> = Mutex::new(None);
-    static RESOLVED: Lazy<Settings> = Lazy::new(|| PENDING.lock().unwrap().take().unwrap_or_default());
+    static RESOLVED: Lazy<Settings> = Lazy::new(|| {
+        PENDING
+            .lock()
+            .expect("pending settings lock is poisoned")
+            .take()
+            .unwrap_or_default()
+    });
 
     /// Call initialize before any calls to get otherwise it will have no effect.
     pub fn initialize(settings: Settings) {
-        *PENDING.lock().unwrap() = Some(settings);
+        *PENDING.lock().expect("pending settings lock is poisoned") = Some(settings);
     }
 
     /// Get the resolved settings.

@@ -1,9 +1,20 @@
-use std::io::{self, Cursor, Read};
+use std::{
+    io::{self, Cursor, Read},
+    panic::{AssertUnwindSafe, catch_unwind},
+};
 
 use itertools::Itertools;
 
 use super::*;
 use crate::{index::IndexerSettings, vfs::LocalFileSystem};
+
+fn poison<T>(mutex: &Mutex<T>) {
+    let panic = catch_unwind(AssertUnwindSafe(|| {
+        let _guard = mutex.lock().unwrap();
+        panic!("poison test mutex");
+    }));
+    assert!(panic.is_err());
+}
 
 struct ChunkedReader<I>(I);
 
@@ -207,6 +218,54 @@ fn test_indexed_input_stdin() {
     let mut lines = block.into_entries().unwrap().collect_vec();
     let line = lines.drain(..).next().unwrap();
     assert_eq!(line.bytes(), data);
+}
+
+#[test]
+fn test_metadata_returns_error_when_lock_is_poisoned() {
+    let input = Mutex::new(Cursor::new(b"test"));
+    assert!(input.metadata().unwrap().is_none());
+    poison(&input);
+
+    let error = input.metadata().expect_err("metadata lock error");
+    assert_eq!(error.kind(), io::ErrorKind::Other);
+    assert_eq!(error.to_string(), "metadata lock is poisoned");
+}
+
+#[test]
+fn test_block_entries_return_error_when_input_lock_is_poisoned() {
+    let data = b"ts=2024-10-01T01:02:03Z msg=test\n";
+    let stream = Stream::RandomAccess(Box::new(Cursor::new(data)));
+    let fs = crate::vfs::mem::FileSystem::new();
+    let indexer = Indexer::new(1, PathBuf::new(), IndexerSettings::with_fs(fs));
+    let input = IndexedInput::from_stream(InputReference::Stdin, stream, Delimiter::Newline, &indexer).unwrap();
+    poison(&input.stream);
+
+    let block = input.into_blocks().next().unwrap();
+    let error = block.into_entries().err().expect("input stream lock error");
+    assert_eq!(error.to_string(), "input stream lock is poisoned");
+}
+
+#[test]
+fn test_concat_reader_reads_across_inputs_and_propagates_open_errors() {
+    let input = |data: &'static [u8]| {
+        Ok(Input::new(
+            InputReference::Stdin,
+            Stream::Sequential(Box::new(Cursor::new(data))),
+        ))
+    };
+    let error = Err(io::Error::new(io::ErrorKind::PermissionDenied, "cannot open input"));
+    let mut reader = ConcatReader::new([input(b"ab"), input(b""), error, input(b"cd")].into_iter());
+    let mut buf = [0; 2];
+    reader.read_exact(&mut buf[..1]).unwrap();
+    reader.read_exact(&mut buf[1..]).unwrap();
+    assert_eq!(&buf, b"ab");
+    assert_eq!(
+        reader.read(&mut buf).unwrap_err().kind(),
+        io::ErrorKind::PermissionDenied
+    );
+    reader.read_exact(&mut buf).unwrap();
+    assert_eq!(&buf, b"cd");
+    assert_eq!(reader.read(&mut buf).unwrap(), 0);
 }
 
 // ---

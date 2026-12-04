@@ -221,7 +221,7 @@ impl<'a> Parser<'a> {
                         }
                     }
 
-                    n => char::from_u32(n as u32).unwrap(),
+                    n => char::from_u32(n as u32).ok_or(Error::InvalidUnicodeCodePoint)?,
                 };
 
                 Ok(c)
@@ -350,19 +350,17 @@ impl<'a> Iterator for Tokens<'a> {
 #[inline]
 fn find_escape(bytes: &[u8]) -> Option<usize> {
     const WORD: usize = size_of::<u64>();
-
-    let mut words = bytes.chunks_exact(WORD);
+    let (words, remainder) = bytes.as_chunks::<WORD>();
     let mut offset = 0;
-    for word in &mut words {
-        let mask = escape_mask(u64::from_le_bytes(word.try_into().unwrap()));
+    for word in words {
+        let mask = escape_mask(u64::from_le_bytes(*word));
         if mask != 0 {
             return Some(offset + (mask.trailing_zeros() / 8) as usize);
         }
         offset += WORD;
     }
 
-    words
-        .remainder()
+    remainder
         .iter()
         .position(|&b| ESCAPE[b as usize])
         .map(|pos| offset + pos)

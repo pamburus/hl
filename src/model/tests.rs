@@ -22,6 +22,14 @@ fn try_parse(s: &str) -> Result<Record<'_>> {
 }
 
 #[test]
+fn test_raw_value_format_readable_decodes_string() {
+    let value = RawValue::String(EncodedString::json(r#""line\n\u00e9""#));
+    let mut buf = b"value: ".to_vec();
+    value.format_readable(&mut buf);
+    assert_eq!(buf, "value: line\né".as_bytes());
+}
+
+#[test]
 fn test_raw_record_parser_empty_line() {
     let parser = RawRecordParser::new();
     let mut stream = parser.parse(b"");

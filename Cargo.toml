@@ -74,7 +74,6 @@ const-str = "1"
 criterion = "0.8"
 crossbeam-channel = "0.5"
 crossbeam-queue = "0.3"
-crossbeam-utils = "0.8"
 deko = "0.6.1"
 derive-where = "1"
 derive_more = { version = "2", features = ["deref", "deref_mut", "display", "eq", "from", "into", "into_iterator"] }
@@ -156,7 +155,7 @@ wyhash = "0.6"
 yaml = { package = "yaml-peg", version = "1" }
 
 [workspace.package]
-version = "0.37.0-alpha.60"
+version = "0.37.0-alpha.61"
 edition = "2024"
 repository = "https://github.com/pamburus/hl"
 license = "MIT"
@@ -176,6 +175,7 @@ should_panic_without_expect = "warn"
 todo = "warn"
 unchecked_time_subtraction = "warn"
 unimplemented = "warn"
+unwrap_used = "deny"
 
 [[bench]]
 harness = false
@@ -199,7 +199,6 @@ config.workspace = true
 const-str.workspace = true
 crossbeam-channel.workspace = true
 crossbeam-queue.workspace = true
-crossbeam-utils.workspace = true
 deko.workspace = true
 derive_more.workspace = true
 digest-io.workspace = true

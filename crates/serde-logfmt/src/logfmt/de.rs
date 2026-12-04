@@ -690,7 +690,7 @@ impl<'de> Parser<'de> {
                         }
                     }
 
-                    n => char::from_u32(n as u32).unwrap(),
+                    n => char::from_u32(n as u32).ok_or(Error::InvalidUnicodeCodePoint)?,
                 };
 
                 if !ignore {

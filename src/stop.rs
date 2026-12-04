@@ -60,10 +60,15 @@ where
         Ok(Event::Exit(code)) => Outcome::Exit(code),
         // The work has returned or panicked, so the join does not block. The channel cannot close before that, as the
         // notifier above holds a sender until it has sent `Done`, so a closed channel is joined the same way.
-        Ok(Event::Done) | Err(_) => match worker.join() {
-            Ok(value) => Outcome::Done(value),
-            Err(panic) => resume_unwind(panic),
-        },
+        Ok(Event::Done) | Err(_) => Outcome::Done(resume_thread_panic(worker.join())),
+    }
+}
+
+/// Returns a joined thread's value or resumes its panic in the caller.
+pub(crate) fn resume_thread_panic<T>(result: thread::Result<T>) -> T {
+    match result {
+        Ok(value) => value,
+        Err(panic) => resume_unwind(panic),
     }
 }
 

@@ -32,7 +32,8 @@ pub mod error;
 // ---
 
 static DEFAULT_SETTINGS_RAW: &str = include_str!("../etc/defaults/config.toml");
-static DEFAULT_SETTINGS: Lazy<Settings> = Lazy::new(|| Settings::load([Source::string("", FileFormat::Toml)]).unwrap());
+static DEFAULT_SETTINGS: Lazy<Settings> =
+    Lazy::new(|| Settings::load([Source::string("", FileFormat::Toml)]).expect("bundled default settings are invalid"));
 
 // ---
 

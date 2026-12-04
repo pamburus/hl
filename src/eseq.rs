@@ -1,7 +1,3 @@
-use std::io::Write;
-
-// ---
-
 #[repr(u8)]
 #[allow(dead_code)]
 #[derive(Clone, Copy)]
@@ -20,7 +16,7 @@ pub enum Mode {
 
 impl Mode {
     fn render(&self, buf: &mut Vec<u8>) {
-        write!(buf, "{}", (*self as u8)).unwrap()
+        render_number(buf, *self as u8);
     }
 }
 
@@ -55,7 +51,7 @@ impl Color {
     }
 
     fn render(&self, buf: &mut Vec<u8>, base: u8) {
-        write!(buf, "{}", base + (*self as u8)).unwrap()
+        render_number(buf, base + *self as u8);
     }
 }
 
@@ -95,11 +91,23 @@ impl ColorCode {
 
     fn render(&self, buf: &mut Vec<u8>, base: u8) {
         match self {
-            Self::Default => write!(buf, "{}", base + 9).unwrap(),
+            Self::Default => render_number(buf, base + 9),
             Self::Plain(color, Brightness::Normal) => color.render(buf, base),
             Self::Plain(color, Brightness::Bright) => color.render(buf, base + 60),
-            Self::Palette(color) => write!(buf, "{};5;{}", base + 8, color).unwrap(),
-            Self::Rgb(r, g, b) => write!(buf, "{};2;{};{};{}", base + 8, r, g, b).unwrap(),
+            Self::Palette(color) => {
+                render_number(buf, base + 8);
+                buf.extend_from_slice(b";5;");
+                render_number(buf, *color);
+            }
+            Self::Rgb(r, g, b) => {
+                render_number(buf, base + 8);
+                buf.extend_from_slice(b";2;");
+                render_number(buf, *r);
+                next(buf);
+                render_number(buf, *g);
+                next(buf);
+                render_number(buf, *b);
+            }
         }
     }
 }
@@ -216,6 +224,11 @@ impl From<Vec<StyleCode>> for Sequence {
 }
 
 // ---
+
+#[inline]
+fn render_number(buf: &mut Vec<u8>, value: u8) {
+    buf.extend_from_slice(itoa::Buffer::new().format(value).as_bytes());
+}
 
 #[inline]
 fn begin(buf: &mut Vec<u8>) {
