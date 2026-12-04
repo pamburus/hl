@@ -144,6 +144,7 @@ Removed in issue #1843: `--delimiter` accepts only the named delimiters, and cus
 **JSON Objects:**
 - With `--input-format json` and without `--allow-prefix`, the default delimiter splits messages between JSON objects instead of at each line break, so that pretty-printed JSON objects are read as one message
 - A message ends at whitespace that holds a line break and comes after a `}` or before a `{`, unless the JSON around it shows that the object goes on: a `,`, `[`, `]` or `}` after the whitespace, or a `,`, `[` or `:` before it
+- When a library caller selects the JSON delimiter and displays unparsed text, the indentation before a JSON object is part of its separator and does not produce a line of its own, in both concatenation and follow mode (issue #1708)
 - Outside follow mode, when a message larger than the buffer (`--buffer-size`) is read in parts, a `}` at the end of a part followed by a line break ends the message only when what follows the line break does, as it would if the message were read at once
 - When a message larger than the buffer is read in parts, whitespace with a line break at the start of a part before a `{` ends the message unless the last character other than whitespace before it, in the part before or earlier, is a `,`, `[` or `:`, as it would if the message were read at once
 
@@ -224,6 +225,7 @@ The values are case-sensitive: only the lowercase spelling is accepted.
 - Environment variable: `HL_DELIMITER=NUL hl file.log` is rejected with an error that lists the supported values
 - CLI override: `--delimiter` flag overrides environment variable
 - Mixed delimiters in input: delimiter consistency
+- Library API: with the JSON delimiter, show unparsed text followed by an indented JSON object in concatenation and follow mode, preserving any separate blank line already in the input
 
 ### Edge Cases
 - Empty input

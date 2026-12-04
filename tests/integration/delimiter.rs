@@ -1,6 +1,13 @@
 //! Input message delimiter, set with `--delimiter` and `HL_DELIMITER`, see spec 006.
 
-use std::{fs, path::PathBuf, time::Duration};
+use std::{fs, io::Cursor, num::NonZeroUsize, path::PathBuf, time::Duration};
+
+use hl::{
+    App, Delimiter, LinuxDateFormat, Options, Theme,
+    input::{InputHolder, InputReference},
+    timezone::Tz,
+};
+use nonzero_ext::nonzero;
 
 use rstest::rstest;
 use tempfile::TempDir;
@@ -30,6 +37,43 @@ fn run(content: &str, args: &[&str], vars: &[(&str, &str)]) -> (Vec<String>, Opt
     );
     let (lines, status) = hl.wait_output(TIMEOUT);
     (lines, status.code(), hl.errors())
+}
+
+/// Renders the library JSON delimiter with unparsed text enabled.
+fn render_json_delimited(data: String, buffer_size: usize, max_message_size: NonZeroUsize, follow: bool) -> String {
+    let input = InputHolder::new(InputReference::Stdin, Some(Box::new(Cursor::new(data))));
+    let mut output = Vec::new();
+    let app = App::new(Options {
+        theme: Theme::none().into(),
+        time_format: LinuxDateFormat::new("%Y-%m-%d %T").compile(),
+        raw: false,
+        raw_fields: false,
+        allow_prefix: false,
+        buffer_size: buffer_size.try_into().unwrap(),
+        max_message_size,
+        concurrency: 1,
+        filter: Default::default(),
+        fields: Default::default(),
+        formatting: Default::default(),
+        time_zone: Tz::IANA(chrono_tz::UTC),
+        hide_empty_fields: false,
+        sort: false,
+        follow,
+        sync_interval: Duration::from_secs(1),
+        input_info: Default::default(),
+        input_format: None,
+        dump_index: false,
+        app_dirs: None,
+        tail: 0,
+        delimiter: Delimiter::Json,
+        unix_ts_unit: None,
+        flatten: false,
+        ascii: Default::default(),
+        expand: Default::default(),
+        output_delimiter: "\n".into(),
+    });
+    app.run(vec![input], &mut output).unwrap();
+    String::from_utf8(output).unwrap()
 }
 
 // Spec 006, US-3 to US-6, Delimiter Types and Supported Values: each named delimiter splits the input.
@@ -94,4 +138,43 @@ fn test_other_delimiter_in_environment_is_rejected() {
     let (_, code, errors) = run("a", &[], &[("HL_DELIMITER", "NUL")]);
     assert_eq!(code, Some(2));
     assert!(errors.contains(SUPPORTED_VALUES), "{errors}");
+}
+
+// Spec 006, JSON Objects. A small buffer makes the scanner separate the text from the object, even in follow
+// mode. With a longer text line the scanner reassembles it before formatting.
+#[rstest]
+#[case::spaces("\n", "  ", "", "")]
+#[case::tab("\n", "\t", "", "")]
+#[case::crlf("\r\n", " \t", "", "")]
+#[case::blank_line("\n", "  ", " \t\n", " \t\n")]
+#[case::empty_line("\n", "  ", "\n", "\n")]
+#[case::empty_crlf_line("\r\n", "  ", "\r\n", "\n")]
+#[case::no_indent("\n", "", "", "")]
+fn test_unparsed_line_before_indented_json_object(
+    #[case] newline: &str,
+    #[case] indent: &str,
+    #[case] between: &str,
+    #[case] expected_between: &str,
+    #[values(8, 12, 4096)] buffer_size: usize,
+    #[values(false, true)] follow: bool,
+) {
+    let text = "unparsed text";
+    let data = format!("{text}{newline}{between}{indent}{{\"msg\":\"m\"}}{newline}");
+    assert_eq!(
+        render_json_delimited(data, buffer_size, nonzero!(8192usize), follow),
+        format!("{text}\n{expected_between}m\n")
+    );
+}
+
+// Spec 006, JSON Objects: the boundary before the object still separates it when read in parts.
+#[rstest]
+// Fails because of https://github.com/pamburus/hl/issues/1710
+#[should_panic(expected = "JSON object after a separator split across buffers must be formatted")]
+fn test_indented_json_object_after_separator_split_across_buffers(#[values(false, true)] follow: bool) {
+    let data = "xxxxxxxxxxxxx\n       {\"msg\":\"m\"}\n".to_owned();
+    assert_eq!(
+        render_json_delimited(data, 8, nonzero!(32usize), follow),
+        "xxxxxxxxxxxxx\nm\n",
+        "JSON object after a separator split across buffers must be formatted"
+    );
 }

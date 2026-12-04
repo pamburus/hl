@@ -91,6 +91,8 @@ pub struct Options {
     pub dump_index: bool,
     pub app_dirs: Option<AppDirs>,
     pub tail: u64,
+    /// Splits the input into messages. With [`Delimiter::Json`], indentation before an object is part of the
+    /// separator and is omitted when preceding unparsed text is displayed.
     pub delimiter: Delimiter,
     pub unix_ts_unit: Option<UnixTimestampUnit>,
     pub flatten: bool,
@@ -345,7 +347,8 @@ impl App {
                             Segment::Complete(segment) => {
                                 let mut buf = bfo.new_buf();
                                 let origin = Origin::new(&descriptors[i], offset, segment.data().len());
-                                processor.process(segment.data(), &mut buf, origin, prefix, None, &mut RecordIgnorer{});
+                                let data = scanned_data(&segment, &self.options.delimiter);
+                                processor.process(data, &mut buf, origin, prefix, None, &mut RecordIgnorer{});
                                 drop(segment);
                                 if txo.send((i, Chunk::Output(buf))).is_err() {
                                     break;
@@ -785,7 +788,8 @@ impl App {
                         result: TimestampIndex::new(j),
                     };
                     let origin = Origin::new(&inputs[i], offset, segment.data().len());
-                    processor.process(segment.data(), &mut buf, origin, prefix, None, &mut index_builder);
+                    let data = scanned_data(&segment, &self.options.delimiter);
+                    processor.process(data, &mut buf, origin, prefix, None, &mut index_builder);
                     drop(segment);
                     if txo.send((i, Chunk::Output(buf), index_builder.result)).is_err() {
                         return;
@@ -1210,6 +1214,15 @@ impl<'a, Formatter: RecordWithSourceFormatter, Filter: RecordFilter> SegmentProc
                         buf.extend_from_slice(line);
                         buf.extend(self.options.output_delimiter.as_bytes());
                     }
+                    // A JSON separator before an opening brace takes the line break after the last
+                    // empty line. The newline splitter only emits lines whose endings it can see.
+                    if matches!(self.options.delimiter, Delimiter::Json) && remainder.ends_with(b"\n") {
+                        let separator = &data[chunk_offset + chunk.len()..];
+                        if separator.starts_with(b"\n") || separator.starts_with(b"\r\n") {
+                            buf.extend(prefix.as_bytes());
+                            buf.extend(self.options.output_delimiter.as_bytes());
+                        }
+                    }
                 }
             } else if produced_some {
                 buf.extend(self.options.output_delimiter.as_bytes());
@@ -1302,6 +1315,19 @@ impl<'a, D: Delimit> BlockScanner<'a, D> {
 /// follow mode merge window, as of `now`; zero means it is due for output.
 fn flush_wait(received: Instant, now: Instant, sync_interval: Duration) -> Duration {
     sync_interval.saturating_sub(now.saturating_duration_since(received))
+}
+
+/// Keeps the line break in a JSON separator at the end of a segment and drops the next object's indentation.
+/// The processor cannot rediscover that separator because the opening brace is in the next segment.
+fn scanned_data<'a>(segment: &'a SegmentBuf, delimiter: &Delimiter) -> &'a [u8] {
+    let data = segment.data();
+    if matches!(delimiter, Delimiter::Json) {
+        let separator = segment.trailing_delimiter();
+        if let Some(newline) = memchr::memrchr(b'\n', separator) {
+            return &data[..data.len() - separator.len() + newline + 1];
+        }
+    }
+    data
 }
 
 /// Returns the data of `segment`, a part of a log entry too large to be read at once, to be sent to the follow mode merger.
