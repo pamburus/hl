@@ -310,7 +310,7 @@ fn test_json_split_with_whitespace() {
     assert_eq!(iter.next(), Some(&b"{\"a\":1}"[..]));
     assert_eq!(iter.next(), Some(&b"  "[..]));
     assert_eq!(iter.next(), Some(&b"{\"b\":2}"[..]));
-    assert_eq!(iter.next(), Some(&b"\t{\"c\":3}"[..]));
+    assert_eq!(iter.next(), Some(&b"{\"c\":3}"[..]));
     assert_eq!(iter.next(), None);
 }
 

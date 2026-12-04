@@ -445,7 +445,7 @@ where
                 scope.spawn(closure!(clone existing_index, |_| {
                     for (sn, segment) in rxi.iter() {
                         let (stat, chronology, segment, hash) = match segment {
-                            Segment::Complete(segment) => {
+                            Segment::Complete(segment, _) => {
                                 let hash = Hash::WyHash(wyhash::wyhash(segment.data(), 0));
                                 let (stat, chronology) = existing_index
                                     .and_then(|index| Self::match_segment(index, sn, &hash))

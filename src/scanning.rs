@@ -293,6 +293,21 @@ impl Lookahead {
 
 // ---
 
+/// Describes what is known about the end of the buffer when searching after an emitted part.
+#[derive(Clone, Copy)]
+pub enum PartEnd {
+    More,
+    Live,
+    Eof,
+}
+
+impl PartEnd {
+    #[inline]
+    fn is_edge(self) -> bool {
+        !matches!(self, Self::More)
+    }
+}
+
 /// Defines a token delimiter search algorithm.
 pub trait Search {
     /// Searches for the delimiter in the buffer from the right.
@@ -349,6 +364,15 @@ pub trait Search {
     fn search_l_within(&self, buf: &[u8], start: bool, end: bool) -> Option<Range<usize>> {
         _ = end;
         self.search_l(buf, start)
+    }
+
+    /// Finds the first delimiter after an already emitted part.
+    ///
+    /// The last byte of the previous part can still decide a separator at the start of this one.
+    #[inline]
+    fn search_l_after(&self, buf: &[u8], start: bool, end: PartEnd, previous: Option<u8>) -> Option<Range<usize>> {
+        _ = previous;
+        self.search_l_within(buf, start, end.is_edge())
     }
 
     /// Returns the `start` of [`Search::search_l_within`] for the data after `buf`, where `start` is the one for `buf`.
@@ -436,6 +460,11 @@ impl Search for Box<dyn Search> {
     }
 
     #[inline(always)]
+    fn search_l_after(&self, buf: &[u8], start: bool, end: PartEnd, previous: Option<u8>) -> Option<Range<usize>> {
+        self.as_ref().search_l_after(buf, start, end, previous)
+    }
+
+    #[inline(always)]
     fn start_after(&self, buf: &[u8], start: bool) -> bool {
         self.as_ref().start_after(buf, start)
     }
@@ -478,6 +507,11 @@ impl Search for Arc<dyn Search> {
     }
 
     #[inline(always)]
+    fn search_l_after(&self, buf: &[u8], start: bool, end: PartEnd, previous: Option<u8>) -> Option<Range<usize>> {
+        self.as_ref().search_l_after(buf, start, end, previous)
+    }
+
+    #[inline(always)]
     fn start_after(&self, buf: &[u8], start: bool) -> bool {
         self.as_ref().start_after(buf, start)
     }
@@ -506,6 +540,25 @@ pub trait SearchExt: Search {
             searcher: self,
             buf,
             pos: 0,
+            trailing: buf.len(),
+            interior_end: buf.len(),
+        }
+    }
+
+    /// Splits the interior of a complete batch, using the scanner's separator for the last entry.
+    #[inline]
+    fn split_batch<'a, 'b>(&'a self, buf: &'b [u8], separator_len: usize) -> SplitIter<'a, 'b, Self>
+    where
+        Self: Sized,
+    {
+        let trailing = buf.len() - separator_len;
+        SplitIter {
+            searcher: self,
+            buf,
+            pos: 0,
+            trailing,
+            // The scanner can also explicitly resolve the final entry as unterminated.
+            interior_end: trailing.min(buf.len().saturating_sub(1)),
         }
     }
 }
@@ -517,26 +570,43 @@ pub struct SplitIter<'a, 'b, S: Search + ?Sized> {
     searcher: &'a S,
     buf: &'b [u8],
     pos: usize,
+    trailing: usize,
+    interior_end: usize,
 }
 
-impl<'a, 'b, S: Search> Iterator for SplitIter<'a, 'b, S> {
-    type Item = &'b [u8];
+impl<'b, S: Search> SplitIter<'_, 'b, S> {
+    pub(crate) fn data(&self) -> &'b [u8] {
+        self.buf
+    }
 
     #[inline]
-    fn next(&mut self) -> Option<Self::Item> {
+    pub(crate) fn next_entry(&mut self) -> Option<(&'b [u8], &'b [u8])> {
         if self.pos >= self.buf.len() {
             return None;
         }
 
         let buf = &self.buf[self.pos..];
-        let range = self.searcher.search_l(buf, true);
-        if let Some(range) = range {
-            self.pos += range.end;
-            Some(&buf[..range.start])
+        let trailing = self.trailing - self.pos;
+        // Keep subsequent bytes visible to the forward search, but accept only separators in the interior.
+        let interior = if self.pos < self.interior_end {
+            self.searcher
+                .search_l(buf, true)
+                .filter(|range| range.end <= self.interior_end - self.pos)
         } else {
-            self.pos = self.buf.len();
-            Some(buf)
-        }
+            None
+        };
+        let range = interior.unwrap_or(trailing..buf.len());
+        self.pos += range.end;
+        Some((&buf[..range.start], &buf[range]))
+    }
+}
+
+impl<'b, S: Search> Iterator for SplitIter<'_, 'b, S> {
+    type Item = &'b [u8];
+
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        self.next_entry().map(|(payload, _)| payload)
     }
 }
 
@@ -842,7 +912,9 @@ impl<const N: usize> From<&[u8; N]> for SegmentBuf {
 /// Incomplete segment contains a part of a token.
 #[derive(Debug, Eq, PartialEq)]
 pub enum Segment {
-    Complete(SegmentBuf),
+    /// The raw bytes of a batch and the length of its resolved trailing separator.
+    /// A zero length marks an unterminated final entry.
+    Complete(SegmentBuf, usize),
     /// Also holds the length of the delimiter the part ends with, zero unless it is the last part,
     /// and for the last part if the input ended without one.
     Incomplete(SegmentBuf, PartialPlacement, usize),
@@ -853,7 +925,7 @@ impl Segment {
     #[inline]
     pub fn data(&self) -> &[u8] {
         match self {
-            Self::Complete(buf) | Self::Incomplete(buf, ..) => buf.data(),
+            Self::Complete(buf, _) | Self::Incomplete(buf, ..) => buf.data(),
         }
     }
 
@@ -863,7 +935,7 @@ impl Segment {
         if let Some(placement) = placement {
             Self::Incomplete(buf, placement, delimiter)
         } else {
-            Self::Complete(buf)
+            Self::Complete(buf, delimiter)
         }
     }
 }
@@ -937,8 +1009,10 @@ pub struct ScannerIter<'a, 'b, D: Delimit> {
     placement: Option<PartialPlacement>,
     /// The `start` of [`Search::search_l_within`] for `next`, see [`Search::start_after`].
     start: bool,
+    /// The last byte of the part preceding `next`, if one was emitted.
+    previous: Option<u8>,
     pending: bool,
-    done: bool,
+    eof: bool,
     live: bool,
     /// Tests can signal delivery independently of the length returned by Read.
     #[cfg(test)]
@@ -972,8 +1046,9 @@ impl<'a, 'b, D: Delimit> ScannerIter<'a, 'b, D> {
             searcher: scanner.delimiter.clone().into_searcher(),
             placement: None,
             start: true,
+            previous: None,
             pending: false,
-            done: false,
+            eof: false,
             live: false,
             #[cfg(test)]
             delivery_edge: None,
@@ -1002,7 +1077,8 @@ impl<'a, 'b, D: Delimit> ScannerIter<'a, 'b, D> {
         // An incomplete token ends at the first delimiter, and the tokens after it start a new segment.
         // The rest of the token may follow the buffer, so its end is the end of the data only with `edge`.
         let found = if self.placement.is_some() {
-            self.searcher.search_l_within(buf, self.start, edge)
+            let end = if edge { PartEnd::Live } else { PartEnd::More };
+            self.searcher.search_l_after(buf, self.start, end, self.previous)
         } else {
             self.searcher.search_r(buf, edge)
         };
@@ -1022,6 +1098,7 @@ impl<'a, 'b, D: Delimit> ScannerIter<'a, 'b, D> {
     #[inline]
     fn next_part(&mut self) -> Option<PartialPlacement> {
         self.start = self.searcher.start_after(self.next.data(), self.start);
+        self.previous = self.next.data().last().copied();
         self.placement = self
             .placement
             .and(Some(PartialPlacement::Next))
@@ -1049,12 +1126,46 @@ impl<'a, 'b, D: Delimit> ScannerIter<'a, 'b, D> {
 
         Some(result)
     }
+
+    #[inline]
+    fn complete(&mut self, next: SegmentBuf, separator_len: usize) -> Segment {
+        let placement = self.placement.take().and(Some(PartialPlacement::Last));
+        self.pending = placement.is_some() && next.len() != 0;
+        self.start = true;
+        Segment::new(self.next.replace(next), placement, separator_len)
+    }
+
+    /// EOF can settle a deferred boundary, then leave a final unterminated entry to drain on the next call.
+    #[cold]
+    fn finish(&mut self) -> Option<Result<Segment>> {
+        let buf = self.next.data();
+        if !buf.is_empty() {
+            let found = if self.placement.is_some() {
+                self.searcher
+                    .search_l_after(buf, self.start, PartEnd::Eof, self.previous)
+            } else {
+                self.searcher.search_r(buf, true)
+            };
+            if let Some(range) = found
+                && let Some(next) = self.split_n(buf.len() - range.end)
+            {
+                return Some(Ok(self.complete(next, range.len())));
+            }
+        }
+        // An entry sent in parts always has a last part, even if it ends at the previous part boundary.
+        let placement = self.placement.take().and(Some(PartialPlacement::Last));
+        let result = self.next.replace(SegmentBuf::zero());
+        (result.len() != 0 || placement.is_some()).then(|| Ok(Segment::new(result, placement, 0)))
+    }
 }
 
 impl<'a, 'b, D: Delimit> Iterator for ScannerIter<'a, 'b, D> {
     type Item = Result<Segment>;
 
     fn next(&mut self) -> Option<Self::Item> {
+        if self.eof {
+            return self.finish();
+        }
         let bs = self.next.buf.len();
 
         loop {
@@ -1062,53 +1173,37 @@ impl<'a, 'b, D: Delimit> Iterator for ScannerIter<'a, 'b, D> {
             let end = bs;
             // Tokens left after an incomplete token are split before reading more input.
             let n = if std::mem::take(&mut self.pending) {
-                None
+                0
             } else {
                 match self.input.read(&mut self.next.buf[begin..end]) {
-                    Ok(n) => Some(n),
+                    Ok(0) => {
+                        self.eof = true;
+                        return self.finish();
+                    }
+                    Ok(n) => n,
                     Err(err) => {
-                        self.done = true;
                         return Some(Err(err.into()));
                     }
                 }
             };
 
-            self.next.size += n.unwrap_or(0);
+            self.next.size += n;
             let full = self.next.size == end;
 
-            let (next, placement, delimiter) = if n == Some(0) {
-                self.done = true;
-                (
-                    SegmentBuf::zero(),
-                    self.placement.take().and(Some(PartialPlacement::Last)),
-                    0,
-                )
-            } else {
-                match self.split(full, self.done || self.at_live_edge(full)) {
-                    Some((next, Some(delimiter))) => {
-                        self.pending = self.placement.is_some() && next.len() != 0;
-                        let result = (next, self.placement.and(Some(PartialPlacement::Last)), delimiter);
-                        self.placement = None;
-                        self.start = true;
-                        result
+            let (next, placement) = match self.split(full, self.at_live_edge(full)) {
+                Some((next, Some(delimiter))) => {
+                    return Some(Ok(self.complete(next, delimiter)));
+                }
+                Some((next, None)) => (next, self.next_part()),
+                None => {
+                    if !full {
+                        continue;
                     }
-                    Some((next, None)) => (next, self.next_part(), 0),
-                    None => {
-                        if !full {
-                            continue;
-                        }
-                        (self.scanner.sf.new_segment(), self.next_part(), 0)
-                    }
+                    (self.scanner.sf.new_segment(), self.next_part())
                 }
             };
 
-            let result = self.next.replace(next);
-            // A token split into parts always ends with its last part, empty if the input ended right after a whole part.
-            return if result.size != 0 || placement == Some(PartialPlacement::Last) {
-                Some(Ok(Segment::new(result, placement, delimiter)))
-            } else {
-                None
-            };
+            return Some(Ok(Segment::new(self.next.replace(next), placement, 0)));
         }
     }
 }
@@ -1137,35 +1232,26 @@ impl<'a, 'b, D: Delimit> ScannerJumboIter<'a, 'b, D> {
     }
 
     #[inline]
-    fn push(&mut self, buf: SegmentBuf, placement: PartialPlacement, delimiter: usize) {
-        self.fetched.push_back((buf, placement, delimiter));
-    }
-
-    #[inline]
-    fn pop(&mut self) -> Option<(SegmentBuf, PartialPlacement, usize)> {
-        self.fetched.pop_front()
-    }
-
-    #[inline]
-    fn can_complete(&self) -> bool {
-        !self.fetched.is_empty()
-            && self.fetched.front().map(|x| x.1) == Some(PartialPlacement::First)
-            && self.fetched.back().map(|x| x.1) == Some(PartialPlacement::Last)
-    }
-
-    #[inline]
-    fn complete(&mut self) -> Option<Result<Segment>> {
-        // One allocation of the exact size, filled part by part.
-        let total = self.fetched.iter().map(|(buf, ..)| buf.len()).sum();
-        let mut buf = Vec::with_capacity(total);
-        for (part, ..) in &self.fetched {
-            buf.extend_from_slice(part.data());
+    fn collect_part(
+        &mut self,
+        part: SegmentBuf,
+        placement: PartialPlacement,
+        separator_len: usize,
+        queued_len: usize,
+    ) -> Option<Segment> {
+        if placement != PartialPlacement::Last || !matches!(self.fetched.front(), Some((_, PartialPlacement::First, _)))
+        {
+            self.fetched.push_back((part, placement, separator_len));
+            return None;
         }
-        // The parts return to their pool.
-        self.fetched.clear();
 
-        // From<Vec<u8>> moves the joined Vec in, without another copy.
-        Some(Ok(Segment::Complete(SegmentBuf::from(buf))))
+        // Allocate once at the final size and return each part to its pool as it is copied.
+        let mut joined = Vec::with_capacity(queued_len + part.len());
+        for (part, ..) in self.fetched.drain(..) {
+            joined.extend_from_slice(part.data());
+        }
+        joined.extend_from_slice(part.data());
+        Some(Segment::Complete(SegmentBuf::from(joined), separator_len))
     }
 }
 
@@ -1174,7 +1260,7 @@ impl<'a, 'b, D: Delimit> Iterator for ScannerJumboIter<'a, 'b, D> {
 
     fn next(&mut self) -> Option<Self::Item> {
         loop {
-            if let Some((buf, placement, delimiter)) = self.pop() {
+            if let Some((buf, placement, delimiter)) = self.fetched.pop_front() {
                 return Some(Ok(Segment::Incomplete(buf, placement, delimiter)));
             }
             if let Some(next) = self.next.take() {
@@ -1187,11 +1273,11 @@ impl<'a, 'b, D: Delimit> Iterator for ScannerJumboIter<'a, 'b, D> {
                 let next = self.inner.next();
                 match next {
                     Some(Ok(Segment::Incomplete(buf, placement, delimiter))) => {
-                        total += buf.len();
-                        self.push(buf, placement, delimiter);
-                        if self.can_complete() {
-                            return self.complete();
+                        let len = buf.len();
+                        if let Some(segment) = self.collect_part(buf, placement, delimiter, total) {
+                            return Some(Ok(segment));
                         }
+                        total += len;
                         if placement == PartialPlacement::Last {
                             break;
                         }
@@ -1215,9 +1301,9 @@ impl<'a, 'b, D: Delimit> Iterator for ScannerJumboIter<'a, 'b, D> {
                             Some(Ok(Segment::Incomplete(buf, PartialPlacement::Last, delimiter)))
                                 if buf.len() == delimiter =>
                             {
-                                self.push(buf, PartialPlacement::Last, delimiter);
-                                if self.can_complete() {
-                                    return self.complete();
+                                if let Some(segment) = self.collect_part(buf, PartialPlacement::Last, delimiter, total)
+                                {
+                                    return Some(Ok(segment));
                                 }
                             }
                             next => self.next = next,

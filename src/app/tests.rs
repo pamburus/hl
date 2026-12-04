@@ -279,6 +279,36 @@ fn input_credits(readers: Vec<InputCredits>) -> InputCredits {
 /// A stream that returns each of its chunks in a read of its own, as a followed file does with data appended to it between reads.
 struct ChunkedReader(std::collections::VecDeque<Vec<u8>>);
 
+/// A cursor whose reads stop once at a specified delivery boundary.
+struct DeliveryReader {
+    data: Cursor<&'static [u8]>,
+    boundary: u64,
+}
+
+impl Read for DeliveryReader {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let remaining = self.boundary.saturating_sub(self.data.position());
+        let len = if remaining == 0 {
+            buf.len()
+        } else {
+            buf.len().min(remaining as usize)
+        };
+        self.data.read(&mut buf[..len])
+    }
+}
+
+impl std::io::Seek for DeliveryReader {
+    fn seek(&mut self, pos: std::io::SeekFrom) -> std::io::Result<u64> {
+        self.data.seek(pos)
+    }
+}
+
+impl crate::input::Meta for DeliveryReader {
+    fn metadata(&self) -> std::io::Result<Option<std::fs::Metadata>> {
+        self.data.metadata()
+    }
+}
+
 impl ChunkedReader {
     fn new(chunks: &[&[u8]]) -> Self {
         Self(chunks.iter().map(|chunk| chunk.to_vec()).collect())
@@ -308,7 +338,7 @@ fn joined_entries(segments: impl IntoIterator<Item = Segment>) -> Vec<String> {
     let mut open: Option<String> = None;
     for segment in segments {
         match segment {
-            Segment::Complete(buf) => entries.push(String::from_utf8_lossy(buf.data()).into_owned()),
+            Segment::Complete(buf, _) => entries.push(String::from_utf8_lossy(buf.data()).into_owned()),
             Segment::Incomplete(buf, placement, _) => {
                 let part = String::from_utf8_lossy(buf.data());
                 let entry = open.get_or_insert_default();
@@ -2147,7 +2177,7 @@ fn test_process_segments() {
 
     let log_data = r#"{"level":"info","msg":"test message","ts":"2023-12-07T20:07:05.949Z"}"#;
     let segment_buf = SegmentBuf::from(log_data.as_bytes());
-    let segment = Segment::Complete(segment_buf);
+    let segment = Segment::Complete(segment_buf, 0);
 
     txi.send((0, 0, 0, segment)).unwrap();
     drop(txi);
@@ -2294,7 +2324,7 @@ fn test_end_last_part(#[case] input: &[u8], #[case] output_delimiter: &str, #[ca
 #[rstest]
 #[case::complete(Segment::Complete(SegmentBuf::from(
     r#"{"level":"info","msg":"test","ts":"2023-12-07T20:07:05.949Z"}"#.as_bytes()
-)))]
+), 0))]
 #[case::incomplete(Segment::Incomplete(SegmentBuf::from(b"long"), PartialPlacement::First, 0))]
 fn test_process_segments_receiver_dropped(#[case] segment: Segment) {
     let mut opts = options();
@@ -3486,7 +3516,7 @@ fn test_block_scanner_continues_numbering_across_streams() {
     drop(txi);
 
     let text = |segment: &Segment| match segment {
-        Segment::Complete(buf) | Segment::Incomplete(buf, ..) => String::from_utf8_lossy(buf.data()).into_owned(),
+        Segment::Complete(buf, _) | Segment::Incomplete(buf, ..) => String::from_utf8_lossy(buf.data()).into_owned(),
     };
     let scanned = rxi
         .iter()
@@ -3649,6 +3679,82 @@ fn test_cat_passes_record_origin_across_segments() {
     );
 }
 
+/// Spec 006, JSON Objects: the opening brace establishes the cut before it,
+/// including when the worker only receives the preceding text and separator.
+#[rstest]
+#[case::lf("unparsed text\n  {\"msg\":\"m\"}\n", b"unparsed text\0{\"msg\":\"m\"}\0", 16..27, 12)]
+#[case::blank_crlf("unparsed text\r\n\r\n \t{\"msg\":\"m\"}\r\n", b"unparsed text\0\0{\"msg\":\"m\"}\0", 19..30, 12)]
+#[case::split_crlf("xxxxxxx\n\r\n{\"msg\":\"m\"}", b"xxxxxxx\0\0{\"msg\":\"m\"}\0", 10..21, 9)]
+#[case::blank_after_object("{\"msg\":\"m\"}\r\n\r\ntrailing", b"{\"msg\":\"m\"}\0\0trailing\0", 0..11, 12)]
+fn test_json_separator_output_and_origin(
+    #[case] data: &str,
+    #[case] expected: &[u8],
+    #[case] range: Range<u64>,
+    #[case] small_buffer: usize,
+    #[values(false, true)] jumbo: bool,
+    #[values(false, true)] follow: bool,
+) {
+    let (app, capture) = app_with_origin_capture(Options {
+        buffer_size: NonZeroUsize::new(if jumbo { small_buffer } else { 64 }).unwrap(),
+        delimiter: Delimiter::Json,
+        output_delimiter: "\0".into(),
+        follow,
+        ..options()
+    });
+    let mut output = Vec::new();
+    app.run(vec![input(data)], &mut output).unwrap();
+
+    assert_eq!(
+        *capture.origins.lock().unwrap(),
+        vec![(descriptor(0, "<stdin>"), range)]
+    );
+    assert_eq!(output, expected);
+}
+
+#[rstest]
+fn test_json_separator_does_not_leave_trailing_space(
+    #[values(7, 64)] buffer_size: usize,
+    #[values(false, true)] follow: bool,
+) {
+    let (app, _) = app_with_origin_capture(Options {
+        buffer_size: NonZeroUsize::new(buffer_size).unwrap(),
+        delimiter: Delimiter::Json,
+        output_delimiter: "\0".into(),
+        follow,
+        ..options()
+    });
+    let mut output = Vec::new();
+    app.run(vec![input("{\"a\":1} \n{\"a\":1}\n{\"b\":2}")], &mut output)
+        .unwrap();
+
+    assert_eq!(output, b"{\"a\":1}\0{\"a\":1}\0{\"b\":2}\0");
+}
+
+#[test]
+fn test_follow_waits_for_outer_json_brace_after_full_part() {
+    let (app, capture) = app_with_origin_capture(Options {
+        buffer_size: NonZeroUsize::new(7).unwrap(),
+        delimiter: Delimiter::Json,
+        input_format: Some(InputFormat::Json),
+        output_delimiter: "\0".into(),
+        follow: true,
+        ..options()
+    });
+    let stream = DeliveryReader {
+        data: Cursor::new(b"{\"a\":{}\n}\n{\"b\":2}\n"),
+        boundary: 8,
+    };
+    let input = InputHolder::new(InputReference::Stdin, Some(Box::new(stream)));
+    let mut output = Vec::new();
+    app.run(vec![input], &mut output).unwrap();
+
+    assert_eq!(output, b"{\"a\":{}\n}\0{\"b\":2}\0");
+    assert_eq!(
+        *capture.origins.lock().unwrap(),
+        vec![(descriptor(0, "<stdin>"), 0..9), (descriptor(0, "<stdin>"), 10..17)]
+    );
+}
+
 #[test]
 fn test_sort_passes_record_origin() {
     let (app, capture) = app_with_origin_capture(options().with_sort(true));
@@ -3687,7 +3793,7 @@ fn test_process_segments_passes_record_origin() {
 
     const A1: &str = r#"{"ts":"2024-01-25T19:10:02Z","msg":"a1"}"#;
     const B1: &str = r#"{"ts":"2024-01-25T19:10:01Z","msg":"b1"}"#;
-    let segment = |data: &str| Segment::Complete(SegmentBuf::from(data.as_bytes()));
+    let segment = |data: &str| Segment::Complete(SegmentBuf::from(data.as_bytes()), 0);
     txi.send((1, 0, 100, segment(B1))).unwrap();
     txi.send((0, 0, 200, segment(A1))).unwrap();
     drop(txi);
