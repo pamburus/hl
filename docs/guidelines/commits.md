@@ -52,7 +52,9 @@ This is a valid Conventional Commits footer and a GitHub closing keyword. Pull r
 
 Use `Refs: #N` in a commit footer when the pull request advances issue N and leaves work to do. List multiple issues on separate footer lines or separate them with commas in a `Refs:` footer.
 
-In the pull request description, add a standalone `Closes: #N` line for each issue resolved by a commit and an `Issue: #N` line for each issue left open. Each declared issue needs a corresponding footer in at least one commit. For standalone work, add `Issue: none`. Automated Dependabot pull requests are exempt.
+The following pull request requirements apply to human authors. CI skips issue-reference and follow-up validation for pull requests authored by GitHub bot accounts.
+
+In the pull request description, add a standalone `Closes: #N` line for each issue resolved by a commit and an `Issue: #N` line for each issue left open. Each declared issue needs a corresponding footer in at least one commit. For standalone work, add `Issue: none`.
 
 For every issue with a `Refs:` footer and no `Closes:` footer in the pull request, describe the remaining work in an unchecked Markdown checklist. Prefix each action with the issue number so CI can match it to the right issue.
 
@@ -63,7 +65,7 @@ Issue: #123
 - [ ] #123: Update the migration guide
 ```
 
-CI checks the description and commit footers when either changes. Reviewers check that the listed actions cover the work that remains. When squash merging, preserve the issue footers in the final commit message.
+For human-authored pull requests, CI checks the description and commit footers when either changes. Reviewers check that the listed actions cover the work that remains. When squash merging, preserve the issue footers in the final commit message.
 
 A `fix` commit for an unreleased regression SHOULD have a `Regressed-by: #N` footer when the cause is known, where N is the number of the pull request that landed the commit introducing the regression, not the hash of that commit. The pull request description links that pull request as well:
 

@@ -33,7 +33,7 @@ jobs:
         if: >-
           ${{ !cancelled() && steps.checkout.outcome == 'success' &&
               github.event_name == 'pull_request' &&
-              github.event.pull_request.user.login != 'dependabot[bot]' }}
+              github.event.pull_request.user.type != 'Bot' }}
         run: python3 scripts/check-pr-issues.py
 
       - name: Install uv
