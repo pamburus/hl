@@ -51,17 +51,14 @@ jobs:
       !github.event.pull_request.merged &&
       (github.event.action != 'unlabeled' || github.event.label.name == 'resolved') &&
       (github.event.action != 'edited' || github.event.changes.body)
-    # Each run covers everything, so a pending scan or status update can be replaced by a newer one of the same kind, but
-    # not a run for a reopened issue, a closed pull request or an edited description, which each carry a change to act on.
-    # The group is set on the job, so that a run skipped by the condition above does not replace a pending one.
+    # A run reads labels, issues and pull requests before it changes them, so runs go one at a time. Otherwise an older
+    # run could write what it read before a newer run wrote its own, such as In review after the pull request was closed
+    # and another run moved the issue back. Pending runs wait in a queue instead of replacing each other, because a run
+    # for a reopened issue, a closed pull request or an edited description carries a change that no later run knows.
+    # The group is set on the job, so that a run skipped by the condition above takes no place in the queue.
     concurrency:
-      group: >-
-        ${{ github.workflow }}-${{
-          (github.event.issue.number && format('issue-{0}', github.event.issue.number)) ||
-          ((github.event.action == 'closed' || github.event.action == 'edited') && format('run-{0}', github.run_id)) ||
-          (github.event_name == 'pull_request_target' && 'statuses') ||
-          'scan'
-        }}
+      group: ${{ github.workflow }}
+      queue: max
       cancel-in-progress: false
     runs-on: ubuntu-latest
     steps:
@@ -98,6 +95,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
+          # The account that github.token acts as.
+          ACTOR: github-actions
           UNLABELED: >-
             ${{ steps.label.outputs.unlabeled }}
             ${{ github.event.action == 'unlabeled' && github.event.issue.number || '' }}
