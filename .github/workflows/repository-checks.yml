@@ -97,4 +97,6 @@ jobs:
       - name: Check forward merges
         if: ${{ !cancelled() && steps.cargo-edit.outcome == 'success' }}
         timeout-minutes: 5
-        run: scripts/test-forward-merge.py
+        run: |
+          scripts/test-forward-merge.py
+          bash build/ci/test-close-forward-merge.sh
