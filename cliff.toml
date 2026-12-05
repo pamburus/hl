@@ -29,16 +29,17 @@ body = """
 
 {#- Joins the pull requests of a line with the pull requests that fix regressions they introduced.
     Each item of regressions is "<cause>><fix>", for example "#N>#M" for cause N and fix M. A fix of a fix is joined
-    too, because the commits are in order, so a fix comes after its cause. -#}
+    too, whatever the order of the commits: the pass is repeated once per item, as a chain of fixes is no longer than
+    the list. -#}
 {%- macro join_prs(prs, regressions) -%}
     {%- set_global all = prs -%}
-    {%- for regression in regressions -%}
-        {%- set pair = regression | split(pat=">") -%}
-        {%- if pair | first in all -%}
-            {%- if pair | last not in all -%}
+    {%- for _ in regressions -%}
+        {%- for regression in regressions -%}
+            {%- set pair = regression | split(pat=">") -%}
+            {%- if pair | first in all and pair | last not in all -%}
                 {%- set_global all = all | concat(with=pair | last) -%}
             {%- endif -%}
-        {%- endif -%}
+        {%- endfor -%}
     {%- endfor -%}
     {{- all | join(sep=", ") -}}
 {%- endmacro -%}
