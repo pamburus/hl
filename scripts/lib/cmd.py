@@ -44,14 +44,15 @@ def installed(name: str) -> str:
     return path
 
 
-def _run(args: tuple[str, ...], *, quiet: bool) -> subprocess.CompletedProcess[str]:
-    """Run a command and capture its output, after what has been printed to stdout."""
+def _run(args: tuple[str, ...], *, quiet: bool, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+    """Run a command and capture its output, after what has been printed to stdout, in `env` if it is given."""
     sys.stdout.flush()
     return subprocess.run(
         args,
         check=False,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL if quiet else None,
+        env=env,
         **UTF8,
     )
 
@@ -65,9 +66,12 @@ def try_output(*args: str, quiet: bool = False) -> str | None:
     return proc.stdout if proc.returncode == 0 else None
 
 
-def output(*args: str) -> str:
-    """Return the output of a command, which writes its errors to stderr, or exit with its status if it fails."""
-    proc = _run(args, quiet=False)
+def output(*args: str, env: dict[str, str] | None = None) -> str:
+    """Return the output of a command, which writes its errors to stderr, or exit with its status if it fails.
+
+    The command runs in `env` if it is given.
+    """
+    proc = _run(args, quiet=False, env=env)
     if proc.returncode != 0:
         sys.exit(proc.returncode)
     return proc.stdout

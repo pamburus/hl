@@ -21,6 +21,8 @@ just fix
 
 [`lint-spelling.py`](lint-spelling.py) checks the spelling of the files of the repository, including the hidden ones such as the workflows, with [typos](https://github.com/crate-ci/typos). It takes its files from the same list as `lint-python.py` and `lint-shell.py`, and [`.typos.toml`](../.typos.toml) lists the files it leaves out, such as those that speckit generates, so that typos skips them too when it runs on its own, as in an editor. The words that are spelled so on purpose are listed there, each for the type of the files it occurs in. typos is pinned in the script, so `just lint-spelling` and the CI workflow run the same version.
 
+[`test-lint-files.py`](test-lint-files.py) lists the files of a test repository, as the linters do, with `GIT_INDEX_FILE` set to the index of another repository, as a git hook can have it, and checks that the list leaves out the files that only the other index tracks. It is part of `just ci` (`just test-lint-files`), and the repository checks workflow runs it.
+
 ## stress-test.py
 
 Runs a built `hl` on large inputs in each of its modes (`cat`, sorting a file, stdin or a gzip file, following stdin or a file). Each case runs at two sizes, the second 4 times the first, and checks three things:
