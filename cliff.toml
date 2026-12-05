@@ -75,7 +75,9 @@ body = """
 
 {#- A commit with a `Regressed-by: #N` footer, where pull request N is in this release, is listed on the line of
     pull request N. A fix gets no line of its own; any other commit keeps its line, so that its change is not lost.
-    That includes the other commits of a fix pull request landed as a merge commit. -#}
+    That includes the other commits of a fix pull request landed as a merge commit. A fix keeps its line too when
+    following the footers back from it never leads to a pull request with a commit that is no such fix, as with a fix
+    that names itself or fixes that name each other. -#}
 {%- set_global release_prs = [] -%}
 {%- for commit in commits -%}
     {%- set pr_num = self::pr_of(message=commit.message) -%}
@@ -83,20 +85,44 @@ body = """
         {%- set_global release_prs = release_prs | concat(with=pr_num) -%}
     {%- endif -%}
 {%- endfor -%}
-{%- set_global regressions = [] -%}
-{%- set_global regression_fixes = [] -%}
+{#- Each item of causes is "<cause>><fix>", and each item of fix_causes is "<commit id>:<cause>><fix>" for a fix.
+    The pull requests of the commits that are no fixes start the list of those that reach a line. -#}
+{%- set_global causes = [] -%}
+{%- set_global fix_causes = [] -%}
+{%- set_global fix_commits = [] -%}
+{%- set_global reached = [] -%}
 {%- for commit in commits -%}
     {%- set fix_pr = self::pr_of(message=commit.message) -%}
     {%- if fix_pr != "" -%}
         {%- for footer in commit.footers | default(value=[]) -%}
             {%- set cause = footer.value | trim -%}
             {%- if footer.token == "Regressed-by" and cause in release_prs -%}
-                {%- set_global regressions = regressions | concat(with=cause ~ ">" ~ fix_pr) -%}
+                {%- set_global causes = causes | concat(with=cause ~ ">" ~ fix_pr) -%}
                 {%- if commit.group is containing("Fixed") -%}
-                    {%- set_global regression_fixes = regression_fixes | concat(with=commit.id) -%}
+                    {%- set_global fix_causes = fix_causes | concat(with=commit.id ~ ":" ~ cause ~ ">" ~ fix_pr) -%}
+                    {%- set_global fix_commits = fix_commits | concat(with=commit.id) -%}
                 {%- endif -%}
             {%- endif -%}
         {%- endfor -%}
+        {%- if commit.id not in fix_commits -%}
+            {%- set_global reached = reached | concat(with=fix_pr) -%}
+        {%- endif -%}
+    {%- endif -%}
+{%- endfor -%}
+{#- Fixes reach a line through the pull requests that already do, as join_prs joins them to a line. Only the
+    regressions from those are joined, and a fix is listed only on the lines they join it to. -#}
+{%- set_global reached = self::join_prs(prs=reached, regressions=causes) | split(pat=", ") -%}
+{%- set_global regressions = [] -%}
+{%- for item in causes -%}
+    {%- if item | split(pat=">") | first in reached -%}
+        {%- set_global regressions = regressions | concat(with=item) -%}
+    {%- endif -%}
+{%- endfor -%}
+{%- set_global regression_fixes = [] -%}
+{%- for item in fix_causes -%}
+    {%- set parts = item | split(pat=":") -%}
+    {%- if parts | last in regressions -%}
+        {%- set_global regression_fixes = regression_fixes | concat(with=parts | first) -%}
     {%- endif -%}
 {%- endfor -%}
 {%- set_global listed_commits = [] -%}
