@@ -405,6 +405,33 @@ def index_info(data: bytes, what: str, variables: dict[str, str] | None = None) 
         raise MergeError(msg)
 
 
+def ignored_in_way(tree: str) -> list[str]:
+    """Return the ignored files of the work tree that the step to the merge in a tree would replace.
+
+    Git refuses to replace an untracked file, but replaces an ignored one, which would be lost: one at the path of a
+    file of the tree, one where the tree has a directory, and one in a directory where the tree has a file.
+    """
+    listed = fields(git("ls-files", "--others", "--ignored", "--exclude-standard", "-z"))
+    # A directory that git does not enter, such as a repository of its own, is listed with a slash at the end.
+    ignored = [path.removesuffix("/") for path in listed]
+    if not ignored:
+        return []
+    # Where the file system ignores case, as git records in core.ignorecase, paths that differ in case are one file.
+    ignorecase = try_output("git", "config", "--type=bool", "core.ignorecase", quiet=True) == "true\n"
+    fold = str.casefold if ignorecase else str
+    files = {fold(path) for path in fields(git("ls-tree", "-r", "--name-only", "-z", tree))}
+
+    def parents(path: str) -> Iterator[str]:
+        return (path[:i] for i, char in enumerate(path) if char == "/")
+
+    dirs = {parent for path in files for parent in parents(path)}
+
+    def in_way(path: str) -> bool:
+        return path in files or path in dirs or any(parent in files for parent in parents(path))
+
+    return [path for path in ignored if in_way(fold(path))]
+
+
 def start(source: str, label: str) -> str:
     """Start the merge of the source, from copies of the merge base, the target and the source with the same versions.
 
@@ -426,6 +453,8 @@ def start(source: str, label: str) -> str:
     # refuses the step, and changes nothing, if the branch moved on since the copies were made, or a change in the way
     # was made meanwhile.
     tree, entries, messages = merge_trees(base, ours, theirs, label)
+    message = "these ignored files are in the way of the merge, so it is not started; move them away:"
+    require_none(message, ignored_in_way(tree))
     try:
         git("read-tree", "-m", "-u", head, tree)
     except MergeError as error:
