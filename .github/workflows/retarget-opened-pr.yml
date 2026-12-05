@@ -1,0 +1,45 @@
+---
+name: Retarget pull requests to develop
+
+# The master branch holds only the latest release and is updated solely by the release workflow, but it stays the
+# default branch, so GitHub offers it as the base for new pull requests. This job moves such pull requests to develop,
+# where changes are integrated. Pull requests from develop, stable or a release branch of this repository cannot be moved
+# there, and master receives their changes through releases, so they are closed instead.
+#
+# The repository Actions policy must allow pull_request_target for this file. Keep this job on trusted default-branch
+# code. The pull request supplies only its number. Never fetch its code or artifacts in this job.
+
+"on":
+  pull_request_target:
+    types: [opened]
+    branches: [master]
+
+permissions:
+  contents: read
+
+jobs:
+  retarget:
+    name: Retarget to develop
+    concurrency: retarget-pr-${{ github.event.pull_request.number }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the default branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Generate GitHub App token
+        id: generate-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ secrets.APP_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+          permission-pull-requests: write
+
+      - name: Change base branch to develop or close
+        run: bash build/ci/retarget-prs.sh "${REPO:?}" "${PR_NUMBER:?}"
+        env:
+          GH_TOKEN: ${{ steps.generate-token.outputs.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}

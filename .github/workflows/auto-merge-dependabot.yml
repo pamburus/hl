@@ -2,21 +2,18 @@
 name: Auto-merge Dependabot PRs
 
 "on":
-  pull_request_target:
+  pull_request:
     types: [opened, synchronize, reopened]
     branches: [develop, stable, "release/**"]
 
-permissions:
-  contents: read
-  pull-requests: write
+permissions: {}
 
 jobs:
   auto-merge:
     runs-on: ubuntu-latest
-    if: github.event.pull_request.user.login == 'dependabot[bot]'
-    permissions:
-      contents: read
-      pull-requests: write
+    if: >
+      github.event.pull_request.user.login == 'dependabot[bot]' &&
+      github.event.pull_request.head.repo.full_name == github.repository
     steps:
       - name: Generate GitHub App Token
         id: generate-token
