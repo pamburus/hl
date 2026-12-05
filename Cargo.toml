@@ -106,7 +106,6 @@ sha2 = "0.11"
 shellwords = "1"
 signal-hook = "0.4"
 snap = "1"
-static_assertions = "1"
 stats_alloc = "0.1"
 strsim = "0.11"
 strum = { version = "0.28", features = ["derive"] }
@@ -129,7 +128,7 @@ wyhash = "0.6"
 yaml = { package = "yaml-peg", version = "1" }
 
 [workspace.package]
-version = "0.36.6-alpha.2"
+version = "0.36.6-alpha.3"
 edition = "2024"
 repository = "https://github.com/pamburus/hl"
 license = "MIT"
@@ -201,7 +200,6 @@ sha2.workspace = true
 shellwords.workspace = true
 signal-hook.workspace = true
 snap.workspace = true
-static_assertions.workspace = true
 strsim.workspace = true
 strum.workspace = true
 styled-help.workspace = true

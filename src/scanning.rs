@@ -604,7 +604,7 @@ impl SegmentBuf {
     }
 
     #[inline]
-    fn resetted(mut self) -> Self {
+    fn into_reset(mut self) -> Self {
         self.reset();
         self
     }
@@ -698,7 +698,7 @@ impl SegmentBufFactory {
     #[inline]
     pub fn new_segment(&self) -> SegmentBuf {
         match self.recycled.pop() {
-            Some(buf) => buf.resetted(),
+            Some(buf) => buf.into_reset(),
             None => SegmentBuf::new(self.buf_size),
         }
     }

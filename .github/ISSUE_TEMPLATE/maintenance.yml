@@ -1,0 +1,23 @@
+name: Project Maintenance
+description: Propose work on CI, tests, dependencies, or project internals
+body:
+  - type: dropdown
+    id: maintenance-area
+    attributes:
+      label: Maintenance Area
+      options:
+        - CI
+        - Testing
+        - Refactoring
+        - Dependencies
+        - Maintenance
+    validations:
+      required: true
+
+  - type: textarea
+    id: maintenance-task
+    attributes:
+      label: Maintenance Task
+      description: Explain what should change and why. Name the concrete change or outcome in the title.
+    validations:
+      required: true

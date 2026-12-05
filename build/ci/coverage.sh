@@ -30,6 +30,7 @@ function executables() {
     | grep -v dSYM -
 }
 
+# shellcheck disable=SC2207 # Each executable path is a separate word, and the paths have no spaces.
 LLVM_COV_FLAGS=(
     "${IGNORE[@]/#/--ignore-filename-regex=}"
     "--instr-profile=${PROFDATA_FILE:?}"
@@ -37,6 +38,7 @@ LLVM_COV_FLAGS=(
 )
 
 function clean() {
+    # shellcheck disable=SC2086 # The profile pattern is a glob to expand.
     rm -f \
         ${LLVM_PROFILE_PATTERN:?} \
         crates/*/${LLVM_PROFILE_PATTERN:?}
@@ -72,6 +74,7 @@ function test() {
     echo "level=info" | ${MAIN_EXECUTABLE:?} --config - sample/prometheus.log -P -q 'level=x' 2> /dev/null > /dev/null || true
     HL_PAGER=/nonexistent/pager/command HL_DEBUG_LOG=debug ${MAIN_EXECUTABLE:?} --config - sample/prometheus.log --paging always 2>&1 | head -n 1 > /dev/null
     HL_PAGER=cat HL_DEBUG_LOG=debug ${MAIN_EXECUTABLE:?} --config - sample/prometheus.log --paging always 2>&1 | head -n 5 > /dev/null
+    # shellcheck disable=SC2209 # Sets the pager for the command, which is the point.
     PAGER=cat ${MAIN_EXECUTABLE:?} --config - sample/prometheus.log --paging always 2>&1 | head -n 3 > /dev/null
     # Test stdin as explicit file argument (-) and follow mode without pager
     echo '{"level":"info","msg":"test"}' | ${MAIN_EXECUTABLE:?} --config - - --color never > /dev/null
@@ -134,6 +137,7 @@ function test() {
 }
 
 function merge() {
+    # shellcheck disable=SC2086 # The profile pattern is a glob to expand.
     "${LLVM_BIN:?}/llvm-profdata" merge \
         -o ${PROFDATA_FILE:?} \
         -sparse \

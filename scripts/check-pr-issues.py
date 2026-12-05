@@ -1,0 +1,69 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.12"
+# dependencies = []
+# ///
+"""Check that a pull request and its commit footers account for the same issues."""
+
+import json
+import os
+import re
+import sys
+from collections.abc import Iterable
+from pathlib import Path
+
+from lib.cmd import output, warn
+from lib.git import fields
+
+ISSUE = re.compile(r"^Issue: (#(?:[1-9][0-9]*)|none)[ \t]*$", re.MULTILINE)
+CLOSING = re.compile(r"^Closes: (#[1-9][0-9]*)[ \t]*$", re.MULTILINE)
+REFERENCES = re.compile(r"^Refs: (#[1-9][0-9]*(?:,[ \t]*#[1-9][0-9]*)*)[ \t]*$", re.MULTILINE)
+TASK = re.compile(r"^[ \t]*[-*+] \[ \] (#[1-9][0-9]*):[ \t]*\S", re.MULTILINE)
+
+
+def validate(body: str, trailers: Iterable[str]) -> list[str]:
+    """Return errors in the PR declaration, commit footers, or follow-up checklist."""
+    declared = set(ISSUE.findall(body))
+    declared_closed = set(CLOSING.findall(body))
+    declared.update(declared_closed)
+    if not declared:
+        return ["Add an Issue: #N line for each issue, or Issue: none for standalone work."]
+    if "none" in declared and len(declared) > 1:
+        return ["Use Issue: none only for standalone work."]
+
+    declared.discard("none")
+    closed: set[str] = set()
+    referenced: set[str] = set()
+    for block in trailers:
+        closed.update(CLOSING.findall(block))
+        for numbers in REFERENCES.findall(block):
+            referenced.update(re.split(r",[ \t]*", numbers))
+
+    recorded = closed | referenced
+    tasks = set(TASK.findall(body))
+    errors = [f"Add Closes: {issue} or Refs: {issue} to a commit footer." for issue in sorted(declared - recorded)]
+    errors.extend(f"Add Issue: {issue} to the pull request description." for issue in sorted(recorded - declared))
+    errors.extend(f"Use Closes: {issue} in the pull request description." for issue in sorted(closed - declared_closed))
+    errors.extend(f"Add Closes: {issue} to a commit footer." for issue in sorted(declared_closed - closed))
+    errors.extend(
+        f"Add an unchecked follow-up item for {issue} using '- [ ] {issue}: action'."
+        for issue in sorted((declared & referenced) - closed - tasks)
+    )
+    return errors
+
+
+def main() -> None:
+    """Read the pull request event and check the commits it introduces."""
+    event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
+    pr = event["pull_request"]
+    revision_range = f"{pr['base']['sha']}..{pr['head']['sha']}"
+    trailers = fields(output("git", "log", "-z", "--format=%(trailers:only,unfold)", revision_range))
+    errors = validate((pr["body"] or "").replace("\r\n", "\n"), trailers)
+    for error in errors:
+        warn(error)
+    if errors:
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

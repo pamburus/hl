@@ -60,7 +60,12 @@ jobs:
         run: cargo +nightly fmt --check --verbose --all
 
       - name: markdownlint-cli2-action
-        uses: DavidAnson/markdownlint-cli2-action@696eb3f2509270d7b882d2aa68347bc676e7af34 # v25.0.0
+        uses: DavidAnson/markdownlint-cli2-action@3ce8f712b5d8f31acd8e201be6d97e3d2bb23eb7 # v25.1.0
+
+      # The result does not depend on the platform, so one run is enough.
+      - name: Lint YAML files with yamllint
+        if: runner.os == 'Linux'
+        run: git ls-files -z -- '*.yml' '*.yaml' .yamllint | xargs -0 pipx run yamllint==1.38.0 --no-warnings --format github
 
       - name: Run Check
         run: cargo check --locked --workspace
@@ -119,10 +124,6 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
 
-    env:
-      # Warnings are checked with the main toolchain, older ones may report different ones.
-      RUSTFLAGS: ""
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -166,6 +167,12 @@ jobs:
         with:
           tool: rustfilt@${{ env.RUSTFILT_VERSION }}
 
+      - name: Install uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          # The scripts have no dependencies, so there is nothing to cache.
+          enable-cache: false
+
       - name: Generate code coverage
         run: |
           make coverage
@@ -183,7 +190,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install Nix
-        uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31.11.5
+        uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
 
       - name: Cache Nix store
         uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
