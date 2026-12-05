@@ -56,6 +56,9 @@ lines do over several forward merges.
   file in conflict, which it resolves, and a commit that fails once made, which gives no ways to go on
 * a merge whose merge base cannot be found: git's error gives the ways to go on
 * a merge that an untracked file stops: the script ends it, with the work tree as it was, and offers no `--continue`
+* a merge that ignored files are in the way of, at the path of a file of the source, at that of a directory of it, in a
+  directory where it has a file, and at the path of a file in other case where case is ignored: the script names them,
+  does not start the merge, and keeps them
 * a merge whose manifests cannot be resolved: the script says so, gives the ways to go on, and an abort undoes it;
   once the manifest is fixed in a merge made again, `--continue` finishes it
 * a merge with a change in the index that the work tree undoes: the script refuses it
@@ -1416,6 +1419,49 @@ def merge_blocked(repo: Repo, failures: list[str]) -> None:
     repo.must("git", "switch", "--quiet", "develop")
 
 
+def merge_ignored(repo: Repo, failures: list[str]) -> None:
+    """Merge files of stable over ignored ones, which the script refuses, leaving no merge to go on with.
+
+    The files of stable are at the path of an ignored file, at that of an ignored directory, in a directory where an
+    ignored file is, and at the path of an ignored file in other case, on a file system that ignores case, as git
+    records in core.ignorecase, which is set for the case, so that it runs the same everywhere. An ignored file that is
+    not in the way is not named.
+    """
+    case = "ignored file"
+    repo.must("git", "switch", "--quiet", "stable")
+    (repo.path / "logs").mkdir()
+    for path in ("notes.log", "cache", "logs/today.log", "shout.log"):
+        repo.write(path, "stable\n")
+    repo.commit("fix: add files that are ignored elsewhere (#7)")
+    repo.must("git", "switch", "--quiet", "--create", "merge-ignored", "develop")
+    exclude = repo.git_path("info/exclude")
+    exclude.parent.mkdir(exist_ok=True)
+    exclude.write_text("*.log\ncache\nlogs\n", **UTF8)
+    ignorecase = repo.run("git", "config", "core.ignorecase").stdout.strip()
+    repo.must("git", "config", "core.ignorecase", "true")
+    (repo.path / "cache").mkdir()
+    local = ("notes.log", "other.log", "cache/kept", "logs", "SHOUT.log")
+    for path in local:
+        repo.write(path, "local\n")
+    proc = repo.merge("stable", "--into", "develop")
+    check(failures, case, "the exit status", proc.returncode, 1)
+    expected = "the merge, so it is not started; move them away:\n  SHOUT.log\n  cache/kept\n  logs\n  notes.log\n"
+    check_error(failures, case, expected, proc)
+    check_merging(repo, failures, case, expected=False)
+    check(failures, case, "--continue", "offered" if "--continue" in proc.stderr else "not offered", "not offered")
+    check(failures, case, "the changes", repo.must("git", "status", "--porcelain"), "")
+    # A file that the merge replaced with a directory, or removed with its own directory, cannot be read.
+    kept = {path: repo.read(path) if (repo.path / path).is_file() else None for path in local}
+    check(failures, case, "the ignored files", kept, dict.fromkeys(local, "local\n"))
+    repo.must("git", "clean", "--quiet", "--force", "-d", "-X", "--", *local)
+    exclude.unlink()
+    if ignorecase:
+        repo.must("git", "config", "core.ignorecase", ignorecase)
+    else:
+        repo.must("git", "config", "--unset", "core.ignorecase")
+    repo.must("git", "switch", "--quiet", "develop")
+
+
 def merge_unresolvable(repo: Repo, failures: list[str]) -> None:
     """Merge a requirement of stable that cargo cannot resolve with a pin of develop, and abort the merge."""
     case = "unresolvable"
@@ -1461,6 +1507,7 @@ def main() -> int:
                 merge_conflict,
                 merge_unrelated,
                 merge_blocked,
+                merge_ignored,
                 merge_unresolvable,
                 merge_staged,
                 merge_hook,
