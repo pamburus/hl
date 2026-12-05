@@ -34,9 +34,33 @@ Mark a change that breaks compatibility for hl users with `!` before the colon, 
 
 See [Commit types](#commit-types) for how to choose a type.
 
-Describe the effect of the change in terms readers can recognize, such as a command-line flag, configuration option, or output format. For internal changes, briefly describe the effect on the workflow or component. Omit implementation details such as function names and line numbers, along with test counts, CI status, and code quality metrics.
+Describe the effect of the change in terms readers can recognize, such as a command-line flag, configuration option, or output format. For internal changes, briefly describe the effect on the workflow or component. Omit implementation details such as function names and line numbers. Leave out how the change was tested or verified, and statistics about it, such as the number of commits, files, lines or tests. Measurements that a performance change is about, such as timings and input sizes, belong in it. Format lists and references as [Lists and references](#lists-and-references) describes.
 
 For example, `fix(parser): accept timestamps with microsecond precision` tells readers which input now works.
+
+## Lists and references
+
+These rules apply to commit messages, pull request descriptions, issues and comments:
+
+* In the body of a message, description, issue or comment, write several items as a bullet list with one item per line, and nest the parts of an item under it. Do not list them inline in a sentence, in parentheses or as a run of comma-separated references. A subject or title is one line, and may name a few items inline, since the release notes show only the subject of a commit.
+* In text that GitHub renders, such as pull request descriptions, issues and comments, list pull requests and issues as bare references, one per line. GitHub shows the title of each, so a title written next to the reference appears twice:
+
+  ```markdown
+  * #N
+  * #M
+  ```
+
+  Commit messages are read in `git log` and in the release notes, where a reference shows no title, so describe each item there in words.
+
+The lines that [Issue references](#issue-references) defines keep their own format, because CI reads them as they are written there:
+
+* commit footers
+* the `Closes:` and `Issue:` lines of a pull request description
+* its checklist of remaining actions
+
+## Pull request descriptions
+
+Describe the problem the pull request addresses, what it changes, and how it was verified, such as the checks that were run. Leave out statistics about the change, such as the number of commits, files, lines, tests or checks, CI status, which GitHub shows next to the description, and code quality metrics. The same holds for comments on pull requests and issues. The only numbers that belong in the verification are results a check is about, such as timings from a benchmark comparison.
 
 ## How pull requests land
 
