@@ -38,6 +38,15 @@ Describe the effect of the change in terms readers can recognize, such as a comm
 
 For example, `fix(parser): accept timestamps with microsecond precision` tells readers which input now works.
 
+## How pull requests land
+
+A pull request lands squashed, so that its line gets one commit with one message for the release notes, including the commits pushed during review.
+
+Two kinds of pull requests land as merge commits instead, because squashing them would lose what each of their commits records:
+
+* A forward merge, see [Fixes for released lines](branches-and-versioning.md#fixes-for-released-lines).
+* A backport of several commits, each made with `git cherry-pick -x` as described in [Issue references](#issue-references), so that each keeps its record of the original commit and its own footers.
+
 ## Issue references
 
 A commit that resolves an issue MUST end with a `Closes: #N` footer, one per resolved issue:
