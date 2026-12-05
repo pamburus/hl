@@ -48,10 +48,16 @@ jobs:
           token: ${{ steps.generate-token.outputs.token }}
 
       - name: Install Nix
-        uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31.11.1
+        uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31.11.3
 
       - name: Update flake.lock
         run: nix flake update
+
+      # One pull request branch per target, so that runs for different targets do not overwrite each other's pull
+      # request. Slashes are replaced because the `update-*` branch filter of other workflows does not match them.
+      - name: Choose pull request branch
+        id: pr-branch
+        run: echo "name=update-flake-lock-${TARGET_BRANCH//\//-}" >> "${GITHUB_OUTPUT}"
 
       - name: Create pull request for flake.lock update
         id: create-pr
@@ -60,7 +66,7 @@ jobs:
           token: ${{ steps.generate-token.outputs.token }}
           base: ${{ env.TARGET_BRANCH }}
           commit-message: "chore(deps): update nix flake dependencies"
-          branch: update-flake-lock
+          branch: ${{ steps.pr-branch.outputs.name }}
           title: "chore(deps): update flake.lock"
           body: "This pull request updates the flake.lock file with the latest flake inputs."
           author: "missionis[bot] <234988995+missionis[bot]@users.noreply.github.com>"
