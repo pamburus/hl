@@ -28,15 +28,18 @@ Environment:
   EDITED_PR      number of a pull request whose description has just been edited
   PREVIOUS_BODY  description of EDITED_PR before the edit
   BODY           description of EDITED_PR after the edit
+  ACTOR          login of the account that the token acts as, which an issue reopened by setting its status is closed
+                 again for; such an issue is left open when this is not set
   DRY_RUN        print the changes instead of making them when set to 1
 
 Issue statuses are in public preview and may change, so a failure here should not block the labeling.
 """
 
 import argparse
+import json
 import os
 import sys
-from typing import TypedDict, cast
+from typing import NotRequired, TypedDict, cast
 
 from lib.cmd import line_buffered, output, try_output, warn
 from lib.issues.edits import Edits, by_number
@@ -74,11 +77,25 @@ PR_QUERY = f"""
 query($owner: String!, $name: String!, $number: Int!) {{
     repository(owner: $owner, name: $name) {{ pullRequest(number: $number) {{ {PR_FIELDS} }} }}
 }}"""
+# The state of an issue, with the number of times it has been closed or reopened, and the last two of these events.
+STATE_FIELDS = """state
+    timelineItems(itemTypes: [CLOSED_EVENT, REOPENED_EVENT], last: 2) {
+        totalCount
+        nodes {
+            __typename
+            ... on ClosedEvent { stateReason duplicateOf { ... on Issue { id } } }
+            ... on ReopenedEvent { actor { login } }
+        }
+    }"""
+STATE_QUERY = f"query($issue: ID!) {{ node(id: $issue) {{ ... on Issue {{ {STATE_FIELDS} }} }} }}"
 SET_STATUS_MUTATION = (
     "mutation($issue: ID!, $status: ID!) "
-    "{ setIssueStatus(input: {issueId: $issue, statusId: $status}) { clientMutationId } }"
+    f"{{ node: setIssueStatus(input: {{issueId: $issue, statusId: $status}}) {{ issue {{ {STATE_FIELDS} }} }} }}"
 )
-STATE_QUERY = "query($issue: ID!) { node(id: $issue) { ... on Issue { state } } }"
+CLOSE_MUTATION = (
+    "mutation($issue: ID!, $reason: IssueClosedStateReason, $duplicate: ID) "
+    "{ closeIssue(input: {issueId: $issue, stateReason: $reason, duplicateIssueId: $duplicate}) { clientMutationId } }"
+)
 REQUIRED = ("In review", "In progress", "Todo")
 
 
@@ -164,14 +181,50 @@ class PullRequest(TypedDict):
     commits: Commits
 
 
+class Duplicate(TypedDict):
+    """The issue that a closed issue duplicates."""
+
+    id: str
+
+
+class Actor(TypedDict):
+    """The account that made an event."""
+
+    login: str
+
+
+class Event(TypedDict):
+    """An event that closed or reopened an issue, with the reason and the duplicate if it closed it, or the actor."""
+
+    __typename: str
+    stateReason: NotRequired[str | None]
+    duplicateOf: NotRequired[Duplicate | None]
+    actor: NotRequired[Actor | None]
+
+
+class Events(TypedDict):
+    """The last events that closed or reopened an issue, and the number of all of them."""
+
+    totalCount: int
+    nodes: list[Event]
+
+
+class State(TypedDict):
+    """The state of an issue, and the events that closed or reopened it."""
+
+    state: str
+    timelineItems: Events
+
+
 class Sync:
     """Sets the statuses of the open issues of a repository."""
 
-    def __init__(self, repo: str, label: str, edits: Edits) -> None:
+    def __init__(self, repo: str, label: str, edits: Edits, actor: str) -> None:
         """Read the statuses and the open issues of a repository, exiting if a status that the rules set is missing."""
         self.repo = repo
         self.label = label
         self.edits = edits
+        self.actor = actor
         self.closing = closing_pattern(repo)
 
         # Statuses mapped to their node ID, and the statuses of closed issues.
@@ -258,25 +311,65 @@ class Sync:
     def set_status(self, number: str, name: str, reason: str) -> None:
         """Set the status of an open issue unless it already has it.
 
-        Setting a status of open issues reopens a closed issue, so an issue closed since it was listed, for example by a
-        release, is skipped. This narrows the window without closing it, because the mutation cannot be made
-        conditional on the state.
+        Setting a status of open issues reopens a closed issue, and the mutation cannot be made conditional on the
+        state. So an issue closed since it was listed, for example by a release, is skipped, and one that is closed
+        between that check and the mutation, which then reopens it, is closed again, as it was closed.
         """
         if same(self.current[number], name):
             return
-        issue = f"issue={self.issue_id[number]}"
-        state = try_output("gh", "api", "graphql", "-f", issue, "-f", f"query={STATE_QUERY}", "--jq=.data.node.state")
-        if state is None:
-            self.edits.failed = True
+        issue = self.issue_id[number]
+        before = self.graphql(STATE_QUERY, issue=issue)
+        if before is None:
             return
-        if not same(state.rstrip("\n"), "OPEN"):
+        if not same(before["state"], "OPEN"):
             print(f"Skipping #{number}: it has been closed")
             return
         print(f"Setting the status of #{number} to {name}: {reason}")
-        status = f"status={self.status_id[name]}"
-        self.edits.apply(
-            "gh", "api", "graphql", "--silent", "-f", issue, "-f", status, "-f", f"query={SET_STATUS_MUTATION}"
+        if self.edits.dry_run:
+            print(f"  (dry run) set the status of #{number} to {name}")
+            return
+        after = self.graphql(SET_STATUS_MUTATION, ".issue", issue=issue, status=self.status_id[name])
+        closed = None if after is None or not self.actor else reopened_by(self.actor, before, after)
+        if closed is None:
+            return
+        print(f"Closing #{number} again: it has been closed while its status was set, which reopened it")
+        duplicate = closed.get("duplicateOf")
+        self.graphql(
+            CLOSE_MUTATION,
+            issue=issue,
+            reason=closed.get("stateReason"),
+            duplicate=duplicate["id"] if duplicate else None,
         )
+
+    def graphql(self, query: str, path: str = "", **fields: str | None) -> State | None:
+        """Return the issue at a path of the data of a GraphQL query or mutation, with fields as its variables.
+
+        Fields that are None are left out. If the request fails, None is returned and a failure is recorded.
+        """
+        args = [arg for key, value in fields.items() if value is not None for arg in ("-f", f"{key}={value}")]
+        out = try_output("gh", "api", "graphql", *args, "-f", f"query={query}", f"--jq=.data.node{path} | tojson")
+        if out is None:
+            self.edits.failed = True
+            return None
+        return cast("State", json.loads(out))
+
+
+def reopened_by(actor: str, before: State, after: State) -> Event | None:
+    """Return the event that closed an issue, if the only events between two of its states are it and a reopen by actor.
+
+    The actor is the account of this script, which reopens a closed issue when it sets its status. A reopen by anyone
+    else is kept. The workflows of the repository share the account, but none of them reopens issues.
+    """
+    count = after["timelineItems"]["totalCount"] - before["timelineItems"]["totalCount"]
+    nodes = after["timelineItems"]["nodes"]
+    events = nodes[-count:] if 0 < count <= len(nodes) else []
+    match events:
+        case [
+            {"__typename": "ClosedEvent"} as closed,
+            {"__typename": "ReopenedEvent", "actor": {"login": login}},
+        ] if login == actor:
+            return closed
+    return None
 
 
 def same(a: str, b: str) -> bool:
@@ -307,7 +400,7 @@ def main() -> int:
             return 0
         dropped = before - after
 
-    sync = Sync(repo, label, edits)
+    sync = Sync(repo, label, edits, os.environ.get("ACTOR", ""))
     ready, draft = sync.open_prs()
     if closed_pr:
         dropped |= sync.closed_pr(closed_pr)
