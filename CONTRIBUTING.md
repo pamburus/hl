@@ -112,11 +112,11 @@ The project [constitution](.specify/memory/constitution.md) is mandatory and tak
 
 ### Getting Started
 
-1. **Fork the repository** and create a new branch off `develop` for your changes
+1. **Fork the repository** and create a new branch off `develop` for your changes, or off `stable` for a fix of released behavior, see [Branches](docs/guidelines/branches-and-versioning.md#branches)
 2. **Set up your development environment** (see [Development Setup](#development-setup))
 3. **Make your changes** with clear, focused commits
 4. **Validate your changes** (see [Before Committing](#before-committing))
-5. **Submit a pull request** against `develop` with a clear description of your changes
+5. **Submit a pull request** against the branch you started from, with a clear description of your changes
 
 The `master` branch holds only the latest release and does not accept pull requests. Pull requests opened against it are moved to `develop` automatically.
 

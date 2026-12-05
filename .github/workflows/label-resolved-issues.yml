@@ -26,7 +26,7 @@ name: Label resolved issues
 
 "on":
   push:
-    branches: [develop, "release/*"]
+    branches: [develop, stable, "release/*"]
   issues:
     types: [reopened, unlabeled]
   pull_request_target:

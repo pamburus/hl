@@ -1,0 +1,180 @@
+---
+name: Forward-merge stable into develop
+
+# Changes on stable, the patch line of the latest release, reach develop through forward merges. This job makes the
+# merge with scripts/forward-merge.py on the branch merge/stable-into-develop, made from develop each time either line
+# moves, and keeps a pull request from it open with auto-merge, which lands it as a merge commit, as forward merges
+# must.
+#
+# When the script stops, as on conflicts it leaves for a person, the job fails and shows its errors, such as the list of
+# conflicts. A person then makes the merge on that branch with the script, as the guidelines describe, and pushes it.
+# The job then only opens the pull request for it, so that the pull request comes from the app, as with its own merges.
+
+"on":
+  push:
+    branches: [stable, develop, merge/stable-into-develop]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash -euo pipefail {0}
+
+env:
+  SOURCE: stable
+  TARGET: develop
+  BRANCH: merge/stable-into-develop
+  BOT_NAME: missionis[bot]
+  BOT_EMAIL: 234988995+missionis[bot]@users.noreply.github.com
+
+jobs:
+  forward-merge:
+    name: Forward-merge stable into develop
+    # A push of the job's own merge to the branch has nothing new for it.
+    if: github.ref_name != 'merge/stable-into-develop' || github.actor != 'missionis[bot]'
+    # A newer run replaces a pending one, which would make the same merge from older branches, but a running one
+    # finishes, so that it does not stop between the push and the pull request. The group is set on the job, so that a
+    # run skipped by the condition above does not replace a pending one.
+    concurrency:
+      group: ${{ github.workflow }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    steps:
+      - name: Generate GitHub App Token
+        id: generate-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ secrets.APP_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+
+      # The token of the app, rather than that of the workflow, so that the push and the pull request start the checks.
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.TARGET }}
+          token: ${{ steps.generate-token.outputs.token }}
+          fetch-depth: 0
+
+      - name: Check what to merge
+        id: check
+        run: |
+          # Only a pull request of the app counts, since one from a fork can have a head branch of the same name.
+          number="$(gh pr list --repo "${REPO:?}" --app "${BOT_NAME%'[bot]'}" --head "${BRANCH:?}" --base "${TARGET:?}" --state open --json number --jq '.[0].number // empty')"
+          echo "number=${number}" >> "${GITHUB_OUTPUT}"
+          if git merge-base --is-ancestor "origin/${SOURCE:?}" "origin/${TARGET:?}"; then
+            echo "${SOURCE:?} is merged into ${TARGET:?}, nothing to do"
+            # A pull request left open, as when the merge reached the target another way, would bring nothing new.
+            if [[ -n "${number}" ]]; then
+              gh pr close "${number}" --repo "${REPO:?}" --delete-branch --comment "\`${SOURCE:?}\` is merged into \`${TARGET:?}\` already."
+            fi
+          # The work of a person on the branch, a merge or a fix on top of one, is kept while it has the current target,
+          # and made again once the target moves, as the job's own merge would be. Newer changes of the source wait
+          # until it lands, as the guidelines say.
+          elif git rev-parse --verify --quiet "origin/${BRANCH:?}" > /dev/null &&
+            [[ "$(git log -1 --format=%ce "origin/${BRANCH:?}")" != "${BOT_EMAIL:?}" ]] &&
+            git merge-base --is-ancestor "origin/${TARGET:?}" "origin/${BRANCH:?}"; then
+            echo "::notice::${BRANCH:?} has work of a person on the current ${TARGET:?}, so the pull request takes it as it is"
+            echo "pr=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "merge=true" >> "${GITHUB_OUTPUT}"
+            echo "pr=true" >> "${GITHUB_OUTPUT}"
+          fi
+        env:
+          GH_TOKEN: ${{ steps.generate-token.outputs.token }}
+          REPO: ${{ github.repository }}
+
+      - name: Install uv
+        if: steps.check.outputs.merge == 'true'
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          # The scripts have no dependencies, so there is nothing to cache.
+          enable-cache: false
+
+      - name: Install cargo-edit
+        if: steps.check.outputs.merge == 'true'
+        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        with:
+          tool: cargo-edit
+
+      - name: Merge
+        if: steps.check.outputs.merge == 'true'
+        run: |
+          git config --local user.name "${BOT_NAME:?}"
+          git config --local user.email "${BOT_EMAIL:?}"
+          git switch -C "${BRANCH:?}" "origin/${TARGET:?}"
+          status=0
+          scripts/forward-merge.py "origin/${SOURCE:?}" --into "${TARGET:?}" 2> /tmp/errors.txt || status=$?
+          cat /tmp/errors.txt >&2
+          if (( status )); then
+            {
+              echo "## The merge of \`${SOURCE:?}\` into \`${TARGET:?}\` needs a person"
+              echo
+              echo '```text'
+              cat /tmp/errors.txt
+              echo '```'
+              echo
+              echo "Make the merge on \`${BRANCH:?}\` with \`scripts/forward-merge.py\`, as [the guidelines](${GITHUB_SERVER_URL:?}/${GITHUB_REPOSITORY:?}/blob/${TARGET:?}/docs/guidelines/branches-and-versioning.md#fixes-for-released-lines) describe, and push it with \`--force-with-lease\`. This workflow then opens the pull request for it, or updates the one that is open."
+            } >> "${GITHUB_STEP_SUMMARY}"
+            echo "::error::The merge of ${SOURCE:?} into ${TARGET:?} stopped, see the summary"
+            exit 1
+          fi
+
+      # A merge with the same parents and contents as the branch has is not pushed again, so that its checks do not
+      # start over.
+      - name: Push
+        if: steps.check.outputs.merge == 'true'
+        run: |
+          if git rev-parse --verify --quiet "origin/${BRANCH:?}" > /dev/null &&
+            [[ "$(git log -1 --format='%T %P' HEAD)" == "$(git log -1 --format='%T %P' "origin/${BRANCH:?}")" ]]; then
+            echo "${BRANCH:?} already has this merge"
+          else
+            git push --force-with-lease="${BRANCH:?}" origin "HEAD:refs/heads/${BRANCH:?}"
+          fi
+
+      # The title and the description are those of the merge commit on the branch, which the script writes. A push above
+      # updates the local copy of the branch too.
+      - name: Open or update the pull request
+        id: pr
+        if: steps.check.outputs.pr == 'true'
+        run: |
+          title="$(git log -1 --format=%s "origin/${BRANCH:?}")"
+          {
+            git log -1 --format=%b "origin/${BRANCH:?}"
+            echo
+            echo "Made by the forward-merge workflow, which updates it whenever \`${SOURCE:?}\` or \`${TARGET:?}\` moves."
+          } > /tmp/body.md
+          number="${NUMBER}"
+          if [[ -z "${number}" ]]; then
+            url="$(gh pr create --repo "${REPO:?}" --head "${BRANCH:?}" --base "${TARGET:?}" --title "${title}" --body-file /tmp/body.md)"
+            number="${url##*/}"
+          else
+            gh pr edit "${number}" --repo "${REPO:?}" --title "${title}" --body-file /tmp/body.md
+          fi
+          echo "number=${number}" >> "${GITHUB_OUTPUT}"
+        env:
+          GH_TOKEN: ${{ steps.generate-token.outputs.token }}
+          REPO: ${{ github.repository }}
+          NUMBER: ${{ steps.check.outputs.number }}
+
+      - name: Generate Auto-Merge GitHub App Token
+        id: generate-automerge-token
+        if: steps.check.outputs.pr == 'true'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ secrets.AUTOMERGE_APP_ID }}
+          private-key: ${{ secrets.AUTOMERGE_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+
+      # A merge commit, as forward merges must land, so that the next one does not bring the same changes again.
+      - name: Enable auto-merge
+        if: steps.check.outputs.pr == 'true'
+        run: gh pr merge --auto --merge "${NUMBER:?}" --repo "${REPO:?}"
+        env:
+          GH_TOKEN: ${{ steps.generate-automerge-token.outputs.token }}
+          REPO: ${{ github.repository }}
+          NUMBER: ${{ steps.pr.outputs.number }}

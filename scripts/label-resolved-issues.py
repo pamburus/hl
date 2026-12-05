@@ -58,6 +58,7 @@ CHERRY_PICK = re.compile(
 )
 MASTER = "origin/master"
 DEVELOP = "refs/remotes/origin/develop"
+RELEASE_LINES = (DEVELOP, "refs/remotes/origin/stable", "refs/remotes/origin/release/*")
 
 
 def commit_of(name: str) -> str | None:
@@ -190,7 +191,7 @@ def main() -> int:
     edits = Edits(dry_run=os.environ.get("DRY_RUN") == "1")
 
     scan = Scan(repo)
-    branches = output("git", "for-each-ref", "--format=%(refname)", DEVELOP, "refs/remotes/origin/release/*")
+    branches = output("git", "for-each-ref", "--format=%(refname)", *RELEASE_LINES)
     if DEVELOP not in branches:
         warn(f"{sys.argv[0]}: origin/develop is not available")
         return 1
