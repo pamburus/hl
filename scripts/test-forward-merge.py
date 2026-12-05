@@ -421,7 +421,7 @@ def check_rerere(repo: Repo, failures: list[str], case: str) -> None:
     repo.git("merge", "--abort")
     repo.git("config", "rerere.autoUpdate", "true")
     proc = repo.merge("stable", "--into", "develop", cwd="src")
-    check(failures, case, "the exit status of the merge started again", proc.returncode, 1)
+    check(failures, case, "the exit status of the merge started again", proc.returncode, 3)
     reused = "reused" if repo.read("src/main.rs") == resolved else "not reused"
     check(failures, case, "the recorded resolution", reused, "reused")
     unmerged = "unmerged" if repo.git("ls-files", "--unmerged", "--", "src/main.rs") else "added"
@@ -603,7 +603,7 @@ real "$@"
 """
     with stand_in(repo, "git", script) as env:
         proc = repo.merge("backport-stable", "--into", "develop", env=env)
-    check(failures, case, "the exit status", proc.returncode, 1)
+    check(failures, case, "the exit status", proc.returncode, 3)
     check_error(failures, case, "in the index for a person:\nCONFLICT (file location): moved\n", proc)
     check_merging(repo, failures, case, expected=False)
     left = repo.git("for-each-ref", MERGE_REFS).strip()
@@ -630,7 +630,7 @@ real "$@"
 """
     with stand_in(repo, "git", script) as env:
         proc = repo.merge("backport-stable", "--into", "develop", env=env)
-    check(failures, case, f"the exit status with {kind} on {path}", proc.returncode, 1)
+    check(failures, case, f"the exit status with {kind} on {path}", proc.returncode, 3)
     check_error(failures, case, f"in the index for a person:\n{text}\n", proc)
     shown = re.findall(r"^CONFLICT.*", proc.stderr, re.MULTILINE)
     check(failures, case, f"the conflicts shown with {kind} on {path}", shown, [text])
@@ -1125,7 +1125,7 @@ def check_resolved_versions(
     differences from the versions that the merge gives, and leave the merge in progress with the changes staged.
     """
     proc = repo.merge("resolved-stable", "--into", "develop")
-    check(failures, case, "the exit status of the start", proc.returncode, 1)
+    check(failures, case, "the exit status of the start", proc.returncode, 3)
     repo.write("src/main.rs", MAIN.replace("base", "both"))
     repo.edit(*edit)
     repo.git("add", "src/main.rs", edit[0])
@@ -1348,7 +1348,7 @@ def merge_conflict(repo: Repo, failures: list[str]) -> None:
 
     repo.git("config", "rerere.enabled", "true")
     proc = repo.merge("stable", "--into", "develop", cwd="src")
-    check(failures, case, "the exit status", proc.returncode, 1)
+    check(failures, case, "the exit status", proc.returncode, 3)
     # Git's own messages, as `git merge` shows them.
     check_error(failures, case, "CONFLICT (content): Merge conflict in Cargo.toml", proc)
     check(
