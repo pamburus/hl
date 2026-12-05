@@ -204,7 +204,11 @@ For a performance-sensitive change, run `just bench-compare` once the review has
 
 ## Development Setup
 
-hl is written in Rust. The common tasks are [just](https://just.systems) recipes, which install the tools they need on first use. Run `just` to list them.
+hl is written in Rust. The common tasks are [just](https://just.systems) recipes, which install most of the tools they need on first use. Run `just` to list them. Install these yourself where the recipes cannot:
+
+- [markdownlint-cli2](https://github.com/DavidAnson/markdownlint-cli2) for `just lint` and `just fix`, unless Homebrew or npm is available
+- [jq](https://jqlang.org) for `just coverage` and `just uncovered`
+- [termframe](https://github.com/pamburus/termframe) for `just screenshots`, unless Homebrew is available
 
 ### Prerequisites
 
