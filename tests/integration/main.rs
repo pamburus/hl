@@ -18,3 +18,4 @@ mod help;
 mod pager;
 mod query;
 mod theme;
+mod version;
