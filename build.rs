@@ -395,9 +395,8 @@ fn fetch_and_hash_url(url: &str, attempt: u32) -> Result<Hash> {
         let mut config = ureq::Agent::config_builder()
             .timeout_global(Some(timeout))
             .tls_config(tls_config());
-        if url.starts_with("https://")
-            && let Some(proxy) = https_proxy()
-        {
+        let proxy = url.starts_with("https://").then(https_proxy).flatten();
+        if let Some(proxy) = proxy {
             config = config.proxy(Some(proxy));
         }
         config.build().new_agent()
@@ -434,7 +433,7 @@ fn https_proxy() -> Option<Proxy> {
         }
         // Attach bypass rules to the proxy so ureq also checks redirected requests.
         if let Ok(bypass) = env::var("NO_PROXY").or_else(|_| env::var("no_proxy")) {
-            for entry in bypass.split(',') {
+            for entry in bypass.split(',').map(str::trim) {
                 builder = builder.no_proxy(entry);
             }
         }
