@@ -190,9 +190,7 @@ impl Drop for StartedPager {
         self.stdin.take();
 
         // Wait for the process if it hasn't been detached.
-        if let Some(mut process) = self.process.take()
-            && let Ok(status) = process.wait()
-        {
+        if let Some(Ok(status)) = self.process.take().map(|mut process| process.wait()) {
             recover(status);
         }
     }
@@ -284,10 +282,7 @@ impl PagerExitResult {
 /// make any decisions about how the application should exit.
 #[cfg(unix)]
 fn recover(status: ExitStatus) {
-    if let Some(signal) = status.signal()
-        && signal == 9
-        && stdin().is_terminal()
-    {
+    if status.signal() == Some(9) && stdin().is_terminal() {
         Command::new("stty").arg("echo").status().ok();
     }
 }
