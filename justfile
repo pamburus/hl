@@ -19,7 +19,7 @@ nix-docker := nix-docker-base + nix-docker-image + " "
 nix-result := ".build/nix"
 
 # Previous version tag
-previous-tag := shell("git tag -l \"v*.*.*\" --merged HEAD --sort=-version:refname | head -1")
+previous-tag := shell("git -c versionsort.suffix=- tag -l \"v*.*.*\" --merged HEAD --sort=-version:refname | head -1")
 
 # Repository state, needed for build metadata in the resulting version
 repository-state := shell('git rev-parse HEAD') / if shell('git status --porcelain') == '' { 'clean' } else { 'dirty' }
@@ -56,7 +56,7 @@ check: (setup "build")
     cargo check --workspace --locked
 
 [doc('Lint all code')]
-lint: lint-rust lint-markdown
+lint: lint-rust lint-markdown lint-yaml lint-python lint-shell lint-spelling
 
 [doc('• Lint Rust')]
 lint-rust: clippy
@@ -65,13 +65,29 @@ lint-rust: clippy
 lint-markdown: (setup "markdown-lint")
     @markdownlint-cli2 "*.md"
 
+[doc('• Lint YAML files')]
+lint-yaml: (setup "yaml-lint")
+    @git ls-files -z -- '*.yml' '*.yaml' .yamllint | xargs -0 yamllint --no-warnings
+
+[doc('• Lint, type check and check the formatting of Python scripts')]
+lint-python:
+    @scripts/lint-python.py
+
+[doc('• Lint GitHub Actions workflows and shell scripts')]
+lint-shell:
+    @scripts/lint-shell.py
+
+[doc('• Check the spelling of code, docs and configuration')]
+lint-spelling:
+    @scripts/lint-spelling.py
+
 # Run the Rust linter (clippy)
 [private]
 clippy: (setup "clippy")
     cargo clippy --workspace --all-targets --all-features -- -D warnings
 
 [doc('Automatically fix linting issues where possible')]
-fix: fix-markdown fix-clippy
+fix: fix-markdown fix-clippy fix-python
 
 [private]
 fix-clippy: (setup "clippy")
@@ -81,6 +97,10 @@ fix-clippy: (setup "clippy")
 fix-markdown: (setup "markdown-lint")
     @markdownlint-cli2 "*.md" --fix
 
+[private]
+fix-python:
+    @scripts/lint-python.py fix
+
 [doc('Check for security vulnerabilities in dependencies')]
 audit: (setup "audit")
     cargo audit
@@ -89,8 +109,8 @@ audit: (setup "audit")
 outdated: (setup "outdated")
     cargo outdated --workspace
 
-[doc('Format all Rust and Nix files')]
-fmt: fmt-rust fmt-nix fmt-toml
+[doc('Format all Rust, Nix, TOML and Python files')]
+fmt: fmt-rust fmt-nix fmt-toml fmt-python
     @echo "✓ All files formatted successfully"
 
 [doc('Format Rust code')]
@@ -103,6 +123,10 @@ fmt-nix: (run-nixfmt nix-files)
 [doc('Format TOML files')]
 fmt-toml: (setup "schema")
     tombi format
+
+[doc('Format Python scripts')]
+fmt-python:
+    @scripts/lint-python.py format
 
 [doc('Check formatting without applying changes (for CI)')]
 fmt-check: fmt-check-rust fmt-check-nix
@@ -123,9 +147,21 @@ clean:
     cargo clean
     @rm -f result*
 
-[doc('Run all CI checks locally')]
-ci: check test lint audit fmt-check check-schema
+[doc('Run the standard local CI checks')]
+ci: check test lint audit fmt-check check-schema test-release-notes test-forward-merge test-label-resolved-issues
     @echo "✅ All local CI checks passed"
+
+[doc('Check the release notes that git-cliff makes for each way a change can land')]
+test-release-notes: (setup "git-cliff")
+    @scripts/test-release-notes.py
+
+[doc('Check the forward merges of release lines that scripts/forward-merge.py makes')]
+test-forward-merge: (setup "cargo-edit")
+    @scripts/test-forward-merge.py
+
+[doc('Check which issues scripts/label-resolved-issues.py takes the resolved label from')]
+test-label-resolved-issues:
+    @scripts/test-label-resolved-issues.py
 
 [doc('Generate code coverage')]
 coverage: (setup "coverage")
@@ -139,7 +175,7 @@ uncovered base="origin/develop": (setup "coverage")
 bench *args: (setup "build")
     cargo bench --workspace --locked {{ args }}
 
-[doc('Check schema validation')]
+[doc('Validate files against their schemas')]
 check-schema: (setup "schema")
     tombi lint
     taplo check
@@ -175,23 +211,18 @@ release type="patch": (setup "cargo-edit")
     gh workflow run -R pamburus/hl release.yml --ref $(git branch --show-current) --field release-type={{ type }}
 
 [doc('Show current version')]
-version:
+version: (setup "jq")
     @cargo read-manifest | jq -r .version
 
 [doc('Bump version')]
 bump type="alpha": (setup "cargo-edit")
     cargo set-version --package hl --bump {{ type }}
 
-[doc('List changes since the previous release')]
+[doc('List changes since the previous release, or in a range, example: `just changes v0.36.3 v0.36.4`')]
 [script]
-changes since="auto": (setup "git-cliff" "bat" "gh")
+changes since="auto" until="HEAD": (setup "git-cliff" "bat" "gh")
     set -euo pipefail
-    since={{ if since == 'auto' { previous-tag } else { since } }}
-    version=$(cargo metadata --format-version 1 | jq -r '.packages[] | select(.name == "hl") | .version')
-    GITHUB_REPO=pamburus/hl \
-    GITHUB_TOKEN=$(gh auth token) \
-        git-cliff --tag "v${version:?}" "${since:?}..HEAD" \
-        | bat -l md --paging=never
+    scripts/cliff-changes.py "{{ since }}" "{{ until }}" | bat -l md --paging=never
 
 [doc('Show previous release tag')]
 previous-tag:
@@ -199,8 +230,8 @@ previous-tag:
 
 [doc('Create screenshots')]
 screenshots: (setup "screenshots") build
-    @bash contrib/bin/screenshot.sh light cafe.log
-    @bash contrib/bin/screenshot.sh dark cafe.log
+    @contrib/bin/screenshot.py light cafe.log
+    @contrib/bin/screenshot.py dark cafe.log
 
 [doc('Nix-specific commands (require Nix to be installed)')]
 nix-dev:
@@ -304,7 +335,7 @@ build-nix-docker-image:
 # Helper recipe to ensure required tools are available for a given task
 [private]
 setup *tools:
-    @contrib/bin/setup.sh {{ tools }}
+    @contrib/bin/setup.py {{ tools }}
 
 # Helper to evaluate repository state hash needed for version build metadata
 [private]

@@ -1,0 +1,28 @@
+[workspace]
+# The path dependencies under the root are the members, and with no list of them, cargo leaves out the excluded one.
+exclude = ["local"]
+
+[workspace.package]
+version = "0.36.5"
+edition = "2021"
+
+[package]
+name = "hl"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+sub = { path = "sub" }
+common = { path = "common" }
+local = { path = "local" }
+fnv = "1"
+half = "2"
+itoa = "1"
+memchr = "2"
+smallvec = "1"
+scopeguard = { version = "1", optional = true }
+
+[dev-dependencies]
+
+[features]
+guard = ["dep:scopeguard"]

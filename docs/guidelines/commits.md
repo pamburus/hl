@@ -13,39 +13,63 @@ After completing each speckit step, create a commit using the conventional commi
 * After `/speckit-specify`: `docs(spec): add [feature-name] specification`
 * After `/speckit-clarify`: `docs(spec): clarify [aspect] in [feature-name]`
 * After `/speckit-tasks`: `docs(tasks): generate task breakdown for [feature-name]`
-* After `/speckit-implement`: `feat([scope]): [user-visible change]` or `fix([scope]): [user-visible fix]`
+* After `/speckit-implement`, choose the commit type based on what the completed work delivers. Use `feat` for a new capability users receive and `fix` for a problem they experience. For standalone internal work, follow [Commit types](#commit-types).
+
+## Commit types
+
+Follow [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/). Commit types determine how changes are grouped in the generated release notes. Before choosing `feat` or `fix`, name the new capability or corrected problem that a user of hl will see in the release. If the effect is limited to developing, building, testing, or releasing hl, use the corresponding internal type.
+
+* Use `feat` only when the change gives hl users a new capability. Adding a CI job is `ci`.
+* Use `fix` only when the change corrects a problem users experience with hl or its distributed packages. Repairing an internal build script is `build`, restoring a CI job is `ci`, and correcting a test is `test`.
+* Use `docs` for documentation, `perf` for performance improvements, `refactor` for restructuring that preserves behavior, `style` for source formatting, and `chore` for other maintenance.
+* Use `revert` to undo an earlier commit. Preserve the Git-generated lines described under [Issue references](#issue-references).
+
+Release notes intentionally split `feat` entries between **Added** and **Changed**. Subjects in the form `feat: add …` or `feat(scope): add …` go under **Added**. Other `feat` subjects, including those marked with `!`, go under **Changed**. See the [release notes configuration](../../cliff.toml).
+
+## Breaking changes
+
+Mark a change that breaks compatibility for hl users with `!` before the colon, as in `feat(config)!`. Explain what breaks and how to migrate in the `BREAKING CHANGE` footer.
 
 ## Commit message content
 
-Commit messages are used to automatically generate release notes and MUST focus on user-visible behavior.
+See [Commit types](#commit-types) for how to choose a type.
 
-Write about:
+Describe the effect of the change in terms readers can recognize, such as a command-line flag, configuration option, or output format. For internal changes, briefly describe the effect on the workflow or component. Omit implementation details such as function names and line numbers. Leave out how the change was tested or verified, and statistics about it, such as the number of commits, files, lines or tests. Measurements that a performance change is about, such as timings and input sizes, belong in it. Format lists and references as [Lists and references](#lists-and-references) describes.
 
-* New features users can access
-* Bug fixes that affect user experience
-* Configuration options added or changed
-* Command-line flags or arguments modified
-* Output format changes
-* Performance improvements users will notice
-* Breaking changes requiring user action
+For example, `fix(parser): accept timestamps with microsecond precision` tells readers which input now works.
 
-Do not write about:
+## Lists and references
 
-* Implementation details (functions, structs, modules)
-* Source code references (file names, line numbers)
-* Test statistics ("1464 tests passing")
-* CI validation status ("Full CI validation passed")
-* Internal refactoring unless it affects users
-* Code quality metrics
+These rules apply to commit messages, pull request descriptions, issues and comments:
 
-Exception: internal changes with no user-visible impact may include brief technical context, but still avoid source code specifics. Focus on "what changed" in system behavior, not "how it was implemented."
+* In the body of a message, description, issue or comment, write several items as a bullet list with one item per line, and nest the parts of an item under it. Do not list them inline in a sentence, in parentheses or as a run of comma-separated references. A subject or title is one line, and may name a few items inline, since the release notes show only the subject of a commit.
+* In text that GitHub renders, such as pull request descriptions, issues and comments, list pull requests and issues as bare references, one per line. GitHub shows the title of each, so a title written next to the reference appears twice:
 
-Examples:
+  ```markdown
+  * #N
+  * #M
+  ```
 
-* ✅ Good: `feat(config): add prettify-field-keys option to control key prettification`
-* ✅ Good: `fix(parser): handle timestamps with microsecond precision correctly`
-* ❌ Bad: `feat(formatting): implement prettify_field_keys in RecordFormatter struct`
-* ❌ Bad: `fix: update formatting.rs line 1211 to check prettify flag. All 1464 tests pass`
+  Commit messages are read in `git log` and in the release notes, where a reference shows no title, so describe each item there in words.
+
+The lines that [Issue references](#issue-references) defines keep their own format, because CI reads them as they are written there:
+
+* commit footers
+* the `Closes:` and `Issue:` lines of a pull request description
+* its checklist of remaining actions
+
+## Pull request descriptions
+
+Describe the problem the pull request addresses, what it changes, and how it was verified, such as the checks that were run. Leave out statistics about the change, such as the number of commits, files, lines, tests or checks, CI status, which GitHub shows next to the description, and code quality metrics. The same holds for comments on pull requests and issues. The only numbers that belong in the verification are results a check is about, such as timings from a benchmark comparison.
+
+## How pull requests land
+
+A pull request lands squashed, so that its line gets one commit with one message for the release notes, including the commits pushed during review.
+
+Two kinds of pull requests land as merge commits instead, because squashing them would lose what each of their commits records:
+
+* A forward merge, see [Fixes for released lines](branches-and-versioning.md#fixes-for-released-lines).
+* A backport of several commits, each made with `git cherry-pick -x` as described in [Issue references](#issue-references), so that each keeps its record of the original commit and its own footers.
 
 ## Issue references
 
@@ -54,12 +78,42 @@ A commit that resolves an issue MUST end with a `Closes: #N` footer, one per res
 ```text
 fix(parser): handle timestamps with microsecond precision correctly
 
-Closes: #1234
+Closes: #N
 ```
 
 This is a valid Conventional Commits footer and a GitHub closing keyword. Pull requests target `develop` rather than the default branch, so a closing keyword in a pull request description has no effect. The footer closes the issue when the release workflow fast-forwards `master` to a release that contains the commit, which is when the change becomes available to users.
 
-Other footers, such as `Refs: #N` for related issues, MAY be added alongside it.
+Use `Refs: #N` in a commit footer when the pull request advances issue N and leaves work to do. List multiple issues on separate footer lines or separate them with commas in a `Refs:` footer.
+
+The following pull request requirements apply to human authors. CI skips issue-reference and follow-up validation for pull requests authored by GitHub bot accounts.
+
+In the pull request description, add a standalone `Closes: #N` line for each issue resolved by a commit and an `Issue: #N` line for each issue left open. Each declared issue needs a corresponding footer in at least one commit. For standalone work, add `Issue: none`.
+
+For every issue with a `Refs:` footer and no `Closes:` footer in the pull request, describe the remaining work in an unchecked Markdown checklist. Prefix each action with the issue number so CI can match it to the right issue.
+
+```markdown
+Issue: #123
+
+- [ ] #123: Verify the revised behavior on Windows
+- [ ] #123: Update the migration guide
+```
+
+For human-authored pull requests, CI checks the description and commit footers when either changes. Reviewers check that the listed actions cover the work that remains. When squash merging, preserve the issue footers in the final commit message.
+
+A `fix` commit for an unreleased regression SHOULD have a `Regressed-by: #N` footer when the cause is known, where N is the number of the pull request that landed the commit introducing the regression, not the hash of that commit. The pull request description links that pull request as well:
+
+```text
+fix(parser): handle empty keys in dotted paths again
+
+Regressed-by: #N
+Closes: #M
+```
+
+For a `fix` commit, the release notes list its pull request on the line of pull request N instead of on a line of its own, because users of releases never saw the regression. If N is not part of the same release, the fix gets its own line as usual.
+
+When the introducing commit came through nested pull requests, such as a pull request merged into a feature branch that another pull request then landed, N is the innermost one: the pull request the commit was first merged or squashed into. The release notes give the commit that number, so the outer pull request matches only if it has commits of its own.
+
+Because the fix gets no line of its own, a commit with a `Regressed-by` footer MUST contain only the fix of that regression. Other changes go to their own pull requests. An internal regression repair MAY include the footer with its appropriate commit type, such as `build`. It keeps its own line in the release notes and is also linked from pull request N when both appear in the same release. So does every other commit of a pull request landed as a merge commit, which the release notes list one by one.
 
 Until the release, the `resolved` label marks open issues that commits on a release line close. To keep it accurate:
 
