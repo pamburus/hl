@@ -12,7 +12,13 @@
 
 A release line is `develop`, `stable` or a `release/*` branch.
 
-Target `stable` with fixes for released behavior, so that they reach users in the next patch release, and `develop` with everything else.
+Choose the target branch by the kind of change.
+
+* **Product changes.** Make fixes for released behavior on the oldest supported line that needs them, usually `stable`, so that they reach users in the next patch release. Target `develop` with other product changes.
+* **Tooling and development guidelines.** Target `develop` when the change brings no value to `stable` or depends on product changes in `develop`. Examples include the performance gate, stress tests, benchmark comparison, and per-platform coverage, which relies on integration tests in `develop`. Target `stable` with all other tooling and development guideline changes. The forward merge carries them to `develop`.
+* **Dependency updates.** An update confined to tooling that belongs on `develop` follows the tooling rule above.
+  * Target `stable` with routine lockfile updates within existing version requirements, GitHub Actions updates, and Nix flake updates. Security updates that fit a patch release and preserve its minimum supported Rust version also go to `stable`, even when they require raising a dependency version requirement in `Cargo.toml`.
+  * Target `develop` with other upgrades to dependency version requirements in `Cargo.toml`, increases to the minimum supported Rust version, and similar requirements bumps.
 
 The `master` branch stays the default branch on GitHub, so that tools reading the default branch, such as `cargo binstall --git`, see the latest release. It does not accept pull requests. The release workflow fast-forwards it to each stable release that is newer than the current one. Pull requests opened against it are moved to `develop` automatically.
 
@@ -26,7 +32,7 @@ A release from `develop` replaces the latest release, so it MUST include every c
 
 ## Fixes for released lines
 
-Make a fix on the oldest supported line that needs it, usually `stable`, then merge it forward into each newer line, in the order `release/*` branches, `stable`, `develop`. Cherry-picks are only for backports, where a change made on a newer line is needed on an older one. Make them as described in [Issue references](commits.md#issue-references).
+Choose the source line using [Branches](#branches), then merge the change forward into each newer line, in the order `release/*` branches, `stable`, `develop`. Cherry-picks are only for backports, where a change made on a newer line is needed on an older one. Make them as described in [Issue references](commits.md#issue-references).
 
 A forward merge:
 
