@@ -15,6 +15,7 @@
   into it
 * a `Regressed-by` fix of a pull request in the release, squashed, and in a merge-commit pull request with another
   commit
+* a chain of `Regressed-by` fixes of such a fix, each with its commit before that of the fix it repairs
 * a `Regressed-by` fix of a pull request in an earlier release
 * a `Regressed-by` fix of a pull request with no commits of its own, only a nested one
 * a forward merge of a release line, with a squashed pull request, a merge-commit pull request and a commit with no
@@ -46,7 +47,7 @@ EXPECTED = """
 
 ## Added
 
-- Added squashed feature by @ in #10, #16
+- Added squashed feature by @ in #10, #16, #28, #29
 - Added first merged feature by @ in #11, #17
 - Added outer feature by @ in #13, #20
 - Added inner merged feature by @ in #14, #19
@@ -211,7 +212,10 @@ def nest(repo: Repo) -> None:
     repo.switch("develop")
     repo.merge("feature", "Merge pull request #13 from user/feature")
 
-    # A squashed fix of a regression from #10.
+    # A squashed fix of a regression from #10, and a chain of fixes of regressions from that fix, each before the fix
+    # it repairs, as a backport out of order makes it.
+    repo.commit("fix: crash in fix of fix of squashed feature (#29)", "Regressed-by: #28")
+    repo.commit("fix: crash in fix of squashed feature (#28)", "Regressed-by: #16")
     repo.commit("fix: crash in squashed feature (#16)", "Regressed-by: #10")
 
     # A merge-commit pull request with a fix of a regression from #11 and another change.
