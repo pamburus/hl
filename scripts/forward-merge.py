@@ -405,6 +405,33 @@ def index_info(data: bytes, what: str, variables: dict[str, str] | None = None) 
         raise MergeError(msg)
 
 
+def ignored_in_way(tree: str) -> list[str]:
+    """Return the ignored files of the work tree that the step to the merge in a tree would replace.
+
+    Git refuses to replace an untracked file, but replaces an ignored one, which would be lost: one at the path of a
+    file of the tree, one where the tree has a directory, and one in a directory where the tree has a file.
+    """
+    listed = fields(git("ls-files", "--others", "--ignored", "--exclude-standard", "-z"))
+    # A directory that git does not enter, such as a repository of its own, is listed with a slash at the end.
+    ignored = [path.removesuffix("/") for path in listed]
+    if not ignored:
+        return []
+    # Where the file system ignores case, as git records in core.ignorecase, paths that differ in case are one file.
+    ignorecase = try_output("git", "config", "--type=bool", "core.ignorecase", quiet=True) == "true\n"
+    fold = str.casefold if ignorecase else str
+    files = {fold(path) for path in fields(git("ls-tree", "-r", "--name-only", "-z", tree))}
+
+    def parents(path: str) -> Iterator[str]:
+        return (path[:i] for i, char in enumerate(path) if char == "/")
+
+    dirs = {parent for path in files for parent in parents(path)}
+
+    def in_way(path: str) -> bool:
+        return path in files or path in dirs or any(parent in files for parent in parents(path))
+
+    return [path for path in ignored if in_way(fold(path))]
+
+
 def start(source: str, label: str) -> str:
     """Start the merge of the source, from copies of the merge base, the target and the source with the same versions.
 
@@ -426,6 +453,8 @@ def start(source: str, label: str) -> str:
     # refuses the step, and changes nothing, if the branch moved on since the copies were made, or a change in the way
     # was made meanwhile.
     tree, entries, messages = merge_trees(base, ours, theirs, label)
+    message = "these ignored files are in the way of the merge, so it is not started; move them away:"
+    require_none(message, ignored_in_way(tree))
     try:
         git("read-tree", "-m", "-u", head, tree)
     except MergeError as error:
@@ -727,6 +756,8 @@ def resolve(started: str | None) -> Resolution:
     # known to be one the script makes, so that a refused one keeps a lock file that a person resolved.
     git("checkout", "HEAD", "--", LOCK)
     current = crate_versions(Path(), "the work tree")
+    # A resolution that removed or renamed the release would commit the merge without it.
+    release_version(current)
     higher = [
         name
         for name, version in sorted(final.items())
@@ -746,6 +777,20 @@ def resolve(started: str | None) -> Resolution:
     finally:
         # The changes are added as they are made, so that `git merge --abort` can undo them, also after an interrupt.
         stage()
+    # Crates that inherit the version of the workspace, and that the merge gives different versions, as after a
+    # resolution that made them inherit it, all end at the highest of them. A crate that the merge or a resolution
+    # removed has no version to check.
+    current = crate_versions(Path(), "the work tree")
+    differ = [
+        f"`{name}` {current[name]} → {final[name]}"
+        for name in sorted(final.keys() & current.keys())
+        if current[name] != final[name]
+    ]
+    message = (
+        "the work tree has other versions than the merge gives, as when crates that it gives different versions inherit"
+        " the version of the workspace; give them these versions:"
+    )
+    require_none(message, differ)
     lines = [
         f"`{name}` {version} → {final[name]}"
         for name, version in sorted(target.versions.items())
