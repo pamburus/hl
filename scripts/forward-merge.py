@@ -756,6 +756,8 @@ def resolve(started: str | None) -> Resolution:
     # known to be one the script makes, so that a refused one keeps a lock file that a person resolved.
     git("checkout", "HEAD", "--", LOCK)
     current = crate_versions(Path(), "the work tree")
+    # A resolution that removed or renamed the release would commit the merge without it.
+    release_version(current)
     higher = [
         name
         for name, version in sorted(final.items())
@@ -775,6 +777,20 @@ def resolve(started: str | None) -> Resolution:
     finally:
         # The changes are added as they are made, so that `git merge --abort` can undo them, also after an interrupt.
         stage()
+    # Crates that inherit the version of the workspace, and that the merge gives different versions, as after a
+    # resolution that made them inherit it, all end at the highest of them. A crate that the merge or a resolution
+    # removed has no version to check.
+    current = crate_versions(Path(), "the work tree")
+    differ = [
+        f"`{name}` {current[name]} → {final[name]}"
+        for name in sorted(final.keys() & current.keys())
+        if current[name] != final[name]
+    ]
+    message = (
+        "the work tree has other versions than the merge gives, as when crates that it gives different versions inherit"
+        " the version of the workspace; give them these versions:"
+    )
+    require_none(message, differ)
     lines = [
         f"`{name}` {version} → {final[name]}"
         for name, version in sorted(target.versions.items())
