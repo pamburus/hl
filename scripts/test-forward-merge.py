@@ -48,17 +48,20 @@ lines do over several forward merges.
 * a merge of a crate that the source removed: the merge removes it, with no version to check
 * a merge with a conflict in the code, in a file whose name has a carriage return, and a real one in `Cargo.toml`, run
   from a subdirectory: one that git refuses to apply shows no conflicts, one whose messages cannot be shown stays in
-  progress, and the script stops with the files to resolve and the ways to go on, rerere records the conflicts and
-  applies a recorded resolution without adding it, the markers name the two sides, `--continue` refuses a change of a
-  manifest that is not added, a target that moved, two sources, two merge bases and a target that moved right before
-  the commit, which gives the ways to go on, a failed commit gives the same ways, and `--continue` finishes the merge,
-  even after the line has moved on, leaving a line with the text of the old version that is not one, with the lock
-  file in conflict, which it resolves, and a commit that fails once made, which gives no ways to go on
+  progress, and the script stops with the files to resolve, the carriage return kept, and the ways to go on, rerere
+  records the conflicts and applies a recorded resolution without adding it, the markers name the two sides,
+  `--continue` refuses a change of a manifest that is not added, a target that moved, two sources, two merge bases and
+  a target that moved right before the commit, which gives the ways to go on, a failed commit gives the same ways, and
+  `--continue` finishes the merge, even after the line has moved on, leaving a line with the text of the old version
+  that is not one, with the lock file in conflict, which it resolves, and a commit that fails once made, which gives
+  no ways to go on
 * a merge whose merge base cannot be found: git's error gives the ways to go on
 * a merge that an untracked file stops: the script ends it, with the work tree as it was, and offers no `--continue`
 * a merge that ignored files are in the way of, at the path of a file of the source, at that of a directory of it, in a
   directory where it has a file, and at the path of a file in other case where case is ignored: the script names them,
   does not start the merge, and keeps them
+* a merge of a file whose name has a carriage return, where an ignored file has a newline in its place: the script
+  starts the merge, and keeps the ignored file
 * a merge whose manifests cannot be resolved: the script says so, gives the ways to go on, and an abort undoes it;
   once the manifest is fixed in a merge made again, `--continue` finishes it
 * a merge with a change in the index that the work tree undoes: the script refuses it
@@ -129,9 +132,15 @@ class Repo:
         self.env = isolated_env() | {"LC_ALL": "C"}
 
     def run(self, *args: str, cwd: str = "", env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
-        """Run a command in the repository, or in a directory in it, with more variables, returning its output."""
+        """Run a command in the repository, or in a directory in it, with more variables, returning its output.
+
+        The output is read as bytes, so that a path keeps a carriage return, which text would make a newline.
+        """
         env = self.env | (env or {})
-        return subprocess.run(args, cwd=self.path / cwd, env=env, check=False, capture_output=True, **UTF8)
+        proc = subprocess.run(args, cwd=self.path / cwd, env=env, check=False, capture_output=True)
+        return subprocess.CompletedProcess(
+            args, proc.returncode, proc.stdout.decode(**UTF8), proc.stderr.decode(**UTF8)
+        )
 
     def must(self, *args: str) -> str:
         """Run a command, returning its output, or exit with its errors if it fails."""
@@ -865,11 +874,12 @@ def check_pending_in_linked_worktree(failures: list[str]) -> None:
     """Check a start during each other operation, in a linked worktree, which the commit of the merge would end.
 
     The repository has a ref backend that keeps the refs out of files, where git has it, and its path, which is in the
-    paths of git's own files of a linked worktree, has a line separator in it. The refusal comes before any other step.
+    paths of git's own files of a linked worktree, has a line separator and a carriage return in it. The refusal comes
+    before any other step.
     """
     case = "pending in a linked worktree"
     with tempfile.TemporaryDirectory() as tmp:
-        first = Repo(Path(tmp, "line\u2028separator"))
+        first = Repo(Path(tmp, "line\u2028separator\rreturn"))
         first.path.mkdir()
         # Git before 2.45, which the script still runs with, has no such backend, and the other checks run without it.
         made = first.run("git", "init", "--quiet", "--ref-format=reftable")
@@ -1345,9 +1355,8 @@ def merge_conflict(repo: Repo, failures: list[str]) -> None:
         failures,
         case,
         "the files to resolve",
-        re.findall(r"^  (\S+)$", proc.stderr, re.MULTILINE),
-        # The errors are read as text, which ends the name with a carriage return there.
-        ["Cargo.toml", ODD.partition("\r")[0], "src/main.rs"],
+        re.findall(r"^  ([^ \n]+)$", proc.stderr, re.MULTILINE),
+        ["Cargo.toml", ODD, "src/main.rs"],
     )
     check_ways(failures, case, "the ways to go on", proc)
     check_odd_conflict(repo, failures, case)
@@ -1466,6 +1475,33 @@ def merge_ignored(repo: Repo, failures: list[str]) -> None:
     repo.git("switch", "--quiet", "develop")
 
 
+def merge_ignored_newline(repo: Repo, failures: list[str]) -> None:
+    """Merge a file of stable whose name has a carriage return next to an ignored one with a newline in its place.
+
+    The two are different files, so the script starts the merge, and keeps the ignored one.
+    """
+    case = "ignored file with a newline"
+    incoming, ignored = "odd\r.log", "odd\n.log"
+    repo.must("git", "switch", "--quiet", "stable")
+    repo.write(incoming, "stable\n")
+    repo.commit("fix: add a file with a carriage return in its name (#7)")
+    repo.must("git", "switch", "--quiet", "--create", "merge-ignored-newline", "develop")
+    exclude = repo.git_path("info/exclude")
+    exclude.parent.mkdir(exist_ok=True)
+    exclude.write_text("odd*.log\n", **UTF8)
+    repo.write(ignored, "local\n")
+    proc = repo.merge("stable", "--into", "develop")
+    check(failures, case, "the exit status", proc.returncode, 0)
+    check(failures, case, "the ignored files in the way", "named" if "in the way" in proc.stderr else "none", "none")
+    check(
+        failures, case, "the merged file", repo.read(incoming) if (repo.path / incoming).is_file() else None, "stable\n"
+    )
+    check(failures, case, "the ignored file", repo.read(ignored), "local\n")
+    (repo.path / ignored).unlink()
+    exclude.unlink()
+    repo.must("git", "switch", "--quiet", "develop")
+
+
 def merge_unresolvable(repo: Repo, failures: list[str]) -> None:
     """Merge a requirement of stable that cargo cannot resolve with a pin of develop, and abort the merge."""
     case = "unresolvable"
@@ -1512,6 +1548,7 @@ def main() -> int:
                 merge_unrelated,
                 merge_blocked,
                 merge_ignored,
+                merge_ignored_newline,
                 merge_unresolvable,
                 merge_staged,
                 merge_hook,

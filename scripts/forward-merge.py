@@ -114,12 +114,16 @@ class Resolution:
 
 
 def git(*args: str) -> str:
-    """Return the output of a git command without the trailing newline."""
-    text = try_output("git", *args)
-    if text is None:
+    """Return the output of a git command without the trailing newline, after what has been printed to stdout.
+
+    The output is read as bytes, so that a path in it keeps a carriage return, which text would make a newline.
+    """
+    sys.stdout.flush()
+    proc = subprocess.run(["git", *args], check=False, stdout=subprocess.PIPE)
+    if proc.returncode:
         msg = f"`git {' '.join(args)}` failed"
         raise MergeError(msg)
-    return text.removesuffix("\n")
+    return proc.stdout.decode(**UTF8).removesuffix("\n")
 
 
 def conflicts() -> list[str]:
