@@ -58,6 +58,10 @@ class MergeError(Exception):
     """The merge cannot be completed without a person."""
 
 
+class MergeConflictError(MergeError):
+    """Git reported a conflict that needs a person to resolve it."""
+
+
 @dataclass(frozen=True, order=True)
 class Version:
     """A SemVer version, ordered by precedence, without build metadata."""
@@ -353,7 +357,7 @@ def merge_trees(base: str, ours: str, theirs: str, label: str) -> tuple[str, lis
         if hidden or (proc.returncode == 1 and not entries):
             text = "".join(hidden or (message.text for message in messages)).rstrip()
             msg = f"git found conflicts that the script cannot leave in the index for a person:\n{text}"
-            raise MergeError(msg)
+            raise MergeConflictError(msg)
     finally:
         for ref in made:
             succeeds("git", "update-ref", "--no-deref", "-d", ref, refs[ref])
@@ -712,7 +716,9 @@ def moved(head: str) -> None:
 
 def resolve(started: str | None) -> Resolution:
     """Resolve the merge in progress, given the tree of the merge if this run started it."""
-    require_none("resolve and add these files:", [path for path in conflicts() if path != LOCK])
+    if unresolved := [path for path in conflicts() if path != LOCK]:
+        msg = "resolve and add these files:" + "".join(f"\n  {path}" for path in unresolved)
+        raise MergeConflictError(msg)
     # The script adds its own changes of the manifests, which would add the changes of a person that are not added with
     # them. The lock file is replaced.
     unstaged = fields(git("diff", "--name-only", "-z", "--", MANIFESTS))
@@ -908,7 +914,7 @@ def main() -> None:
     except MergeError as error:
         # A merge that did not start leaves nothing to go on with.
         warn(f"error: {error}" + (f"\n{CONTINUE}" if merging() else ""))
-        sys.exit(1)
+        sys.exit(3 if isinstance(error, MergeConflictError) else 1)
     except (Exception, KeyboardInterrupt):
         # An error that the script does not expect, as of a tool whose output it cannot read, or an interrupt, which
         # Python shows with its traceback, after the ways to go on with a merge it left.

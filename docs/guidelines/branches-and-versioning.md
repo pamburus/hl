@@ -41,7 +41,7 @@ A forward merge:
 * MUST bump the target's version as described in [Forward merges](#forward-merges) below, unless the version of the source is the same as at the merge base. Every change that can affect the built program bumps the version of its line, so such a merge brings none, and keeps the target's version, as a pull request with such changes would.
 * For `nix/binary-hashes.nix`, keeps the target's side on conflict. The file changes only in releases, so a conflict means an older line was released after the target's release.
 
-The [forward-merge workflow](../../.github/workflows/forward-merge.yml) merges `stable` into `develop` whenever either of them moves: it makes the merge on the branch `merge/stable-into-develop` and keeps a pull request from it open, with auto-merge as a merge commit. When the script stops, as on conflicts that need a person, the workflow fails and shows its errors. Then make the merge as below, on the branch made anew from `develop`, and replace the branch with it, since the merge it has may come from an older `stable`:
+The [forward-merge workflow](../../.github/workflows/forward-merge.yml) merges `stable` into `develop` whenever either of them moves: it makes the merge on the branch `merge/stable-into-develop` and keeps a pull request from it open, with auto-merge as a merge commit. When Git reports a conflict that needs a person, the workflow finishes successfully with a notice and lists the conflicts in the run summary. It skips the push and pull request steps. Other errors still fail the job. To resolve a conflict, make the merge as below, on the branch made anew from `develop`, and replace the branch with it, since the merge it has may come from an older `stable`:
 
 ```bash
 git fetch origin
@@ -52,6 +52,8 @@ git add <files>
 ./scripts/forward-merge.py origin/stable --into develop --continue
 git push --force-with-lease=merge/stable-into-develop origin HEAD:merge/stable-into-develop
 ```
+
+If the script reports a conflict without starting a merge, start it with `git merge --no-commit --no-ff origin/stable` on the same branch. Resolve the conflicts Git reports, stage the resolved files, and run the script with `--continue` as above so it sets the versions, rebuilds the lock file and writes the merge commit before you push.
 
 The workflow keeps the work of a person, a merge or a fix on top of one, while it is on top of the branch and has the current `develop`, and opens the pull request for it, or updates the open one, with auto-merge, as for its own merges. Until that pull request lands, the workflow doesn't merge newer changes of `stable`, so if its checks fail, fix the merge on the branch: amend it, push a fix on top of it, or make it again the same way, and push it. Once `develop` moves, the workflow makes the merge again, and if it stops again, make it again the same way.
 
