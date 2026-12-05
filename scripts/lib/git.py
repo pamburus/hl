@@ -4,6 +4,7 @@ import functools
 import os
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 from lib.cmd import UTF8, output
@@ -62,3 +63,21 @@ def isolated_env() -> dict[str, str]:
         "GIT_COMMITTER_NAME": "test",
         "GIT_COMMITTER_EMAIL": "test@example.invalid",
     }
+
+
+def run_git(path: Path, *args: str, test_env: dict[str, str] | None = None) -> str:
+    """Run git in a test repository, returning stdout or exiting with the command and its errors.
+
+    Use the isolated environment unless the caller supplies its own test environment.
+    """
+    proc = subprocess.run(
+        ["git", *args],
+        cwd=path,
+        env=isolated_env() if test_env is None else test_env,
+        check=False,
+        capture_output=True,
+        **UTF8,
+    )
+    if proc.returncode != 0:
+        sys.exit(f"git {' '.join(args)} failed: {proc.stderr.strip()}")
+    return proc.stdout
