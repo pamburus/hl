@@ -76,6 +76,11 @@ jobs:
         timeout-minutes: 2
         run: scripts/test-release-notes.py
 
+      - name: Check the resolved label
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' }}
+        timeout-minutes: 2
+        run: scripts/test-label-resolved-issues.py
+
       - name: Install cargo-edit
         id: cargo-edit
         if: ${{ !cancelled() && steps.uv.outcome == 'success' }}

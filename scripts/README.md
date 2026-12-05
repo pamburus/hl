@@ -299,3 +299,13 @@ just changes v0.36.3 v0.36.4
 git-cliff reads the authors from GitHub, starting at the end of the range, so the end must be pushed. For a HEAD that is not pushed, `just changes` warns, and the changes since the last release on `master` show `by @` with no author; for another commit that is not pushed, it stops with an error.
 
 Requires uv, git-cliff, and git 2.34 or later with ssh-keygen, to sign a test merge. `just changes` also needs cargo and gh with a login. `just` installs git-cliff when it is missing; where the package manager has none, it installs the version CI uses.
+
+## label-resolved-issues.py and test-label-resolved-issues.py
+
+[`label-resolved-issues.py`](label-resolved-issues.py) keeps the `resolved` label on the open issues that commits on release lines close, as described in [Issue references](../docs/guidelines/commits.md#issue-references). Its docstring explains how it reads reverts and backports.
+
+[`test-label-resolved-issues.py`](test-label-resolved-issues.py) builds a release line with squashed backports, each of which records original commits that close the same issue, some of them released or reverted, and runs the script there in a dry run, with a stub of `gh`. It checks which issues lose the label, also when each is reopened. It is part of `just ci` (`just test-label-resolved-issues`), and the repository checks workflow runs it.
+
+```bash
+just test-label-resolved-issues
+```

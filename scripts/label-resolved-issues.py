@@ -106,10 +106,11 @@ class Scan:
     def classify(self, commit: str, message: str, origins: list[str], cancelled: set[str]) -> None:
         """Add the issues that a commit closes to resolved or reverted.
 
-        A squashed pull request can bundle several cherry-picked commits, so an issue that one of them closes is skipped
-        if that commit has been released, counts as reverted if a revert cancels it, and as resolved otherwise, in this
-        order of precedence. An issue that none of them closes counts as reverted if a revert cancels some of them and
-        none stands, and as resolved otherwise.
+        A squashed pull request can bundle several cherry-picked commits. An issue that one of them closes counts as
+        resolved if a commit that closes it stands, that is, is neither released nor cancelled by a revert. Otherwise it
+        is skipped if such a commit has been released, and counts as reverted if a revert cancels them all. An issue
+        that none of them closes counts as reverted if a revert cancels some of them and none stands, and as resolved
+        otherwise.
         """
         # The scan covers only commits that are not on master, so the commit itself can only have been released as a
         # cherry-pick.
@@ -129,8 +130,12 @@ class Scan:
             else:
                 kept |= collect_closed(self.closing, text)
                 standing = True
-        for number in collect_closed(self.closing, message) - released:
-            if number in undone or (number not in kept and cancelled_any and not standing):
+        for number in collect_closed(self.closing, message):
+            if number in kept:
+                self.resolved.add(number)
+            elif number in released:
+                continue
+            elif number in undone or (cancelled_any and not standing):
                 self.reverted.add(number)
             else:
                 self.resolved.add(number)
