@@ -118,7 +118,7 @@ The project [constitution](.specify/memory/constitution.md) is mandatory and tak
 
 ### Getting Started
 
-1. **Fork the repository** and create a new branch off `develop` for your changes, or off `stable` for a fix of released behavior, see [Branches](docs/guidelines/branches-and-versioning.md#branches)
+1. **Fork the repository**, choose the target branch using [Branches](docs/guidelines/branches-and-versioning.md#branches), and create a new branch from it
 2. **Set up your development environment** (see [Development Setup](#development-setup))
 3. **Make your changes** with clear, focused commits
 4. **Validate your changes** (see [Before Committing](#before-committing))
