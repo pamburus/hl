@@ -16,9 +16,9 @@ Choose the target branch by the kind of change.
 
 * **Product changes.** Make fixes for released behavior on the oldest supported line that needs them, usually `stable`, so that they reach users in the next patch release. Target `develop` with other product changes.
 * **Tooling and development guidelines.** Target `develop` when the change brings no value to `stable` or depends on product changes in `develop`. Examples include the performance gate, stress tests, benchmark comparison, and per-platform coverage, which relies on integration tests in `develop`. Target `stable` with all other tooling and development guideline changes. The forward merge carries them to `develop`.
-* **Dependency updates.** An update confined to tooling that belongs on `develop` follows the tooling rule above.
+* **Dependency updates.** Use these rules for product and tooling dependencies. An update confined to tooling that belongs on `develop` goes to `develop`.
   * Target `stable` with routine lockfile updates within existing version requirements, GitHub Actions updates, and Nix flake updates. Security updates that fit a patch release and preserve its minimum supported Rust version also go to `stable`, even when they require raising a dependency version requirement in `Cargo.toml`.
-  * Target `develop` with other upgrades to dependency version requirements in `Cargo.toml`, increases to the minimum supported Rust version, and similar requirements bumps.
+  * Target `develop` with other upgrades to dependency version requirements in `Cargo.toml`, increases to the minimum supported Rust version, and similar requirements bumps. This includes a non-security requirement bump that fixes tooling used on `stable`.
 
 The `master` branch stays the default branch on GitHub, so that tools reading the default branch, such as `cargo binstall --git`, see the latest release. It does not accept pull requests. The release workflow fast-forwards it to each stable release that is newer than the current one. Pull requests opened against it are moved to `develop` automatically.
 
