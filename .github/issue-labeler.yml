@@ -1,0 +1,17 @@
+---
+# Match the first heading emitted by each issue form or supplied by a CLI/API caller.
+bug: '^\s*### Bug Description[ \t]*(?:\r?\n|$)'
+enhancement: '^\s*### Feature Description[ \t]*(?:\r?\n|$)'
+performance: '^\s*### Performance Issue[ \t]*(?:\r?\n|$)'
+documentation: '^\s*### Documentation Issue[ \t]*(?:\r?\n|$)'
+
+# The maintenance form emits the selected option immediately below its first heading.
+ci: '^\s*### Maintenance Area[ \t]*\r?\n\s*CI[ \t]*(?:\r?\n|$)'
+testing: '^\s*### Maintenance Area[ \t]*\r?\n\s*Testing[ \t]*(?:\r?\n|$)'
+refactoring: '^\s*### Maintenance Area[ \t]*\r?\n\s*Refactoring[ \t]*(?:\r?\n|$)'
+dependencies: '^\s*### Maintenance Area[ \t]*\r?\n\s*Dependencies[ \t]*(?:\r?\n|$)'
+
+# The version section can end at the next form field or at the end of the body.
+regression:
+  - '^\s*### Bug Description[ \t]*(?:\r?\n|$)'
+  - '(?:^|\n)### Last Working Version[ \t]*\r?\n\s*v?\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?(?=\s*(?:\n### |$))'

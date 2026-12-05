@@ -15,3 +15,6 @@
 
 # devenv
 .direnv
+
+# Python bytecode of the scripts; the caches of ruff and mypy ignore themselves
+__pycache__/

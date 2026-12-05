@@ -1,12 +1,12 @@
 name: 🐛 Bug Report
 description: Report a bug or unexpected behavior in hl
-title: "[Bug]: "
 labels: ["bug"]
 body:
   - type: markdown
     attributes:
       value: |
         Thank you for taking the time to report a bug! Please fill out the information below to help us understand and fix the issue.
+        In the title, state what goes wrong and when it happens.
 
   - type: textarea
     id: description
@@ -33,7 +33,7 @@ body:
     id: expected-behavior
     attributes:
       label: Expected Behavior
-      description: What you expected to happen.
+      description: What you expected to happen. If a [specification](https://github.com/pamburus/hl/tree/master/specs) covers it, name the requirement.
       placeholder: Describe what you expected...
     validations:
       required: true
@@ -58,11 +58,7 @@ body:
         - OS: (e.g., Ubuntu 22.04, macOS 14, Windows 11)
         - Terminal: (e.g., iTerm2, Windows Terminal, Alacritty)
         - Shell: (e.g., bash, zsh, fish)
-      value: |
-        - hl version: 
-        - OS: 
-        - Terminal: 
-        - Shell: 
+      value: "- hl version: \n- OS: \n- Terminal: \n- Shell: \n"
     validations:
       required: true
 
@@ -79,3 +75,9 @@ body:
     attributes:
       label: Additional Context
       description: Add any other context about the problem here (screenshots, sample log files, configuration files, etc.).
+
+  - type: input
+    id: last-working-version
+    attributes:
+      label: Last Working Version
+      description: If you verified that an earlier hl version worked, enter the full version with all three version components (for example, 0.35.0).
