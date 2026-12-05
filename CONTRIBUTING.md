@@ -143,6 +143,7 @@ hl is written in Rust. The common tasks are [just](https://just.systems) recipes
 
 - [Rust](https://rustup.rs/) via rustup, which picks the toolchain from `rust-toolchain.toml`; formatting additionally uses the nightly toolchain
 - [just](https://just.systems/man/en/packages.html)
+- [uv](https://docs.astral.sh/uv/getting-started/installation/), which runs the Python scripts of the repository
 - A Rust-compatible IDE or editor (VS Code with rust-analyzer, IntelliJ IDEA, etc.)
 
 ### Building from Source

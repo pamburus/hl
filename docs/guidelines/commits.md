@@ -2,15 +2,7 @@
 
 ## Validation
 
-Before every commit, run `just ci`, which executes:
-
-* `check`: Cargo check for compilation errors
-* `test`: Full test suite execution
-* `lint`: Clippy warnings resolution
-* `audit`: Security vulnerability checks
-* `fmt-check`: Code formatting verification
-* `check-schema`: JSON schema validation
-* `stress-test`: CPU time and memory growth checks on a release build, see [stress-test.py](../../scripts/README.md#stress-testpy)
+Before every commit, run `just ci`. The checks it runs are the recipes that its recipe in the [justfile](../../justfile) depends on, and `just --list` describes each of them.
 
 All reported issues MUST be resolved before committing.
 
