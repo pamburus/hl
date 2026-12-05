@@ -64,6 +64,11 @@ jobs:
         timeout-minutes: 5
         run: scripts/lint-spelling.py
 
+      - name: Check the files that the linters check
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' }}
+        timeout-minutes: 2
+        run: scripts/test-lint-files.py
+
       - name: Setup git-cliff
         id: git-cliff
         if: ${{ !cancelled() && steps.uv.outcome == 'success' }}
