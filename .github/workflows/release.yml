@@ -33,13 +33,21 @@ jobs:
     steps:
       - name: Check if running on allowed branch
         run: |
-          if [[ "${{ github.ref_name }}" == "develop" || "${{ github.ref_name }}" == "release/"* ]]; then
-            echo "✅ Running on allowed branch: ${{ github.ref_name }}"
+          if [[ "${REF_NAME}" == "develop" || "${REF_NAME}" == "stable" || "${REF_NAME}" == "release/"* ]]; then
+            echo "✅ Running on allowed branch: ${REF_NAME}"
           else
-            echo "❌ Release workflow can only be triggered from 'develop' or 'release/*' branches"
-            echo "Current branch: ${{ github.ref_name }}"
+            echo "❌ Release workflow can only be triggered from 'develop', 'stable' or 'release/*' branches"
+            echo "Current branch: ${REF_NAME}"
             exit 1
           fi
+          # Their releases stay on the line, which forward merges into the newer lines need.
+          if [[ "${REF_NAME}" != "develop" && "${RELEASE_TYPE}" != "patch" ]]; then
+            echo "❌ Only patch releases can be made from '${REF_NAME}'; make ${RELEASE_TYPE} releases from 'develop'"
+            exit 1
+          fi
+        env:
+          REF_NAME: ${{ github.ref_name }}
+          RELEASE_TYPE: ${{ github.event.inputs.release-type }}
 
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -48,12 +56,22 @@ jobs:
           fetch-depth: 0
           fetch-tags: true
 
+      # A release from develop includes the patch releases of stable, which it replaces as the latest release, so that
+      # no fix made on stable is missing from it. The check runs again right before the push.
+      - name: Check that stable is merged
+        if: github.ref_name == 'develop'
+        run: |
+          if ! git merge-base --is-ancestor origin/stable HEAD; then
+            echo "::error::stable has changes that develop does not have yet; merge the forward-merge pull request first"
+            exit 1
+          fi
+
       - name: Create temporary branch
         id: create-temp-branch
         run: |
           TEMP_BRANCH="release-prep-$(date +%s)"
           git checkout -b "${TEMP_BRANCH:?}"
-          echo "branch=${TEMP_BRANCH:?}" >> $GITHUB_OUTPUT
+          echo "branch=${TEMP_BRANCH:?}" >> "$GITHUB_OUTPUT"
 
       - name: Setup Rust toolchain
         uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
@@ -72,22 +90,40 @@ jobs:
         run: |
           cargo set-version --package ${{ github.event.repository.name }} --bump "${{ github.event.inputs.release-type }}"
           VERSION=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "${{ github.event.repository.name }}") | .version')
-          echo "version=${VERSION?}" >> $GITHUB_OUTPUT
+          echo "version=${VERSION?}" >> "$GITHUB_OUTPUT"
 
-      - name: Install git-cliff
-        run: |
-          # Install git-cliff for generating release notes
-          CLIFF_VERSION="2.12.0"
-          curl -sSfL "https://github.com/orhun/git-cliff/releases/download/v${CLIFF_VERSION}/git-cliff-${CLIFF_VERSION}-x86_64-unknown-linux-gnu.tar.gz" | tar -xz
-          sudo mv git-cliff-*/git-cliff /usr/local/bin/
-          git-cliff --version
+      - name: Setup git-cliff
+        uses: ./.github/actions/setup-git-cliff
 
       - name: Generate release notes
         id: release-notes
         run: |
           VERSION=${{ steps.update-version.outputs.version }}
-          PREVIOUS_TAG=$(git tag -l "v*.*.*" --merged HEAD --sort=-version:refname | head -1 || echo "")
-          git-cliff --tag "v${VERSION:?}" --output RELEASE_NOTES.md --verbose "${PREVIOUS_TAG:?}..HEAD"
+          PREVIOUS_TAG=$(git -c versionsort.suffix=- tag -l "v*.*.*" --merged HEAD --sort=-version:refname | head -1 || echo "")
+          # git-cliff reads the authors from the GitHub commit list that starts at the end of the range. For a range ending
+          # at HEAD it reads the list of the default branch instead, and master holds only releases. So the range ends at
+          # the commit hash, which GitHub has, since nothing is committed yet. The preprocessor gets the same end.
+          CLIFF_TIP=$(git rev-parse HEAD)
+          export CLIFF_TIP
+          git-cliff --tag "v${VERSION:?}" --output RELEASE_NOTES.md --verbose "${PREVIOUS_TAG:?}..${CLIFF_TIP:?}" 2> cliff.log || {
+            cat cliff.log >&2
+            exit 1
+          }
+          cat cliff.log >&2
+          # git-cliff does not fail when its preprocessor does: the preprocessor leaves a commit unchanged with a warning,
+          # and git-cliff drops a commit whose preprocessor cannot run at all
+          if grep -F 'cliff-merged-pr:' cliff.log; then
+            echo "::error::The pull request numbers of some commits could not be found"
+            exit 1
+          fi
+          # A commit whose email GitHub links to no account has no author either, so this only warns
+          if grep -F ' by @ in ' RELEASE_NOTES.md; then
+            echo "::warning::Some changes in the release notes list no author"
+          fi
+          if ! grep -q '^- ' RELEASE_NOTES.md; then
+            echo "::error::The release notes list no changes"
+            exit 1
+          fi
         env:
           GITHUB_REPO: ${{ github.repository }}
           GITHUB_TOKEN: ${{ github.token }}
@@ -109,7 +145,7 @@ jobs:
             --notes-file RELEASE_NOTES.md \
             --draft \
             ${PRERELEASE_FLAG}
-          echo "release-tag=v${VERSION:?}" >> $GITHUB_OUTPUT
+          echo "release-tag=v${VERSION:?}" >> "$GITHUB_OUTPUT"
         env:
           GH_TOKEN: ${{ github.token }}
 
@@ -189,6 +225,13 @@ jobs:
           ref: ${{ needs.prepare-release.outputs.temp-branch }}
           fetch-depth: 0
 
+      # For the version of develop after the release.
+      - name: Install cargo-edit
+        if: github.ref_name == 'develop'
+        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        with:
+          tool: cargo-edit
+
       - name: Install Nix
         uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
 
@@ -245,16 +288,31 @@ jobs:
           TEMP_BRANCH=${{ needs.prepare-release.outputs.temp-branch }}
           TARGET_BRANCH=${{ github.ref_name }}
 
+          # Check if release is marked as pre-release and publish accordingly
+          IS_PRERELEASE=$(gh release view "${RELEASE_TAG:?}" --json isPrerelease --jq '.isPrerelease')
+
           # Merge the temporary branch into the target branch
           git checkout -B "${TARGET_BRANCH:?}" "origin/${TARGET_BRANCH:?}"
           git merge "refs/heads/${TEMP_BRANCH:?}"
-          git push origin "refs/heads/${TARGET_BRANCH:?}"
+          REFS=("refs/heads/${TARGET_BRANCH:?}" "refs/tags/v${VERSION:?}")
 
-          # Push the release tag
-          git push origin "refs/tags/v${VERSION:?}"
+          # A release from develop becomes the base of the patch releases on stable, which is fast-forwarded to it, and
+          # develop moves on to the next minor version, so that stable stays an older line that forward merges accept.
+          if [[ "${TARGET_BRANCH:?}" == "develop" && "${IS_PRERELEASE:?}" == "false" ]]; then
+            if ! git merge-base --is-ancestor origin/stable "v${VERSION:?}"; then
+              echo "::error::stable has changes that the release does not have; delete the draft release ${RELEASE_TAG:?} and the branch ${TEMP_BRANCH:?}, merge stable into develop and release again"
+              exit 1
+            fi
+            IFS=. read -r MAJOR MINOR _ <<< "${VERSION:?}"
+            NEXT="${MAJOR:?}.$((MINOR + 1)).0-alpha.0"
+            cargo set-version --package ${{ github.event.repository.name }} "${NEXT:?}"
+            git add Cargo.toml Cargo.lock
+            git commit -m "chore(release): start version ${NEXT:?}"
+            REFS+=("$(git rev-parse "v${VERSION:?}^{commit}"):refs/heads/stable")
+          fi
 
-          # Check if release is marked as pre-release and publish accordingly
-          IS_PRERELEASE=$(gh release view "${RELEASE_TAG:?}" --json isPrerelease --jq '.isPrerelease')
+          # All at once, so that a push to stable or the target branch during the release leaves everything as it was.
+          git push --atomic origin "${REFS[@]}"
 
           # Update latest tag and master if the release is not a pre-release and is newer than the current latest one.
           # Both point to the release commit rather than HEAD, because the target branch may have received other changes during the release.
@@ -275,7 +333,6 @@ jobs:
 
       - name: Trigger publish workflow to distribute release
         run: |
-          VERSION=${{ needs.prepare-release.outputs.version }}
           RELEASE_TAG=${{ needs.prepare-release.outputs.release-tag }}
 
           IS_PRERELEASE=$(gh release view "${RELEASE_TAG:?}" --json isPrerelease --jq '.isPrerelease')

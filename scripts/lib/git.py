@@ -1,0 +1,63 @@
+"""Running git and reading its output, also in a test repository."""
+
+import functools
+import os
+import re
+import subprocess
+from pathlib import Path
+
+from lib.cmd import UTF8, output
+
+# Variables that a git hook sets, such as GIT_DIR or GIT_INDEX_FILE, which would point git at another repository, and
+# CLIFF_TIP, GITHUB_REPO, GITHUB_TOKEN or GIT_CLIFF__*, which change what git-cliff renders.
+CALLER = re.compile(r"GIT_|GITHUB_|CLIFF_")
+
+
+@functools.cache
+def env() -> dict[str, str]:
+    """Return the environment of the git commands.
+
+    It is without the variables that locate a repository, such as those git sets for hooks, which would take precedence
+    over the worktree or git directory a command names. The settings given to git, as by `git -c` or an alias, stay.
+    """
+    local = subprocess.run(
+        ["git", "rev-parse", "--local-env-vars"],
+        check=True,
+        capture_output=True,
+        **UTF8,
+    )
+    settings = {"GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT"}
+    return {k: v for k, v in os.environ.items() if k not in local.stdout.split() or k in settings}
+
+
+def fields(text: str) -> list[str]:
+    """Return the fields of the output of `git log -z`, each of which ends with a NUL."""
+    return text.split("\0")[:-1]
+
+
+def own_files(root: Path, *pathspec: str) -> list[Path]:
+    """Return the files of the repository that match the pathspecs, relative to its root, in order.
+
+    The new files that are not ignored are included, and the files deleted from the worktree are left out. So are the
+    vendored files of `.specify/`, which are kept the same as upstream, so that the linters do not check them.
+    """
+    args = ("ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", *pathspec, ":!:.specify/")
+    out = output("git", "-C", str(root), *args)
+    return sorted(Path(name) for name in fields(out) if (root / name).is_file())
+
+
+def isolated_env() -> dict[str, str]:
+    """Return the environment of git in a test repository.
+
+    It is that of the caller without the matching variables, with no global or system config, and a fixed author and
+    committer.
+    """
+    caller = {name: value for name, value in os.environ.items() if not CALLER.match(name)}
+    return caller | {
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_AUTHOR_NAME": "test",
+        "GIT_AUTHOR_EMAIL": "test@example.invalid",
+        "GIT_COMMITTER_NAME": "test",
+        "GIT_COMMITTER_EMAIL": "test@example.invalid",
+    }

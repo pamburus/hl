@@ -4,7 +4,7 @@ name: Auto-merge Dependabot PRs
 "on":
   pull_request_target:
     types: [opened, synchronize, reopened]
-    branches: [develop, "release/**"]
+    branches: [develop, stable, "release/**"]
 
 permissions:
   contents: read

@@ -122,7 +122,7 @@ jobs:
         if: matrix.cross
         run: |
           cargo install cross --version 0.2.5 --locked
-          echo "CARGO=cross" >> $GITHUB_ENV
+          echo "CARGO=cross" >> "$GITHUB_ENV"
 
       - name: Add Target
         if: matrix.cross == false && matrix.target != ''
@@ -142,6 +142,7 @@ jobs:
 
       - name: Package using `7z`
         if: matrix.archiver == '7z' && matrix.universal == false
+        shell: pwsh
         run: 7z a ${{ matrix.asset }} .\target\${{ matrix.target }}\release\hl.exe
 
       - name: Make universal binary
