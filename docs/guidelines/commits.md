@@ -81,7 +81,7 @@ fix(parser): handle timestamps with microsecond precision correctly
 Closes: #N
 ```
 
-This is a valid Conventional Commits footer and a GitHub closing keyword. Pull requests target `develop` rather than the default branch, so a closing keyword in a pull request description has no effect. The footer closes the issue when the release workflow fast-forwards `master` to a release that contains the commit, which is when the change becomes available to users.
+This is a valid Conventional Commits footer and a GitHub closing keyword. Pull requests target the branches described in [Branches](branches-and-versioning.md#branches), so a closing keyword in a pull request description has no effect on GitHub's issue closure. The footer closes the issue when the release workflow fast-forwards `master` to a release that contains the commit, which is when the change becomes available to users.
 
 Use `Refs: #N` in a commit footer when the pull request advances issue N and leaves work to do. List multiple issues on separate footer lines or separate them with commas in a `Refs:` footer.
 
