@@ -18,6 +18,10 @@
 * a chain of `Regressed-by` fixes of such a fix, each with its commit before that of the fix it repairs
 * a `Regressed-by` fix of a pull request in an earlier release
 * a `Regressed-by` fix of a pull request with no commits of its own, only a nested one
+* a `Regressed-by` fix that names itself, and two fixes that name each other, each with a fix of it
+* a `Regressed-by` fix of both a pull request and a fix in such a cycle
+* a cycle of `Regressed-by` fixes that fixes a fix in another cycle, and one that fixes a pull request
+* a `Regressed-by` repair of an internal regression, which is no fix
 * a forward merge of a release line, with a squashed pull request, a merge-commit pull request and a commit with no
   pull request on that line
 * a branch merged without a pull request
@@ -47,9 +51,9 @@ EXPECTED = """
 
 ## Added
 
-- Added squashed feature by @ in #10, #16, #28, #29
-- Added first merged feature by @ in #11, #17
-- Added outer feature by @ in #13, #20
+- Added squashed feature by @ in #10, #16, #35, #28, #29
+- Added first merged feature by @ in #11, #17, #39, #40
+- Added outer feature by @ in #13, #36, #20
 - Added inner merged feature by @ in #14, #19
 - Added inner title-merged feature by @ in #21
 - Added follow-up feature by @ in #17
@@ -57,9 +61,16 @@ EXPECTED = """
 
 ## Fixed
 
-- Correct second merged change by @ in #11, #17
+- Correct second merged change by @ in #11, #17, #39, #40
 - Correct inner squashed change by @ in #15
 - Crash in pull request with no commits of its own by @ in #27
+- Crash in self-named fix by @ in #30
+- Crash in fix of self-named fix by @ in #31
+- Crash in first fix of a cycle by @ in #32
+- Crash in second fix of a cycle by @ in #33
+- Crash in fix of first fix of a cycle by @ in #34
+- Crash in first fix of a second cycle by @ in #37
+- Crash in second fix of a second cycle by @ in #38
 - Correct release-line squashed change by @ in #23
 - Correct release-line merged change by @ in #24
 - Correct release-line direct change by @ in #22
@@ -78,6 +89,7 @@ EXPECTED = """
 ## Other
 
 - Change develop meanwhile
+- Repair build of outer feature by @ in #36
 
 
 **Full Changelog**: https://github.com///compare/v0.0.1...v0.0.2"""
@@ -233,6 +245,33 @@ def nest(repo: Repo) -> None:
     repo.switch("develop")
     repo.merge("feature2", "Merge pull request #25 from user/feature2")
     repo.commit("fix: crash in pull request with no commits of its own (#27)", "Regressed-by: #25")
+
+    # A squashed fix that names itself, as a typo in its footer makes it, and a fix of it. Following the footers back
+    # leads to no pull request with a commit that is no such fix, so each keeps a line of its own.
+    repo.commit("fix: crash in self-named fix (#30)", "Regressed-by: #30")
+    repo.commit("fix: crash in fix of self-named fix (#31)", "Regressed-by: #30")
+
+    # Two squashed fixes that name each other, and a fix of one of them, each with a line of its own for the same
+    # reason.
+    repo.commit("fix: crash in first fix of a cycle (#32)", "Regressed-by: #33")
+    repo.commit("fix: crash in second fix of a cycle (#33)", "Regressed-by: #32")
+    repo.commit("fix: crash in fix of first fix of a cycle (#34)", "Regressed-by: #32")
+
+    # A squashed fix of both #10 and a fix in that cycle, listed on the line of #10 only.
+    repo.commit("fix: crash in squashed feature and in a cycle (#35)", "Regressed-by: #33", "Regressed-by: #10")
+
+    # Two squashed fixes that name each other, one of which also fixes a fix in the first cycle, each with a line of
+    # its own.
+    repo.commit("fix: crash in first fix of a second cycle (#37)", "Regressed-by: #38", "Regressed-by: #32")
+    repo.commit("fix: crash in second fix of a second cycle (#38)", "Regressed-by: #37")
+
+    # Two squashed fixes that name each other, one of which also fixes #11, both listed on the line of #11.
+    repo.commit("fix: crash in first fix of a reached cycle (#39)", "Regressed-by: #40", "Regressed-by: #11")
+    repo.commit("fix: crash in second fix of a reached cycle (#40)", "Regressed-by: #39")
+
+    # A squashed repair of an internal regression from #13. It is no fix, so it keeps its line, and is listed on the
+    # line of #13 too.
+    repo.commit("build: repair build of outer feature (#36)", "Regressed-by: #13")
 
 
 def merge_forward(repo: Repo) -> None:
