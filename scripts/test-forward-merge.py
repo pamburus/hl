@@ -86,7 +86,7 @@ from pathlib import Path
 from typing import Any
 
 from lib.cmd import UTF8
-from lib.git import fields, isolated_env
+from lib.git import fields, isolated_env, run_git
 
 HERE = Path(__file__).resolve().parent
 SCRIPT = HERE / "forward-merge.py"
@@ -149,9 +149,13 @@ class Repo:
             sys.exit(f"{' '.join(args)} failed: {proc.stderr.strip()}")
         return proc.stdout
 
+    def git(self, *args: str) -> str:
+        """Run git with the repository's test environment."""
+        return run_git(self.path, *args, test_env=self.env)
+
     def git_path(self, name: str) -> Path:
         """Return the path of a file or a directory of git's own, for the worktree."""
-        return self.path / self.must("git", "rev-parse", "--git-path", name).strip()
+        return self.path / self.git("rev-parse", "--git-path", name).strip()
 
     def read(self, path: str) -> str:
         """Read a file of the repository."""
@@ -173,8 +177,8 @@ class Repo:
 
     def commit(self, message: str) -> None:
         """Commit every change."""
-        self.must("git", "add", "-A")
-        self.must("git", "commit", "--quiet", "-m", message)
+        self.git("add", "-A")
+        self.git("commit", "--quiet", "-m", message)
 
     def merge(self, *args: str, cwd: str = "", env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
         """Run the forward-merge script."""
@@ -191,7 +195,7 @@ class Repo:
 
     def subject(self) -> str:
         """Return the subject of the last commit."""
-        return self.must("git", "log", "-1", "--format=%s").strip()
+        return self.git("log", "-1", "--format=%s").strip()
 
     def packages(self) -> list[Any]:
         """Return the packages that `cargo metadata` reports for the working tree."""
@@ -212,7 +216,7 @@ def dependency(repo: Repo) -> Path:
     path = repo.path / "vendor" / "dep"
     add_crate(repo, "vendor/dep", DEPENDENCY)
     for args in (("init", "--quiet", "--initial-branch", "main"), ("add", "-A"), ("commit", "--quiet", "-m", "one")):
-        repo.must("git", "-C", str(path), *args)
+        repo.git("-C", str(path), *args)
     return path
 
 
@@ -233,7 +237,7 @@ def crates(repo: Repo) -> None:
 
 def init(repo: Repo) -> None:
     """Make the release v0.36.5, and the two lines from it."""
-    repo.must("git", "init", "--quiet", "--initial-branch", "develop")
+    repo.git("init", "--quiet", "--initial-branch", "develop")
     repo.write(".gitignore", "target\nvendor\n")
     dep = dependency(repo)
     repo.write(
@@ -245,12 +249,12 @@ def init(repo: Repo) -> None:
     repo.must("cargo", "generate-lockfile", "--quiet")
     repo.lock("fnv=1.0.6", "half=2.2.1", "itoa=1.0.10", "memchr=2.7.1", "smallvec=1.10.0", "scopeguard=1.1.0")
     repo.commit("chore: release v0.36.5")
-    repo.must("git", "tag", "v0.36.5")
+    repo.git("tag", "v0.36.5")
 
     # A dependency update on stable, with a requirement raised and a dependency added, each locked below the newest, an
     # update of half, whose new version brings in cfg-if, which sorts before it, updates of fnv, smallvec and the
     # optional scopeguard, and a bump of a crate of the workspace.
-    repo.must("git", "switch", "--quiet", "--create", "stable")
+    repo.git("switch", "--quiet", "--create", "stable")
     repo.edit("Cargo.toml", 'version = "0.36.5"', 'version = "0.36.6-alpha.1"')
     repo.edit("sub/Cargo.toml", 'version = "0.1.0"', 'version = "0.1.1"')
     repo.edit("local/Cargo.toml", 'version = "0.1.0"', 'version = "0.1.1"')
@@ -266,13 +270,13 @@ def init(repo: Repo) -> None:
         "smallvec=1.11.1",
         "scopeguard=1.2.0",
     )
-    repo.must("git", "-C", str(dep), "commit", "--quiet", "--allow-empty", "-m", "two")
+    repo.git("-C", str(dep), "commit", "--quiet", "--allow-empty", "-m", "two")
     repo.must("cargo", "update", "--quiet", "--package", "dep")
     repo.commit("build(deps): update dependencies (#1)")
 
     # A feature on develop, which updates one of the packages further than stable, limits another one to its series,
     # and pins a third one in the manifest.
-    repo.must("git", "switch", "--quiet", "develop")
+    repo.git("switch", "--quiet", "develop")
     repo.edit("Cargo.toml", 'version = "0.36.5"', 'version = "0.37.0-alpha.43"')
     repo.edit("Cargo.toml", "[dev-dependencies]\n", '[dev-dependencies]\nryu = "1"\n')
     repo.edit("Cargo.toml", 'fnv = "1"', 'fnv = "=1.0.6"')
@@ -384,7 +388,7 @@ def check_late_commit_failure(repo: Repo, failures: list[str], case: str) -> Non
 
     The lock file is in conflict, as a merge leaves it when both lines changed it, which the script resolves itself.
     """
-    lock = repo.must("git", "rev-parse", "HEAD:Cargo.lock").strip()
+    lock = repo.git("rev-parse", "HEAD:Cargo.lock").strip()
     stages = "".join(f"100644 {lock} {stage}\tCargo.lock\0" for stage in (1, 2, 3))
     entries = f"0 {'0' * len(lock)}\tCargo.lock\0{stages}"
     subprocess.run(
@@ -399,7 +403,7 @@ def check_late_commit_failure(repo: Repo, failures: list[str], case: str) -> Non
     if merging(repo):
         failures.append(f"{case}: the merge with the lock file in conflict is not finished")
         # Ended, so that the cases after it run and report.
-        repo.must("git", "merge", "--abort")
+        repo.git("merge", "--abort")
 
 
 def check_rerere(repo: Repo, failures: list[str], case: str) -> None:
@@ -413,17 +417,17 @@ def check_rerere(repo: Repo, failures: list[str], case: str) -> None:
     check(failures, case, "the conflicts that rerere recorded", "recorded" if recorded else "none", "recorded")
     resolved = MAIN.replace("base", "both")
     repo.write("src/main.rs", resolved)
-    repo.must("git", "rerere")
-    repo.must("git", "merge", "--abort")
-    repo.must("git", "config", "rerere.autoUpdate", "true")
+    repo.git("rerere")
+    repo.git("merge", "--abort")
+    repo.git("config", "rerere.autoUpdate", "true")
     proc = repo.merge("stable", "--into", "develop", cwd="src")
     check(failures, case, "the exit status of the merge started again", proc.returncode, 3)
     reused = "reused" if repo.read("src/main.rs") == resolved else "not reused"
     check(failures, case, "the recorded resolution", reused, "reused")
-    unmerged = "unmerged" if repo.must("git", "ls-files", "--unmerged", "--", "src/main.rs") else "added"
+    unmerged = "unmerged" if repo.git("ls-files", "--unmerged", "--", "src/main.rs") else "added"
     check(failures, case, "the file with the recorded resolution", unmerged, "unmerged")
-    repo.must("git", "config", "--unset", "rerere.autoUpdate")
-    repo.must("git", "config", "--unset", "rerere.enabled")
+    repo.git("config", "--unset", "rerere.autoUpdate")
+    repo.git("config", "--unset", "rerere.enabled")
 
 
 def check_odd_conflict(repo: Repo, failures: list[str], case: str) -> None:
@@ -455,7 +459,7 @@ def check_unshown_conflicts(repo: Repo, failures: list[str], case: str) -> None:
     with failing_conflicts() as env:
         repo.merge("stable", "--into", "develop", env=env)
     check_merging(repo, failures, case, expected=True)
-    repo.must("git", "merge", "--abort")
+    repo.git("merge", "--abort")
 
 
 def check_refusals(repo: Repo, failures: list[str], case: str) -> None:
@@ -465,19 +469,19 @@ def check_refusals(repo: Repo, failures: list[str], case: str) -> None:
     proc = repo.merge("stable", "--into", "develop", "--continue", cwd="src")
     check(failures, case, "the exit status with a change not added", proc.returncode, 1)
     check_error(failures, case, "add or undo the changes of these files that are not added:\n  Cargo.toml", proc)
-    repo.must("git", "checkout", "--", "Cargo.toml")
+    repo.git("checkout", "--", "Cargo.toml")
     # The target moves on while the conflicts are resolved, as by a commit made elsewhere, which --continue refuses.
-    head = repo.must("git", "rev-parse", "HEAD").strip()
-    later = repo.must("git", "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "fix: change elsewhere").strip()
-    repo.must("git", "update-ref", "HEAD", later)
+    head = repo.git("rev-parse", "HEAD").strip()
+    later = repo.git("commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "fix: change elsewhere").strip()
+    repo.git("update-ref", "HEAD", later)
     proc = repo.merge("stable", "--into", "develop", "--continue", cwd="src")
     check(failures, case, "the exit status after the target moved", proc.returncode, 1)
     check_error(failures, case, f"the target moved from {head[:12]} to {later[:12]} during the merge", proc)
-    repo.must("git", "update-ref", "HEAD", head)
+    repo.git("update-ref", "HEAD", head)
     # A merge of two commits at once, as `git merge` makes of two branches, which the script would commit both of.
     marker = repo.git_path("MERGE_HEAD")
     heads = marker.read_text(**UTF8)
-    marker.write_text(heads + repo.must("git", "rev-parse", "HEAD"), **UTF8)
+    marker.write_text(heads + repo.git("rev-parse", "HEAD"), **UTF8)
     proc = repo.merge("stable", "--into", "develop", "--continue", cwd="src")
     check(failures, case, "the exit status with two sources", proc.returncode, 1)
     check_error(failures, case, "the merge in progress has 2 sources, and the script merges one", proc)
@@ -499,7 +503,7 @@ real "$@"
     check(failures, case, "the exit status after the target moved before the commit", proc.returncode, 1)
     check_error(failures, case, f"the target moved from {head[:12]} to {later[:12]} during the merge", proc)
     check_ways(failures, case, "the ways to go on after the target moved before the commit", proc)
-    repo.must("git", "update-ref", "HEAD", head)
+    repo.git("update-ref", "HEAD", head)
 
 
 def check_sources(failures: list[str]) -> None:
@@ -542,7 +546,7 @@ def check_sources(failures: list[str]) -> None:
 
 def check_staged_change(repo: Repo, failures: list[str], case: str, path: str, expected: str) -> None:
     """Check a change staged while the copies are made, right before the merge is applied, which the script keeps."""
-    head = repo.must("git", "rev-parse", "HEAD").strip()
+    head = repo.git("rev-parse", "HEAD").strip()
     # Staged once, before the first `read-tree`, which applies the merge.
     done = repo.path / ".git" / "staged"
     script = f"""if [ "$1" = read-tree ] && [ ! -e "{done}" ]; then
@@ -558,38 +562,38 @@ real "$@"
     check_merging(repo, failures, case, expected=False)
     kept = "kept" if repo.read(path).endswith("# staged\n") else "lost"
     check(failures, case, "the staged change", kept, "kept")
-    staged = repo.must("git", "diff", "--cached", "--name-only").split()
+    staged = repo.git("diff", "--cached", "--name-only").split()
     check(failures, case, "the staged files", staged, [path])
-    repo.must("git", "reset", "--quiet", "--hard", head)
+    repo.git("reset", "--quiet", "--hard", head)
 
 
 def check_existing_ref(repo: Repo, failures: list[str]) -> None:
     """Check a ref of the merge that is there, as of another forward merge that runs, which the script keeps."""
     case = "existing ref"
-    head = repo.must("git", "rev-parse", "HEAD").strip()
+    head = repo.git("rev-parse", "HEAD").strip()
     ref = f"{MERGE_REFS}HEAD"
-    repo.must("git", "update-ref", ref, "HEAD~1")
+    repo.git("update-ref", ref, "HEAD~1")
     proc = repo.merge("backport-stable", "--into", "develop")
     check(failures, case, "the exit status", proc.returncode, 1)
     expected = "cannot be made, as while another forward merge runs in this worktree; once none runs, delete the refs"
     check_error(failures, case, f"`{ref}` {expected}", proc)
     check_merging(repo, failures, case, expected=False)
-    kept = repo.must("git", "rev-parse", "--verify", "--quiet", ref).strip()
-    check(failures, case, "the ref that is there", kept, repo.must("git", "rev-parse", "HEAD~1").strip())
-    repo.must("git", "update-ref", "-d", ref)
+    kept = repo.git("rev-parse", "--verify", "--quiet", ref).strip()
+    check(failures, case, "the ref that is there", kept, repo.git("rev-parse", "HEAD~1").strip())
+    repo.git("update-ref", "-d", ref)
     # One under the name of a ref of the merge, as of a source whose name starts with that of this one.
-    repo.must("git", "update-ref", f"{ref}/0.36", "HEAD~1")
+    repo.git("update-ref", f"{ref}/0.36", "HEAD~1")
     proc = repo.merge("backport-stable", "--into", "develop")
     check(failures, case, "the exit status with a ref under the name", proc.returncode, 1)
     check_error(failures, case, f"`{ref}` {expected} under `{MERGE_REFS}`", proc)
-    repo.must("git", "update-ref", "-d", f"{ref}/0.36")
-    check(failures, case, "the head", repo.must("git", "rev-parse", "HEAD").strip(), head)
+    repo.git("update-ref", "-d", f"{ref}/0.36")
+    check(failures, case, "the head", repo.git("rev-parse", "HEAD").strip(), head)
 
 
 def check_message_conflict(repo: Repo, failures: list[str]) -> None:
     """Check a conflict that only git's messages tell, as of a directory one side renamed and the other added to."""
     case = "conflict in no file"
-    head = repo.must("git", "rev-parse", "HEAD").strip()
+    head = repo.git("rev-parse", "HEAD").strip()
     script = """if [ "$1" = merge-tree ]; then
     printf '%s\\0\\0' "$(real rev-parse HEAD^{tree})"
     printf '1\\0a\\0CONFLICT (file location)\\0CONFLICT (file location): moved\\n\\0'
@@ -602,9 +606,9 @@ real "$@"
     check(failures, case, "the exit status", proc.returncode, 3)
     check_error(failures, case, "in the index for a person:\nCONFLICT (file location): moved\n", proc)
     check_merging(repo, failures, case, expected=False)
-    left = repo.must("git", "for-each-ref", MERGE_REFS).strip()
+    left = repo.git("for-each-ref", MERGE_REFS).strip()
     check(failures, case, "the refs left", left, "")
-    repo.must("git", "reset", "--quiet", "--hard", head)
+    repo.git("reset", "--quiet", "--hard", head)
     # The same next to a conflict in a file, here the lock file, which the script resolves itself, on another path, and
     # of a kind that git only reports, on the path of the lock file.
     check_reported_conflict(repo, failures, case, "a", "CONFLICT (file location)")
@@ -613,8 +617,8 @@ real "$@"
 
 def check_reported_conflict(repo: Repo, failures: list[str], case: str, path: str, kind: str) -> None:
     """Check that a conflict that git only reports stops the merge next to one in the lock file, with its message."""
-    head = repo.must("git", "rev-parse", "HEAD").strip()
-    lock = repo.must("git", "rev-parse", "HEAD:Cargo.lock").strip()
+    head = repo.git("rev-parse", "HEAD").strip()
+    lock = repo.git("rev-parse", "HEAD:Cargo.lock").strip()
     text = f"{kind}: reported"
     script = f"""if [ "$1" = merge-tree ]; then
     printf '%s\\0%s\\0\\0' "$(real rev-parse HEAD^{{tree}})" "100644 {lock} 2	Cargo.lock"
@@ -631,19 +635,19 @@ real "$@"
     shown = re.findall(r"^CONFLICT.*", proc.stderr, re.MULTILINE)
     check(failures, case, f"the conflicts shown with {kind} on {path}", shown, [text])
     check_merging(repo, failures, case, expected=False)
-    repo.must("git", "reset", "--quiet", "--hard", head)
+    repo.git("reset", "--quiet", "--hard", head)
 
 
 def check_late_staging(repo: Repo, failures: list[str]) -> None:
     """Check a file staged while the merge runs, which the commit of the merge would take."""
     case = "late staging"
-    head = repo.must("git", "rev-parse", "HEAD").strip()
+    head = repo.git("rev-parse", "HEAD").strip()
     # A source that adds a file, which is staged with a change as well, so that only the merge has it.
     source = "late-stable"
-    repo.must("git", "switch", "--quiet", "--create", source, "backport-stable")
+    repo.git("switch", "--quiet", "--create", source, "backport-stable")
     repo.write("notes.txt", "source\n")
     repo.commit("docs: add notes (#13)")
-    repo.must("git", "switch", "--quiet", "-")
+    repo.git("switch", "--quiet", "-")
     # Also one whose name only ends as that of a manifest.
     script = """case " $* " in *" update --workspace "*)
     echo "# staged" >> .gitignore; : > notes-Cargo.toml; echo "# staged" >> notes.txt
@@ -667,25 +671,25 @@ real "$@"
         failures.append(f"{case}: the error gives no command that restores the files to the merge")
     else:
         repo.write("src/.gitignore", "target\n")
-        repo.must("git", "add", "src/.gitignore")
+        repo.git("add", "src/.gitignore")
         # A command that fails leaves the files staged, which the check after it reports.
         repo.run(*shlex.split(found[1]), cwd="src")
         paths = (".gitignore", "notes-Cargo.toml", "notes.txt")
-        staged = repo.must("git", "diff", "--cached", "--name-only", found[2], "--", *paths)
+        staged = repo.git("diff", "--cached", "--name-only", found[2], "--", *paths)
         check(failures, case, "the files staged after the restore", staged, "")
         kept = ["kept" if repo.read(path).endswith("# staged\n") else "lost" for path in (".gitignore", "notes.txt")]
         check(failures, case, "the changes in the work tree after the restore", kept, ["kept", "kept"])
         proc = repo.merge(source, "--into", "develop", "--continue")
         check(failures, case, "the exit status after the restore", proc.returncode, 0)
-        committed = repo.must("git", "show", "HEAD:.gitignore", "HEAD:notes.txt")
+        committed = repo.git("show", "HEAD:.gitignore", "HEAD:notes.txt")
         check(failures, case, "the change in the merge", "taken" if "# staged" in committed else "left", "left")
-        check(failures, case, "the file that the source added", repo.must("git", "show", "HEAD:notes.txt"), "source\n")
+        check(failures, case, "the file that the source added", repo.git("show", "HEAD:notes.txt"), "source\n")
     if merging(repo):
-        repo.must("git", "merge", "--abort")
-    repo.must("git", "reset", "--quiet", "--hard", head)
+        repo.git("merge", "--abort")
+    repo.git("reset", "--quiet", "--hard", head)
     (repo.path / "notes-Cargo.toml").unlink(missing_ok=True)
     (repo.path / "notes.txt").unlink(missing_ok=True)
-    repo.must("git", "branch", "--quiet", "-D", source)
+    repo.git("branch", "--quiet", "-D", source)
     # One staged while resolving makes its worktrees, before cargo runs, in a run that starts the merge and with
     # --continue, which a person's own changes staged before it do not stop: at the first worktree after resolving
     # reads the target the merge was made from.
@@ -706,15 +710,15 @@ real "$@"
         check(failures, case, f"the exit status of {args or 'a start'}", proc.returncode, 1)
         check_error(failures, case, "would take:\n  .gitignore\nrestore them", proc)
         check_merging(repo, failures, case, expected=True)
-        repo.must("git", "restore", "--staged", "--worktree", ".gitignore")
-    repo.must("git", "merge", "--abort")
-    repo.must("git", "reset", "--quiet", "--hard", head)
+        repo.git("restore", "--staged", "--worktree", ".gitignore")
+    repo.git("merge", "--abort")
+    repo.git("reset", "--quiet", "--hard", head)
 
 
 def check_interrupted_start(repo: Repo, failures: list[str]) -> None:
     """Check a start interrupted, as by Ctrl-C, right after the merge was applied, which steps back to the target."""
     case = "interrupted start"
-    head = repo.must("git", "rev-parse", "HEAD").strip()
+    head = repo.git("rev-parse", "HEAD").strip()
     script = """case " $* " in *" diff-index "*) kill -INT $PPID; sleep 1;; esac
 real "$@"
 """
@@ -722,14 +726,14 @@ real "$@"
         proc = repo.merge("backport-stable", "--into", "develop", env=env)
     check(failures, case, "the run", "stopped" if proc.returncode else "finished", "stopped")
     check_merging(repo, failures, case, expected=False)
-    check(failures, case, "the changes", repo.must("git", "status", "--porcelain"), "")
-    repo.must("git", "reset", "--quiet", "--hard", head)
+    check(failures, case, "the changes", repo.git("status", "--porcelain"), "")
+    repo.git("reset", "--quiet", "--hard", head)
 
 
 def check_interrupted_resolve(repo: Repo, failures: list[str]) -> None:
     """Check a run interrupted right after cargo refreshed the lock file, which `git merge --abort` then undoes."""
     case = "interrupted resolve"
-    head = repo.must("git", "rev-parse", "HEAD").strip()
+    head = repo.git("rev-parse", "HEAD").strip()
     script = """real "$@" || exit
 case " $* " in *" update --workspace "*) kill -INT $PPID; sleep 1;; esac
 """
@@ -740,9 +744,9 @@ case " $* " in *" update --workspace "*) kill -INT $PPID; sleep 1;; esac
         failures, case, "run again with the same arguments and --continue, or abort with `git merge --abort`", proc
     )
     check_merging(repo, failures, case, expected=True)
-    repo.must("git", "merge", "--abort")
-    check(failures, case, "the changes after the abort", repo.must("git", "status", "--porcelain"), "")
-    repo.must("git", "reset", "--quiet", "--hard", head)
+    repo.git("merge", "--abort")
+    check(failures, case, "the changes after the abort", repo.git("status", "--porcelain"), "")
+    repo.git("reset", "--quiet", "--hard", head)
 
 
 def check_stray_changes(repo: Repo, failures: list[str]) -> None:
@@ -751,7 +755,7 @@ def check_stray_changes(repo: Repo, failures: list[str]) -> None:
     Git can see a file as changed in a new checkout, as with a filter, which the stand-in makes so in each copy.
     """
     case = "stray changes"
-    head = repo.must("git", "rev-parse", "HEAD").strip()
+    head = repo.git("rev-parse", "HEAD").strip()
     script = """case " $* " in *" set-version "*)
     previous=
     for arg in "$@"; do [ "$previous" = --manifest-path ] && root=$(dirname "$arg"); previous=$arg; done
@@ -763,13 +767,13 @@ real "$@"
         repo.merge("backport-stable", "--into", "develop", env=env)
     stray = "taken" if "// stray" in repo.read("src/main.rs") else "left"
     check(failures, case, "the changes that the script did not make", stray, "left")
-    repo.must("git", "reset", "--quiet", "--hard", head)
+    repo.git("reset", "--quiet", "--hard", head)
 
 
 def check_interrupted_commit(repo: Repo, failures: list[str]) -> None:
     """Check a run interrupted during the commit of the merge, as in a hook, which gives the ways to go on."""
     case = "interrupted commit"
-    head = repo.must("git", "rev-parse", "HEAD").strip()
+    head = repo.git("rev-parse", "HEAD").strip()
     # The commit of the merge, of all the commands of git, starts with `commit` and runs in the work tree.
     script = """case "$1 $2" in "commit --quiet") kill -INT $PPID; sleep 1; exit 130;; esac
 real "$@"
@@ -781,14 +785,14 @@ real "$@"
         failures, case, "run again with the same arguments and --continue, or abort with `git merge --abort`", proc
     )
     check_merging(repo, failures, case, expected=True)
-    repo.must("git", "merge", "--abort")
-    repo.must("git", "reset", "--quiet", "--hard", head)
+    repo.git("merge", "--abort")
+    repo.git("reset", "--quiet", "--hard", head)
 
 
 def check_failed_undo(repo: Repo, failures: list[str]) -> None:
     """Check a start that fails after the merge was applied, and whose undoing fails too."""
     case = "failed undo"
-    head = repo.must("git", "rev-parse", "HEAD").strip()
+    head = repo.git("rev-parse", "HEAD").strip()
     script = """case "$1 $2" in "update-ref ORIG_HEAD"|"reset --quiet") exit 1;; esac
 real "$@"
 """
@@ -796,13 +800,13 @@ real "$@"
         proc = repo.merge("backport-stable", "--into", "develop", env=env)
     check(failures, case, "the exit status", proc.returncode, 1)
     check_error(failures, case, "`git reset --merge` failed, so the work tree may have a part of the merge", proc)
-    repo.must("git", "reset", "--quiet", "--hard", head)
+    repo.git("reset", "--quiet", "--hard", head)
 
 
 def check_failed_index_check(repo: Repo, failures: list[str]) -> None:
     """Check a start whose check of the index fails, which says so with git's error, and steps back to the target."""
     case = "failed index check"
-    head = repo.must("git", "rev-parse", "HEAD").strip()
+    head = repo.git("rev-parse", "HEAD").strip()
     script = """if [ "$1 $2" = "diff-index --quiet" ]; then echo "fatal: broken index" >&2; exit 128; fi
 real "$@"
 """
@@ -812,8 +816,8 @@ real "$@"
     expected = "`git diff-index` failed while the merge was starting, so the merge is not started:\nfatal: broken index"
     check_error(failures, case, expected, proc)
     check_merging(repo, failures, case, expected=False)
-    check(failures, case, "the changes", repo.must("git", "status", "--porcelain"), "")
-    repo.must("git", "reset", "--quiet", "--hard", head)
+    check(failures, case, "the changes", repo.git("status", "--porcelain"), "")
+    repo.git("reset", "--quiet", "--hard", head)
 
 
 def check_kept_worktrees(repo: Repo, failures: list[str]) -> None:
@@ -822,22 +826,22 @@ def check_kept_worktrees(repo: Repo, failures: list[str]) -> None:
     A reset undoes the merge, whether it stopped on conflicts or was made.
     """
     case = "kept worktrees"
-    head = repo.must("git", "rev-parse", "HEAD").strip()
+    head = repo.git("rev-parse", "HEAD").strip()
     script = """if [ "$1 $2" = "worktree remove" ]; then echo "fatal: failed to delete" >&2; exit 128; fi
 real "$@"
 """
     with stand_in(repo, "git", script) as env:
         proc = repo.merge("backport-stable", "--into", "develop", env=env)
     check_error(failures, case, "was not removed; `git worktree prune` forgets it, after `git worktree unlock", proc)
-    repo.must("git", "worktree", "prune")
-    check(failures, case, "the worktrees after a prune", len(repo.must("git", "worktree", "list").splitlines()), 1)
-    repo.must("git", "reset", "--quiet", "--hard", head)
+    repo.git("worktree", "prune")
+    check(failures, case, "the worktrees after a prune", len(repo.git("worktree", "list").splitlines()), 1)
+    repo.git("reset", "--quiet", "--hard", head)
 
 
 def check_unexpected_error(repo: Repo, failures: list[str]) -> None:
     """Check an error that the script does not expect once the merge started, which gives the ways to go on."""
     case = "unexpected error"
-    head = repo.must("git", "rev-parse", "HEAD").strip()
+    head = repo.git("rev-parse", "HEAD").strip()
     # Cargo reports something that is not JSON on the work tree, which the script reads after the merge starts.
     script = """case " $* " in *" metadata "*"--manifest-path Cargo.toml "*) echo not JSON; exit 0;; esac
 real "$@"
@@ -848,22 +852,22 @@ real "$@"
     check_error(failures, case, "JSONDecodeError", proc)
     check_ways(failures, case, "the ways to go on", proc)
     check_merging(repo, failures, case, expected=True)
-    repo.must("git", "merge", "--abort")
-    repo.must("git", "reset", "--quiet", "--hard", head)
+    repo.git("merge", "--abort")
+    repo.git("reset", "--quiet", "--hard", head)
 
 
 def check_pending_operation(repo: Repo, failures: list[str]) -> None:
     """Check a start while a cherry-pick is in progress, which the commit of the merge would end, so it is refused."""
     case = "pending cherry-pick"
-    head = repo.must("git", "rev-parse", "HEAD").strip()
-    repo.must("git", "update-ref", "CHERRY_PICK_HEAD", "HEAD")
+    head = repo.git("rev-parse", "HEAD").strip()
+    repo.git("update-ref", "CHERRY_PICK_HEAD", "HEAD")
     proc = repo.merge("backport-stable", "--into", "develop")
     repo.run("git", "update-ref", "-d", "CHERRY_PICK_HEAD")
     check(failures, case, "the exit status", proc.returncode, 2)
     check_error(failures, case, "finish the cherry-pick in progress first", proc)
     check_merging(repo, failures, case, expected=False)
     # A merge that was made anyway is undone, so that the cases after it run.
-    repo.must("git", "reset", "--quiet", "--hard", head)
+    repo.git("reset", "--quiet", "--hard", head)
 
 
 def check_pending_in_linked_worktree(failures: list[str]) -> None:
@@ -882,15 +886,15 @@ def check_pending_in_linked_worktree(failures: list[str]) -> None:
         if made.returncode != 0:
             if "ref-format" not in made.stderr:
                 sys.exit(f"git init failed: {made.stderr.strip()}")
-            first.must("git", "init", "--quiet")
-        first.must("git", "commit", "--quiet", "--allow-empty", "-m", "one")
+            first.git("init", "--quiet")
+        first.git("commit", "--quiet", "--allow-empty", "-m", "one")
         other = Repo(Path(tmp, "linked"))
-        first.must("git", "worktree", "add", "--quiet", "--detach", str(other.path))
-        other.must("git", "update-ref", "CHERRY_PICK_HEAD", "HEAD")
+        first.git("worktree", "add", "--quiet", "--detach", str(other.path))
+        other.git("update-ref", "CHERRY_PICK_HEAD", "HEAD")
         proc = other.merge("HEAD", "--into", "develop")
         check(failures, case, "the exit status", proc.returncode, 2)
         check_error(failures, case, "finish the cherry-pick in progress first", proc)
-        other.must("git", "update-ref", "-d", "CHERRY_PICK_HEAD")
+        other.git("update-ref", "-d", "CHERRY_PICK_HEAD")
         # The state of the other operations, in a directory of git's own, with a file in it for some.
         states = {
             "cherry-pick or revert": ("sequencer",),
@@ -911,23 +915,23 @@ def check_pending_in_linked_worktree(failures: list[str]) -> None:
 def check_named_sources(repo: Repo, failures: list[str]) -> None:
     """Merge a source found by the text of its message, and one on a branch under the name HEAD."""
     case = "named sources"
-    head = repo.must("git", "rev-parse", "HEAD").strip()
+    head = repo.git("rev-parse", "HEAD").strip()
     subject = "fix: a commit found by its message"
-    found = repo.must("git", "commit-tree", "backport-stable^{tree}", "-p", "backport-stable", "-m", subject).strip()
-    repo.must("git", "branch", "HEAD/stable", found)
+    found = repo.git("commit-tree", "backport-stable^{tree}", "-p", "backport-stable", "-m", subject).strip()
+    repo.git("branch", "HEAD/stable", found)
     for source in (f":/^{subject}", "HEAD/stable"):
         proc = repo.merge(source, "--into", "develop")
         check(failures, case, f"the exit status of {source}", proc.returncode, 0)
-        parent = repo.must("git", "log", "-1", "--format=%P").split()[1:]
+        parent = repo.git("log", "-1", "--format=%P").split()[1:]
         check(failures, case, f"the source merged by {source}", parent, [found])
-        repo.must("git", "reset", "--quiet", "--hard", head)
-    repo.must("git", "branch", "--quiet", "-D", "HEAD/stable")
+        repo.git("reset", "--quiet", "--hard", head)
+    repo.git("branch", "--quiet", "-D", "HEAD/stable")
 
 
 def merge_update(repo: Repo, failures: list[str]) -> None:
     """Merge the dependency update, and land the merge on develop."""
     case = "dependency update"
-    repo.must("git", "switch", "--quiet", "--create", "merge-1", "develop")
+    repo.git("switch", "--quiet", "--create", "merge-1", "develop")
     # A hook of git sets these, which point git at the repository and its index from any directory.
     hook = {"GIT_DIR": str(repo.path / ".git"), "GIT_INDEX_FILE": str(repo.path / ".git" / "index")}
     proc = repo.merged(case, "stable", "--into", "develop", env=hook)
@@ -965,7 +969,7 @@ def merge_update(repo: Repo, failures: list[str]) -> None:
     ]
     check(failures, case, "the versions taken", taken, expected)
     skipped = re.findall(r"^  - `(\S+)` (.*?): (.*)$", proc.stdout, re.MULTILINE)
-    lock = repo.must("git", "show", "stable:Cargo.lock")
+    lock = repo.git("show", "stable:Cargo.lock")
     origin = re.search(r'^source = "(git\+\S+)"$', lock, re.MULTILINE)
     expected = [
         ("dep", f"0.1.0 {origin[1] if origin else '?'}", "not from a registry, so it is not replayed"),
@@ -975,37 +979,37 @@ def merge_update(repo: Repo, failures: list[str]) -> None:
     ]
     check(failures, case, "the versions not taken", skipped, expected)
     check(failures, case, "the commit", repo.subject(), "build: merge stable into develop")
-    repo.must("git", "switch", "--quiet", "develop")
-    repo.must("git", "merge", "--quiet", "--ff-only", "merge-1")
+    repo.git("switch", "--quiet", "develop")
+    repo.git("merge", "--quiet", "--ff-only", "merge-1")
 
 
 def merge_refused(repo: Repo, failures: list[str]) -> None:
     """Merge the dependency update into a line of the same minor, which the script refuses before any change."""
     case = "same minor"
-    repo.must("git", "switch", "--quiet", "--create", "merge-release", "v0.36.5")
+    repo.git("switch", "--quiet", "--create", "merge-release", "v0.36.5")
     proc = repo.merge("stable", "--into", "release/0.36")
     check(failures, case, "the exit status", proc.returncode, 1)
     found = re.findall(r"stable at (\S+) is not older than the target at (\S+):", proc.stderr)
     check(failures, case, "the versions refused", found, [("0.36.6-alpha.1", "0.36.5")])
     check_merging(repo, failures, case, expected=False)
-    check(failures, case, "the changes", repo.must("git", "status", "--porcelain"), "")
+    check(failures, case, "the changes", repo.git("status", "--porcelain"), "")
 
     # A merge of the same lines that `git merge` started, which --continue refuses too.
     repo.run("git", "merge", "--quiet", "--no-commit", "--no-ff", "stable")
-    for path in fields(repo.must("git", "diff", "--name-only", "--diff-filter=U", "-z")):
-        repo.must("git", "checkout", "--ours", "--", path)
-        repo.must("git", "add", "--", path)
+    for path in fields(repo.git("diff", "--name-only", "--diff-filter=U", "-z")):
+        repo.git("checkout", "--ours", "--", path)
+        repo.git("add", "--", path)
     # A lock file that a person resolved, which the refusal keeps.
     lock = repo.read("Cargo.lock") + "# resolved\n"
     repo.write("Cargo.lock", lock)
-    repo.must("git", "add", "Cargo.lock")
+    repo.git("add", "Cargo.lock")
     proc = repo.merge("stable", "--into", "release/0.36", "--continue")
     check(failures, case, "the exit status of --continue", proc.returncode, 1)
     check_error(failures, case, "MERGE_HEAD at 0.36.6-alpha.1 is not older than the target at 0.36.5", proc)
     kept = "kept" if repo.read("Cargo.lock") == lock else "replaced"
     check(failures, case, "the resolved lock file after the refusal", kept, "kept")
-    repo.must("git", "merge", "--abort")
-    repo.must("git", "switch", "--quiet", "develop")
+    repo.git("merge", "--abort")
+    repo.git("switch", "--quiet", "develop")
 
 
 def check_failing_steps(repo: Repo, failures: list[str]) -> None:
@@ -1022,7 +1026,7 @@ def merge_backport(repo: Repo, failures: list[str]) -> None:
     case = "backported crate"
     manifest = DEPENDENCY.replace('name = "dep"', 'name = "extra"')
     for line, version in (("develop", "0.1.0"), ("stable", "0.1.1")):
-        repo.must("git", "switch", "--quiet", "--create", f"backport-{line}", line)
+        repo.git("switch", "--quiet", "--create", f"backport-{line}", line)
         add_crate(repo, "extra", manifest)
         repo.edit("Cargo.toml", "[dependencies]\n", '[dependencies]\nextra = { path = "extra" }\n')
         repo.must("cargo", "update", "--workspace", "--quiet")
@@ -1035,8 +1039,8 @@ def merge_backport(repo: Repo, failures: list[str]) -> None:
             repo.edit("extra/Cargo.toml", 'version = "0.1.0"', f'version = "{version}"')
             repo.must("cargo", "update", "--workspace", "--quiet")
             repo.commit("fix: raise the crate (#9)")
-    repo.must("git", "switch", "--quiet", "backport-develop")
-    head = repo.must("git", "rev-parse", "HEAD").strip()
+    repo.git("switch", "--quiet", "backport-develop")
+    head = repo.git("rev-parse", "HEAD").strip()
 
     # The target moves on right after the merge base is found, as by a commit made elsewhere.
     script = """real "$@" || exit
@@ -1047,7 +1051,7 @@ if [ "$1" = merge-base ]; then real update-ref HEAD "$(real commit-tree "HEAD^{t
     check(failures, "moved target", "the exit status", proc.returncode, 1)
     check_error(failures, "moved target", f"the target moved from {head[:12]} to ", proc)
     check_merging(repo, failures, "moved target", expected=False)
-    repo.must("git", "reset", "--quiet", "--hard", head)
+    repo.git("reset", "--quiet", "--hard", head)
 
     # A change staged while the copies are made: one that the merge changes too, which git refuses to replace, and one
     # that it does not change, which would go into the merge.
@@ -1078,11 +1082,11 @@ if [ "$1" = merge-base ]; then real update-ref HEAD "$(real commit-tree "HEAD^{t
     }
     with failing_hook(repo, "post-checkout"):
         repo.merged(case, "backport-stable^0", "--into", "develop", env=settings)
-    check(failures, case, "the encoding", repo.must("git", "log", "-1", "--format=%e").strip(), "ISO-8859-1")
+    check(failures, case, "the encoding", repo.git("log", "-1", "--format=%e").strip(), "ISO-8859-1")
     check(failures, case, "the version of extra", repo.locked().get("extra"), "0.1.2-alpha.1")
     check(failures, case, "the version that the target set back", repo.locked().get("memchr"), "2.7.0")
     check(failures, case, "the version", repo.version(), old)
-    repo.must("git", "switch", "--quiet", "develop")
+    repo.git("switch", "--quiet", "develop")
 
 
 def merge_inherit(repo: Repo, failures: list[str]) -> None:
@@ -1093,12 +1097,12 @@ def merge_inherit(repo: Repo, failures: list[str]) -> None:
     first. The merge is made, and stops for a person to set the versions.
     """
     case = "inherited version"
-    repo.must("git", "switch", "--quiet", "--create", "inherit-stable", "stable")
+    repo.git("switch", "--quiet", "--create", "inherit-stable", "stable")
     manifest = repo.read("sub/Cargo.toml")
     repo.write("sub/Cargo.toml", re.sub(r'^version = ".*"$', "version.workspace = true", manifest, flags=re.MULTILINE))
     repo.must("cargo", "update", "--workspace", "--quiet")
     repo.commit("fix: give the crate the version of the workspace (#10)")
-    repo.must("git", "switch", "--quiet", "--create", "inherit-develop", "develop")
+    repo.git("switch", "--quiet", "--create", "inherit-develop", "develop")
     manifest = repo.read("sub/Cargo.toml")
     repo.write("sub/Cargo.toml", re.sub(r'^version = ".*"$', 'version = "0.36.9"', manifest, flags=re.MULTILINE))
     repo.must("cargo", "update", "--workspace", "--quiet")
@@ -1108,8 +1112,8 @@ def merge_inherit(repo: Repo, failures: list[str]) -> None:
     check_error(failures, case, "the work tree has higher versions than the merge gives, `sub`", proc)
     check_error(failures, case, "; set them to `sub` 0.36.10-alpha.1\n", proc)
     check_merging(repo, failures, case, expected=True)
-    repo.must("git", "merge", "--abort")
-    repo.must("git", "switch", "--quiet", "develop")
+    repo.git("merge", "--abort")
+    repo.git("switch", "--quiet", "develop")
 
 
 def check_resolved_versions(
@@ -1124,17 +1128,17 @@ def check_resolved_versions(
     check(failures, case, "the exit status of the start", proc.returncode, 3)
     repo.write("src/main.rs", MAIN.replace("base", "both"))
     repo.edit(*edit)
-    repo.must("git", "add", "src/main.rs", edit[0])
-    head = repo.must("git", "rev-parse", "HEAD").strip()
+    repo.git("add", "src/main.rs", edit[0])
+    head = repo.git("rev-parse", "HEAD").strip()
     proc = repo.merge("resolved-stable", "--into", "develop", "--continue")
     check(failures, case, "the exit status", proc.returncode, 1)
     check_error(failures, case, expected, proc)
     check_ways(failures, case, "the ways to go on", proc)
-    check(failures, case, "HEAD", repo.must("git", "rev-parse", "HEAD").strip(), head)
-    check(failures, case, "the changes not staged", repo.must("git", "diff", "--name-only"), "")
+    check(failures, case, "HEAD", repo.git("rev-parse", "HEAD").strip(), head)
+    check(failures, case, "the changes not staged", repo.git("diff", "--name-only"), "")
     check_merging(repo, failures, case, expected=True)
     # Ends the merge, or undoes it if the script committed it, so that the cases after it run and report.
-    repo.must("git", "reset", "--quiet", "--merge", head)
+    repo.git("reset", "--quiet", "--merge", head)
 
 
 def merge_resolved(repo: Repo, failures: list[str]) -> None:
@@ -1143,12 +1147,12 @@ def merge_resolved(repo: Repo, failures: list[str]) -> None:
     The source raises `sub` above the version of the release, and the resolution either makes `sub` inherit the version
     of the workspace, which raising `sub` then raises for all the crates that inherit it, or renames the release.
     """
-    repo.must("git", "switch", "--quiet", "--create", "resolved-stable", "stable")
+    repo.git("switch", "--quiet", "--create", "resolved-stable", "stable")
     repo.edit("sub/Cargo.toml", 'version = "0.1.1"', 'version = "0.40.0"')
     repo.edit("src/main.rs", "base", "stable")
     repo.must("cargo", "update", "--workspace", "--quiet")
     repo.commit("fix: raise the crate (#13)")
-    repo.must("git", "switch", "--quiet", "--create", "resolved-develop", "develop")
+    repo.git("switch", "--quiet", "--create", "resolved-develop", "develop")
     repo.edit("src/main.rs", "base", "develop")
     repo.commit("feat: change the code (#14)")
     expected = f"{DIFFERENT}\n  `common` 0.40.1-alpha.1 → 0.37.0-alpha.44\n  `hl` 0.40.1-alpha.1 → 0.37.0-alpha.44\n"
@@ -1157,37 +1161,37 @@ def merge_resolved(repo: Repo, failures: list[str]) -> None:
     expected = "error: the workspace has no package hl\n"
     renamed = ("Cargo.toml", '[package]\nname = "hl"', '[package]\nname = "hl2"')
     check_resolved_versions(repo, failures, "renamed release", renamed, expected)
-    repo.must("git", "switch", "--quiet", "develop")
+    repo.git("switch", "--quiet", "develop")
 
 
 def merge_removed(repo: Repo, failures: list[str]) -> None:
     """Merge a crate of the workspace that the source removed, which the merge removes too, without a version to set."""
     case = "removed crate"
-    repo.must("git", "switch", "--quiet", "--create", "removed-stable", "stable")
-    repo.must("git", "rm", "-r", "--quiet", "sub")
+    repo.git("switch", "--quiet", "--create", "removed-stable", "stable")
+    repo.git("rm", "-r", "--quiet", "sub")
     repo.edit("Cargo.toml", 'sub = { path = "sub" }\n', "")
     repo.must("cargo", "update", "--workspace", "--quiet")
     repo.commit("fix: remove the crate (#15)")
-    repo.must("git", "switch", "--quiet", "--create", "removed-develop", "develop")
+    repo.git("switch", "--quiet", "--create", "removed-develop", "develop")
     old = repo.version()
     # The target changed the version of the crate, so its removal conflicts, and a person takes it.
     repo.merge("removed-stable", "--into", "develop")
-    repo.must("git", "rm", "-r", "--quiet", "--ignore-unmatch", "sub")
+    repo.git("rm", "-r", "--quiet", "--ignore-unmatch", "sub")
     if merging(repo):
         repo.merged(case, "removed-stable", "--into", "develop", "--continue")
     check(failures, case, "the merge", "done" if not merging(repo) else "in progress", "done")
     check(failures, case, "the crate", "removed" if "sub" not in repo.locked() else "kept", "removed")
     check(failures, case, "the version", repo.version(), old)
-    repo.must("git", "switch", "--quiet", "develop")
+    repo.git("switch", "--quiet", "develop")
 
 
 def merge_staged(repo: Repo, failures: list[str]) -> None:
     """Merge with a change in the index that the work tree undoes, which the script refuses."""
     case = "staged change"
-    repo.must("git", "switch", "--quiet", "--create", "merge-staged", "develop")
+    repo.git("switch", "--quiet", "--create", "merge-staged", "develop")
     repo.write("src/main.rs", MAIN.replace("base", "staged"))
-    repo.must("git", "add", "src/main.rs")
-    (repo.path / "src" / "main.rs").write_text(repo.must("git", "show", "HEAD:src/main.rs"), **UTF8)
+    repo.git("add", "src/main.rs")
+    (repo.path / "src" / "main.rs").write_text(repo.git("show", "HEAD:src/main.rs"), **UTF8)
     proc = repo.merge("stable", "--into", "develop")
     check(failures, case, "the exit status", proc.returncode, 2)
     check_error(failures, case, "commit or stash the local changes first", proc)
@@ -1195,35 +1199,35 @@ def merge_staged(repo: Repo, failures: list[str]) -> None:
     repo.write("src/main.rs", MAIN.replace("base", "staged"))
     proc = repo.merge("stable", "--into", "develop")
     check(failures, case, "the exit status with the work tree changed too", proc.returncode, 2)
-    check(failures, case, "the change staged", repo.must("git", "diff", "--cached", "--name-only"), "src/main.rs\n")
-    repo.must("git", "reset", "--quiet", "--hard")
-    repo.must("git", "switch", "--quiet", "develop")
+    check(failures, case, "the change staged", repo.git("diff", "--cached", "--name-only"), "src/main.rs\n")
+    repo.git("reset", "--quiet", "--hard")
+    repo.git("switch", "--quiet", "develop")
 
 
 def merge_hook(repo: Repo, failures: list[str]) -> None:
     """Merge with a `git worktree add` that fails after it registers a worktree, which is removed."""
     case = "failing worktree"
-    repo.must("git", "switch", "--quiet", "--create", "merge-hook", "develop")
+    repo.git("switch", "--quiet", "--create", "merge-hook", "develop")
     script = """real "$@" || exit
 case " $* " in *" worktree add "*) exit 1;; esac
 """
     with stand_in(repo, "git", script) as env:
         proc = repo.merge("stable", "--into", "develop", env=env)
     check(failures, case, "the exit status", proc.returncode, 1)
-    worktrees = re.findall(r"^worktree ", repo.must("git", "worktree", "list", "--porcelain"), re.MULTILINE)
+    worktrees = re.findall(r"^worktree ", repo.git("worktree", "list", "--porcelain"), re.MULTILINE)
     check(failures, case, "the worktrees", len(worktrees), 1)
-    repo.must("git", "switch", "--quiet", "develop")
+    repo.git("switch", "--quiet", "develop")
 
 
 def merge_release(repo: Repo, failures: list[str]) -> None:
     """Merge the dependency update into a line of a newer minor at a release, whose crates are all as high or higher."""
     case = "release target"
-    repo.must("git", "switch", "--quiet", "--create", "release-0.37", "v0.36.5")
+    repo.git("switch", "--quiet", "--create", "release-0.37", "v0.36.5")
     repo.edit("Cargo.toml", 'version = "0.36.5"', 'version = "0.37.0"')
     repo.edit("sub/Cargo.toml", 'version = "0.1.0"', 'version = "0.1.1"')
     repo.must("cargo", "update", "--workspace", "--quiet")
     repo.commit("chore: release v0.37.0")
-    repo.must("git", "switch", "--quiet", "--create", "merge-release-0.37", "release-0.37")
+    repo.git("switch", "--quiet", "--create", "merge-release-0.37", "release-0.37")
 
     # A registry that cannot be reached, which refuses no version, so the merge stops to be continued.
     script = """case " $* " in *" --precise "*)
@@ -1237,7 +1241,7 @@ real "$@"
     check(failures, "unreachable registry", "the exit status", proc.returncode, 1)
     check_error(failures, "unreachable registry", "failed to query the registry: network unreachable", proc)
     check_merging(repo, failures, "unreachable registry", expected=True)
-    repo.must("git", "merge", "--abort")
+    repo.git("merge", "--abort")
 
     # The same before the lock file is replayed, which cargo's error tells apart from manifests that do not resolve.
     script = """case " $* " in *" update --workspace "*)
@@ -1250,14 +1254,14 @@ real "$@"
         proc = repo.merge("stable", "--into", "release/0.37", env=env)
     check(failures, "unreachable registry", "the exit status before the replay", proc.returncode, 1)
     check_error(failures, "unreachable registry", ":\nerror: failed to query the registry: network unreachable", proc)
-    repo.must("git", "merge", "--abort")
+    repo.git("merge", "--abort")
 
     # An update of fnv after which cargo lowers memchr too, as for a version that requires an older one of it, which the
     # newer version of the target wins over.
     script = """real "$@" || exit
 case " $* " in *"#fnv@"*) real update --quiet --package memchr --precise 2.7.0;; esac
 """
-    head = repo.must("git", "rev-parse", "HEAD").strip()
+    head = repo.git("rev-parse", "HEAD").strip()
     with stand_in(repo, "cargo", script) as env:
         proc = repo.merge("stable", "--into", "release/0.37", env=env)
     check(failures, "lowering update", "the exit status", proc.returncode, 0)
@@ -1265,64 +1269,64 @@ case " $* " in *"#fnv@"*) real update --quiet --package memchr --precise 2.7.0;;
     check(failures, "lowering update", "the version of memchr", repo.locked().get("memchr"), "2.7.2")
     listed = "listed" if "`fnv` 1.0.7: the lock has 1.0.6" in proc.stdout else "not listed"
     check(failures, "lowering update", "the update not taken", listed, "listed")
-    repo.must("git", "reset", "--quiet", "--hard", head)
+    repo.git("reset", "--quiet", "--hard", head)
 
     repo.merged(case, "stable", "--into", "release/0.37")
     locked = repo.locked()
     for name, version in {"hl": "0.37.1-alpha.1", "common": "0.37.1-alpha.1", "sub": "0.1.2-alpha.1"}.items():
         check(failures, case, f"the version of {name}", locked.get(name), version)
-    repo.must("git", "switch", "--quiet", "develop")
+    repo.git("switch", "--quiet", "develop")
 
 
 def merge_ci(repo: Repo, failures: list[str]) -> None:
     """Merge a change on stable that keeps its version, then merge it again."""
     case = "CI change"
-    repo.must("git", "switch", "--quiet", "stable")
+    repo.git("switch", "--quiet", "stable")
     (repo.path / ".github").mkdir()
     repo.write(".github/ci.yml", "on: push\n")
     repo.commit("ci: add a workflow (#3)")
-    repo.must("git", "remote", "add", "up/stream", str(repo.path))
-    repo.must("git", "fetch", "--quiet", "up/stream")
-    repo.must("git", "switch", "--quiet", "--create", "merge-2", "develop")
+    repo.git("remote", "add", "up/stream", str(repo.path))
+    repo.git("fetch", "--quiet", "up/stream")
+    repo.git("switch", "--quiet", "--create", "merge-2", "develop")
 
     case = "local changes"
-    head = repo.must("git", "rev-parse", "HEAD").strip()
+    head = repo.git("rev-parse", "HEAD").strip()
     lock = repo.read("Cargo.lock") + "# a local change\n"
     repo.write("Cargo.lock", lock)
     proc = repo.merge("up/stream/stable", "--into", "develop")
     check(failures, case, "the exit status", proc.returncode, 2)
     check(failures, case, "the local change", "kept" if repo.read("Cargo.lock") == lock else "lost", "kept")
-    repo.must("git", "reset", "--quiet", "--hard", head)
+    repo.git("reset", "--quiet", "--hard", head)
 
     case = "CI change"
     # The remote by its name, whose HEAD points to the line, which git names.
-    repo.must("git", "symbolic-ref", "refs/remotes/up/stream/HEAD", "refs/remotes/up/stream/stable")
+    repo.git("symbolic-ref", "refs/remotes/up/stream/HEAD", "refs/remotes/up/stream/stable")
     repo.merged(case, "up/stream", "--into", "develop")
-    check(failures, case, "the workflow", repo.must("git", "show", "HEAD:.github/ci.yml"), "on: push\n")
+    check(failures, case, "the workflow", repo.git("show", "HEAD:.github/ci.yml"), "on: push\n")
     check(failures, case, "the version", repo.version(), "0.37.0-alpha.44")
     check(failures, case, "the commit", repo.subject(), "build: merge stable into develop")
 
     case = "CI change into a release"
-    repo.must("git", "switch", "--quiet", "merge-release-0.37")
+    repo.git("switch", "--quiet", "merge-release-0.37")
     repo.merged(case, "stable", "--into", "release/0.37")
-    check(failures, case, "the workflow", repo.must("git", "show", "HEAD:.github/ci.yml"), "on: push\n")
+    check(failures, case, "the workflow", repo.git("show", "HEAD:.github/ci.yml"), "on: push\n")
     check(failures, case, "the version", repo.version(), "0.37.1-alpha.1")
     check(failures, case, "the version of sub", repo.locked().get("sub"), "0.1.2-alpha.1")
-    repo.must("git", "switch", "--quiet", "merge-2")
+    repo.git("switch", "--quiet", "merge-2")
 
     case = "already merged"
-    head = repo.must("git", "rev-parse", "HEAD")
+    head = repo.git("rev-parse", "HEAD")
     proc = repo.merge("stable", "--into", "develop")
     check(failures, case, "the exit status", proc.returncode, 0)
-    check(failures, case, "HEAD", repo.must("git", "rev-parse", "HEAD"), head)
-    repo.must("git", "switch", "--quiet", "develop")
-    repo.must("git", "merge", "--quiet", "--ff-only", "merge-2")
+    check(failures, case, "HEAD", repo.git("rev-parse", "HEAD"), head)
+    repo.git("switch", "--quiet", "develop")
+    repo.git("merge", "--quiet", "--ff-only", "merge-2")
 
 
 def merge_conflict(repo: Repo, failures: list[str]) -> None:
     """Merge a fix that conflicts with develop in the code and in Cargo.toml, from a subdirectory."""
     case = "conflict"
-    repo.must("git", "switch", "--quiet", "stable")
+    repo.git("switch", "--quiet", "stable")
     repo.edit(
         "Cargo.toml", 'version = "0.36.6-alpha.1"\nedition = "2021"', 'version = "0.36.6-alpha.2"\nedition = "2018"'
     )
@@ -1331,18 +1335,18 @@ def merge_conflict(repo: Repo, failures: list[str]) -> None:
     repo.write(ODD, "stable\n")
     repo.must("cargo", "update", "--workspace", "--quiet")
     repo.commit("fix: correct something (#4)")
-    repo.must("git", "switch", "--quiet", "develop")
+    repo.git("switch", "--quiet", "develop")
     repo.edit("Cargo.toml", 'edition = "2021"', 'edition = "2024"')
     # A line with the text of the version line, which the version of the merge must leave alone.
     repo.edit("Cargo.toml", "edition.workspace = true\n", f"edition.workspace = true\n{METADATA}")
     repo.edit("src/main.rs", "base", "develop")
     repo.write(ODD, "develop\n")
     repo.commit("feat: add more (#5)")
-    repo.must("git", "switch", "--quiet", "--create", "merge-3", "develop")
+    repo.git("switch", "--quiet", "--create", "merge-3", "develop")
 
     check_unshown_conflicts(repo, failures, case)
 
-    repo.must("git", "config", "rerere.enabled", "true")
+    repo.git("config", "rerere.enabled", "true")
     proc = repo.merge("stable", "--into", "develop", cwd="src")
     check(failures, case, "the exit status", proc.returncode, 3)
     # Git's own messages, as `git merge` shows them.
@@ -1372,12 +1376,12 @@ def merge_conflict(repo: Repo, failures: list[str]) -> None:
     repo.write("Cargo.toml", ours(manifest))
     repo.write("src/main.rs", MAIN.replace("base", "both"))
     repo.write(ODD, "both\n")
-    repo.must("git", "add", "Cargo.toml", "src/main.rs", ODD)
+    repo.git("add", "Cargo.toml", "src/main.rs", ODD)
     check_refusals(repo, failures, case)
     # The line moves on while the conflicts are resolved, as after a fetch of a remote one.
-    merged_head = repo.must("git", "rev-parse", "stable").strip()
-    later = repo.must("git", "commit-tree", "stable^{tree}", "-p", "stable", "-m", "fix: correct more (#6)").strip()
-    repo.must("git", "update-ref", "refs/heads/stable", later)
+    merged_head = repo.git("rev-parse", "stable").strip()
+    later = repo.git("commit-tree", "stable^{tree}", "-p", "stable", "-m", "fix: correct more (#6)").strip()
+    repo.git("update-ref", "refs/heads/stable", later)
     with failing_hook(repo, "commit-msg"):
         proc = repo.merge("stable", "--into", "develop", "--continue", cwd="src")
     check(failures, case, "the exit status of a failed commit", proc.returncode, 1)
@@ -1387,45 +1391,45 @@ def merge_conflict(repo: Repo, failures: list[str]) -> None:
     kept = "kept" if METADATA in repo.read("Cargo.toml") else "changed"
     check(failures, case, "the metadata with the text of the old version", kept, "kept")
     check(failures, case, "the commit", repo.subject(), "build: merge stable into develop")
-    check(failures, case, "the parents", repo.must("git", "log", "-1", "--format=%P").split()[1:], [merged_head])
-    repo.must("git", "switch", "--quiet", "develop")
-    repo.must("git", "merge", "--quiet", "--ff-only", "merge-3")
+    check(failures, case, "the parents", repo.git("log", "-1", "--format=%P").split()[1:], [merged_head])
+    repo.git("switch", "--quiet", "develop")
+    repo.git("merge", "--quiet", "--ff-only", "merge-3")
 
 
 def merge_unrelated(repo: Repo, failures: list[str]) -> None:
     """Go on with a merge of a commit that has no history in common with the target, so git finds no merge base."""
     case = "unrelated"
-    repo.must("git", "switch", "--quiet", "--create", "merge-unrelated", "develop")
-    orphan = repo.must("git", "commit-tree", "HEAD^{tree}", "-m", "an orphan").strip()
-    repo.must("git", "branch", "orphan", orphan)
+    repo.git("switch", "--quiet", "--create", "merge-unrelated", "develop")
+    orphan = repo.git("commit-tree", "HEAD^{tree}", "-m", "an orphan").strip()
+    repo.git("branch", "orphan", orphan)
     repo.write(".git/MERGE_HEAD", f"{orphan}\n")
     # The target that the merge would have started from, so that the script reaches the merge base.
-    repo.must("git", "update-ref", "ORIG_HEAD", "HEAD")
+    repo.git("update-ref", "ORIG_HEAD", "HEAD")
     proc = repo.merge("orphan", "--into", "develop", "--continue")
     check(failures, case, "the exit status", proc.returncode, 1)
-    check_error(failures, case, f"`git merge-base --all {repo.must('git', 'rev-parse', 'HEAD').strip()} ", proc)
+    check_error(failures, case, f"`git merge-base --all {repo.git('rev-parse', 'HEAD').strip()} ", proc)
     check_ways(failures, case, "the ways to go on", proc)
     (repo.path / ".git" / "MERGE_HEAD").unlink()
-    repo.must("git", "switch", "--quiet", "develop")
+    repo.git("switch", "--quiet", "develop")
 
 
 def merge_blocked(repo: Repo, failures: list[str]) -> None:
     """Merge a file of stable over an untracked one, which the script refuses, leaving no merge to go on with."""
     case = "untracked file"
-    repo.must("git", "switch", "--quiet", "stable")
+    repo.git("switch", "--quiet", "stable")
     repo.write("new.txt", "stable\n")
     repo.commit("fix: add a file (#7)")
-    repo.must("git", "switch", "--quiet", "--create", "merge-blocked", "develop")
+    repo.git("switch", "--quiet", "--create", "merge-blocked", "develop")
     repo.write("new.txt", "local\n")
     proc = repo.merge("stable", "--into", "develop")
     check(failures, case, "the exit status", proc.returncode, 1)
     check_error(failures, case, "Untracked working tree file 'new.txt' would be overwritten by merge", proc)
     check_merging(repo, failures, case, expected=False)
     check(failures, case, "--continue", "offered" if "--continue" in proc.stderr else "not offered", "not offered")
-    check(failures, case, "the changes", repo.must("git", "status", "--porcelain"), "?? new.txt\n")
+    check(failures, case, "the changes", repo.git("status", "--porcelain"), "?? new.txt\n")
     check(failures, case, "the untracked file", repo.read("new.txt"), "local\n")
     (repo.path / "new.txt").unlink()
-    repo.must("git", "switch", "--quiet", "develop")
+    repo.git("switch", "--quiet", "develop")
 
 
 def merge_ignored(repo: Repo, failures: list[str]) -> None:
@@ -1437,17 +1441,17 @@ def merge_ignored(repo: Repo, failures: list[str]) -> None:
     not in the way is not named.
     """
     case = "ignored file"
-    repo.must("git", "switch", "--quiet", "stable")
+    repo.git("switch", "--quiet", "stable")
     (repo.path / "logs").mkdir()
     for path in ("notes.log", "cache", "logs/today.log", "shout.log"):
         repo.write(path, "stable\n")
     repo.commit("fix: add files that are ignored elsewhere (#7)")
-    repo.must("git", "switch", "--quiet", "--create", "merge-ignored", "develop")
+    repo.git("switch", "--quiet", "--create", "merge-ignored", "develop")
     exclude = repo.git_path("info/exclude")
     exclude.parent.mkdir(exist_ok=True)
     exclude.write_text("*.log\ncache\nlogs\n", **UTF8)
     ignorecase = repo.run("git", "config", "core.ignorecase").stdout.strip()
-    repo.must("git", "config", "core.ignorecase", "true")
+    repo.git("config", "core.ignorecase", "true")
     (repo.path / "cache").mkdir()
     local = ("notes.log", "other.log", "cache/kept", "logs", "SHOUT.log")
     for path in local:
@@ -1458,17 +1462,17 @@ def merge_ignored(repo: Repo, failures: list[str]) -> None:
     check_error(failures, case, expected, proc)
     check_merging(repo, failures, case, expected=False)
     check(failures, case, "--continue", "offered" if "--continue" in proc.stderr else "not offered", "not offered")
-    check(failures, case, "the changes", repo.must("git", "status", "--porcelain"), "")
+    check(failures, case, "the changes", repo.git("status", "--porcelain"), "")
     # A file that the merge replaced with a directory, or removed with its own directory, cannot be read.
     kept = {path: repo.read(path) if (repo.path / path).is_file() else None for path in local}
     check(failures, case, "the ignored files", kept, dict.fromkeys(local, "local\n"))
-    repo.must("git", "clean", "--quiet", "--force", "-d", "-X", "--", *local)
+    repo.git("clean", "--quiet", "--force", "-d", "-X", "--", *local)
     exclude.unlink()
     if ignorecase:
-        repo.must("git", "config", "core.ignorecase", ignorecase)
+        repo.git("config", "core.ignorecase", ignorecase)
     else:
-        repo.must("git", "config", "--unset", "core.ignorecase")
-    repo.must("git", "switch", "--quiet", "develop")
+        repo.git("config", "--unset", "core.ignorecase")
+    repo.git("switch", "--quiet", "develop")
 
 
 def merge_ignored_newline(repo: Repo, failures: list[str]) -> None:
@@ -1478,10 +1482,10 @@ def merge_ignored_newline(repo: Repo, failures: list[str]) -> None:
     """
     case = "ignored file with a newline"
     incoming, ignored = "odd\r.log", "odd\n.log"
-    repo.must("git", "switch", "--quiet", "stable")
+    repo.git("switch", "--quiet", "stable")
     repo.write(incoming, "stable\n")
     repo.commit("fix: add a file with a carriage return in its name (#7)")
-    repo.must("git", "switch", "--quiet", "--create", "merge-ignored-newline", "develop")
+    repo.git("switch", "--quiet", "--create", "merge-ignored-newline", "develop")
     exclude = repo.git_path("info/exclude")
     exclude.parent.mkdir(exist_ok=True)
     exclude.write_text("odd*.log\n", **UTF8)
@@ -1495,32 +1499,32 @@ def merge_ignored_newline(repo: Repo, failures: list[str]) -> None:
     check(failures, case, "the ignored file", repo.read(ignored), "local\n")
     (repo.path / ignored).unlink()
     exclude.unlink()
-    repo.must("git", "switch", "--quiet", "develop")
+    repo.git("switch", "--quiet", "develop")
 
 
 def merge_unresolvable(repo: Repo, failures: list[str]) -> None:
     """Merge a requirement of stable that cargo cannot resolve with a pin of develop, and abort the merge."""
     case = "unresolvable"
-    repo.must("git", "switch", "--quiet", "stable")
+    repo.git("switch", "--quiet", "stable")
     # Cargo resolves a requirement on fnv 1 to one version, and the pin of develop allows another one.
     repo.write("Cargo.toml", repo.read("Cargo.toml") + PIN)
     repo.must("cargo", "update", "--workspace", "--quiet")
     repo.commit("fix: require more (#8)")
-    repo.must("git", "switch", "--quiet", "--create", "merge-unresolvable", "develop")
+    repo.git("switch", "--quiet", "--create", "merge-unresolvable", "develop")
     proc = repo.merge("stable", "--into", "develop")
     check(failures, case, "the exit status", proc.returncode, 1)
     check_error(failures, case, "cargo cannot resolve the dependencies", proc)
     check_ways(failures, case, "the ways to go on", proc)
     check(failures, case, "the abort", repo.run("git", "merge", "--abort").returncode, 0)
-    check(failures, case, "the changes", repo.must("git", "status", "--porcelain"), "")
+    check(failures, case, "the changes", repo.git("status", "--porcelain"), "")
 
     # The merge again, with the manifest fixed this time, which --continue finishes.
     repo.merge("stable", "--into", "develop")
     repo.write("Cargo.toml", repo.read("Cargo.toml").replace(PIN, ""))
-    repo.must("git", "add", "Cargo.toml")
+    repo.git("add", "Cargo.toml")
     repo.merged(case, "stable", "--into", "develop", "--continue")
     check(failures, case, "the version", repo.version(), "0.37.0-alpha.45")
-    repo.must("git", "switch", "--quiet", "develop")
+    repo.git("switch", "--quiet", "develop")
 
 
 def main() -> int:
