@@ -212,6 +212,7 @@ hl is written in Rust. The common tasks are [just](https://just.systems) recipes
 - [just](https://just.systems/man/en/packages.html)
 - [uv](https://docs.astral.sh/uv/getting-started/installation/), which runs the Python scripts of the repository, including the one with which the just recipes install their tools, see [`scripts/README.md`](scripts/README.md#python-scripts)
 - [GitHub CLI](https://cli.github.com) (`gh`), authenticated with `gh auth login`
+- [jq](https://jqlang.org), used by the pull request retargeting test in `just ci`
 - A Rust-compatible IDE or editor (VS Code with rust-analyzer, IntelliJ IDEA, etc.)
 
 ### Building from Source
