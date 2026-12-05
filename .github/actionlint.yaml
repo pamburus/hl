@@ -1,0 +1,8 @@
+---
+paths:
+  .github/workflows/label-resolved-issues.yml:
+    ignore:
+      # GitHub supports `queue` in `concurrency`, see
+      # https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_idconcurrency,
+      # but actionlint does not know it yet.
+      - 'unexpected key "queue" for "concurrency" section'
