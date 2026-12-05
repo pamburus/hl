@@ -430,7 +430,7 @@ fn https_proxy() -> Option<Proxy> {
         }
         // Attach bypass rules to the proxy so ureq also checks redirected requests.
         if let Ok(bypass) = env::var("NO_PROXY").or_else(|_| env::var("no_proxy")) {
-            for entry in bypass.split(',') {
+            for entry in bypass.split(',').map(str::trim) {
                 builder = builder.no_proxy(entry);
             }
         }
