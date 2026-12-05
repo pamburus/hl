@@ -27,7 +27,7 @@ import tempfile
 from pathlib import Path
 
 from lib.cmd import UTF8
-from lib.git import isolated_env
+from lib.git import isolated_env, run_git
 
 SCRIPT = Path(__file__).resolve().with_name("label-resolved-issues.py")
 # The issues of the cases, mapped to whether they lose the label without being reopened, and when reopened.
@@ -60,10 +60,7 @@ class Repo:
 
     def git(self, *args: str) -> str:
         """Run a git command and return its output, exiting with its errors if it fails."""
-        proc = subprocess.run(["git", *args], cwd=self.path, env=self.env, check=False, capture_output=True, **UTF8)
-        if proc.returncode != 0:
-            sys.exit(f"git {' '.join(args)} failed: {proc.stderr.strip()}")
-        return proc.stdout.strip()
+        return run_git(self.path, *args, test_env=self.env).strip()
 
     def commit(self, message: str) -> str:
         """Make an empty commit and return its hash."""

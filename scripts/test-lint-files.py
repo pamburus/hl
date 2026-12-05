@@ -15,25 +15,18 @@ import sys
 import tempfile
 from pathlib import Path
 
-from lib.cmd import passes
-from lib.git import isolated_env, own_files
+from lib.git import isolated_env, own_files, run_git
 
 EXPECTED = [Path(".gitignore"), Path("own.txt")]
-
-
-def git(path: Path, *args: str) -> None:
-    """Run a git command in a repository, which writes its errors to stderr, or exit if it fails."""
-    if not passes("git", *args, cwd=path, env=isolated_env()):
-        sys.exit(f"git {' '.join(args)} failed")
 
 
 def repo(path: Path, files: dict[str, str], *tracked: str) -> None:
     """Make a repository with files in its worktree, of which some are tracked."""
     path.mkdir()
-    git(path, "init", "-q")
+    run_git(path, "init", "-q")
     for name, text in files.items():
         (path / name).write_text(text, encoding="utf-8")
-    git(path, "add", "--", *tracked)
+    run_git(path, "add", "--", *tracked)
 
 
 def main() -> int:

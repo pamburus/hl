@@ -43,7 +43,7 @@ import tempfile
 from pathlib import Path
 
 from lib.cmd import UTF8
-from lib.git import isolated_env
+from lib.git import isolated_env, run_git
 
 ROOT = Path(__file__).resolve().parent.parent
 PREPROCESSOR = "scripts/cliff-merged-pr.py"
@@ -125,9 +125,7 @@ class Repo:
 
     def git(self, *args: str) -> None:
         """Run a git command, exiting with its errors if it fails."""
-        proc = self.run("git", *args)
-        if proc.returncode != 0:
-            sys.exit(f"git {' '.join(args)} failed: {proc.stderr.strip()}")
+        run_git(self.path, *args, test_env=self.env)
 
     def tick(self) -> None:
         """Move the time of the next commit a minute on."""
