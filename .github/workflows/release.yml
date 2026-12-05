@@ -33,15 +33,21 @@ jobs:
     steps:
       - name: Check if running on allowed branch
         run: |
-          if [[ "${REF_NAME}" == "develop" || "${REF_NAME}" == "release/"* ]]; then
+          if [[ "${REF_NAME}" == "develop" || "${REF_NAME}" == "stable" || "${REF_NAME}" == "release/"* ]]; then
             echo "✅ Running on allowed branch: ${REF_NAME}"
           else
-            echo "❌ Release workflow can only be triggered from 'develop' or 'release/*' branches"
+            echo "❌ Release workflow can only be triggered from 'develop', 'stable' or 'release/*' branches"
             echo "Current branch: ${REF_NAME}"
+            exit 1
+          fi
+          # Their releases stay on the line, which forward merges into the newer lines need.
+          if [[ "${REF_NAME}" != "develop" && "${RELEASE_TYPE}" != "patch" ]]; then
+            echo "❌ Only patch releases can be made from '${REF_NAME}'; make ${RELEASE_TYPE} releases from 'develop'"
             exit 1
           fi
         env:
           REF_NAME: ${{ github.ref_name }}
+          RELEASE_TYPE: ${{ github.event.inputs.release-type }}
 
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -49,6 +55,16 @@ jobs:
           token: ${{ github.token }}
           fetch-depth: 0
           fetch-tags: true
+
+      # A release from develop includes the patch releases of stable, which it replaces as the latest release, so that
+      # no fix made on stable is missing from it. The check runs again right before the push.
+      - name: Check that stable is merged
+        if: github.ref_name == 'develop'
+        run: |
+          if ! git merge-base --is-ancestor origin/stable HEAD; then
+            echo "::error::stable has changes that develop does not have yet; merge the forward-merge pull request first"
+            exit 1
+          fi
 
       - name: Create temporary branch
         id: create-temp-branch
@@ -209,6 +225,13 @@ jobs:
           ref: ${{ needs.prepare-release.outputs.temp-branch }}
           fetch-depth: 0
 
+      # For the version of develop after the release.
+      - name: Install cargo-edit
+        if: github.ref_name == 'develop'
+        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        with:
+          tool: cargo-edit
+
       - name: Install Nix
         uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
 
@@ -265,16 +288,31 @@ jobs:
           TEMP_BRANCH=${{ needs.prepare-release.outputs.temp-branch }}
           TARGET_BRANCH=${{ github.ref_name }}
 
+          # Check if release is marked as pre-release and publish accordingly
+          IS_PRERELEASE=$(gh release view "${RELEASE_TAG:?}" --json isPrerelease --jq '.isPrerelease')
+
           # Merge the temporary branch into the target branch
           git checkout -B "${TARGET_BRANCH:?}" "origin/${TARGET_BRANCH:?}"
           git merge "refs/heads/${TEMP_BRANCH:?}"
-          git push origin "refs/heads/${TARGET_BRANCH:?}"
+          REFS=("refs/heads/${TARGET_BRANCH:?}" "refs/tags/v${VERSION:?}")
 
-          # Push the release tag
-          git push origin "refs/tags/v${VERSION:?}"
+          # A release from develop becomes the base of the patch releases on stable, which is fast-forwarded to it, and
+          # develop moves on to the next minor version, so that stable stays an older line that forward merges accept.
+          if [[ "${TARGET_BRANCH:?}" == "develop" && "${IS_PRERELEASE:?}" == "false" ]]; then
+            if ! git merge-base --is-ancestor origin/stable "v${VERSION:?}"; then
+              echo "::error::stable has changes that the release does not have; delete the draft release ${RELEASE_TAG:?} and the branch ${TEMP_BRANCH:?}, merge stable into develop and release again"
+              exit 1
+            fi
+            IFS=. read -r MAJOR MINOR _ <<< "${VERSION:?}"
+            NEXT="${MAJOR:?}.$((MINOR + 1)).0-alpha.0"
+            cargo set-version --package ${{ github.event.repository.name }} "${NEXT:?}"
+            git add Cargo.toml Cargo.lock
+            git commit -m "chore(release): start version ${NEXT:?}"
+            REFS+=("$(git rev-parse "v${VERSION:?}^{commit}"):refs/heads/stable")
+          fi
 
-          # Check if release is marked as pre-release and publish accordingly
-          IS_PRERELEASE=$(gh release view "${RELEASE_TAG:?}" --json isPrerelease --jq '.isPrerelease')
+          # All at once, so that a push to stable or the target branch during the release leaves everything as it was.
+          git push --atomic origin "${REFS[@]}"
 
           # Update latest tag and master if the release is not a pre-release and is newer than the current latest one.
           # Both point to the release commit rather than HEAD, because the target branch may have received other changes during the release.

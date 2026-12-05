@@ -4,6 +4,7 @@ reviews:
     # Pull requests target release lines, not the default branch `master`.
     base_branches:
       - "develop"
+      - "stable"
       - "release/.*"
     # Dependency update pull requests are checked by CI.
     ignore_usernames:
