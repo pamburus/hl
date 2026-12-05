@@ -67,9 +67,8 @@ jobs:
           echo "number=${number}" >> "${GITHUB_OUTPUT}"
           if git merge-base --is-ancestor "origin/${SOURCE:?}" "origin/${TARGET:?}"; then
             echo "${SOURCE:?} is merged into ${TARGET:?}, nothing to do"
-            # A pull request left open, as when the merge reached the target another way, would bring nothing new.
             if [[ -n "${number}" ]]; then
-              gh pr close "${number}" --repo "${REPO:?}" --delete-branch --comment "\`${SOURCE:?}\` is merged into \`${TARGET:?}\` already."
+              echo "cleanup=true" >> "${GITHUB_OUTPUT}"
             fi
           # The work of a person on the branch, a merge or a fix on top of one, is kept while it has the current target,
           # and made again once the target moves, as the job's own merge would be. Newer changes of the source wait
@@ -86,6 +85,40 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.generate-token.outputs.token }}
           REPO: ${{ github.repository }}
+
+      - name: Close obsolete forward merge
+        id: cleanup
+        if: steps.check.outputs.cleanup == 'true'
+        run: |
+          ref="refs/heads/${BRANCH:?}"
+
+          # Even a bot-only branch can receive a person's push before the leased deletion.
+          auto_merge="$(gh pr view "$number" --repo "${REPO:?}" --json autoMergeRequest --jq '.autoMergeRequest != null')"
+          if [[ "$auto_merge" == true ]]; then
+            gh pr merge "$number" --repo "$REPO" --disable-auto
+          fi
+
+          if head="$(git rev-parse --verify --quiet "refs/remotes/origin/${BRANCH}^{commit}")"; then
+            # A bot merge at the tip can have a person's commit below it.
+            committers="$(git log --format=%ce "origin/${TARGET:?}..${head}")"
+            if [[ -n "$committers" ]] && grep -Fvxq -- "${BOT_EMAIL:?}" <<< "$committers"; then
+              echo "::warning::${BRANCH} has work of a person missing from ${TARGET}. Leaving pull request #${number} for a maintainer."
+              exit 0
+            fi
+
+            gh pr comment "$number" --repo "$REPO" --body "\`${SOURCE:?}\` is merged into \`${TARGET}\` already."
+            git push --force-with-lease="${ref}:${head}" origin ":${ref}"
+          fi
+
+          # Closing by number could close a PR whose head was recreated after deletion.
+          state="$(gh pr view "$number" --repo "$REPO" --json state --jq .state)"
+          if [[ "$state" == OPEN ]]; then
+            echo "::warning::Pull request #${number} is still open. Check ${BRANCH} before closing it."
+          fi
+        env:
+          GH_TOKEN: ${{ steps.generate-token.outputs.token }}
+          REPO: ${{ github.repository }}
+          number: ${{ steps.check.outputs.number }}
 
       - name: Install uv
         if: steps.check.outputs.merge == 'true'

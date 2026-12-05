@@ -158,6 +158,7 @@ test-release-notes: (setup "git-cliff")
 [doc('Check the forward merges of release lines that scripts/forward-merge.py makes')]
 test-forward-merge: (setup "cargo-edit")
     @scripts/test-forward-merge.py
+    @bash build/ci/test-close-forward-merge.sh
 
 [doc('Check which issues scripts/label-resolved-issues.py takes the resolved label from')]
 test-label-resolved-issues:
