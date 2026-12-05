@@ -245,12 +245,29 @@ fn test_relative_future_parsing(#[case] input: &str, #[case] should_succeed: boo
 #[case("+", "Should fail to parse lone '+'")]
 #[case("-0invalidunit", "Should fail to parse '-0invalidunit'")]
 #[case("+0invalidunit", "Should fail to parse '+0invalidunit'")]
+#[case("-300000y", "Should reject an out-of-range past time without panicking")]
+#[case("+300000y", "Should reject an out-of-range future time without panicking")]
+#[case("-2147483648w", "Should reject i32::MIN week duration without panicking")]
+#[case("+2147483648w", "Should reject i32::MAX+1 week duration without panicking")]
+#[case("-4294967295w", "Should reject an overflowing week duration without panicking")]
+#[case("+4294967295w", "Should reject an overflowing week duration without panicking")]
 fn test_relative_time_boundary_cases(#[case] input: &str, #[case] msg: &str) {
     let tz = Tz::FixedOffset(Utc.fix());
     let format = DateTimeFormat::new();
 
     let result = parse_time(input, &tz, &format);
     assert!(result.is_err(), "{}", msg);
+}
+
+#[test]
+fn test_human_rejects_signed_durations() {
+    let tz = Tz::FixedOffset(Utc.fix());
+    assert!(human("-2147483648w", &tz).is_none());
+    assert!(human("+2147483648w", &tz).is_none());
+    assert!(human("-4294967295w", &tz).is_none());
+    assert!(human("+4294967295w", &tz).is_none());
+    assert!(human("-1h", &tz).is_none());
+    assert!(human("+1h", &tz).is_none());
 }
 
 #[rstest]
