@@ -1,5 +1,6 @@
 // std imports
 use std::collections::HashMap;
+use std::env;
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -12,7 +13,7 @@ use const_str::join;
 use semver::Version;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use ureq::tls;
+use ureq::{Proxy, ProxyProtocol, tls};
 
 const DEFAULTS_DIR: &str = "etc/defaults";
 const THEME_DIR: &str = join!(&[DEFAULTS_DIR, "themes"], "/");
@@ -388,11 +389,14 @@ fn fetch_and_hash_url(url: &str, attempt: u32) -> Result<Hash> {
 
     let start = Instant::now();
     let agent = {
-        ureq::Agent::config_builder()
+        let mut config = ureq::Agent::config_builder()
             .timeout_global(Some(timeout))
-            .tls_config(tls_config())
-            .build()
-            .new_agent()
+            .tls_config(tls_config());
+        let proxy = url.starts_with("https://").then(https_proxy).flatten();
+        if let Some(proxy) = proxy {
+            config = config.proxy(Some(proxy));
+        }
+        config.build().new_agent()
     };
 
     let result = agent.get(url).call();
@@ -408,6 +412,30 @@ fn fetch_and_hash_url(url: &str, attempt: u32) -> Result<Hash> {
             Err(anyhow!("{}", e))
         }
     }
+}
+
+fn https_proxy() -> Option<Proxy> {
+    ["HTTPS_PROXY", "https_proxy"].into_iter().find_map(|name| {
+        let proxy = Proxy::new(&env::var(name).ok()?).ok()?;
+        // A manually configured SOCKS proxy panics without ureq's SOCKS feature.
+        if !matches!(proxy.protocol(), ProxyProtocol::Http | ProxyProtocol::Https) {
+            return None;
+        }
+        let mut builder = Proxy::builder(proxy.protocol()).host(proxy.host()).port(proxy.port());
+        if let Some(username) = proxy.username() {
+            builder = builder.username(username);
+        }
+        if let Some(password) = proxy.password() {
+            builder = builder.password(password);
+        }
+        // Attach bypass rules to the proxy so ureq also checks redirected requests.
+        if let Ok(bypass) = env::var("NO_PROXY").or_else(|_| env::var("no_proxy")) {
+            for entry in bypass.split(',') {
+                builder = builder.no_proxy(entry);
+            }
+        }
+        builder.build().ok()
+    })
 }
 
 // On Windows ARM64, use native-tls to avoid ring/clang requirement
