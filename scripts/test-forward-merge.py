@@ -1482,10 +1482,10 @@ def merge_ignored_newline(repo: Repo, failures: list[str]) -> None:
     """
     case = "ignored file with a newline"
     incoming, ignored = "odd\r.log", "odd\n.log"
-    repo.must("git", "switch", "--quiet", "stable")
+    repo.git("switch", "--quiet", "stable")
     repo.write(incoming, "stable\n")
     repo.commit("fix: add a file with a carriage return in its name (#7)")
-    repo.must("git", "switch", "--quiet", "--create", "merge-ignored-newline", "develop")
+    repo.git("switch", "--quiet", "--create", "merge-ignored-newline", "develop")
     exclude = repo.git_path("info/exclude")
     exclude.parent.mkdir(exist_ok=True)
     exclude.write_text("odd*.log\n", **UTF8)
@@ -1499,7 +1499,7 @@ def merge_ignored_newline(repo: Repo, failures: list[str]) -> None:
     check(failures, case, "the ignored file", repo.read(ignored), "local\n")
     (repo.path / ignored).unlink()
     exclude.unlink()
-    repo.must("git", "switch", "--quiet", "develop")
+    repo.git("switch", "--quiet", "develop")
 
 
 def merge_unresolvable(repo: Repo, failures: list[str]) -> None:

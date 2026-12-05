@@ -76,8 +76,8 @@ def run_git(path: Path, *args: str, test_env: dict[str, str] | None = None) -> s
         env=isolated_env() if test_env is None else test_env,
         check=False,
         capture_output=True,
-        **UTF8,
     )
     if proc.returncode != 0:
-        sys.exit(f"git {' '.join(args)} failed: {proc.stderr.strip()}")
-    return proc.stdout
+        sys.exit(f"git {' '.join(args)} failed: {proc.stderr.decode(**UTF8).strip()}")
+    # Text-mode capture translates carriage returns, which can be part of Git paths.
+    return proc.stdout.decode(**UTF8)
