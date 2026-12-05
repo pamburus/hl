@@ -42,6 +42,10 @@ lines do over several forward merges.
   HEAD, are merged; a source given as an expression is merged, with a failing hook that the steps of the script skip
 * a merge of a crate that the source switched to the version of the workspace: the merge is made, and stops with the
   versions to set
+* a merge whose resolution makes a crate that the source raised inherit the version of the workspace, or renames the
+  release: `--continue` stops with the versions that differ from those of the merge, or the missing release, and leaves
+  the changes staged
+* a merge of a crate that the source removed: the merge removes it, with no version to check
 * a merge with a conflict in the code, in a file whose name has a carriage return, and a real one in `Cargo.toml`, run
   from a subdirectory: one that git refuses to apply shows no conflicts, one whose messages cannot be shown stays in
   progress, and the script stops with the files to resolve and the ways to go on, rerere records the conflicts and
@@ -95,6 +99,11 @@ ODD = "notes\r.txt"
 MERGE_REFS = "refs/worktree/forward-merge/"
 # The manifest of a crate of the workspace that inherits the version of the release.
 COMMON = (HERE / "test-forward-merge-common.toml").read_text(**UTF8)
+# The error of a merge whose work tree has other versions than the merge gives, before the differences.
+DIFFERENT = (
+    "the work tree has other versions than the merge gives, as when crates that it gives different versions inherit the"
+    " version of the workspace; give them these versions:"
+)
 # The manifest of a crate that the release depends on through git.
 DEPENDENCY = (HERE / "test-forward-merge-dep.toml").read_text(**UTF8)
 
@@ -1090,6 +1099,75 @@ def merge_inherit(repo: Repo, failures: list[str]) -> None:
     repo.must("git", "switch", "--quiet", "develop")
 
 
+def check_resolved_versions(
+    repo: Repo, failures: list[str], case: str, edit: tuple[str, str, str], expected: str
+) -> None:
+    """Start the merge of `resolved-stable`, resolve its conflict with a manifest changed, and abort it at the end.
+
+    The edit is the path of the manifest, the text to replace in it and the new text. `--continue` must stop with the
+    differences from the versions that the merge gives, and leave the merge in progress with the changes staged.
+    """
+    proc = repo.merge("resolved-stable", "--into", "develop")
+    check(failures, case, "the exit status of the start", proc.returncode, 1)
+    repo.write("src/main.rs", MAIN.replace("base", "both"))
+    repo.edit(*edit)
+    repo.must("git", "add", "src/main.rs", edit[0])
+    head = repo.must("git", "rev-parse", "HEAD").strip()
+    proc = repo.merge("resolved-stable", "--into", "develop", "--continue")
+    check(failures, case, "the exit status", proc.returncode, 1)
+    check_error(failures, case, expected, proc)
+    check_ways(failures, case, "the ways to go on", proc)
+    check(failures, case, "HEAD", repo.must("git", "rev-parse", "HEAD").strip(), head)
+    check(failures, case, "the changes not staged", repo.must("git", "diff", "--name-only"), "")
+    check_merging(repo, failures, case, expected=True)
+    # Ends the merge, or undoes it if the script committed it, so that the cases after it run and report.
+    repo.must("git", "reset", "--quiet", "--merge", head)
+
+
+def merge_resolved(repo: Repo, failures: list[str]) -> None:
+    """Continue a merge whose resolution leaves the manifests with other versions than the merge gives.
+
+    The source raises `sub` above the version of the release, and the resolution either makes `sub` inherit the version
+    of the workspace, which raising `sub` then raises for all the crates that inherit it, or renames the release.
+    """
+    repo.must("git", "switch", "--quiet", "--create", "resolved-stable", "stable")
+    repo.edit("sub/Cargo.toml", 'version = "0.1.1"', 'version = "0.40.0"')
+    repo.edit("src/main.rs", "base", "stable")
+    repo.must("cargo", "update", "--workspace", "--quiet")
+    repo.commit("fix: raise the crate (#13)")
+    repo.must("git", "switch", "--quiet", "--create", "resolved-develop", "develop")
+    repo.edit("src/main.rs", "base", "develop")
+    repo.commit("feat: change the code (#14)")
+    expected = f"{DIFFERENT}\n  `common` 0.40.1-alpha.1 → 0.37.0-alpha.44\n  `hl` 0.40.1-alpha.1 → 0.37.0-alpha.44\n"
+    inherit = ("sub/Cargo.toml", 'version = "0.40.0"', "version.workspace = true")
+    check_resolved_versions(repo, failures, "shared version", inherit, expected)
+    expected = "error: the workspace has no package hl\n"
+    renamed = ("Cargo.toml", '[package]\nname = "hl"', '[package]\nname = "hl2"')
+    check_resolved_versions(repo, failures, "renamed release", renamed, expected)
+    repo.must("git", "switch", "--quiet", "develop")
+
+
+def merge_removed(repo: Repo, failures: list[str]) -> None:
+    """Merge a crate of the workspace that the source removed, which the merge removes too, without a version to set."""
+    case = "removed crate"
+    repo.must("git", "switch", "--quiet", "--create", "removed-stable", "stable")
+    repo.must("git", "rm", "-r", "--quiet", "sub")
+    repo.edit("Cargo.toml", 'sub = { path = "sub" }\n', "")
+    repo.must("cargo", "update", "--workspace", "--quiet")
+    repo.commit("fix: remove the crate (#15)")
+    repo.must("git", "switch", "--quiet", "--create", "removed-develop", "develop")
+    old = repo.version()
+    # The target changed the version of the crate, so its removal conflicts, and a person takes it.
+    repo.merge("removed-stable", "--into", "develop")
+    repo.must("git", "rm", "-r", "--quiet", "--ignore-unmatch", "sub")
+    if merging(repo):
+        repo.merged(case, "removed-stable", "--into", "develop", "--continue")
+    check(failures, case, "the merge", "done" if not merging(repo) else "in progress", "done")
+    check(failures, case, "the crate", "removed" if "sub" not in repo.locked() else "kept", "removed")
+    check(failures, case, "the version", repo.version(), old)
+    repo.must("git", "switch", "--quiet", "develop")
+
+
 def merge_staged(repo: Repo, failures: list[str]) -> None:
     """Merge with a change in the index that the work tree undoes, which the script refuses."""
     case = "staged change"
@@ -1378,6 +1456,8 @@ def main() -> int:
                 merge_ci,
                 merge_backport,
                 merge_inherit,
+                merge_resolved,
+                merge_removed,
                 merge_conflict,
                 merge_unrelated,
                 merge_blocked,
