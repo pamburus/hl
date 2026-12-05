@@ -148,7 +148,7 @@ clean:
     @rm -f result*
 
 [doc('Run the standard local CI checks')]
-ci: check test lint audit fmt-check check-schema test-release-notes test-forward-merge test-label-resolved-issues test-lint-files
+ci: check test lint audit fmt-check check-schema test-release-notes test-forward-merge test-label-resolved-issues test-lint-files test-retarget-prs
     @echo "✅ All local CI checks passed"
 
 [doc('Check the release notes that git-cliff makes for each way a change can land')]
@@ -167,6 +167,10 @@ test-label-resolved-issues:
 [doc('Check that the linters check only the files of the repository, also from a git hook')]
 test-lint-files:
     @scripts/test-lint-files.py
+
+[doc('Check which pull requests the retargeting job closes or moves')]
+test-retarget-prs: (setup "jq")
+    @bash build/ci/test-retarget-prs.sh
 
 [doc('Generate code coverage')]
 coverage: (setup "coverage")
