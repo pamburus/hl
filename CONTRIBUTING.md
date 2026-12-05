@@ -41,7 +41,7 @@ Use **[Discussions](https://github.com/pamburus/hl/discussions)** for:
 
 ## Creating an Issue
 
-Search the [existing issues](https://github.com/pamburus/hl/issues?q=is%3Aissue) for the same report, including closed issues. Choose the form that fits the work and use its prompts for the description. Write a specific title without a category prefix.
+Search the [existing issues](https://github.com/pamburus/hl/issues?q=is%3Aissue) for the same report, including closed issues. Choose the form that fits the work and use its prompts for the description. Write a specific title without a category prefix. Format lists and references as [Lists and references](docs/guidelines/commits.md#lists-and-references) describes.
 
 | Form | What to put in the title | Example |
 | --- | --- | --- |
@@ -107,7 +107,13 @@ We welcome code contributions! The rules in this section apply to every change, 
 The project [constitution](.specify/memory/constitution.md) is mandatory and takes precedence over this document. Among other things, it defines where tests go, how test data is stored, and when JSON schemas must be updated. These guidelines describe the process in detail:
 
 - [Branches and Versioning](docs/guidelines/branches-and-versioning.md): which branch to target and how to bump the version
-- [Commits](docs/guidelines/commits.md): validation before committing, commit types, breaking changes, and issue references
+- [Commits](docs/guidelines/commits.md):
+  - validation before committing
+  - commit types and breaking changes
+  - how pull requests land
+  - lists and references in messages, descriptions, issues and comments
+  - what pull request descriptions contain
+  - issue references
 - Maintain product specifications through the Spec Kit workflow. Every change that affects the specifications MUST update them in the same pull request. See [Maintaining specifications](docs/guidelines/specifications.md).
 
 ### Getting Started
@@ -126,7 +132,7 @@ The `master` branch holds only the latest release and does not accept pull reque
 
 You may use automation to prepare and submit issues, pull requests, comments, and reviews. Review each submission yourself before it is posted. You are responsible for its accuracy and for answering questions or making revisions during review.
 
-Describe the problem your pull request addresses and how you verified the change. Maintainers may close a submission if its description is too vague to support review, refers to code that does not exist, or reports results from checks the contributor did not run.
+Describe the problem your pull request addresses and how you verified the change, as [Pull request descriptions](docs/guidelines/commits.md#pull-request-descriptions) says. Maintainers may close a submission if its description is too vague to support review, refers to code that does not exist, or reports results from checks the contributor did not run.
 
 #### First-time contributors
 
