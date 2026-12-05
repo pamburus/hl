@@ -4,7 +4,7 @@ use std::env;
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode};
+use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 // third-party imports
@@ -14,6 +14,9 @@ use semver::Version;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use ureq::{Proxy, ProxyProtocol, tls};
+
+#[path = "build/git_info.rs"]
+mod git_info;
 
 const DEFAULTS_DIR: &str = "etc/defaults";
 const THEME_DIR: &str = join!(&[DEFAULTS_DIR, "themes"], "/");
@@ -100,8 +103,6 @@ fn capnpc_version() -> Option<String> {
 }
 
 fn set_git_build_info() -> Result<()> {
-    println!("cargo:rerun-if-env-changed=HL_BUILD_SRC_STATE");
-
     let base_version = env!("CARGO_PKG_VERSION");
 
     // Parse the base version
@@ -116,24 +117,7 @@ fn set_git_build_info() -> Result<()> {
         // For stable releases, just use the base version
         base_version.into()
     } else {
-        // Get commit hash
-        let commit = Command::new("git")
-            .args(["rev-parse", "--short", "HEAD"])
-            .output()
-            .ok()
-            .filter(|o| o.status.success())
-            .and_then(|o| String::from_utf8(o.stdout).ok())
-            .map(|s| s.trim().to_string());
-
-        // Check if working directory is dirty
-        let is_dirty = Command::new("git")
-            .args(["status", "--porcelain"])
-            .output()
-            .ok()
-            .filter(|o| o.status.success())
-            .and_then(|o| String::from_utf8(o.stdout).ok())
-            .map(|s| !s.trim().is_empty())
-            .unwrap_or(false);
+        let info = git_info::collect_for_prerelease();
 
         // Build the metadata string
         let mut metadata_parts = Vec::new();
@@ -144,12 +128,12 @@ fn set_git_build_info() -> Result<()> {
         }
 
         // Add commit hash
-        if let Some(commit) = commit {
+        if let Some(commit) = info.commit {
             metadata_parts.push(commit);
         }
 
         // Add dirty flag
-        if is_dirty {
+        if info.is_dirty {
             metadata_parts.push("dirty".to_string());
         }
 
