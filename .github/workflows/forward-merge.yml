@@ -67,9 +67,26 @@ jobs:
           echo "number=${number}" >> "${GITHUB_OUTPUT}"
           if git merge-base --is-ancestor "origin/${SOURCE:?}" "origin/${TARGET:?}"; then
             echo "${SOURCE:?} is merged into ${TARGET:?}, nothing to do"
-            # A pull request left open, as when the merge reached the target another way, would bring nothing new.
+            # A pull request left open, as when the merge reached the target another way, would bring nothing new, unless
+            # a person pushed a commit to the branch that the target does not have. Closing it would delete the branch
+            # and lose that commit, so then both stay for a maintainer to decide on. The branch is deleted only at the
+            # commit checked here, before the pull request is closed, so that a commit pushed since then is not lost
+            # either: the push fails, and the run that the new commit started keeps them.
             if [[ -n "${number}" ]]; then
-              gh pr close "${number}" --repo "${REPO:?}" --delete-branch --comment "\`${SOURCE:?}\` is merged into \`${TARGET:?}\` already."
+              head=""
+              committers=""
+              if head="$(git rev-parse --verify --quiet "origin/${BRANCH:?}")"; then
+                committers="$(git log --format=%ce "origin/${TARGET:?}..${head}")"
+              fi
+              if [[ -n "${committers}" ]] && grep -qvxF -- "${BOT_EMAIL:?}" <<< "${committers}"; then
+                echo "::warning::${BRANCH:?} has a commit of a person that ${TARGET:?} does not have, so pull request #${number} stays open for a maintainer to land or close"
+              else
+                gh pr comment "${number}" --repo "${REPO:?}" --body "\`${SOURCE:?}\` is merged into \`${TARGET:?}\` already."
+                if [[ -n "${head}" ]]; then
+                  git push --force-with-lease="refs/heads/${BRANCH:?}:${head}" origin --delete "${BRANCH:?}"
+                fi
+                gh pr close "${number}" --repo "${REPO:?}"
+              fi
             fi
           # The work of a person on the branch, a merge or a fix on top of one, is kept while it has the current target,
           # and made again once the target moves, as the job's own merge would be. Newer changes of the source wait
