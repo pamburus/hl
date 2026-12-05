@@ -109,7 +109,7 @@ Regressed-by: #N
 Closes: #M
 ```
 
-For a `fix` commit, the release notes list its pull request on the line of pull request N instead of on a line of its own, because users of releases never saw the regression. If N is not part of the same release, the fix gets its own line as usual.
+For a `fix` commit, the release notes list its pull request on the line of pull request N instead of on a line of its own, because users of releases never saw the regression. If N is not part of the same release, the fix gets its own line as usual. So does a fix when following the `Regressed-by` footers back from it never leads to a pull request with a commit that is not such a fix, as when a fix names itself or two fixes name each other.
 
 When the introducing commit came through nested pull requests, such as a pull request merged into a feature branch that another pull request then landed, N is the innermost one: the pull request the commit was first merged or squashed into. The release notes give the commit that number, so the outer pull request matches only if it has commits of its own.
 
