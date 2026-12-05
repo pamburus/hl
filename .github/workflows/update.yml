@@ -25,7 +25,7 @@ jobs:
     steps:
       - name: Generate GitHub App Token
         id: generate-token
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           app-id: ${{ secrets.APP_ID }}
           private-key: ${{ secrets.APP_PRIVATE_KEY }}
@@ -34,7 +34,7 @@ jobs:
 
       - name: Generate Auto-Merge GitHub App Token
         id: generate-automerge-token
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           app-id: ${{ secrets.AUTOMERGE_APP_ID }}
           private-key: ${{ secrets.AUTOMERGE_APP_PRIVATE_KEY }}
@@ -47,16 +47,22 @@ jobs:
           ref: ${{ env.TARGET_BRANCH }}
           token: ${{ steps.generate-token.outputs.token }}
 
+      - name: Install uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          # The scripts have no dependencies, so there is nothing to cache.
+          enable-cache: false
+
       - name: Run cargo update
         id: update
         run: |
-          cargo update 2> >(tee /dev/stderr) | ./scripts/cargo-update-filter.sh > /tmp/cargo-update.log
-          echo "log=$(jq -Rs . < /tmp/cargo-update.log)" >> ${GITHUB_OUTPUT}
-          echo "table=$(./scripts/cargo-update-to-table.sh < /tmp/cargo-update.log | jq -Rs .)" >> ${GITHUB_OUTPUT}
+          cargo update 2> >(tee /dev/stderr) | ./scripts/cargo-update-filter.py > /tmp/cargo-update.log
+          echo "log=$(jq -Rs . < /tmp/cargo-update.log)" >> "${GITHUB_OUTPUT}"
+          echo "table=$(./scripts/cargo-update-to-table.py < /tmp/cargo-update.log | jq -Rs .)" >> "${GITHUB_OUTPUT}"
 
       - name: Create pull request
         id: create-pr
-        uses: peter-evans/create-pull-request@5f6978faf089d4d20b00c7766989d076bb2fc7f1 # v8.1.1
+        uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8.1.3
         with:
           token: ${{ steps.generate-token.outputs.token }}
           base: ${{ env.TARGET_BRANCH }}
