@@ -175,7 +175,12 @@ def previous_incident(repo: str, retired: set[int]) -> int | None:
 
 def announce_manual_landing(repo: str, pr: PullRequest, target: str, guidelines: str) -> None:
     """Correct the old generated instructions while preserving the edited description."""
-    if f"Open a PR into `{target}` from your maintainer account." not in (pr["body"] or ""):
+    body = pr["body"] or ""
+    old_instructions = (
+        f"Open a pull request to `{target}` from your maintainer account.",
+        f"Open a PR into `{target}` from your maintainer account.",
+    )
+    if not any(instruction in body for instruction in old_instructions):
         return
     number = pr["number"]
     message = (

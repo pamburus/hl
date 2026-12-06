@@ -374,20 +374,24 @@ def conflict_pr(branch: str, number: int, *, state: str) -> dict[str, object]:
 def mock_conflict_links(args: list[str]) -> None:
     """Serve the old draft's comments and allow a failed first attempt."""
     comments = Path("superseded-comments.json")
-    instructions = Path("landing-instructions.json")
     match args:
         case ["api", "--paginate", "--slurp", endpoint] if endpoint.startswith("repos/owner/test/issues/"):
             number = endpoint.split("/")[4]
             withdrawal = Path(f"withdrawal-{number}")
+            instructions = Path(f"landing-instructions-{number}.json")
             if withdrawal.exists():
                 print(json.dumps([[{"user": {"login": "test[bot]"}, "body": withdrawal.read_text(encoding="utf-8")}]]))
-            elif number == "17" and instructions.exists():
+            elif instructions.exists():
                 print(instructions.read_text(encoding="utf-8"))
             elif number == "2" and comments.exists():
                 print(json.dumps([json.loads(comments.read_text(encoding="utf-8"))]))
             else:
                 print("[]")
-        case ["api", "--method", "POST", "repos/owner/test/issues/17/comments", "-f", body]:
+        case ["api", "--method", "POST", endpoint, "-f", body] if endpoint in (
+            "repos/owner/test/issues/17/comments",
+            "repos/owner/test/issues/18/comments",
+        ):
+            instructions = Path(f"landing-instructions-{endpoint.split('/')[4]}.json")
             require(not instructions.exists(), "refresh must not duplicate the landing instructions")
             instructions.write_text(
                 json.dumps([[{"user": {"login": "test[bot]"}, "body": body.removeprefix("body=")}]]), encoding="utf-8"
@@ -646,7 +650,7 @@ def check_legacy_migration(repo: Repo, publish: str, tracking: str) -> None:
     draft_number = repo.path / "draft-number"
     original_number = draft_number.read_text(encoding="utf-8")
     original_body = draft.read_text(encoding="utf-8")
-    legacy_body = "Open a PR into `develop` from your maintainer account.\n\nMaintainer notes\n"
+    legacy_body = "Open a pull request to `develop` from your maintainer account.\n\nMaintainer notes\n"
     draft.write_text(legacy_body, encoding="utf-8")
     draft_number.write_text("17", encoding="utf-8")
     draft_branch.write_text(CONFLICT_PREFIX, encoding="utf-8")
@@ -675,14 +679,27 @@ def check_legacy_migration(repo: Repo, publish: str, tracking: str) -> None:
         draft.read_text(encoding="utf-8") == legacy_body + "\nMaintainer notes\n",
         "migration must preserve the edited description and concurrent notes",
     )
-    instructions = json.loads((repo.path / "landing-instructions.json").read_text(encoding="utf-8"))[0][0]["body"]
-    for expected in ("Use this pull request", "Keep auto-merge off", "/blob/stable/"):
-        require(expected in instructions, f"the existing draft's correction must include {expected}")
+    check_landing_instructions(repo, 17)
 
     require(repo.rev(tracking) == original_head, "refresh must not move the separate incident branch")
+    draft_branch.write_text(CONFLICT_BRANCH, encoding="utf-8")
+    draft_number.write_text("18", encoding="utf-8")
+    previous_body = "Open a PR into `develop` from your maintainer account.\n\nMaintainer notes\n"
+    draft.write_text(previous_body, encoding="utf-8")
+    repo.bash(publish, GITHUB_RUN_ID="12", DRAFT_DISARMED="true")
+    check_landing_instructions(repo, 18)
+    require(draft.read_text(encoding="utf-8") == previous_body, "refresh must preserve the edited description")
+
     draft.write_text(original_body, encoding="utf-8")
     draft_number.write_text(original_number, encoding="utf-8")
-    draft_branch.write_text(CONFLICT_BRANCH, encoding="utf-8")
+
+
+def check_landing_instructions(repo: Repo, number: int) -> None:
+    """Verify the correction points to current instructions for the original PR."""
+    comment = repo.path / f"landing-instructions-{number}.json"
+    instructions = json.loads(comment.read_text(encoding="utf-8"))[0][0]["body"]
+    for expected in ("Use this pull request", "Keep auto-merge off", "/blob/stable/"):
+        require(expected in instructions, f"the existing draft's correction must include {expected}")
 
 
 def check_conflict_refresh(repo: Repo, merge: str, publish: str, tracking: str) -> None:
