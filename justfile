@@ -148,7 +148,7 @@ clean:
     @rm -f result*
 
 [doc('Run the standard local CI checks')]
-ci: check test lint audit fmt-check check-schema test-release-notes test-forward-merge test-label-resolved-issues test-check-pr-issues test-lint-files test-retarget-prs test-setup-nightly
+ci: check test lint audit fmt-check check-schema test-release-notes test-forward-merge test-label-resolved-issues test-check-pr-issues test-lint-files test-retarget-prs test-setup-nightly test-setup-bat
     @echo "✅ All local CI checks passed"
 
 [doc('Check the release notes that git-cliff makes for each way a change can land')]
@@ -179,6 +179,10 @@ test-retarget-prs: (setup "jq")
 [doc('Check that formatting setup requires the plain nightly toolchain')]
 test-setup-nightly:
     @bash build/ci/test-setup-nightly.sh
+
+[doc('Check that setup accepts batcat and does not reinstall bat when it is present')]
+test-setup-bat:
+    @bash build/ci/test-setup-bat.sh
 
 [doc('Generate code coverage')]
 coverage: (setup "coverage")
@@ -252,7 +256,7 @@ bump type="alpha": (setup "cargo-edit")
 [script]
 changes since="auto" until="HEAD": (setup "git-cliff" "bat" "gh")
     set -euo pipefail
-    scripts/cliff-changes.py "{{ since }}" "{{ until }}" | bat -l md --paging=never
+    scripts/cliff-changes.py "{{ since }}" "{{ until }}" | "$(command -v bat || command -v batcat)" -l md --paging=never
 
 [doc('Show previous release tag')]
 previous-tag:
