@@ -76,7 +76,7 @@ def description(conflict_report: str, source: str, target: str, guidelines: str)
         f"[manual forward-merge instructions]({guidelines}). Push the signed resolution to this draft's branch.\n"
         "2. Explain how you resolved the conflicts, mark this PR ready, and keep auto-merge off. "
         "Wait for CodeQL and CI, including `Test / Other`, to pass.\n"
-        "3. Get approval from another maintainer for the latest commit and wait for `PR / Approve`. "
+        "3. Review the resolution and wait for `PR / Approve`. "
         "Choose **Create a merge commit**.\n\n"
         f"{REPORT_LOCATION}\n\n"
         f"{conflict_report}"
@@ -179,6 +179,7 @@ def announce_manual_landing(repo: str, pr: PullRequest, target: str, guidelines:
     old_instructions = (
         f"Open a pull request to `{target}` from your maintainer account.",
         f"Open a PR into `{target}` from your maintainer account.",
+        "Get approval from another maintainer for the latest commit",
     )
     if not any(instruction in body for instruction in old_instructions):
         return
