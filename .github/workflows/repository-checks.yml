@@ -129,6 +129,27 @@ jobs:
         if: ${{ !cancelled() && steps.cargo-edit.outcome == 'success' }}
         timeout-minutes: 5
         run: |
-          scripts/test-forward-merge.py
-          bash build/ci/test-close-forward-merge.sh
-          bash build/ci/test-forward-merge-review.sh
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+
+          run_test() {
+            local script="$1" status
+            shift
+            printf 'Running %s\n' "$script"
+            if "$@" "$script" >"$log" 2>&1; then
+              printf 'Passed %s\n' "$script"
+            else
+              status=$?
+              printf 'Failed %s (exit %s)\n' "$script" "$status"
+              if [[ -s "$log" ]]; then
+                printf '::group::Diagnostics for %s\n' "$script"
+                cat "$log"
+                printf '\n::endgroup::\n'
+              fi
+              return "$status"
+            fi
+          }
+
+          run_test scripts/test-forward-merge.py
+          run_test build/ci/test-close-forward-merge.sh bash
+          run_test build/ci/test-forward-merge-review.sh bash
