@@ -573,7 +573,7 @@ def check_conflict_publication(repo: Repo) -> None:
         "the draft must show the resolution steps before the collapsible diagnostics",
     )
     check_conflict_ownership(repo, publish, tracking, report)
-    check_conflict_refresh(repo, publish, tracking)
+    check_conflict_refresh(repo, merge, publish, tracking)
     repo.output.write_text("", encoding="utf-8")
     repo.bash(merge, SIMULATE_CONFLICT="false")
     require(
@@ -631,7 +631,7 @@ def check_legacy_migration(repo: Repo, publish: str, tracking: str) -> None:
     draft_branch.write_text(CONFLICT_BRANCH, encoding="utf-8")
 
 
-def check_conflict_refresh(repo: Repo, publish: str, tracking: str) -> None:
+def check_conflict_refresh(repo: Repo, merge: str, publish: str, tracking: str) -> None:
     """Protect maintainer files, description edits, and concurrent work."""
     draft = repo.path / "draft.md"
     check_legacy_migration(repo, publish, tracking)
@@ -640,6 +640,13 @@ def check_conflict_refresh(repo: Repo, publish: str, tracking: str) -> None:
     repo.commit("new source change")
     repo.push("stable")
     body = draft.read_text(encoding="utf-8")
+    summary = Path(repo.env["GITHUB_STEP_SUMMARY"])
+    summary.write_text("", encoding="utf-8")
+    repo.bash(merge, SIMULATE_CONFLICT="true")
+    require(
+        "error: resolve and add these files:\n  Cargo.toml" in summary.read_text(encoding="utf-8"),
+        "later conflicts must publish their diagnostics in the workflow run summary",
+    )
     repo.bash(publish, GITHUB_RUN_ID="12", DRAFT_DISARMED="true")
     require(repo.rev(tracking) == repo.rev("origin/stable"), "draft must advance directly to the latest source")
     require(draft.read_text(encoding="utf-8") == body, "refresh must preserve the draft description")
