@@ -17,8 +17,9 @@ Choose the target branch by the kind of change.
 * **Product changes.** Make fixes for released behavior on the oldest supported line that needs them, usually `stable`, so that they reach users in the next patch release. Target `develop` with other product changes.
 * **Tooling and development guidelines.** Target `develop` when the change brings no value to `stable` or depends on product changes in `develop`. Examples include the performance gate, stress tests, benchmark comparison, and per-platform coverage, which relies on integration tests in `develop`. Target `stable` with all other tooling and development guideline changes. The forward merge carries them to `develop`.
 * **Dependency updates.** Use these rules for product and tooling dependencies. An update confined to tooling that belongs on `develop` goes to `develop`.
-  * Target `stable` with routine lockfile updates within existing version requirements, GitHub Actions updates, and Nix flake updates. Security updates that fit a patch release and preserve its minimum supported Rust version also go to `stable`, even when they require raising a dependency version requirement in `Cargo.toml`.
-  * Target `develop` with other upgrades to dependency version requirements in `Cargo.toml`, increases to the minimum supported Rust version, and similar requirements bumps. This includes a non-security requirement bump that fixes tooling used on `stable`.
+  * Target `stable` with patch-level Cargo lockfile updates that fit the existing version requirements and pins in its `Cargo.toml` manifests and preserve its minimum supported Rust version. The same limits apply to security updates.
+  * Target `stable` with GitHub Actions and Nix flake updates that apply to that branch.
+  * Target `develop` with Cargo updates that require raising a dependency version requirement, relaxing a pin, or increasing the minimum supported Rust version.
 
 The `master` branch stays the default branch on GitHub, so that tools reading the default branch, such as `cargo binstall --git`, see the latest release. It does not accept pull requests. The release workflow fast-forwards it to each stable release that is newer than the current one. Pull requests opened against it are moved to `develop` automatically.
 

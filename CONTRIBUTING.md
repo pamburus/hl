@@ -128,6 +128,8 @@ The `master` branch holds only the latest release and does not accept pull reque
 
 ### Pull Request Guidelines
 
+Cargo dependency updates for `stable` must fit the existing requirements and pins in its `Cargo.toml` manifests and preserve its minimum supported Rust version. This applies to security updates too. See [Branches and Versioning](docs/guidelines/branches-and-versioning.md#branches) for where to target dependency updates.
+
 #### Responsibility for automated contributions
 
 You may use automation to prepare and submit issues, pull requests, comments, and reviews. Review each submission yourself before it is posted. You are responsible for its accuracy and for answering questions or making revisions during review.
