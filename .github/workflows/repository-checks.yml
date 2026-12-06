@@ -29,13 +29,6 @@ jobs:
           fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
           persist-credentials: false
 
-      - name: Check issue references and follow-up actions
-        if: >-
-          ${{ !cancelled() && steps.checkout.outcome == 'success' &&
-              github.event_name == 'pull_request' &&
-              github.event.pull_request.user.type != 'Bot' }}
-        run: python3 scripts/check-pr-issues.py
-
       - name: Install uv
         id: uv
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
@@ -44,11 +37,24 @@ jobs:
           # The tools are pinned in the scripts that run them.
           enable-cache: true
           cache-dependency-glob: |
+            scripts/check-pr-issues.py
             scripts/lint-python.py
             scripts/lint-shell.py
             scripts/lint-spelling.py
 
       # Check only the prerequisites so each check runs even if another check fails.
+      - name: Check issue references and follow-up actions
+        if: >-
+          ${{ !cancelled() && steps.uv.outcome == 'success' &&
+              github.event_name == 'pull_request' &&
+              github.event.pull_request.user.type != 'Bot' }}
+        run: scripts/check-pr-issues.py
+
+      - name: Test issue reference validation
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' }}
+        timeout-minutes: 2
+        run: uv run --with-requirements scripts/check-pr-issues.py --script scripts/test-check-pr-issues.py
+
       - name: Lint Python scripts
         if: ${{ !cancelled() && steps.uv.outcome == 'success' }}
         timeout-minutes: 5
