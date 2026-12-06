@@ -1,13 +1,13 @@
 ---
-name: Forward-merge stable into develop
+name: Forward Merge
 
 # Changes on stable, the patch line of the latest release, reach develop through forward merges. This job makes the
 # merge with scripts/forward-merge.py on the branch merge/stable-into-develop, made from develop each time either line
 # moves, and keeps a pull request from it open with auto-merge, which lands it as a merge commit, as forward merges
 # must.
 #
-# When Git reports conflicts that need a person, the job lists them in its summary and skips publication.
-# A maintainer resolves conflicts on a separate branch and opens a pull request for human and CodeRabbit review.
+# When Git reports conflicts that need a person, the job opens a tracking draft on a separate branch.
+# A maintainer resolves conflicts on their own branch and opens a pull request for review.
 
 "on":
   push:
@@ -25,19 +25,20 @@ env:
   SOURCE: stable
   TARGET: develop
   BRANCH: merge/stable-into-develop
+  CONFLICT_BRANCH: merge/conflict-stable-into-develop
   BOT_NAME: missionis[bot]
   BOT_EMAIL: 234988995+missionis[bot]@users.noreply.github.com
 
 jobs:
   forward-merge:
-    name: Forward-merge stable into develop
+    name: Publish / Stable into Develop
     # A push of the job's own merge to the branch has nothing new for it.
     if: github.ref_name != 'merge/stable-into-develop' || github.actor != 'missionis[bot]'
     # A newer run replaces a pending one, which would make the same merge from older branches, but a running one
     # finishes, so that it does not stop between the push and the pull request. The group is set on the job, so that a
     # run skipped by the condition above does not replace a pending one.
     concurrency:
-      group: ${{ github.workflow }}
+      group: Forward-merge stable into develop
       cancel-in-progress: false
     runs-on: ubuntu-latest
     steps:
@@ -177,13 +178,28 @@ jobs:
               echo
               echo "Resolve the merge on a separate branch as [the guidelines](${GITHUB_SERVER_URL:?}/${GITHUB_REPOSITORY:?}/blob/${GITHUB_WORKFLOW_SHA:?}/docs/guidelines/branches-and-versioning.md#fixes-for-released-lines) describe, and open a maintainer-authored pull request."
             } >> "${GITHUB_STEP_SUMMARY}"
-            echo "::notice::Merge conflicts need manual resolution. See the run summary."
+            cp "${tools}/errors" "${RUNNER_TEMP:?}/forward-merge-conflicts"
+            echo "conflict=true" >> "${GITHUB_OUTPUT}"
             exit 0
           fi
           if (( status )); then
             exit "${status}"
           fi
           echo "merged=true" >> "${GITHUB_OUTPUT}"
+
+      - name: Open or update the conflict draft
+        id: conflict
+        if: steps.merge.outputs.conflict == 'true'
+        run: |
+          tools="$(mktemp -d)"
+          trap 'rm -rf -- "${tools}"' EXIT
+          # Use the publisher from the workflow revision even when develop still has the older workflow.
+          git archive "${GITHUB_WORKFLOW_SHA:?}" scripts/publish-forward-merge-conflict.py scripts/lib |
+            tar -x -C "${tools}"
+          "${tools}/scripts/publish-forward-merge-conflict.py"
+        env:
+          GH_TOKEN: ${{ steps.generate-token.outputs.token }}
+          REPO: ${{ github.repository }}
 
       - name: Attest and push the automatic merge
         if: steps.merge.outputs.merged == 'true'
