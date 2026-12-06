@@ -73,8 +73,8 @@ jobs:
             fi
             unique="$(git rev-list -1 "$head" --not "origin/${SOURCE:?}" "origin/${TARGET:?}")"
             if [[ -n "$unique" ]]; then
-              statuses="$(gh api "repos/${REPO}/commits/${head}/statuses")"
-              if ! jq -e 'any(.[]; .context == "forward-merge/automatic" and .state == "success" and
+              statuses="$(gh api --paginate --slurp "repos/${REPO}/commits/${head}/statuses")"
+              if ! jq -e 'any(.[][]; .context == "forward-merge/automatic" and .state == "success" and
                   .creator.id == 234988995)' <<< "$statuses" >/dev/null; then
                 echo "manual=true" >> "$GITHUB_OUTPUT"
                 exit 0

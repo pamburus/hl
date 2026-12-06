@@ -12,8 +12,8 @@ fi
 
 head=$(jq -r '.pull_request.head.sha' "$GITHUB_EVENT_PATH")
 base=$(jq -r '.pull_request.base.sha' "$GITHUB_EVENT_PATH")
-gh api "repos/$GITHUB_REPOSITORY/commits/$head/statuses" |
+gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/commits/$head/statuses" |
     jq -e --arg description "develop:$base" '
-        any(.[]; .context == "forward-merge/automatic" and .state == "success" and
+        any(.[][]; .context == "forward-merge/automatic" and .state == "success" and
             .creator.id == 234988995 and .description == $description)
     ' >/dev/null

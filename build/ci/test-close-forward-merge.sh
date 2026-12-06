@@ -32,11 +32,12 @@ git commit -qm fix --allow-empty
 gh() {
   case "$2" in
     list) echo 1 ;;
-    repos/*/commits/*/statuses)
-      if grep -Fxq -- "$(cut -d / -f 5 <<< "$2")" approved; then
-        echo '[{"context":"forward-merge/automatic","state":"success","creator":{"id":234988995}}]'
+    --paginate)
+      [[ "$3" == --slurp && "$4" == repos/*/commits/*/statuses ]] || return 1
+      if grep -Fxq -- "$(cut -d / -f 5 <<< "$4")" approved; then
+        echo '[[],[{"context":"forward-merge/automatic","state":"success","creator":{"id":234988995}}]]'
       else
-        echo '[]'
+        echo '[[]]'
       fi
       ;;
     --method)
