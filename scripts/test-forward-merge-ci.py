@@ -41,21 +41,35 @@ def run(
 
 
 def check_review_triggers() -> None:
-    """Catch removal of the same-head review events or reintroduction of shared workflow concurrency."""
+    """Keep review runs separate from validation and preserve the approval queue."""
     workflows = ROOT / ".github/workflows"
     checks = yaml.load((workflows / "repository-checks.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
-    require(
-        set(checks["on"]["pull_request_review"]["types"]) >= {"submitted", "dismissed"},
-        "repository checks must observe both a submitted review and a dismissed approval",
-    )
-    require("concurrency" not in checks, "a review must not acquire the repository workflow's concurrency group")
-    jobs = checks["jobs"]
-    require("concurrency" not in jobs["repository-checks"], "repository check runs must not cancel earlier runs")
-    approval = jobs["forward-merge-approval"]["concurrency"]
-    require(approval.get("queue", "single") == "single", "keep at most one pending approval check per revision")
-    require(approval.get("cancel-in-progress", "false") == "false", "approval checks must not interrupt running checks")
     ci = yaml.load((workflows / "ci.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    approval = yaml.load((workflows / "forward-merge-approval.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    require("pull_request_review" not in checks["on"], "reviews must not rerun repository checks")
     require("pull_request_review" not in ci["on"], "reviews must not rerun the forward-merge tests")
+    require(
+        set(approval["on"]["pull_request_review"]["types"]) >= {"submitted", "dismissed"},
+        "the approval workflow must observe both a submitted review and a dismissed approval",
+    )
+    pull_request = approval["on"]["pull_request"]
+    require(pull_request["branches"] == ["develop"], "approval must only run on PRs targeting develop")
+    lifecycle = {"opened", "reopened", "synchronize", "edited", "ready_for_review"}
+    require(set(pull_request["types"]) >= lifecycle, "approval must run on PR changes, including retargeting")
+    job = approval["jobs"]["approval"]
+    require(
+        job.get("if") == "github.event.pull_request.base.ref == 'develop'", "approval must skip non-develop reviews"
+    )
+    require(job["name"] == "${{ 'Approval' }}", "a skipped check must have a different label from Approval")
+    concurrency = job["concurrency"]
+    require(
+        concurrency["group"] == "forward-merge-approval-${{ github.event.pull_request.number }}-${{ github.sha }}",
+        "each PR revision must have its own approval queue",
+    )
+    require(concurrency.get("queue", "single") == "single", "keep at most one pending approval check per revision")
+    require(
+        concurrency.get("cancel-in-progress", "false") == "false", "approval checks must not interrupt running checks"
+    )
 
 
 def workflow_step(workflow: str, job: str, selector: str, value: str) -> str:
@@ -525,7 +539,7 @@ def main() -> None:
         close_forward_merge(Repo(Path(scratch).resolve(), "publish"))
     with tempfile.TemporaryDirectory() as scratch:
         approval = workflow_step(
-            "repository-checks", "forward-merge-approval", "name", "Check forward-merge review requirements"
+            "forward-merge-approval", "approval", "name", "Check forward-merge review requirements"
         )
         check_review_policy(Repo(Path(scratch).resolve(), "review"), approval)
     print("Passed forward-merge cleanup and approval policy checks")

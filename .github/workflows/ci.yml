@@ -1,4 +1,4 @@
-name: ci
+name: CI
 
 on:
   push:
@@ -24,6 +24,7 @@ defaults:
 
 jobs:
   test:
+    name: Test / Rust (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
@@ -120,6 +121,7 @@ jobs:
         run: cargo run --locked
 
   forward-merge-tests:
+    name: Test / Python / Forward Merge
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -177,6 +179,7 @@ jobs:
   # Checks that the workspace builds with the minimum Rust version declared in Cargo.toml. The other jobs use the
   # toolchain from rust-toolchain.toml, which is newer.
   msrv:
+    name: MSRV (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
@@ -202,6 +205,7 @@ jobs:
         run: cargo +${{ steps.msrv.outputs.version }} check --locked --workspace --all-targets --all-features
 
   coverage:
+    name: Coverage
     runs-on: ubuntu-latest
 
     env:
@@ -241,6 +245,7 @@ jobs:
           use_oidc: true
 
   test-nix:
+    name: Test / Nix
     runs-on: ubuntu-latest
 
     steps:
