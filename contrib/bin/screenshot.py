@@ -40,12 +40,17 @@ def termframe() -> str:
     """Return the termframe command, installing termframe if it is not found."""
     if found := shutil.which("termframe"):
         return found
+    install_root = HL_SRC / "target" / "termframe"
+    executable = install_root / "bin" / ("termframe.exe" if sys.platform == "win32" else "termframe")
+    if executable.is_file():
+        return str(executable)
     status = subprocess.run(
-        ["cargo", "install", "--locked", "--git=https://github.com/pamburus/termframe"], check=False
+        ["cargo", "install", "--locked", "--root", str(install_root), "--git=https://github.com/pamburus/termframe"],
+        check=False,
     ).returncode
     if status != 0:
         sys.exit(status)
-    return "termframe"
+    return str(executable)
 
 
 def screenshot(mode: str, sample: str, theme: str, termframe_theme: str) -> None:
