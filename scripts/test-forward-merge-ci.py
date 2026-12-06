@@ -708,10 +708,13 @@ def check_conflict_replacement(repo: Repo, publish: str, tracking: str, resoluti
     repo.bash(publish, GITHUB_RUN_ID="16", success=False)
     require(draft.exists() and repo.exists("withdrawal-8"), "the withdrawal comment must survive a failed close")
     repo.git("fetch", "-q", "origin")
-    repo.bash(publish, GITHUB_RUN_ID="16", DRAFT_DISARMED="true")
+    repo.bash(publish, GITHUB_RUN_ID="16", DRAFT_STATE="ready")
     require(not repo.exists("superseded-comments.json"), "a withdrawn draft must not receive a supersession link")
     branch = f"{CONFLICT_PREFIX}-16-1"
-    require(not draft.exists() and repo.exists("withdrawn-draft.md"), "draft with a raced head must be withdrawn")
+    require(
+        not draft.exists() and repo.exists("withdrawn-draft.md"),
+        "a pending withdrawal must close the PR even after it is marked ready",
+    )
     created = (repo.path / "created-race-head").read_text(encoding="utf-8")
     require(repo.git("--git-dir=remote.git", "rev-parse", f"refs/heads/{branch}") == created, "preserve the raced head")
     (repo.path / "race-create").unlink()

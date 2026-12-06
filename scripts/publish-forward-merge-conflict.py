@@ -134,16 +134,16 @@ def conflict_drafts(repo: str, target: str, prefix: str) -> list[PullRequest]:
     ]
 
 
-def editable_draft(repo: str, pr: PullRequest, previous: str) -> bool:
-    """Disarm an app draft and check that its fetched branch still matches."""
+def app_pr_at_fetched_head(repo: str, pr: PullRequest, previous: str) -> bool:
+    """Disarm an app pull request and check that its fetched branch still matches."""
     number = pr["number"]
     if pr["user"]["login"] != os.environ["BOT_NAME"]:
         warn(f"::warning::Tracking PR #{number} was not opened by the app.")
         return False
     if pr.get("auto_merge") is not None:
         output("gh", "pr", "merge", str(number), "--repo", repo, "--disable-auto")
-    if not pr["draft"] or pr["head"]["sha"] != previous:
-        warn(f"::warning::Tracking PR #{number} is no longer an app draft at the fetched head.")
+    if pr["head"]["sha"] != previous:
+        warn(f"::warning::Tracking PR #{number} no longer matches the fetched head.")
         return False
     return True
 
@@ -188,15 +188,15 @@ def link_predecessor(repo: str, pr: PullRequest, retired: set[int]) -> None:
 
 def refreshable_draft(repo: str, pr: PullRequest, previous: str, retired: set[int]) -> bool:
     """Disarm the draft, finish any pending withdrawal, and repair its backlink."""
-    editable = editable_draft(repo, pr, previous)
+    at_fetched_head = app_pr_at_fetched_head(repo, pr, previous)
     number = pr["number"]
     if pr["user"]["login"] == os.environ["BOT_NAME"] and WITHDRAWAL in app_comments(repo, number):
         # The close command posts the comment before closing the draft.
-        if editable:
+        if at_fetched_head:
             output("gh", "pr", "close", str(number), "--repo", repo)
         return False
     link_predecessor(repo, pr, retired)
-    return editable
+    return at_fetched_head and pr["draft"]
 
 
 def create_draft(repo: str, branch: str, target: str, title: str, body: str) -> PullRequest:
