@@ -74,6 +74,7 @@ It needs the crates.io index, as `cargo update --precise` does.
 
 import importlib.util
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -82,6 +83,7 @@ import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from time import monotonic
 from typing import Any
 
 from lib.cmd import UTF8
@@ -1561,13 +1563,37 @@ def merge_unresolvable(repo: Repo, failures: list[str]) -> None:
     repo.git("switch", "--quiet", "develop")
 
 
+def prepare_fixture(repo: Repo) -> None:
+    """Copy a pristine fixture if a cache path was supplied, or initialize a fresh repository."""
+    start = monotonic()
+    cache_path = os.environ.get("FORWARD_MERGE_FIXTURE")
+    if not cache_path:
+        init(repo)
+        print(f"Initialized fixture in {monotonic() - start:.1f}s", flush=True)
+        return
+    cache = Path(cache_path).resolve()
+    # The committed file:// URLs must resolve to the vendor repository at this exact path.
+    if not cache.exists():
+        cache.mkdir(parents=True)
+        try:
+            init(Repo(cache))
+        except BaseException:
+            shutil.rmtree(cache)
+            raise
+        print(f"Initialized cacheable fixture in {monotonic() - start:.1f}s", flush=True)
+    else:
+        print("Restored cached fixture", flush=True)
+    shutil.copytree(cache, repo.path, dirs_exist_ok=True)
+
+
 def main() -> int:
     """Run the test, and return the exit status."""
     failures: list[str] = []
     check_sources(failures)
     with tempfile.TemporaryDirectory() as work:
         repo = Repo(Path(work).resolve())
-        init(repo)
+        prepare_fixture(repo)
+        start = monotonic()
         try:
             for case in (
                 merge_update,
@@ -1590,6 +1616,7 @@ def main() -> int:
                 case(repo, failures)
         except StopError as stop:
             failures.append(str(stop))
+        print(f"Ran fixture scenarios in {monotonic() - start:.1f}s", flush=True)
     if failures:
         print("\n".join(failures), file=sys.stderr)
         return 1

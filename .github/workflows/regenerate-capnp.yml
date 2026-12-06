@@ -4,13 +4,9 @@ name: Regenerate Cap'n Proto bindings
 # The generated Cap'n Proto bindings are checked in, and the code they contain is tied to both the
 # `capnpc` crate and the Cap'n Proto compiler that produced them — each records its version in the
 # generated header. A dependency update that moves `capnpc` therefore leaves the checked-in sources
-# stale, and the build script refuses to accept them, but neither Dependabot nor the scheduled update
-# job runs a build, so the staleness only surfaces as a red CI run.
-#
-# This job closes that gap: whenever an automated dependency branch is updated, it regenerates
-# whatever is out of date and pushes the result back onto the same branch. Dependabot branches are
-# handled from `pull_request`, where Dependabot can access the App credentials in its secret store.
-# Scheduled update branches use the matching credentials in the Actions secret store.
+# stale, and the build script refuses to accept them. For the manual update workflows, this job
+# regenerates stale bindings and pushes them back to their update branch. For a Renovate PR,
+# incorporate the dependency update and regenerate the bindings on a maintainer branch.
 #
 # The compiler comes from the nixpkgs revision pinned in `flake.lock` rather than from the runner
 # image, because its version is embedded verbatim in the generated output. An unpinned compiler would
@@ -21,9 +17,6 @@ name: Regenerate Cap'n Proto bindings
   push:
     branches:
       - "update-*"
-  pull_request:
-    types: [opened, synchronize, reopened]
-    branches: [develop, stable, "release/**"]
 
 permissions:
   contents: read
@@ -32,19 +25,10 @@ jobs:
   regenerate:
     name: Regenerate Cap'n Proto bindings
     runs-on: ubuntu-latest
-    if: >
-      github.event_name == 'push' ||
-      (
-        github.event_name == 'pull_request' &&
-        github.event.pull_request.user.login == 'dependabot[bot]' &&
-        github.event.pull_request.head.repo.full_name == github.repository &&
-        startsWith(github.event.pull_request.head.ref, 'dependabot/')
-      )
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
 
       - name: Install latest toolchain
@@ -59,7 +43,6 @@ jobs:
         uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
 
       - name: Cache Nix store
-        if: github.event_name == 'push'
         uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
         with:
           name: hl
@@ -92,7 +75,7 @@ jobs:
       - name: Commit and push regenerated bindings
         if: steps.bindings-status.outputs.changed == 'true'
         env:
-          BRANCH_NAME: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.ref || github.ref_name }}
+          BRANCH_NAME: ${{ github.ref_name }}
           GH_TOKEN: ${{ steps.generate-token.outputs.token }}
         run: |
           git config user.name "missionis[bot]"

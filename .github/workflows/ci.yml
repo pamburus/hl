@@ -1,4 +1,4 @@
-name: ci
+name: CI
 
 on:
   push:
@@ -24,6 +24,7 @@ defaults:
 
 jobs:
   test:
+    name: Test / Rust (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
@@ -65,7 +66,10 @@ jobs:
       # The result does not depend on the platform, so one run is enough.
       - name: Lint YAML files with yamllint
         if: runner.os == 'Linux'
-        run: git ls-files -z -- '*.yml' '*.yaml' .yamllint | xargs -0 pipx run yamllint==1.38.0 --no-warnings --format github
+        env:
+          # renovate: datasource=pypi depName=yamllint
+          YAMLLINT_VERSION: "1.38.0"
+        run: git ls-files -z -- '*.yml' '*.yaml' .yamllint | xargs -0 pipx run "yamllint==${YAMLLINT_VERSION}" --no-warnings --format github
 
       - name: Run Check
         run: cargo check --locked --workspace
@@ -116,9 +120,66 @@ jobs:
       - name: Run executable
         run: cargo run --locked
 
+  forward-merge-tests:
+    name: Test / Python / Forward Merge
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      CARGO_TERM_COLOR: never
+      # renovate: datasource=crate depName=cargo-edit
+      CARGO_EDIT_VERSION: "0.13.10"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: true
+          cache-dependency-glob: scripts/test-forward-merge-ci.py
+          cache-python: true
+
+      - name: Cache cargo set-version
+        id: cargo-edit-cache
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ~/.cargo/bin/cargo-set-version
+          key: cargo-set-version-${{ runner.os }}-${{ runner.arch }}-${{ env.CARGO_EDIT_VERSION }}
+
+      - name: Install cargo-edit
+        if: steps.cargo-edit-cache.outputs.cache-hit != 'true'
+        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        with:
+          tool: cargo-edit@${{ env.CARGO_EDIT_VERSION }}
+
+      - name: Cache the generated Git repository and Cargo dependencies
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            ${{ runner.temp }}/forward-merge-fixture
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          # The fixture's committed file URLs include the absolute runner path.
+          key: >-
+            forward-merge-fixture-${{ runner.os }}-${{ runner.arch }}-${{ runner.temp }}-${{
+            hashFiles('scripts/test-forward-merge.py', 'scripts/test-forward-merge*.toml',
+            'scripts/lib/cmd.py', 'scripts/lib/git.py', 'rust-toolchain.toml') }}
+
+      - name: Check forward merges
+        timeout-minutes: 5
+        run: uv run --script scripts/test-forward-merge-ci.py
+        env:
+          FORWARD_MERGE_FIXTURE: ${{ runner.temp }}/forward-merge-fixture
+
   # Checks that the workspace builds with the minimum Rust version declared in Cargo.toml. The other jobs use the
   # toolchain from rust-toolchain.toml, which is newer.
   msrv:
+    name: MSRV (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
@@ -335,6 +396,7 @@ jobs:
   # them would leave out the code that only they compile. The job runs and fails then, instead of being skipped, because
   # it is a required check, and a skipped required check counts as passed.
   coverage:
+    name: Coverage
     needs: coverage-platform
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
@@ -376,6 +438,7 @@ jobs:
           directory: target/coverage-reports
 
   test-nix:
+    name: Test / Nix
     runs-on: ubuntu-latest
 
     steps:

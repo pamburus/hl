@@ -148,8 +148,19 @@ clean:
     @rm -f result*
 
 [doc('Run the standard local CI checks')]
-ci: check test lint audit fmt-check check-schema test-release-notes test-forward-merge test-label-resolved-issues test-check-pr-issues test-lint-files test-retarget-prs test-setup-nightly
+ci: check test lint audit fmt-check check-schema test-release-notes test-forward-merge test-label-resolved-issues test-check-pr-issues test-cargo-audit-fix test-lint-files test-retarget-prs test-setup-nightly
     @echo "✅ All local CI checks passed"
+
+[doc('Dry-run Renovate against GitHub using the local config')]
+[env("RENOVATE_TOKEN", if env("RENOVATE_TOKEN", "") == "" { shell("gh auth token") } else { env("RENOVATE_TOKEN") })]
+[env("RENOVATE_CONFIG_FILE", justfile_directory() / ".github/renovate.json")]
+[env("RENOVATE_X_IGNORE_RE2", "true")]
+renovate-dry-run:
+    renovate --platform=github --onboarding=false --require-config=ignored --dry-run=full pamburus/hl
+
+[doc('Check the stable Cargo security updater')]
+test-cargo-audit-fix:
+    @scripts/test-cargo-audit-fix.py
 
 [doc('Check the release notes that git-cliff makes for each way a change can land')]
 test-release-notes: (setup "git-cliff")
@@ -157,9 +168,7 @@ test-release-notes: (setup "git-cliff")
 
 [doc('Check the forward merges of release lines that scripts/forward-merge.py makes')]
 test-forward-merge: (setup "cargo-edit")
-    @scripts/test-forward-merge.py
-    @bash build/ci/test-close-forward-merge.sh
-    @bash build/ci/test-forward-merge-review.sh
+    @scripts/test-forward-merge-ci.py
 
 [doc('Check which issues scripts/label-resolved-issues.py takes the resolved label from')]
 test-label-resolved-issues:

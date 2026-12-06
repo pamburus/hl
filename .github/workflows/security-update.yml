@@ -1,0 +1,98 @@
+name: Fix vulnerable dependencies
+
+on:
+  schedule:
+    - cron: "00 17 * * *" # Every day at 17:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stable-security-update
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash -euo pipefail {0}
+
+jobs:
+  fix-vulnerabilities:
+    runs-on: ubuntu-latest
+    if: github.ref_name == 'master' || github.ref_name == 'stable'
+    env:
+      # renovate: datasource=crate depName=cargo-audit
+      CARGO_AUDIT_VERSION: "0.23.0"
+    steps:
+      - name: Checkout stable
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: stable
+          persist-credentials: false
+
+      - name: Read minimum Rust version
+        id: msrv
+        run: echo "version=$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)" >> "$GITHUB_OUTPUT"
+
+      - name: Install minimum Rust version
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: ${{ steps.msrv.outputs.version }}
+
+      - name: Install cargo-audit
+        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        with:
+          tool: cargo-audit@${{ env.CARGO_AUDIT_VERSION }}
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: false
+
+      - name: Apply compatible security patches
+        id: update
+        run: |
+          status=0
+          uv run --script scripts/cargo-audit-fix.py || status=$?
+          if [[ "$status" != 0 && "$status" != 2 ]]; then
+            exit "$status"
+          fi
+          git diff --exit-code -- . ':(exclude)Cargo.lock'
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+          if git diff --quiet -- Cargo.lock; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Generate GitHub App token
+        if: steps.update.outputs.changed == 'true'
+        id: generate-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ secrets.APP_CLIENT_ID || secrets.APP_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Create pull request
+        if: steps.update.outputs.changed == 'true'
+        uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8.1.3
+        with:
+          token: ${{ steps.generate-token.outputs.token }}
+          base: stable
+          branch: security-update
+          add-paths: Cargo.lock
+          commit-message: "build(deps): fix vulnerable dependencies"
+          title: "build(deps): fix vulnerable dependencies"
+          body: Applies RustSec fixes that preserve stable's dependency pins and minimum Rust version.
+          labels: |
+            dependencies
+            rust
+            security
+
+      - name: Report remaining vulnerabilities
+        if: steps.update.outputs.status == '2'
+        run: |
+          echo "::error::Some vulnerabilities require manual review under the stable branch policy."
+          exit 1

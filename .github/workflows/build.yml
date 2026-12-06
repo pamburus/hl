@@ -120,8 +120,11 @@ jobs:
 
       - name: Install Cross
         if: matrix.cross
+        env:
+          # renovate: datasource=crate depName=cross
+          CROSS_VERSION: "0.2.5"
         run: |
-          cargo install cross --version 0.2.5 --locked
+          cargo install cross --version "$CROSS_VERSION" --locked
           echo "CARGO=cross" >> "$GITHUB_ENV"
 
       - name: Add Target
