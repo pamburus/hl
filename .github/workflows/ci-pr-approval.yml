@@ -1,9 +1,9 @@
-name: Forward Merge
+name: CI
 
 on:
   pull_request:
     branches: [develop]
-    types: [opened, reopened, synchronize, edited, ready_for_review]
+    types: [opened, reopened, synchronize, edited, ready_for_review, auto_merge_enabled, auto_merge_disabled]
   pull_request_review:
     types: [submitted, dismissed]
 
@@ -19,13 +19,13 @@ defaults:
 jobs:
   approval:
     # GitHub reports skipped jobs before resolving expressions in their names.
-    # The quoted skip label must stay distinct from the required Approval context.
-    name: ${{ 'Approval' }}
+    # The quoted skip label must stay distinct from the required context.
+    name: ${{ 'PR / Approve' }}
     if: github.event.pull_request.base.ref == 'develop'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     concurrency:
       # Keep one run active and at most one pending for this revision.
-      group: forward-merge-approval-${{ github.event.pull_request.number }}-${{ github.sha }}
+      group: ${{ github.workflow_ref }}-pr-${{ github.event.pull_request.number }}-${{ github.sha }}
 
     steps:
       - name: Checkout repository

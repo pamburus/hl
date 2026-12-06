@@ -9,7 +9,7 @@
 # the `language` matrix defined below to confirm you have the correct set of
 # supported CodeQL languages.
 #
-name: "CodeQL"
+name: Code scanning
 
 on:
   push:
@@ -23,13 +23,13 @@ on:
 
 jobs:
   analyze:
-    name: Analyze (${{ matrix.language }})
+    name: CodeQL / ${{ matrix.name }}
     # Runner size impacts CodeQL analysis time. To learn more, please see:
     #   - https://gh.io/recommended-hardware-resources-for-running-codeql
     #   - https://gh.io/supported-runners-and-hardware-resources
     #   - https://gh.io/using-larger-runners (GitHub.com only)
     # Consider using larger runners or machines with greater resources for possible analysis time improvements.
-    runs-on: ${{ (matrix.language == 'swift' && 'macos-latest') || 'ubuntu-latest' }}
+    runs-on: ubuntu-24.04
     permissions:
       # required for all workflows
       security-events: write
@@ -46,13 +46,17 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - language: actions
+          - name: Actions
+            language: actions
             build-mode: none
-          - language: go
+          - name: Go
+            language: go
             build-mode: autobuild
-          - language: python
+          - name: Python
+            language: python
             build-mode: none
-          - language: rust
+          - name: Rust
+            language: rust
             build-mode: none
         # CodeQL supports the following values keywords for 'language': 'actions', 'c-cpp', 'csharp', 'go', 'java-kotlin', 'javascript-typescript', 'python', 'ruby', 'rust', 'swift'
         # Use `c-cpp` to analyze code written in C, C++ or both
@@ -66,7 +70,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # Keep each required Analyze check successful on an attested PR. Push and scheduled scans always run.
+      # Keep each required CodeQL check successful on an attested PR. Push and scheduled scans always run.
       - name: Check for a verified automatic forward merge
         id: forward-merge
         if: >-
@@ -120,7 +124,7 @@ jobs:
           echo '  make release'
           exit 1
 
-      - name: Perform CodeQL Analysis
+      - name: Run CodeQL analysis
         if: steps.forward-merge.outputs.verified != 'true'
         uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:

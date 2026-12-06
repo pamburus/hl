@@ -1,4 +1,4 @@
-name: Fix vulnerable dependencies
+name: Updates / Cargo
 
 on:
   schedule:
@@ -18,7 +18,8 @@ defaults:
 
 jobs:
   fix-vulnerabilities:
-    runs-on: ubuntu-latest
+    name: Security Patches
+    runs-on: ubuntu-24.04
     if: github.ref_name == 'master' || github.ref_name == 'stable'
     env:
       # renovate: datasource=crate depName=cargo-audit

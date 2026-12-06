@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  push:
+    branches: [develop, stable, release/*]
+  # Include PRs to master that will be retargeted to develop.
+  pull_request:
+    branches: [master, develop, stable, release/*]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: "-Dwarnings"
+
+defaults:
+  run:
+    shell: bash -euo pipefail {0}
+
+jobs:
+  stress-test:
+    name: Test / Stress
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install latest toolchain
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: stable
+
+      - name: Setup Rust cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Build
+        run: cargo build --locked --release
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          # The scripts have no dependencies, so there is nothing to cache.
+          enable-cache: false
+
+      # Only the quick profile runs here, it is meant to take under a minute.
+      - name: Run stress tests
+        timeout-minutes: 2
+        run: scripts/stress-test.py --hl target/release/hl --profile quick

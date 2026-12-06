@@ -1,0 +1,335 @@
+name: CI
+
+on:
+  push:
+    branches: [develop, stable, release/*]
+  pull_request: {}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: "-Dwarnings"
+
+defaults:
+  run:
+    shell: bash -euo pipefail {0}
+
+jobs:
+  test:
+    # Keep the release checks on release lines and on PRs to master that are retargeted to develop.
+    if: &release_checks >-
+      github.event_name == 'push' ||
+      contains(fromJSON('["master", "develop", "stable"]'), github.base_ref) ||
+      startsWith(github.base_ref, 'release/')
+    name: Test / Rust / ${{ matrix.platform }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        include:
+          - platform: Linux
+            os: ubuntu-24.04
+          - platform: macOS
+            os: macos-26
+          - platform: Windows
+            os: windows-2025
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Rust cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Setup taplo
+        uses: uncenter/setup-taplo@b18c8c8302695fe63d6853bc004006215ac52b91 # v2
+
+      - name: Setup tombi
+        uses: tombi-toml/setup-tombi@7417bd6e820cf0d4f89d77b48d13ba5d060435bf # v1.11.3
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Validate TOML configs and themes with taplo
+        run: taplo check
+
+      - name: Validate TOML configs and themes with tombi
+        run: tombi lint
+
+      - name: Install latest nightly
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: nightly
+          components: rustfmt
+
+      - name: Check formatting
+        run: cargo +nightly fmt --check --verbose --all
+
+      - name: markdownlint-cli2-action
+        uses: DavidAnson/markdownlint-cli2-action@3ce8f712b5d8f31acd8e201be6d97e3d2bb23eb7 # v25.1.0
+
+      - name: Run cargo check
+        run: cargo check --locked --workspace
+
+      - name: Run Clippy
+        run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+
+      - name: Build
+        run: cargo build --locked --workspace --verbose --benches
+
+      - name: Check for uncommitted changes after build
+        run: |
+          # Ensure that build.rs doesn't produce uncommitted changes
+          # This catches cases where:
+          # - Theme files are out of sync with schema version
+          # - Generated files weren't committed
+          # - Build scripts modified source files
+
+          # Check for modified files
+          if ! git diff --exit-code; then
+            echo "::error::Build produced uncommitted changes to tracked files"
+            echo "The following files were modified during build:"
+            git diff --name-only
+            echo ""
+            echo "Diff:"
+            git diff
+            echo ""
+            echo "Please run 'cargo build' locally and commit the changes."
+            exit 1
+          fi
+
+          # Check for untracked files (excluding target/ and other build artifacts)
+          UNTRACKED=$(git ls-files --others --exclude-standard | grep -v '^target/' | grep -v '\.build/' || true)
+          if [ -n "$UNTRACKED" ]; then
+            echo "::error::Build produced untracked files"
+            echo "The following untracked files were created during build:"
+            echo "$UNTRACKED"
+            echo ""
+            echo "Please run 'cargo build' locally and commit any generated files."
+            exit 1
+          fi
+
+          echo "✓ No uncommitted changes produced by build"
+
+      - name: Run tests
+        run: cargo test --locked --workspace --verbose
+
+      - name: Run executable
+        run: cargo run --locked
+
+  # Use expression names for conditional singleton jobs so a skip does not report the required check name.
+  forward-merge-tests:
+    if: *release_checks
+    name: ${{ 'Test / Python / Forward merge' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    env:
+      CARGO_TERM_COLOR: never
+      # renovate: datasource=crate depName=cargo-edit
+      CARGO_EDIT_VERSION: "0.13.10"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: true
+          cache-dependency-glob: scripts/test-forward-merge-ci.py
+          cache-python: true
+
+      - name: Cache cargo set-version
+        id: cargo-edit-cache
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ~/.cargo/bin/cargo-set-version
+          key: cargo-set-version-${{ runner.os }}-${{ runner.arch }}-${{ env.CARGO_EDIT_VERSION }}
+
+      - name: Install cargo-edit
+        if: steps.cargo-edit-cache.outputs.cache-hit != 'true'
+        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        with:
+          tool: cargo-edit@${{ env.CARGO_EDIT_VERSION }}
+
+      - name: Cache the generated Git repository and Cargo dependencies
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            ${{ runner.temp }}/forward-merge-fixture
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          # The fixture's committed file URLs include the absolute runner path.
+          key: >-
+            forward-merge-fixture-${{ runner.os }}-${{ runner.arch }}-${{ runner.temp }}-${{
+            hashFiles('scripts/test-forward-merge.py', 'scripts/test-forward-merge*.toml',
+            'scripts/lib/cmd.py', 'scripts/lib/git.py', 'rust-toolchain.toml') }}
+
+      - name: Check forward merges
+        timeout-minutes: 5
+        run: uv run --script scripts/test-forward-merge-ci.py
+        env:
+          FORWARD_MERGE_FIXTURE: ${{ runner.temp }}/forward-merge-fixture
+
+  # Checks that the workspace builds with the minimum Rust version declared in Cargo.toml. The other jobs use the
+  # toolchain from rust-toolchain.toml, which is newer.
+  msrv:
+    if: *release_checks
+    name: MSRV / ${{ matrix.platform }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        include:
+          - platform: Linux
+            os: ubuntu-24.04
+          - platform: macOS
+            os: macos-26
+          - platform: Windows
+            os: windows-2025
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Read minimum Rust version
+        id: msrv
+        run: echo "version=$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)" >> "$GITHUB_OUTPUT"
+
+      - name: Install minimum Rust version
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: ${{ steps.msrv.outputs.version }}
+
+      - name: Setup Rust cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Run cargo check
+        run: cargo +${{ steps.msrv.outputs.version }} check --locked --workspace --all-targets --all-features
+
+  test-nix:
+    if: *release_checks
+    name: ${{ 'Test / Nix' }}
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+
+      - name: Cache Nix store
+        uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+        with:
+          name: hl
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+
+      - name: Setup Rust cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Run nix flake check
+        run: nix flake check --print-build-logs --all-systems --no-update-lock-file
+
+      - name: Check Nix formatting
+        run: |
+          nix fmt --no-update-lock-file
+          if ! git diff --exit-code; then
+            echo "Nix files are not formatted correctly"
+            exit 1
+          fi
+
+      - name: Run nix build
+        run: nix build --print-build-logs --no-update-lock-file
+
+  other:
+    name: Test / Other
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout repository
+        id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        id: uv
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          # The tools are pinned in the scripts that run them.
+          enable-cache: true
+          cache-dependency-glob: |
+            scripts/check-pr-issues.py
+            scripts/lint-python.py
+            scripts/lint-shell.py
+            scripts/lint-spelling.py
+
+      # Check only the prerequisites so each check runs even if another check fails.
+      - name: Test issue reference validation
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' }}
+        timeout-minutes: 2
+        run: uv run --with-requirements scripts/check-pr-issues.py --script scripts/test-check-pr-issues.py
+
+      - name: Lint Python scripts
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' }}
+        timeout-minutes: 5
+        run: scripts/lint-python.py
+
+      - name: Lint workflows and shell scripts
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' }}
+        timeout-minutes: 5
+        run: scripts/lint-shell.py
+
+      - name: Check spelling
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' }}
+        timeout-minutes: 5
+        run: scripts/lint-spelling.py
+
+      - name: Check the files that the linters check
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' }}
+        timeout-minutes: 2
+        run: scripts/test-lint-files.py
+
+      - name: Test nightly toolchain setup
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' }}
+        timeout-minutes: 2
+        run: bash build/ci/test-setup-nightly.sh
+
+      - name: Setup git-cliff
+        id: git-cliff
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' }}
+        uses: ./.github/actions/setup-git-cliff
+        with:
+          install-uv: 'false'
+
+      - name: Check release notes
+        if: ${{ !cancelled() && steps.git-cliff.outcome == 'success' }}
+        timeout-minutes: 2
+        run: scripts/test-release-notes.py
+
+      - name: Check the resolved label
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' }}
+        timeout-minutes: 2
+        run: scripts/test-label-resolved-issues.py
+
+      - name: Test the Cargo security updater
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' }}
+        timeout-minutes: 2
+        run: scripts/test-cargo-audit-fix.py
+
+      - name: Check pull request retargeting
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        timeout-minutes: 2
+        run: bash build/ci/test-retarget-prs.sh
+
+      - name: Lint YAML files with yamllint
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        env:
+          # renovate: datasource=pypi depName=yamllint
+          YAMLLINT_VERSION: "1.38.0"
+        run: git ls-files -z -- '*.yml' '*.yaml' .yamllint | xargs -0 pipx run "yamllint==${YAMLLINT_VERSION}" --no-warnings --format github

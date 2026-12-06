@@ -12,10 +12,7 @@ on:
           - minor
           - major
 
-permissions:
-  contents: write
-  issues: read
-  actions: read
+permissions: {}
 
 defaults:
   run:
@@ -23,8 +20,12 @@ defaults:
 
 jobs:
   prepare-release:
-    name: Prepare Release
-    runs-on: ubuntu-latest
+    name: Prepare
+    permissions:
+      contents: write
+      issues: read
+      actions: read
+    runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.update-version.outputs.version }}
       release-tag: ${{ steps.create-release.outputs.release-tag }}
@@ -192,7 +193,7 @@ jobs:
           git push origin "refs/heads/${{ steps.create-temp-branch.outputs.branch }}"
 
   build:
-    name: Build and Upload Binaries
+    name: Build
     needs: prepare-release
     uses: ./.github/workflows/build.yml
     with:
@@ -200,12 +201,12 @@ jobs:
       ref: ${{ needs.prepare-release.outputs.temp-branch }}
     permissions:
       contents: write
-      issues: read
-      actions: read
 
   finalize-release:
-    name: Finalize Release
-    runs-on: ubuntu-latest
+    name: Finalize
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
     needs: [prepare-release, build]
 
     steps:

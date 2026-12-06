@@ -1,5 +1,5 @@
 ---
-name: Retarget pull requests to develop
+name: PR / Routing
 
 # The master branch holds only the latest release and is updated solely by the release workflow, but it stays the
 # default branch, so GitHub offers it as the base for new pull requests. This job moves such pull requests to develop,
@@ -19,9 +19,9 @@ permissions:
 
 jobs:
   retarget:
-    name: Retarget to develop
+    name: Retarget to Develop
     concurrency: retarget-pr-${{ github.event.pull_request.number }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Check out the default branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
