@@ -1,0 +1,57 @@
+name: Setup tool
+description: >-
+  Installs a development tool at its version in .github/tool-versions.json, which the scripts and the recipes of the
+  repository use too
+
+inputs:
+  tool:
+    description: The name of the tool in .github/tool-versions.json
+    required: true
+
+outputs:
+  version:
+    description: The version of the tool that is installed
+    value: ${{ steps.version.outputs.version }}
+
+runs:
+  using: composite
+  steps:
+    # From the file next to the action, so that the version comes from the same commit as the action, even when the
+    # workflow checks another branch out later.
+    - name: Read the version of ${{ inputs.tool }}
+      id: version
+      shell: bash
+      run: |
+        set -euo pipefail
+        # ruff and tombi have their own setup actions, and install-action installs any crate. The check is in jq and its
+        # output goes to the file as it is, since jq on Windows ends lines with CRLF, which Bash would keep in a value.
+        if ! jq -e -r --arg tool "${TOOL}" \
+          '.[$tool] // empty | select(.datasource == "crate" or ($tool | IN("ruff", "tombi"))) | "version=\(.version)"' \
+          "${GITHUB_ACTION_PATH}/../../tool-versions.json" >> "${GITHUB_OUTPUT}"; then
+          echo "::error::The action cannot set ${TOOL} up, or .github/tool-versions.json has no entry for it"
+          exit 1
+        fi
+      env:
+        TOOL: ${{ inputs.tool }}
+
+    - name: Install ${{ inputs.tool }}
+      if: inputs.tool != 'ruff' && inputs.tool != 'tombi'
+      uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+      with:
+        tool: ${{ inputs.tool }}@${{ steps.version.outputs.version }}
+
+    # Only sets ruff up, as the recipes run it with their scripts.
+    - name: Setup ruff
+      if: inputs.tool == 'ruff'
+      uses: astral-sh/ruff-action@278981a28ce3188b1e39527901f38254bf3aac89 # v4.1.0
+      with:
+        version: ${{ steps.version.outputs.version }}
+        args: --version
+
+    - name: Setup tombi
+      if: inputs.tool == 'tombi'
+      uses: tombi-toml/setup-tombi@7417bd6e820cf0d4f89d77b48d13ba5d060435bf # v1.11.3
+      with:
+        version: ${{ steps.version.outputs.version }}
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
