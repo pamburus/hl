@@ -45,37 +45,46 @@ def run(
 
 
 def check_review_triggers() -> None:
-    """Keep review runs separate from validation and preserve the approval queue."""
+    """Preserve each CI workflow's dispatch scope and the approval queue."""
     workflows = ROOT / ".github/workflows"
-    checks = yaml.load((workflows / "repository-checks.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
-    ci = yaml.load((workflows / "ci.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
-    approval = yaml.load((workflows / "forward-merge-approval.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
-    require("pull_request_review" not in checks["on"], "reviews must not rerun repository checks")
+    policy = yaml.load((workflows / "ci-pr-policy.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    ci = yaml.load((workflows / "ci-basic.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    approval = yaml.load((workflows / "ci-pr-approval.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    require("pull_request_review" not in policy["on"], "reviews must not rerun PR policy")
     require("pull_request_review" not in ci["on"], "reviews must not rerun the forward-merge tests")
     require(
         set(approval["on"]["pull_request_review"]["types"]) >= {"submitted", "dismissed"},
         "the approval workflow must observe both a submitted review and a dismissed approval",
     )
+    lifecycle = {"opened", "reopened", "synchronize", "edited", "ready_for_review"}
+    require(
+        set(policy["on"]["pull_request"]["types"]) >= lifecycle,
+        "PR policy must run on PR edits and ready-for-review events as well as commits",
+    )
+    require(ci["on"]["pull_request"] == {}, "basic CI must run on PRs to all branches with the default events")
+    other = ci["jobs"]["other"]
+    require(
+        "if" not in other and "needs" not in other,
+        "Test / Other must run independently of release-only jobs",
+    )
     pull_request = approval["on"]["pull_request"]
     require(pull_request["branches"] == ["develop"], "approval must only run on PRs targeting develop")
-    lifecycle = {
-        "opened",
-        "reopened",
-        "synchronize",
-        "edited",
-        "ready_for_review",
-        "auto_merge_enabled",
-        "auto_merge_disabled",
-    }
-    require(set(pull_request["types"]) >= lifecycle, "approval must run on PR changes, including retargeting")
+    require(
+        set(pull_request["types"]) >= lifecycle | {"auto_merge_enabled", "auto_merge_disabled"},
+        "approval must run on PR changes, including retargeting and auto-merge changes",
+    )
     job = approval["jobs"]["approval"]
     require(
         job.get("if") == "github.event.pull_request.base.ref == 'develop'", "approval must skip non-develop reviews"
     )
-    require(job["name"] == "${{ 'Approval' }}", "a skipped check must have a different label from Approval")
+    require(
+        job["name"] == "${{ 'PR / Approve' }}",
+        "a skipped check must have a different label from PR / Approve",
+    )
     concurrency = job["concurrency"]
     require(
-        concurrency["group"] == "forward-merge-approval-${{ github.event.pull_request.number }}-${{ github.sha }}",
+        concurrency["group"]
+        == "${{ github.workflow_ref }}-pr-${{ github.event.pull_request.number }}-${{ github.sha }}",
         "each PR revision must have its own approval queue",
     )
     require(concurrency.get("queue", "single") == "single", "keep at most one pending approval check per revision")
@@ -607,13 +616,18 @@ def check_conflict_publication(repo: Repo) -> None:
         "/docs/guidelines/branches-and-versioning.md#fixes-for-released-lines",
         "Push the signed resolution to this draft's branch",
         "keep auto-merge off",
-        "Forward Merge / Approval",
+        "Wait for CodeQL and CI, including `Test / Other`, to pass.",
+        "PR / Approve",
     ):
         require(expected in report, f"draft report must include {expected}")
 
     require(
         report.index("### Resolve the conflicts") < report.index("<details>") < report.index("Cargo.toml"),
         "the draft must show the resolution steps before the collapsible diagnostics",
+    )
+    require(
+        report.index("Get approval") < report.index("`PR / Approve`") < report.index("Create a merge commit"),
+        "the draft must place the approval check between the review and the merge",
     )
     check_conflict_ownership(repo, publish, tracking, report)
     check_conflict_refresh(repo, merge, publish, tracking)
@@ -921,7 +935,7 @@ def check_review_policy(repo: Repo, approval_step: str) -> None:
 
 def check_protected_checkout(repo: Repo, approval_step: str, scripts: Path) -> None:
     """Prove the real workflow steps load protected policy even with a permissive PR checkout."""
-    codeql = workflow_step("codeql", "analyze", "name", "Check for a verified automatic forward merge")
+    codeql = workflow_step("code-scanning", "analyze", "name", "Check for a verified automatic forward merge")
     policy_dir = repo.path / "build/ci"
     policy_dir.mkdir(parents=True)
     names = ("verified-forward-merge.sh", "check-forward-merge-review.sh")
@@ -1081,9 +1095,7 @@ def main() -> None:
     with tempfile.TemporaryDirectory() as scratch:
         close_forward_merge(Repo(Path(scratch).resolve(), "publish"))
     with tempfile.TemporaryDirectory() as scratch:
-        approval = workflow_step(
-            "forward-merge-approval", "approval", "name", "Check forward-merge review requirements"
-        )
+        approval = workflow_step("ci-pr-approval", "approval", "name", "Check forward-merge review requirements")
         check_review_policy(Repo(Path(scratch).resolve(), "review"), approval)
     print("Passed forward-merge cleanup and approval policy checks")
     print("Running forward-merge conflict publication checks", flush=True)

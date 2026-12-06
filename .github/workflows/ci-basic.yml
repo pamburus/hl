@@ -3,16 +3,10 @@ name: CI
 on:
   push:
     branches: [develop, stable, release/*]
-  # Pull requests to master are retargeted to develop. Checking them from the start gives them the checks that
-  # develop requires, because a base change alone does not trigger new runs.
-  pull_request:
-    branches: [master, develop, stable, release/*]
+  pull_request: {}
 
 permissions:
   contents: read
-  pull-requests: write
-  actions: read
-  id-token: write
 
 env:
   CARGO_TERM_COLOR: always
@@ -24,11 +18,22 @@ defaults:
 
 jobs:
   test:
-    name: Test / Rust (${{ matrix.os }})
+    # Keep the release checks on release lines and on PRs to master that are retargeted to develop.
+    if: &release_checks >-
+      github.event_name == 'push' ||
+      contains(fromJSON('["master", "develop", "stable"]'), github.base_ref) ||
+      startsWith(github.base_ref, 'release/')
+    name: Test / Rust / ${{ matrix.platform }}
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        include:
+          - platform: Linux
+            os: ubuntu-24.04
+          - platform: macOS
+            os: macos-26
+          - platform: Windows
+            os: windows-2025
 
     steps:
       - name: Checkout repository
@@ -63,15 +68,7 @@ jobs:
       - name: markdownlint-cli2-action
         uses: DavidAnson/markdownlint-cli2-action@3ce8f712b5d8f31acd8e201be6d97e3d2bb23eb7 # v25.1.0
 
-      # The result does not depend on the platform, so one run is enough.
-      - name: Lint YAML files with yamllint
-        if: runner.os == 'Linux'
-        env:
-          # renovate: datasource=pypi depName=yamllint
-          YAMLLINT_VERSION: "1.38.0"
-        run: git ls-files -z -- '*.yml' '*.yaml' .yamllint | xargs -0 pipx run "yamllint==${YAMLLINT_VERSION}" --no-warnings --format github
-
-      - name: Run Check
+      - name: Run cargo check
         run: cargo check --locked --workspace
 
       - name: Run Clippy
@@ -120,9 +117,11 @@ jobs:
       - name: Run executable
         run: cargo run --locked
 
+  # Use expression names for conditional singleton jobs so a skip does not report the required check name.
   forward-merge-tests:
-    name: Test / Python / Forward Merge
-    runs-on: ubuntu-latest
+    if: *release_checks
+    name: ${{ 'Test / Python / Forward merge' }}
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
     env:
@@ -179,11 +178,18 @@ jobs:
   # Checks that the workspace builds with the minimum Rust version declared in Cargo.toml. The other jobs use the
   # toolchain from rust-toolchain.toml, which is newer.
   msrv:
-    name: MSRV (${{ matrix.os }})
+    if: *release_checks
+    name: MSRV / ${{ matrix.platform }}
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        include:
+          - platform: Linux
+            os: ubuntu-24.04
+          - platform: macOS
+            os: macos-26
+          - platform: Windows
+            os: windows-2025
 
     steps:
       - name: Checkout repository
@@ -201,12 +207,16 @@ jobs:
       - name: Setup Rust cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
-      - name: Run Check
+      - name: Run cargo check
         run: cargo +${{ steps.msrv.outputs.version }} check --locked --workspace --all-targets --all-features
 
   coverage:
-    name: Coverage
-    runs-on: ubuntu-latest
+    if: *release_checks
+    name: ${{ 'Coverage / Linux' }}
+    permissions:
+      contents: read
+      id-token: write # Codecov OIDC upload
+    runs-on: ubuntu-24.04
 
     env:
       # renovate: datasource=crate depName=rustfilt
@@ -245,8 +255,9 @@ jobs:
           use_oidc: true
 
   test-nix:
-    name: Test / Nix
-    runs-on: ubuntu-latest
+    if: *release_checks
+    name: ${{ 'Test / Nix' }}
+    runs-on: ubuntu-24.04
 
     steps:
       - name: Checkout repository
@@ -277,3 +288,92 @@ jobs:
 
       - name: Run nix build
         run: nix build --print-build-logs --no-update-lock-file
+
+  other:
+    name: Test / Other
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout repository
+        id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        id: uv
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          # The tools are pinned in the scripts that run them.
+          enable-cache: true
+          cache-dependency-glob: |
+            scripts/check-pr-issues.py
+            scripts/lint-python.py
+            scripts/lint-shell.py
+            scripts/lint-spelling.py
+
+      # Check only the prerequisites so each check runs even if another check fails.
+      - name: Test issue reference validation
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' }}
+        timeout-minutes: 2
+        run: uv run --with-requirements scripts/check-pr-issues.py --script scripts/test-check-pr-issues.py
+
+      - name: Lint Python scripts
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' }}
+        timeout-minutes: 5
+        run: scripts/lint-python.py
+
+      - name: Lint workflows and shell scripts
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' }}
+        timeout-minutes: 5
+        run: scripts/lint-shell.py
+
+      - name: Check spelling
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' }}
+        timeout-minutes: 5
+        run: scripts/lint-spelling.py
+
+      - name: Check the files that the linters check
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' }}
+        timeout-minutes: 2
+        run: scripts/test-lint-files.py
+
+      - name: Test nightly toolchain setup
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' }}
+        timeout-minutes: 2
+        run: bash build/ci/test-setup-nightly.sh
+
+      - name: Setup git-cliff
+        id: git-cliff
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' }}
+        uses: ./.github/actions/setup-git-cliff
+        with:
+          install-uv: 'false'
+
+      - name: Check release notes
+        if: ${{ !cancelled() && steps.git-cliff.outcome == 'success' }}
+        timeout-minutes: 2
+        run: scripts/test-release-notes.py
+
+      - name: Check the resolved label
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' }}
+        timeout-minutes: 2
+        run: scripts/test-label-resolved-issues.py
+
+      - name: Test the Cargo security updater
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' }}
+        timeout-minutes: 2
+        run: scripts/test-cargo-audit-fix.py
+
+      - name: Check pull request retargeting
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        timeout-minutes: 2
+        run: bash build/ci/test-retarget-prs.sh
+
+      - name: Lint YAML files with yamllint
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        env:
+          # renovate: datasource=pypi depName=yamllint
+          YAMLLINT_VERSION: "1.38.0"
+        run: git ls-files -z -- '*.yml' '*.yaml' .yamllint | xargs -0 pipx run "yamllint==${YAMLLINT_VERSION}" --no-warnings --format github
