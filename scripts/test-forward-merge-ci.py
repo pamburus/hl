@@ -58,7 +58,15 @@ def check_review_triggers() -> None:
     )
     pull_request = approval["on"]["pull_request"]
     require(pull_request["branches"] == ["develop"], "approval must only run on PRs targeting develop")
-    lifecycle = {"opened", "reopened", "synchronize", "edited", "ready_for_review"}
+    lifecycle = {
+        "opened",
+        "reopened",
+        "synchronize",
+        "edited",
+        "ready_for_review",
+        "auto_merge_enabled",
+        "auto_merge_disabled",
+    }
     require(set(pull_request["types"]) >= lifecycle, "approval must run on PR changes, including retargeting")
     job = approval["jobs"]["approval"]
     require(
@@ -197,6 +205,12 @@ def mock_review(args: list[str]) -> None:
                 print("[[]]")
         case ["api", "--paginate", "--slurp", endpoint] if endpoint.endswith("/pulls/1/reviews"):
             print(Path("reviews.json").read_text(encoding="utf-8"))
+        case ["api", "repos/owner/test/pulls/1", "--jq", expression]:
+            print(run("jq", expression, "live-pr.json", cwd=Path.cwd()))
+        case ["api", endpoint] if "/commits/" in endpoint:
+            expected = json.loads(Path("resolution-head.json").read_text(encoding="utf-8"))
+            require(endpoint == f"repos/owner/test/commits/{expected}", "the resolution lookup must use the PR head")
+            print(Path("resolution.json").read_text(encoding="utf-8"))
         case ["api", endpoint, "--jq", expression] if endpoint.endswith("/collaborators/reviewer/permission"):
             print(run("jq", expression, "permission.json", cwd=Path.cwd()))
         case _:
@@ -364,12 +378,24 @@ def mock_conflict_links(args: list[str]) -> None:
         case ["api", "--paginate", "--slurp", endpoint] if endpoint.startswith("repos/owner/test/issues/"):
             number = endpoint.split("/")[4]
             withdrawal = Path(f"withdrawal-{number}")
+            instructions = Path(f"landing-instructions-{number}.json")
             if withdrawal.exists():
                 print(json.dumps([[{"user": {"login": "test[bot]"}, "body": withdrawal.read_text(encoding="utf-8")}]]))
+            elif instructions.exists():
+                print(instructions.read_text(encoding="utf-8"))
             elif number == "2" and comments.exists():
                 print(json.dumps([json.loads(comments.read_text(encoding="utf-8"))]))
             else:
                 print("[]")
+        case ["api", "--method", "POST", endpoint, "-f", body] if endpoint in (
+            "repos/owner/test/issues/17/comments",
+            "repos/owner/test/issues/18/comments",
+        ):
+            instructions = Path(f"landing-instructions-{endpoint.split('/')[4]}.json")
+            require(not instructions.exists(), "refresh must not duplicate the landing instructions")
+            instructions.write_text(
+                json.dumps([[{"user": {"login": "test[bot]"}, "body": body.removeprefix("body=")}]]), encoding="utf-8"
+            )
         case ["api", "--method", "POST", "repos/owner/test/issues/2/comments", "-f", body]:
             require(body == "body=Superseded by #9.", "the former draft must link to its replacement")
             failure = Path("fail-link")
@@ -579,7 +605,8 @@ def check_conflict_publication(repo: Repo) -> None:
         "Cargo.toml",
         "/actions/runs/10",
         "/docs/guidelines/branches-and-versioning.md#fixes-for-released-lines",
-        "maintainer account",
+        "Push the signed resolution to this draft's branch",
+        "keep auto-merge off",
         "Forward Merge / Approval",
     ):
         require(expected in report, f"draft report must include {expected}")
@@ -620,6 +647,12 @@ def check_legacy_migration(repo: Repo, publish: str, tracking: str) -> None:
     """Replace empty legacy reports while preserving commits that change files."""
     draft = repo.path / "draft.md"
     draft_branch = repo.path / "draft-branch"
+    draft_number = repo.path / "draft-number"
+    original_number = draft_number.read_text(encoding="utf-8")
+    original_body = draft.read_text(encoding="utf-8")
+    legacy_body = "Open a pull request to `develop` from your maintainer account.\n\nMaintainer notes\n"
+    draft.write_text(legacy_body, encoding="utf-8")
+    draft_number.write_text("17", encoding="utf-8")
     draft_branch.write_text(CONFLICT_PREFIX, encoding="utf-8")
     original_head = repo.rev(tracking)
     legacy_ref = f"refs/heads/{CONFLICT_PREFIX}"
@@ -641,10 +674,32 @@ def check_legacy_migration(repo: Repo, publish: str, tracking: str) -> None:
     repo.bash(publish, GITHUB_RUN_ID="11")
     require(repo.rev(legacy_tracking) == repo.rev("origin/stable"), "the fixed-name draft must migrate in place")
     require(repo.exists("draft-disarmed"), "publication must disable auto-merge")
-    require("Maintainer notes" in draft.read_text(encoding="utf-8"), "migration must preserve the edited description")
+    repo.bash(publish, GITHUB_RUN_ID="12", DRAFT_DISARMED="true")
+    require(
+        draft.read_text(encoding="utf-8") == legacy_body + "\nMaintainer notes\n",
+        "migration must preserve the edited description and concurrent notes",
+    )
+    check_landing_instructions(repo, 17)
 
     require(repo.rev(tracking) == original_head, "refresh must not move the separate incident branch")
     draft_branch.write_text(CONFLICT_BRANCH, encoding="utf-8")
+    draft_number.write_text("18", encoding="utf-8")
+    previous_body = "Open a PR into `develop` from your maintainer account.\n\nMaintainer notes\n"
+    draft.write_text(previous_body, encoding="utf-8")
+    repo.bash(publish, GITHUB_RUN_ID="12", DRAFT_DISARMED="true")
+    check_landing_instructions(repo, 18)
+    require(draft.read_text(encoding="utf-8") == previous_body, "refresh must preserve the edited description")
+
+    draft.write_text(original_body, encoding="utf-8")
+    draft_number.write_text(original_number, encoding="utf-8")
+
+
+def check_landing_instructions(repo: Repo, number: int) -> None:
+    """Verify the correction points to current instructions for the original PR."""
+    comment = repo.path / f"landing-instructions-{number}.json"
+    instructions = json.loads(comment.read_text(encoding="utf-8"))[0][0]["body"]
+    for expected in ("Use this pull request", "Keep auto-merge off", "/blob/stable/"):
+        require(expected in instructions, f"the existing draft's correction must include {expected}")
 
 
 def check_conflict_refresh(repo: Repo, merge: str, publish: str, tracking: str) -> None:
@@ -916,6 +971,94 @@ def check_protected_checkout(repo: Repo, approval_step: str, scripts: Path) -> N
     repo.bash(approval_step)
     review(repo, manual, "DISMISSED")
     repo.bash(approval_step, success=False)
+
+    check_conflict_approval(repo, approval_step, develop, older_stable, manual)
+
+
+def check_conflict_approval(repo: Repo, approval_step: str, base: str, stable: str, head: str) -> None:
+    """The original app PR requires a signed resolution and an independent approval."""
+    repo.write("live-pr.json", {"auto_merge": None})
+    repo.write("resolution-head.json", head)
+    resolution = {
+        "commit": {"verification": {"verified": True}},
+        "author": {"id": 123, "type": "User"},
+        "committer": {"id": 789, "type": "User"},
+    }
+    repo.write("resolution.json", resolution)
+    check_conflict_merge_heads(repo, approval_step, base, stable, head)
+
+    event(repo, head, base, CONFLICT_BRANCH, bot=True)
+    repo.write("resolution-head.json", head)
+    review(repo, head)
+    for field, value in (
+        ("commit", {"verification": {"verified": False}}),
+        ("author", {"id": 456, "type": "User"}),
+        ("committer", {"id": 456, "type": "User"}),
+    ):
+        repo.write("resolution.json", {**resolution, field: value})
+        repo.bash(approval_step, success=False)
+    repo.write("resolution.json", resolution)
+    review(repo, base)
+    repo.bash(approval_step, success=False)
+    review(repo, head)
+    repo.write("permission.json", {"permission": "read"})
+    repo.bash(approval_step, success=False)
+    repo.write("permission.json", {"permission": "write"})
+    repo.write("live-pr.json", {"auto_merge": {"merge_method": "merge"}})
+    failure = repo.bash(approval_step, success=False)
+    require("Disable auto-merge" in failure, "approval must reject auto-merge enabled after the event")
+    repo.write("live-pr.json", {"auto_merge": None})
+    repo.bash(approval_step)
+
+
+def check_conflict_merge_heads(repo: Repo, approval_step: str, base: str, stable: str, head: str) -> None:
+    """Recognize the resolution merge in either parent order, on either app conflict branch."""
+    review(repo, head)
+    event(repo, head, base, CONFLICT_BRANCH, bot=True)
+    repo.bash(approval_step)
+
+    # The legacy PR joined the lines in the opposite parent order.
+    repo.git("switch", "--detach", "-q", stable)
+    repo.git("merge", "-q", "--no-ff", base, "-m", "Resolve from the stable side")
+    stable_first = repo.rev()
+    repo.write("resolution-head.json", stable_first)
+    review(repo, stable_first)
+    event(repo, stable_first, base, CONFLICT_PREFIX, bot=True)
+    repo.bash(approval_step)
+
+    repo.write("resolution-head.json", head)
+    review(repo, head)
+    event(repo, head, base, "merge/conflict-stable-into-develop-unrelated", bot=True)
+    repo.bash(approval_step, success=False)
+    event(repo, head, base, CONFLICT_BRANCH, bot=True, fork=True)
+    repo.bash(approval_step, success=False)
+    event(repo, head, base, CONFLICT_BRANCH, bot=True)
+    event_data = json.loads((repo.path / "event.json").read_text(encoding="utf-8"))
+    event_data["pull_request"]["user"]["id"] = 999
+    repo.write("event.json", event_data)
+    failure = repo.bash(approval_step, success=False)
+    require("A maintainer must open" in failure, "only the publishing app may use the conflict PR exception")
+
+    # A signed follow-up merge cannot replace the signed resolution.
+    repo.commit("topic")
+    topic = repo.rev()
+    repo.git("switch", "--detach", "-q", head)
+    repo.git("merge", "-q", "--no-ff", topic, "-m", "Merge topic over resolution")
+    follow_up = repo.rev()
+    extra_parent = repo.git("commit-tree", f"{head}^{{tree}}", "-p", base, "-p", stable, "-p", topic, "-m", "Add topic")
+
+    repo.git("switch", "--detach", "-q", stable)
+    repo.commit("Stable topic one")
+    stable_topic = repo.rev()
+    repo.git("switch", "--detach", "-q", stable)
+    repo.commit("Stable topic two")
+    repo.git("merge", "-q", "--no-ff", stable_topic, "-m", "Merge stable topics")
+    for invalid_head in (repo.rev("origin/stable"), follow_up, extra_parent, repo.rev()):
+        event(repo, invalid_head, base, CONFLICT_BRANCH, bot=True)
+        repo.write("resolution-head.json", invalid_head)
+        review(repo, invalid_head)
+        failure = repo.bash(approval_step, success=False)
+        require("joins stable and develop" in failure, "only the resolution merge can satisfy the conflict policy")
 
 
 def main() -> None:

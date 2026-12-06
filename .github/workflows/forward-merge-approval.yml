@@ -3,7 +3,7 @@ name: Forward Merge
 on:
   pull_request:
     branches: [develop]
-    types: [opened, reopened, synchronize, edited, ready_for_review]
+    types: [opened, reopened, synchronize, edited, ready_for_review, auto_merge_enabled, auto_merge_disabled]
   pull_request_review:
     types: [submitted, dismissed]
 
