@@ -83,8 +83,14 @@ jobs:
       - name: Install cargo-quickinstall
         run: cargo install cargo-quickinstall
 
+      - name: Read tool versions
+        id: versions
+        uses: ./.github/actions/tool-versions
+
       - name: Install cargo-edit
-        run: cargo quickinstall --force cargo-edit
+        run: cargo quickinstall --force --version "${CARGO_EDIT_VERSION:?}" cargo-edit
+        env:
+          CARGO_EDIT_VERSION: ${{ fromJSON(steps.versions.outputs.json)['cargo-edit'].version }}
 
       - name: Update version in Cargo.toml
         id: update-version
@@ -226,12 +232,17 @@ jobs:
           ref: ${{ needs.prepare-release.outputs.temp-branch }}
           fetch-depth: 0
 
+      - name: Read tool versions
+        id: versions
+        if: github.ref_name == 'develop'
+        uses: ./.github/actions/tool-versions
+
       # For the version of develop after the release.
       - name: Install cargo-edit
         if: github.ref_name == 'develop'
         uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
-          tool: cargo-edit
+          tool: cargo-edit@${{ fromJSON(steps.versions.outputs.json)['cargo-edit'].version }}
 
       - name: Install Nix
         uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23

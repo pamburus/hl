@@ -43,11 +43,13 @@ When modifying configuration file structure (`src/settings.rs`, `etc/defaults/co
 
 **Schema Build Workflow:**
 After updating schema files, the following workflow MUST be followed:
+
 1. Run `cargo build` to automatically update embedded schema references
 2. Only after build completes successfully, run `just ci` for validation
 3. This order is mandatory because the build process updates schema references that CI validates
 
 This ensures:
+
 - Configuration validation tooling remains accurate
 - IDE autocomplete and validation work correctly
 - Documentation stays synchronized with implementation
@@ -55,6 +57,7 @@ This ensures:
 
 **Coverage Validation Requirements:**
 After implementing any new feature, run `just uncovered` to identify changed lines lacking test coverage. If uncovered lines appear:
+
 - MUST add tests to cover them: unit tests, or integration tests for code that interacts with the OS or the environment (file I/O, network, OS-specific behavior), see Test Placement Requirements below
 - Document why coverage cannot be added if neither kind of test can reach the code
 - Aim to maintain or improve overall project coverage percentage
@@ -62,6 +65,7 @@ After implementing any new feature, run `just uncovered` to identify changed lin
 This ensures new features are properly tested and maintains the high-quality bar established by existing code.
 
 **Test Placement Requirements:**
+
 - Tests are either unit tests or integration tests. A test that interacts with the OS or the environment in any way is an integration test. This includes the file system (also reading files of the repository at run time), environment variables, the current directory, processes, signals, terminals and the network
 - Unit tests MUST NOT interact with the OS or the environment. Code under test that needs them takes them through an abstraction that the test replaces with an in-memory implementation, such as `vfs::mem::FileSystem`. Test data is embedded at compile time, for example with `include_str!`
 - Unit tests MUST NOT wait for wall-clock time to pass, for example by sleeping or by waiting for a timeout or an interval to expire. Logic that depends on time takes the current time or a clock from its caller, and the test passes explicit instants, such as a base instant read once plus offsets, or a mock clock. A timeout that only guards a test against hanging, such as `recv_timeout`, is allowed, because it waits only when the test fails
@@ -99,12 +103,14 @@ This ensures specifications remain the single source of truth and prevents broke
 Tests MUST use external data files instead of inline multiline string literals for themes, configs, and other structured data. This improves maintainability, enables proper validation tooling, and separates test logic from test data.
 
 **Requirements:**
+
 - Theme and config test data MUST be stored in dedicated test asset directories (e.g., `src/testing/assets/themes/`)
 - Test files SHOULD use the same format as production files (YAML, TOML, JSON)
 - Tests MAY embed external files at compile time using `include_str!` or similar if needed for performance
 - Inline strings are acceptable ONLY for very short values (<3 lines) or when the string content itself is what's being tested (e.g., parse error messages)
 
 **Rationale:**
+
 - External files can be validated with proper tooling (YAML/TOML linters)
 - Easier to reuse test data across multiple tests
 - Better separation of concerns improves test readability
@@ -142,6 +148,7 @@ This constitution supersedes all other practices and informal conventions. All P
 **Constitution Authority**: These principles are non-negotiable. Exceptions require explicit discussion and documentation in PR comments.
 
 **Amendments**: Changes to this constitution require:
+
 1. Clear justification
 2. Community/maintainer discussion
 3. Documentation of rationale

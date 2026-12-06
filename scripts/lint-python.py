@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.12"
-# dependencies = ["ruff==0.17.6", "mypy==1.19.1", "pylint==4.0.5"]
+# dependencies = ["mypy==1.19.1", "pylint==4.0.5"]
 # ///
 """Lints, type checks or formats the Python files of the repository, as configured in pyproject.toml.
 
@@ -11,13 +11,15 @@ of scripts with the same dependencies in an environment that has them, together 
 
 import argparse
 import re
+import shutil
 import sys
 import tomllib
 from collections import defaultdict
 from pathlib import Path
 
-from lib.cmd import passes
+from lib.cmd import passes, try_output
 from lib.git import own_files
+from lib.versions import tool_version
 
 ROOT = Path(__file__).absolute().parent.parent
 CONFIG = ROOT / "pyproject.toml"
@@ -43,9 +45,26 @@ def dependencies(path: Path) -> tuple[str, ...] | None:
     return tuple(sorted(tomllib.loads(content).get("dependencies", [])))
 
 
-def ruff(*args: str | Path) -> bool:
-    """Run ruff and return whether it succeeds."""
-    return passes(sys.executable, "-m", "ruff", *args, cwd=ROOT)
+def ruff_command() -> tuple[str, ...]:
+    """Return the command that runs ruff at the version in the versions file.
+
+    That is the ruff found on PATH if it has that version, as in CI, where the action of ruff sets it up, and otherwise
+    `uv tool run`, which gets that version.
+    """
+    version = tool_version("ruff")
+    found = try_output("ruff", "--version", quiet=True) if shutil.which("ruff") else None
+    if found is not None and found.split() == ["ruff", version]:
+        return ("ruff",)
+    return ("uv", "tool", "run", f"ruff=={version}")
+
+
+def ruff(command: tuple[str, ...], *args: str | Path) -> bool:
+    """Run ruff with a command from `ruff_command`, and return whether it succeeds.
+
+    It gets the files of the repository by name, so that the ignore files of the developer, which ruff would follow
+    when it finds the files itself, leave none out. `--force-exclude` applies the excludes of the configuration to them.
+    """
+    return passes(*command, *args, "--force-exclude", cwd=ROOT)
 
 
 def mypy(groups: dict[tuple[str, ...], list[Path]]) -> bool:
@@ -96,17 +115,18 @@ def main() -> None:
     for path in bad:
         print(f"{path}: not a uv script, with the `{SHEBANG}` shebang and a PEP 723 block", file=sys.stderr)
 
+    command = ruff_command()
     match args.action:
         case "check":
-            ok = ruff("check", *paths)
-            ok = ruff("format", "--check", *paths) and ok
+            ok = ruff(command, "check", *paths)
+            ok = ruff(command, "format", "--check", *paths) and ok
             ok = passes(sys.executable, "-m", "pylint", f"--rcfile={CONFIG}", *paths, cwd=ROOT) and ok
             ok = mypy(groups) and ok
         case "fix":
-            ok = ruff("check", "--fix", *paths)
-            ok = ruff("format", *paths) and ok
+            ok = ruff(command, "check", "--fix", *paths)
+            ok = ruff(command, "format", *paths) and ok
         case _:
-            ok = ruff("format", *paths)
+            ok = ruff(command, "format", *paths)
     sys.exit(0 if ok and not bad else 1)
 
 

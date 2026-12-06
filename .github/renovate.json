@@ -42,26 +42,13 @@
   "customManagers": [
     {
       "customType": "regex",
-      "description": "Tool versions annotated in workflows or setup.py",
+      "description": "Tool versions annotated in workflows",
       "managerFilePatterns": [
-        "/^\\.github/workflows/[^/]+\\.ya?ml$/",
-        "contrib/bin/setup.py"
+        "/^\\.github/workflows/[^/]+\\.ya?ml$/"
       ],
       "matchStrings": [
         "# renovate: datasource=(?<datasource>[a-z-]+) depName=(?<depName>[^\\s]+)(?: (?:packageName|package)=(?<packageName>[^\\s]+))?(?: extractVersion=(?<extractVersion>[^\\s]+))?[ \\t]*\\r?\\n[ \\t]*[A-Z][A-Z0-9_]*[ \\t]*[:=][ \\t]*[\"\\x27](?<currentValue>[^\"\\x27\\r\\n]+)[\"\\x27]"
       ]
-    },
-    {
-      "customType": "regex",
-      "description": "The git-cliff version shared by local setup, CI and release notes",
-      "managerFilePatterns": [
-        ".github/actions/setup-git-cliff/version"
-      ],
-      "matchStrings": [
-        "^(?<currentValue>\\d+\\.\\d+\\.\\d+)\\s*$"
-      ],
-      "depNameTemplate": "git-cliff",
-      "datasourceTemplate": "crate"
     },
     {
       "customType": "jsonata",

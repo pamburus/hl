@@ -148,11 +148,19 @@ jobs:
           # The scripts have no dependencies, so there is nothing to cache.
           enable-cache: false
 
+      # From the commit of the workflow, like the helper below, since develop may not have the versions file yet.
+      - name: Read the version of cargo-edit
+        id: cargo-edit
+        if: steps.check.outputs.merge == 'true'
+        run: |
+          version="$(git show "${GITHUB_WORKFLOW_SHA:?}:.github/tool-versions.json" | jq -r '."cargo-edit".version')"
+          echo "version=${version:?}" >> "${GITHUB_OUTPUT}"
+
       - name: Install cargo-edit
         if: steps.check.outputs.merge == 'true'
         uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
-          tool: cargo-edit
+          tool: cargo-edit@${{ steps.cargo-edit.outputs.version }}
 
       - name: Merge
         id: merge
