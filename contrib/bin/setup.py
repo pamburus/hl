@@ -262,8 +262,8 @@ def setup_git_cliff() -> None:
 
 
 def setup_bat() -> None:
-    """Install bat."""
-    if not found("bat") and not install("bat"):
+    """Install bat, accepting the Debian and Ubuntu executable name batcat."""
+    if not found("bat") and not found("batcat") and not install("bat"):
         binstall("bat", "--locked")
 
 
