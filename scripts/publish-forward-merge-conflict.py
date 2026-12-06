@@ -72,12 +72,12 @@ def description(conflict_report: str, source: str, target: str, guidelines: str)
     return (
         f"Changes from `{source}` need a manual merge into `{target}`.\n\n"
         "### Resolve the conflicts\n\n"
-        f"1. Start a branch from `{target}` and merge `{source}` using the "
-        f"[manual forward-merge instructions]({guidelines}).\n"
-        f"2. Open a PR into `{target}` from your maintainer account. Explain how you resolved the conflicts "
-        "and wait for CodeRabbit, CodeQL, CI, and **Repository Checks / Validation** to pass.\n"
+        f"1. Start a local branch from `{target}` and merge `{source}` using the "
+        f"[manual forward-merge instructions]({guidelines}). Push the signed resolution to this draft's branch.\n"
+        "2. Explain how you resolved the conflicts, mark this PR ready, and keep auto-merge off. "
+        "Wait for CodeQL, CI, and **Repository Checks / Validation** to pass.\n"
         "3. Get approval from another maintainer for the latest commit and wait for **Forward Merge / Approval**. "
-        "Choose **Create a merge commit**, then close this draft.\n\n"
+        "Choose **Create a merge commit**.\n\n"
         f"{REPORT_LOCATION}\n\n"
         f"{conflict_report}"
     )

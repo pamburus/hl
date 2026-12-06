@@ -58,7 +58,15 @@ def check_review_triggers() -> None:
     )
     pull_request = approval["on"]["pull_request"]
     require(pull_request["branches"] == ["develop"], "approval must only run on PRs targeting develop")
-    lifecycle = {"opened", "reopened", "synchronize", "edited", "ready_for_review"}
+    lifecycle = {
+        "opened",
+        "reopened",
+        "synchronize",
+        "edited",
+        "ready_for_review",
+        "auto_merge_enabled",
+        "auto_merge_disabled",
+    }
     require(set(pull_request["types"]) >= lifecycle, "approval must run on PR changes, including retargeting")
     job = approval["jobs"]["approval"]
     require(
@@ -197,6 +205,12 @@ def mock_review(args: list[str]) -> None:
                 print("[[]]")
         case ["api", "--paginate", "--slurp", endpoint] if endpoint.endswith("/pulls/1/reviews"):
             print(Path("reviews.json").read_text(encoding="utf-8"))
+        case ["api", "repos/owner/test/pulls/1", "--jq", expression]:
+            print(run("jq", expression, "live-pr.json", cwd=Path.cwd()))
+        case ["api", endpoint] if "/commits/" in endpoint:
+            expected = json.loads(Path("resolution-head.json").read_text(encoding="utf-8"))
+            require(endpoint == f"repos/owner/test/commits/{expected}", "the resolution lookup must use the PR head")
+            print(Path("resolution.json").read_text(encoding="utf-8"))
         case ["api", endpoint, "--jq", expression] if endpoint.endswith("/collaborators/reviewer/permission"):
             print(run("jq", expression, "permission.json", cwd=Path.cwd()))
         case _:
@@ -579,7 +593,8 @@ def check_conflict_publication(repo: Repo) -> None:
         "Cargo.toml",
         "/actions/runs/10",
         "/docs/guidelines/branches-and-versioning.md#fixes-for-released-lines",
-        "maintainer account",
+        "Push the signed resolution to this draft's branch",
+        "keep auto-merge off",
         "Forward Merge / Approval",
     ):
         require(expected in report, f"draft report must include {expected}")
@@ -916,6 +931,85 @@ def check_protected_checkout(repo: Repo, approval_step: str, scripts: Path) -> N
     repo.bash(approval_step)
     review(repo, manual, "DISMISSED")
     repo.bash(approval_step, success=False)
+
+    check_conflict_approval(repo, approval_step, develop, older_stable, manual)
+
+
+def check_conflict_approval(repo: Repo, approval_step: str, base: str, stable: str, head: str) -> None:
+    """The original app PR requires a signed resolution and an independent approval."""
+    repo.write("live-pr.json", {"auto_merge": None})
+    repo.write("resolution-head.json", head)
+    resolution = {
+        "commit": {"verification": {"verified": True}},
+        "author": {"id": 123, "type": "User"},
+        "committer": {"id": 789, "type": "User"},
+    }
+    repo.write("resolution.json", resolution)
+    check_conflict_merge_heads(repo, approval_step, base, stable, head)
+
+    event(repo, head, base, CONFLICT_BRANCH, bot=True)
+    repo.write("resolution-head.json", head)
+    review(repo, head)
+    for field, value in (
+        ("commit", {"verification": {"verified": False}}),
+        ("author", {"id": 456, "type": "User"}),
+        ("committer", {"id": 456, "type": "User"}),
+    ):
+        repo.write("resolution.json", {**resolution, field: value})
+        repo.bash(approval_step, success=False)
+    repo.write("resolution.json", resolution)
+    review(repo, base)
+    repo.bash(approval_step, success=False)
+    review(repo, head)
+    repo.write("permission.json", {"permission": "read"})
+    repo.bash(approval_step, success=False)
+    repo.write("permission.json", {"permission": "write"})
+    repo.write("live-pr.json", {"auto_merge": {"merge_method": "merge"}})
+    failure = repo.bash(approval_step, success=False)
+    require("Disable auto-merge" in failure, "approval must reject auto-merge enabled after the event")
+    repo.write("live-pr.json", {"auto_merge": None})
+    repo.bash(approval_step)
+
+
+def check_conflict_merge_heads(repo: Repo, approval_step: str, base: str, stable: str, head: str) -> None:
+    """Recognize the resolution merge in either parent order, on either app conflict branch."""
+    review(repo, head)
+    event(repo, head, base, CONFLICT_BRANCH, bot=True)
+    repo.bash(approval_step)
+
+    # The legacy PR joined the lines in the opposite parent order.
+    repo.git("switch", "--detach", "-q", stable)
+    repo.git("merge", "-q", "--no-ff", base, "-m", "Resolve from the stable side")
+    stable_first = repo.rev()
+    repo.write("resolution-head.json", stable_first)
+    review(repo, stable_first)
+    event(repo, stable_first, base, CONFLICT_PREFIX, bot=True)
+    repo.bash(approval_step)
+
+    event(repo, head, base, "merge/conflict-stable-into-develop-unrelated", bot=True)
+    repo.bash(approval_step, success=False)
+    event(repo, head, base, CONFLICT_BRANCH, bot=True, fork=True)
+    repo.bash(approval_step, success=False)
+
+    # A signed follow-up merge cannot replace the signed resolution.
+    repo.commit("topic")
+    topic = repo.rev()
+    repo.git("switch", "--detach", "-q", head)
+    repo.git("merge", "-q", "--no-ff", topic, "-m", "Merge topic over resolution")
+    follow_up = repo.rev()
+
+    repo.git("switch", "--detach", "-q", stable)
+    repo.commit("Stable topic one")
+    stable_topic = repo.rev()
+    repo.git("switch", "--detach", "-q", stable)
+    repo.commit("Stable topic two")
+    repo.git("merge", "-q", "--no-ff", stable_topic, "-m", "Merge stable topics")
+    for invalid_head in (repo.rev("origin/stable"), follow_up, repo.rev()):
+        event(repo, invalid_head, base, CONFLICT_BRANCH, bot=True)
+        repo.write("resolution-head.json", invalid_head)
+        review(repo, invalid_head)
+        failure = repo.bash(approval_step, success=False)
+        require("joins stable and develop" in failure, "only the resolution merge can satisfy the conflict policy")
 
 
 def main() -> None:
