@@ -73,6 +73,17 @@
       "matchStrings": [
         "$each($, function($tool, $name) { $tool[$exists(datasource) and $exists(package) and $exists(version) and $not($exists(`bundled-by`))].{\"depName\": $name, \"datasource\": datasource, \"packageName\": package, \"currentValue\": version, \"extractVersion\": `extract-version`} })"
       ]
+    },
+    {
+      "customType": "regex",
+      "description": "Versioned GitHub runner labels in workflow matrix entries",
+      "managerFilePatterns": [
+        "/^\\.github/workflows/[^/]+\\.ya?ml$/"
+      ],
+      "matchStrings": [
+        "\\bos: (?<depName>ubuntu|macos|windows)-(?<currentValue>[0-9.]+)\\b"
+      ],
+      "datasourceTemplate": "github-runners"
     }
   ],
   "packageRules": [
@@ -171,12 +182,11 @@
       "groupName": "CodeQL actions"
     },
     {
-      "description": "Review versionless runner labels and Rust toolchains under the branch guide",
+      "description": "Review Rust toolchain changes under the branch guide",
       "matchManagers": [
         "github-actions"
       ],
       "matchDatasources": [
-        "github-runners",
         "rust-version"
       ],
       "enabled": false
@@ -273,6 +283,16 @@
         "scripts/stress-test.py"
       ],
       "enabled": true
+    },
+    {
+      "description": "Update direct and matrix runner pins together within each image family",
+      "matchDatasources": [
+        "github-runners"
+      ],
+      "groupName": "{{depName}} GitHub runners",
+      "schedule": [
+        "* * * * 6"
+      ]
     }
   ],
   "pep723": {

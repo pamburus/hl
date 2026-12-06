@@ -1,12 +1,10 @@
-name: Update dependencies
+name: Updates / Cargo
 
 on:
   workflow_dispatch:
 
 permissions:
-  contents: write
-  pull-requests: write
-  actions: write
+  contents: read
 
 defaults:
   run:
@@ -14,8 +12,8 @@ defaults:
 
 jobs:
   update-dependencies:
-    name: Update dependencies
-    runs-on: ubuntu-latest
+    name: Lock File
+    runs-on: ubuntu-24.04
     if: github.ref_name == 'develop' || github.ref_name == 'master'
     env:
       # The manual bulk update targets develop.
