@@ -84,8 +84,11 @@ class Repo:
         proc = subprocess.run([SCRIPT, "o/r"], cwd=self.path, env=env, check=False, capture_output=True, **UTF8)
         if proc.returncode != 0:
             sys.exit(f"{SCRIPT.name} failed: {proc.stdout}{proc.stderr}")
-        line = out.read_text(encoding="utf-8").strip()
-        return set(line.removeprefix("unlabeled=").split())
+        output = out.read_text(encoding="utf-8")
+        key, separator, numbers = output.partition("=")
+        if key != "unlabeled" or not separator:
+            sys.exit(f"{SCRIPT.name} wrote {output!r} to GITHUB_OUTPUT, expected unlabeled=<numbers>")
+        return set(numbers.split())
 
 
 def build(repo: Repo) -> None:
@@ -120,12 +123,15 @@ def main() -> int:
         repo = Repo(tmp / "repo")
         build(repo)
         failures: list[str] = []
-        unlabeled = repo.unlabeled()
-        for number, (loses, loses_reopened) in EXPECTED.items():
-            if (number in unlabeled) != loses:
-                failures.append(f"#{number} {'loses' if not loses else 'keeps'} the label")
-            if (number in repo.unlabeled(number)) != loses_reopened:
-                failures.append(f"#{number} {'loses' if not loses_reopened else 'keeps'} the label when reopened")
+        expected = {number for number, (loses, _) in EXPECTED.items() if loses}
+        actual = repo.unlabeled()
+        if actual != expected:
+            failures.append(f"no reopened issue: expected {sorted(expected)}, got {sorted(actual)}")
+        for number, (_, loses_reopened) in EXPECTED.items():
+            expected_reopened = (expected - {number}) | ({number} if loses_reopened else set())
+            actual = repo.unlabeled(number)
+            if actual != expected_reopened:
+                failures.append(f"#{number} reopened: expected {sorted(expected_reopened)}, got {sorted(actual)}")
     finally:
         shutil.rmtree(tmp)
     if failures:
