@@ -1,0 +1,6 @@
+[package]
+name = "hl"
+version.workspace = true
+
+[workspace.package]
+version = "0.0.4"
