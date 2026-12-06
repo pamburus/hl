@@ -452,14 +452,29 @@ def check_publish(repo: Repo, publish: str) -> None:
     )
 
 
+def conflicting_release_lines(repo: Repo) -> None:
+    """Create source and target branches that both change the same manifest line."""
+    path = repo.path / "Cargo.toml"
+    path.write_text('version = "0.1.0"\n', encoding="utf-8")
+    repo.git("add", path.name)
+    repo.commit("common base")
+    common = repo.rev()
+    path.write_text('version = "0.2.0"\n', encoding="utf-8")
+    repo.git("add", path.name)
+    repo.commit("target")
+    repo.push("develop")
+    repo.git("switch", "--detach", common)
+    path.write_text('version = "0.1.1"\n', encoding="utf-8")
+    repo.git("add", path.name)
+    repo.commit("source")
+    repo.push("refs/heads/stable")
+
+
 def check_conflict_publication(repo: Repo) -> None:
     """Exercise the workflow's conflict and clean routes using the archived publisher."""
     merge = workflow_step("forward-merge", "forward-merge", "id", "merge")
     publish = workflow_step("forward-merge", "forward-merge", "id", "conflict")
-    repo.commit("target")
-    repo.push("develop")
-    repo.commit("source")
-    repo.push("stable")
+    conflicting_release_lines(repo)
 
     tools = repo.path / "scripts"
     (tools / "lib").mkdir(parents=True)
@@ -489,12 +504,13 @@ def check_conflict_publication(repo: Repo) -> None:
     repo.touch("fail-create")
     repo.bash(publish, success=False)
     tracking = f"origin/{CONFLICT_BRANCH}"
-    placeholder = repo.rev(tracking)
-    repo.bash(publish)
-    require(repo.rev(tracking) == placeholder, "retry must reuse the already published placeholder")
+    source = repo.rev("origin/stable")
     target = repo.rev("origin/develop")
-    require(repo.rev(f"{tracking}^") == target, "initial draft must be based on develop")
-    repo.git("diff", "--exit-code", target, tracking)
+    require(repo.rev(tracking) == source, "published draft branch must point directly to the source commit")
+    repo.bash(publish)
+    require(repo.rev(tracking) == source, "retry must reuse the already published source commit")
+    conflict = repo.git("merge-tree", "--write-tree", target, tracking, success=False)
+    require("CONFLICT (content): Merge conflict in Cargo.toml" in conflict, "draft must expose the branch conflict")
     draft = repo.path / "draft.md"
     report = draft.read_text(encoding="utf-8")
     for expected in (
@@ -508,12 +524,7 @@ def check_conflict_publication(repo: Repo) -> None:
     ):
         require(expected in report, f"draft report must include {expected}")
 
-    for state, author, disarmed in (("ready", "test[bot]", "true"), ("draft", "maintainer", "")):
-        repo.bash(publish, GITHUB_RUN_ID="11", DRAFT_STATE=state, DRAFT_AUTHOR=author, DRAFT_DISARMED=disarmed)
-        require(repo.rev(tracking) == placeholder, f"publication must preserve the head of a {state} PR by {author}")
-        require(draft.read_text(encoding="utf-8") == report, "publication must preserve the existing PR description")
-        require(not repo.exists("draft-disarmed"), "publication must preserve maintainer-owned auto-merge settings")
-
+    check_conflict_ownership(repo, publish, tracking, report)
     check_conflict_refresh(repo, publish, tracking)
     repo.output.write_text("", encoding="utf-8")
     repo.bash(merge, SIMULATE_CONFLICT="false")
@@ -527,47 +538,90 @@ def check_conflict_publication(repo: Repo) -> None:
     require(repo.output.read_text(encoding="utf-8").splitlines() == ["number=3"], "clean publication opens a normal PR")
 
 
+def check_conflict_ownership(repo: Repo, publish: str, tracking: str, report: str) -> None:
+    """Preserve the prior head if the PR is ready or was created by a maintainer."""
+    source = repo.rev(tracking)
+    draft = repo.path / "draft.md"
+    repo.git("switch", "--detach", "origin/stable")
+    repo.commit("stable advances before the next publication")
+    repo.push("stable")
+    for state, author, disarmed in (("ready", "test[bot]", "true"), ("draft", "maintainer", "")):
+        repo.bash(publish, GITHUB_RUN_ID="11", DRAFT_STATE=state, DRAFT_AUTHOR=author, DRAFT_DISARMED=disarmed)
+        require(repo.rev(tracking) == source, f"publication must preserve the head of a {state} PR by {author}")
+        require(draft.read_text(encoding="utf-8") == report, "publication must preserve the existing PR description")
+        require(not repo.exists("draft-disarmed"), "publication must preserve maintainer-owned auto-merge settings")
+
+
+def check_legacy_migration(repo: Repo, publish: str, tracking: str) -> None:
+    """Replace empty legacy reports while preserving commits that change files."""
+    draft = repo.path / "draft.md"
+    repo.git("switch", "--detach", "origin/develop")
+    subject = "Track conflicts merging stable into develop"
+    path = repo.path / "Cargo.toml"
+    path.write_text('version = "0.2.1"\n', encoding="utf-8")
+    repo.git("add", path.name)
+    repo.commit(subject)
+    repo.push(CONFLICT_REF)
+    nonempty = repo.rev()
+    repo.bash(publish, GITHUB_RUN_ID="11", DRAFT_DISARMED="true")
+    require(repo.rev(tracking) == nonempty, "legacy report metadata must not authorize rewriting file changes")
+
+    repo.git("switch", "--detach", "origin/develop")
+    repo.commit(subject)
+    repo.push(CONFLICT_REF)
+    repo.bash(publish, GITHUB_RUN_ID="11")
+    require(repo.rev(tracking) == repo.rev("origin/stable"), "the old empty draft branch must migrate")
+    require(repo.exists("draft-disarmed"), "publication must disable auto-merge")
+    require("Maintainer notes" in draft.read_text(encoding="utf-8"), "migration must preserve the edited description")
+
+
 def check_conflict_refresh(repo: Repo, publish: str, tracking: str) -> None:
     """Protect maintainer files, description edits, and concurrent work."""
-    repo.git("switch", "-qc", "resolution", tracking)
-    repo.email(PERSON_EMAIL)
-    (repo.path / "maintainer.txt").write_text("Maintainer resolution\n", encoding="utf-8")
-    repo.git("add", "maintainer.txt")
-    repo.commit("maintainer work")
-    repo.push(CONFLICT_REF)
-    repo.email(BOT_EMAIL)
-    repo.bash(publish, GITHUB_RUN_ID="11")
-    require(repo.exists("draft-disarmed"), "publication must disable auto-merge")
     draft = repo.path / "draft.md"
-    require("Maintainer notes" in draft.read_text(encoding="utf-8"), "refresh must preserve the edited description")
-    commit = repo.git("log", "-1", "--format=%B", tracking)
-    require("/actions/runs/11" in commit and "Cargo.toml" in commit, "refresh commit must record the latest report")
-    require(repo.rev(f"{tracking}^") == repo.rev(), "refresh must extend the maintainer head")
-    repo.git("diff", "--exit-code", "HEAD", tracking)
+    check_legacy_migration(repo, publish, tracking)
 
-    repo.git("switch", "--detach", tracking)
+    repo.git("switch", "--detach", "origin/stable")
+    repo.commit("new source change")
+    repo.push("stable")
+    body = draft.read_text(encoding="utf-8")
+    repo.bash(publish, GITHUB_RUN_ID="12", DRAFT_DISARMED="true")
+    require(repo.rev(tracking) == repo.rev("origin/stable"), "draft must advance directly to the latest source")
+    require(draft.read_text(encoding="utf-8") == body, "refresh must preserve the draft description")
+
+    repo.git("switch", "--detach", "origin/develop")
     repo.email(PERSON_EMAIL)
-    repo.commit("concurrent maintainer work")
+    repo.git("merge", "--no-commit", "--no-ff", tracking, success=False)
+    repo.git("checkout", "--ours", "--", "Cargo.toml")
+    repo.git("add", "Cargo.toml")
+    repo.commit("resolve the forward merge")
     concurrent = repo.rev()
+    repo.git("switch", "--detach", "origin/stable")
+    repo.commit("another source change")
+    repo.push("stable")
     repo.email(BOT_EMAIL)
     race = repo.path / "race-push"
     race.write_text(concurrent, encoding="utf-8")
-    repo.bash(publish, success=False, GITHUB_RUN_ID="12")
+    repo.bash(publish, success=False, GITHUB_RUN_ID="13")
     require(
         repo.git("--git-dir=remote.git", "rev-parse", CONFLICT_REF) == concurrent,
         "the stale lease must preserve the concurrent push",
     )
     race.unlink()
     repo.git("fetch", "-q", "origin")
+    repo.bash(publish, GITHUB_RUN_ID="14", DRAFT_DISARMED="true")
+    require(repo.rev(tracking) == concurrent, "an open draft must preserve independent maintainer work")
+    repo.push("develop", concurrent)
+    repo.bash(publish, GITHUB_RUN_ID="15", DRAFT_DISARMED="true")
+    require(repo.rev(tracking) == concurrent, "migration must preserve a resolution that already reached develop")
     draft.rename(repo.path / "closed-draft.md")
-    repo.bash(publish, GITHUB_RUN_ID="13")
+    repo.bash(publish, GITHUB_RUN_ID="16")
     require(
         not draft.exists() and repo.rev(tracking) == concurrent, "closed draft with maintainer work must stay closed"
     )
 
     repo.touch("race-create")
     branch = "merge/conflict-create-race"
-    repo.bash(publish, CONFLICT_BRANCH=branch, GITHUB_RUN_ID="14")
+    repo.bash(publish, CONFLICT_BRANCH=branch, GITHUB_RUN_ID="17")
     require(not draft.exists() and repo.exists("withdrawn-draft.md"), "draft with a raced head must be withdrawn")
     created = (repo.path / "created-race-head").read_text(encoding="utf-8")
     require(repo.git("--git-dir=remote.git", "rev-parse", f"refs/heads/{branch}") == created, "preserve the raced head")

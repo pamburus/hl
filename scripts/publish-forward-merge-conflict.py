@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 from typing import TypedDict, cast
 
-from lib.cmd import SHOWN, UTF8, output, try_output, warn
+from lib.cmd import SHOWN, UTF8, output, succeeds, try_output, warn
 
 
 class Head(TypedDict):
@@ -37,9 +37,8 @@ class PullRequest(TypedDict):
     auto_merge: object
 
 
-def report(source: str, target: str, run_url: str, diagnostics: Path) -> str:
+def report(source: str, source_sha: str, target: str, run_url: str, diagnostics: Path) -> str:
     """Describe the attempted merge without embedding diagnostics as Markdown."""
-    source_sha = output("git", "rev-parse", f"origin/{source}").rstrip()
     target_sha = output("git", "rev-parse", f"origin/{target}").rstrip()
     lines = diagnostics.read_bytes().decode(**SHOWN).removesuffix("\n").split("\n")
     paths = "".join(f"    {line}\n" for line in lines)
@@ -56,7 +55,7 @@ def description(conflict_report: str, source: str, target: str, guidelines: str)
     """Add the maintainer handoff to the first report in the draft description."""
     return (
         f"{conflict_report}\n"
-        "Later attempts appear in the draft's **Commits** tab, in the newest tracking commit.\n\n"
+        "See the forward-merge workflow run summaries for later attempts.\n\n"
         "#### Resolve and submit for review\n\n"
         f"Use the [manual forward-merge instructions]({guidelines}). Start a separate branch from the current "
         f"`{target}`, merge `{source}`, resolve and stage the conflicts, and finish the merge with the forward-merge "
@@ -69,12 +68,13 @@ def description(conflict_report: str, source: str, target: str, guidelines: str)
     )
 
 
-def tracking_only(head: str, target: str, subject: str, bot_email: str) -> bool:
-    """A branch without an open draft can be reused only if its unique work is from the publisher."""
+def legacy_tracking_only(head: str, target: str, subject: str, bot_email: str) -> bool:
+    """Recognize old tracking branches whose unique commits are empty reports."""
     revisions = (head, "--not", f"origin/{target}")
     commits = output("git", "log", "--format=%ae %ce %s", *revisions).splitlines()
     paths = output("git", "log", "--format=", "--name-only", "--diff-merges=first-parent", *revisions)
-    return not paths.rstrip("\n") and all(line == f"{bot_email} {bot_email} {subject}" for line in commits)
+    identity = f"{bot_email} {bot_email} {subject}"
+    return bool(commits) and not paths.rstrip("\n") and all(line == identity for line in commits)
 
 
 def create_draft(repo: str, branch: str, target: str, title: str, body: str) -> PullRequest:
@@ -115,8 +115,7 @@ def main() -> None:
     workflow = os.environ["GITHUB_WORKFLOW_SHA"]
     run_url = f"{server}/actions/runs/{os.environ['GITHUB_RUN_ID']}"
     guidelines = f"{server}/blob/{workflow}/docs/guidelines/branches-and-versioning.md#fixes-for-released-lines"
-    subject = f"Track conflicts merging {source} into {target}"
-    conflict_report = report(source, target, run_url, Path(os.environ["RUNNER_TEMP"]) / "forward-merge-conflicts")
+    head = output("git", "rev-parse", f"refs/remotes/origin/{source}").rstrip()
 
     # Qualify the head with its owner so a fork cannot stand in for the tracking draft.
     owner = repo.split("/", 1)[0]
@@ -150,21 +149,19 @@ def main() -> None:
         if not pr["draft"] or pr["head"]["sha"] != previous:
             warn(f"::warning::Tracking PR #{number} is no longer an app draft at the fetched head.")
             return
-    elif previous and not tracking_only(previous, target, subject, os.environ["BOT_EMAIL"]):
-        warn(f"::warning::{branch} contains work outside the target. See the run summary for the conflict.")
-        return
+    if previous and not succeeds("git", "merge-base", "--is-ancestor", previous, head):
+        subject = f"Track conflicts merging {source} into {target}"
+        if not legacy_tracking_only(previous, target, subject, os.environ["BOT_EMAIL"]):
+            warn(f"::warning::{branch} contains work outside the source. See the run summary for the conflict.")
+            return
 
-    # The draft description belongs to anyone editing it. Put updates in empty commits and lease the push.
-    message = f"{subject}\n\n{conflict_report}".rstrip("\n")
-    parent = previous or output("git", "rev-parse", f"origin/{target}").rstrip()
-    head = parent
-    if not previous or output("git", "log", "-1", "--format=%B", parent).rstrip("\n") != message:
+    if head != previous:
         ref = f"refs/heads/{branch}"
-        head = output("git", "commit-tree", f"{parent}^{{tree}}", "-p", parent, "-m", message).rstrip()
         output("git", "push", f"--force-with-lease={ref}:{previous}", "origin", f"{head}:{ref}")
     if pulls:
         return
 
+    conflict_report = report(source, head, target, run_url, Path(os.environ["RUNNER_TEMP"]) / "forward-merge-conflicts")
     body = description(conflict_report, source, target, guidelines)
     created = create_draft(repo, branch, target, f"Resolve conflicts merging {source} into {target}", body)
     if created["head"]["sha"] != head:

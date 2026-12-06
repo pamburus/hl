@@ -44,7 +44,7 @@ A forward merge:
 
 The [forward-merge workflow](../../.github/workflows/forward-merge.yml) merges `stable` into `develop` whenever either moves. It uses the reserved branch `merge/stable-into-develop` and opens an app-authored pull request with auto-merge as a merge commit. CI and Repository Checks run on this pull request. The publishing app needs **Commit statuses: Read and write** to attest the exact head and base before publication. The four required CodeQL jobs report success without scanning an attested automatic PR. Branch and scheduled scans still run. CodeRabbit skips reviews of PRs opened by the publishing app.
 
-When Git reports a conflict that needs a person, the workflow opens or updates a tracking draft from `merge/conflict-stable-into-develop`. Its report records the source and target commits, conflicted paths and workflow run. Auto-merge stays off. The draft description shows the first report, and the **Commits** tab shows later reports in empty tracking commits. Make the merge on your own branch from the current target:
+When Git reports a conflict that needs a person, the workflow opens or updates a tracking draft from `merge/conflict-stable-into-develop`. The draft branch points to the attempted source commit so GitHub can show the incoming changes and any conflicts it detects. The workflow updates the branch as the source advances and preserves independent work on it. Auto-merge stays off. The draft description records the initial attempt, and workflow run summaries report later attempts. Make the merge on your own branch from the current target:
 
 ```bash
 git fetch origin
