@@ -6,7 +6,7 @@ name: Forward Merge
 # moves, and keeps a pull request from it open with auto-merge, which lands it as a merge commit, as forward merges
 # must.
 #
-# When Git reports conflicts that need a person, the job opens a tracking draft on a separate branch.
+# When Git reports conflicts that need a person, the job opens a tracking draft from the source commit.
 # A maintainer resolves conflicts on their own branch and opens a pull request for review.
 
 "on":
@@ -25,7 +25,7 @@ env:
   SOURCE: stable
   TARGET: develop
   BRANCH: merge/stable-into-develop
-  CONFLICT_BRANCH: merge/conflict-stable-into-develop
+  CONFLICT_BRANCH_PREFIX: merge/conflict-stable-into-develop
   BOT_NAME: missionis[bot]
   BOT_EMAIL: 234988995+missionis[bot]@users.noreply.github.com
 
