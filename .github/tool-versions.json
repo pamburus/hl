@@ -1,0 +1,55 @@
+{
+  "cargo-audit": {
+    "datasource": "crate",
+    "package": "cargo-audit",
+    "version": "0.23.0"
+  },
+  "cargo-edit": {
+    "datasource": "crate",
+    "package": "cargo-edit",
+    "version": "0.13.10"
+  },
+  "git-cliff": {
+    "datasource": "crate",
+    "package": "git-cliff",
+    "version": "2.12.0"
+  },
+  "markdownlint-cli2": {
+    "datasource": "npm",
+    "package": "markdownlint-cli2",
+    "version": "0.24.2",
+    "bundled-by": "DavidAnson/markdownlint-cli2-action"
+  },
+  "ruff": {
+    "datasource": "pypi",
+    "package": "ruff",
+    "version": "0.17.6"
+  },
+  "rustfilt": {
+    "datasource": "crate",
+    "package": "rustfilt",
+    "version": "0.2.1"
+  },
+  "taplo": {
+    "datasource": "crate",
+    "package": "taplo-cli",
+    "version": "0.10.0"
+  },
+  "termframe": {
+    "datasource": "github-releases",
+    "package": "pamburus/termframe",
+    "extract-version": "^v(?<version>.*)$",
+    "version": "0.11.1"
+  },
+  "tombi": {
+    "datasource": "pypi",
+    "package": "tombi",
+    "version": "1.11.4"
+  },
+  "typos": {
+    "datasource": "pypi",
+    "package": "typos",
+    "version": "1.53.0",
+    "bundled-by": "crate-ci/typos"
+  }
+}

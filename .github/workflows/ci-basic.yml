@@ -43,12 +43,14 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: Setup taplo
-        uses: uncenter/setup-taplo@b18c8c8302695fe63d6853bc004006215ac52b91 # v2
+        uses: ./.github/actions/setup-tool
+        with:
+          tool: taplo
 
       - name: Setup tombi
-        uses: tombi-toml/setup-tombi@7417bd6e820cf0d4f89d77b48d13ba5d060435bf # v1.11.3
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        uses: ./.github/actions/setup-tool
+        with:
+          tool: tombi
 
       - name: Validate TOML configs and themes with taplo
         run: taplo check
@@ -65,6 +67,7 @@ jobs:
       - name: Check formatting
         run: cargo +nightly fmt --check --verbose --all
 
+      # The action bundles the version of markdownlint-cli2 in .github/tool-versions.json, as scripts/check-tool-versions.py checks.
       - name: markdownlint-cli2-action
         uses: DavidAnson/markdownlint-cli2-action@3ce8f712b5d8f31acd8e201be6d97e3d2bb23eb7 # v25.1.0
 
@@ -126,8 +129,6 @@ jobs:
       contents: read
     env:
       CARGO_TERM_COLOR: never
-      # renovate: datasource=crate depName=cargo-edit
-      CARGO_EDIT_VERSION: "0.13.10"
 
     steps:
       - name: Checkout repository
@@ -147,13 +148,14 @@ jobs:
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: ~/.cargo/bin/cargo-set-version
-          key: cargo-set-version-${{ runner.os }}-${{ runner.arch }}-${{ env.CARGO_EDIT_VERSION }}
+          # The versions file holds the version of cargo-edit, which the key needs before the tool is set up.
+          key: cargo-set-version-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/tool-versions.json') }}
 
-      - name: Install cargo-edit
+      - name: Setup cargo-edit
         if: steps.cargo-edit-cache.outputs.cache-hit != 'true'
-        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        uses: ./.github/actions/setup-tool
         with:
-          tool: cargo-edit@${{ env.CARGO_EDIT_VERSION }}
+          tool: cargo-edit
 
       - name: Cache the generated Git repository and Cargo dependencies
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
@@ -261,13 +263,14 @@ jobs:
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
-          # The tools are pinned in the scripts that run them.
+          # The tools are pinned in the scripts that run them, or in .github/tool-versions.json.
           enable-cache: true
           cache-dependency-glob: |
+            .github/tool-versions.json
             scripts/check-pr-issues.py
             scripts/lint-python.py
             scripts/lint-shell.py
-            scripts/lint-spelling.py
+            scripts/lint-yaml.py
 
       # Check only the prerequisites so each check runs even if another check fails.
       - name: Test issue reference validation
@@ -275,8 +278,16 @@ jobs:
         timeout-minutes: 2
         run: uv run --with-requirements scripts/check-pr-issues.py --script scripts/test-check-pr-issues.py
 
+      # Only sets ruff up, which the next step runs, as the recipe does.
+      - name: Setup ruff
+        id: ruff
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        uses: ./.github/actions/setup-tool
+        with:
+          tool: ruff
+
       - name: Lint Python scripts
-        if: ${{ !cancelled() && steps.uv.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' && steps.ruff.outcome == 'success' }}
         timeout-minutes: 5
         run: scripts/lint-python.py
 
@@ -285,10 +296,20 @@ jobs:
         timeout-minutes: 5
         run: scripts/lint-shell.py
 
-      - name: Check spelling
+      - name: Lint YAML files
         if: ${{ !cancelled() && steps.uv.outcome == 'success' }}
         timeout-minutes: 5
-        run: scripts/lint-spelling.py
+        run: scripts/lint-yaml.py
+
+      # The action bundles the version of typos in .github/tool-versions.json, as the next step checks.
+      - name: Check spelling
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        uses: crate-ci/typos@530a344fe896d73d3051f14d9985d10463c95fba # v1.53.0
+
+      - name: Check the versions of the tools that actions bundle
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' }}
+        timeout-minutes: 2
+        run: scripts/check-tool-versions.py
 
       - name: Check the files that the linters check
         if: ${{ !cancelled() && steps.uv.outcome == 'success' }}
@@ -300,12 +321,24 @@ jobs:
         timeout-minutes: 2
         run: bash build/ci/test-setup-nightly.sh
 
+      - name: Install just
+        id: just
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' }}
+        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        with:
+          tool: just@1.59.0
+
+      - name: Test running tools without installing them
+        if: ${{ !cancelled() && steps.just.outcome == 'success' }}
+        timeout-minutes: 5
+        run: scripts/test-setup-run.py
+
       - name: Setup git-cliff
         id: git-cliff
         if: ${{ !cancelled() && steps.uv.outcome == 'success' }}
-        uses: ./.github/actions/setup-git-cliff
+        uses: ./.github/actions/setup-tool
         with:
-          install-uv: 'false'
+          tool: git-cliff
 
       - name: Check release notes
         if: ${{ !cancelled() && steps.git-cliff.outcome == 'success' }}
@@ -326,10 +359,3 @@ jobs:
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         timeout-minutes: 2
         run: bash build/ci/test-retarget-prs.sh
-
-      - name: Lint YAML files with yamllint
-        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
-        env:
-          # renovate: datasource=pypi depName=yamllint
-          YAMLLINT_VERSION: "1.38.0"
-        run: git ls-files -z -- '*.yml' '*.yaml' .yamllint | xargs -0 pipx run "yamllint==${YAMLLINT_VERSION}" --no-warnings --format github

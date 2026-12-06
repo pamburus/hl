@@ -80,11 +80,10 @@ jobs:
           toolchain: stable
           rustflags: ""
 
-      - name: Install cargo-quickinstall
-        run: cargo install cargo-quickinstall
-
-      - name: Install cargo-edit
-        run: cargo quickinstall --force cargo-edit
+      - name: Setup cargo-edit
+        uses: ./.github/actions/setup-tool
+        with:
+          tool: cargo-edit
 
       - name: Update version in Cargo.toml
         id: update-version
@@ -94,7 +93,9 @@ jobs:
           echo "version=${VERSION?}" >> "$GITHUB_OUTPUT"
 
       - name: Setup git-cliff
-        uses: ./.github/actions/setup-git-cliff
+        uses: ./.github/actions/setup-tool
+        with:
+          tool: git-cliff
 
       - name: Generate release notes
         id: release-notes
@@ -227,9 +228,9 @@ jobs:
           fetch-depth: 0
 
       # For the version of develop after the release.
-      - name: Install cargo-edit
+      - name: Setup cargo-edit
         if: github.ref_name == 'develop'
-        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        uses: ./.github/actions/setup-tool
         with:
           tool: cargo-edit
 

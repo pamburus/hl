@@ -1,0 +1,28 @@
+# Development Tools
+
+These rules apply to the scripts of the repository, the just recipes, and the tools that they and the CI workflows run.
+
+## Scripts
+
+A new script of the repository MUST be a [uv script](../../scripts/README.md#python-scripts), with the Python version and the dependencies it requires pinned in its inline metadata, not a shell script, so that it runs the same on every platform. A new just recipe runs such scripts or plain commands, not a bash script.
+
+The exception is a script that runs where uv is not available, such as [`contrib/bin/regenerate-capnp.sh`](../../contrib/bin/regenerate-capnp.sh), which runs inside `nix shell` with only the tools it needs.
+
+## Tools in CI and Locally
+
+These rules apply to the tools that check or format the files of the repository, such as the linters, to git-cliff, which renders the release notes, and to every other tool that both a just recipe and a CI workflow install, such as cargo-edit, rustfilt and cargo-audit. The Rust toolchain and its components, such as Clippy and rustfmt, come from `rust-toolchain.toml`, or from the latest nightly toolchain for rustfmt, both locally and in CI, and the Nix tools come from `flake.lock`.
+
+When both a just recipe and a CI workflow run such a tool, they MUST run the same version of it on the same files with the same options, so that a local run gives the same result as CI. The files and the options SHOULD come from the configuration file of the tool rather than from the command lines.
+
+- Where the project of the tool publishes an action that can set the tool up without running it, the workflow MUST set the tool up with that action, and then run it the same way as the recipe: with the same script, or with the same command. Such are tombi and ruff.
+- Where the action of the project can only run the tool, the workflow MUST run the tool with it. Such are typos and markdownlint-cli2.
+- Where the action of the project can neither set the tool up for the later steps nor run it as CI needs, the workflow MAY set the tool up and run it with the same script as the recipe. Such are mypy, whose action runs it in an environment without the dependencies of the scripts, while [`scripts/lint-python.py`](../../scripts/lint-python.py) runs it once for each set of them, and git-cliff, whose action runs it once in its own way, while [`scripts/test-release-notes.py`](../../scripts/test-release-notes.py) runs it once for each case. The release workflow sets git-cliff up the same way as that test, so that the test covers the git-cliff that renders the release notes.
+- Where the project of the tool publishes no action, the workflow MAY set it up with a maintained action of another author that takes the version of the tool as an input, or it runs the same script as the recipe.
+- Every action MUST be pinned to the SHA of a commit, with its version in a comment.
+- The version of a tool that an action sets up or runs MUST be defined once, in [`.github/tool-versions.json`](../../.github/tool-versions.json), together with where Renovate finds newer ones. The workflow sets the tool up with [`.github/actions/setup-tool`](../../.github/actions/setup-tool/action.yml), which takes only the name of the tool and passes its version to the action that installs it, and the recipe gets the tool at that version with [`contrib/bin/setup.py`](../../contrib/bin/setup.py) or a script of the repository.
+- An action that takes no version input bundles the version of the tool that its own version decides. Its entry names the action in `bundled-by`, and holds the version that the pinned action bundles, which [`scripts/check-tool-versions.py`](../../scripts/check-tool-versions.py) checks.
+- A tool that the workflow runs with the same script as the recipe is pinned in that script, in its inline metadata, such as yamllint in [`scripts/lint-yaml.py`](../../scripts/lint-yaml.py), or in `.github/tool-versions.json`, such as git-cliff.
+
+## Vendored Files
+
+The linters MUST leave out the files that an installer brings into the repository as they are, such as those of `.specify/`, which spec-kit replaces on upgrades, so that an upgrade does not need them reformatted. A file in such a directory that the repository maintains itself is included by its path.
