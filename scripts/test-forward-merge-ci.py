@@ -1045,6 +1045,7 @@ def check_conflict_merge_heads(repo: Repo, approval_step: str, base: str, stable
     repo.git("switch", "--detach", "-q", head)
     repo.git("merge", "-q", "--no-ff", topic, "-m", "Merge topic over resolution")
     follow_up = repo.rev()
+    extra_parent = repo.git("commit-tree", f"{head}^{{tree}}", "-p", base, "-p", stable, "-p", topic, "-m", "Add topic")
 
     repo.git("switch", "--detach", "-q", stable)
     repo.commit("Stable topic one")
@@ -1052,7 +1053,7 @@ def check_conflict_merge_heads(repo: Repo, approval_step: str, base: str, stable
     repo.git("switch", "--detach", "-q", stable)
     repo.commit("Stable topic two")
     repo.git("merge", "-q", "--no-ff", stable_topic, "-m", "Merge stable topics")
-    for invalid_head in (repo.rev("origin/stable"), follow_up, repo.rev()):
+    for invalid_head in (repo.rev("origin/stable"), follow_up, extra_parent, repo.rev()):
         event(repo, invalid_head, base, CONFLICT_BRANCH, bot=True)
         repo.write("resolution-head.json", invalid_head)
         review(repo, invalid_head)
