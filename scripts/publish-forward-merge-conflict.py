@@ -269,11 +269,11 @@ def main() -> None:
     if created["head"]["sha"] != head:
         # A push can land after our lease check and before GitHub selects the PR head.
         number = created["number"]
-        output("gh", "pr", "close", str(number), "--repo", repo, "--comment", WITHDRAWAL)
         warn(
-            "::warning::Tracking branch changed during publication. "
-            f"Closed tracking PR #{number} and preserved the branch."
+            f"::warning::Tracking branch {branch} changed during publication of PR #{number}. "
+            "If the PR stays open without the withdrawal comment, close it and keep the branch."
         )
+        output("gh", "pr", "close", str(number), "--repo", repo, "--comment", WITHDRAWAL)
         return
     link_predecessor(repo, created, retired)
 

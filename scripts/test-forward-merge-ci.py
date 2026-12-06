@@ -323,6 +323,10 @@ def mock_conflict(args: list[str]) -> None:
 def mock_conflict_close(cwd: Path, draft: Path, number: str, options: list[str]) -> None:
     """Record the withdrawal comment before attempting to close the draft."""
     if options:
+        fail_comment = cwd / "fail-withdrawal-comment"
+        if fail_comment.exists():
+            fail_comment.unlink()
+            sys.exit(1)
         flag, reason = options
         require(flag == "--comment", "unexpected draft close option")
         (cwd / f"withdrawal-{number}").write_text(reason, encoding="utf-8")
@@ -703,21 +707,7 @@ def check_conflict_replacement(repo: Repo, publish: str, tracking: str, resoluti
     repo.write("closed-drafts.json", [fork, merged, old])
     draft.rename(repo.path / "closed-draft.md")
 
-    repo.touch("race-create")
-    repo.touch("fail-close")
-    repo.bash(publish, GITHUB_RUN_ID="16", success=False)
-    require(draft.exists() and repo.exists("withdrawal-8"), "the withdrawal comment must survive a failed close")
-    repo.git("fetch", "-q", "origin")
-    repo.bash(publish, GITHUB_RUN_ID="16", DRAFT_STATE="ready")
-    require(not repo.exists("superseded-comments.json"), "a withdrawn draft must not receive a supersession link")
-    branch = f"{CONFLICT_PREFIX}-16-1"
-    require(
-        not draft.exists() and repo.exists("withdrawn-draft.md"),
-        "a pending withdrawal must close the PR even after it is marked ready",
-    )
-    created = (repo.path / "created-race-head").read_text(encoding="utf-8")
-    require(repo.git("--git-dir=remote.git", "rev-parse", f"refs/heads/{branch}") == created, "preserve the raced head")
-    (repo.path / "race-create").unlink()
+    check_conflict_withdrawal(repo, publish, draft)
 
     repo.touch("fail-link")
     repo.bash(publish, GITHUB_RUN_ID="17", success=False)
@@ -742,6 +732,41 @@ def check_conflict_replacement(repo: Repo, publish: str, tracking: str, resoluti
     require(draft.read_text(encoding="utf-8") == body, "backlink repair must preserve notes above the link")
     require(repo.exists("superseded-comments.json"), "retry must backfill the link from the former draft")
     repo.bash(publish, GITHUB_RUN_ID="19", DRAFT_DISARMED="true")
+
+
+def check_conflict_withdrawal(repo: Repo, publish: str, draft: Path) -> None:
+    """Recover interrupted withdrawals without moving the branch."""
+    repo.touch("race-create")
+    repo.touch("fail-withdrawal-comment")
+    branch = f"{CONFLICT_PREFIX}-16-1"
+    failed = repo.bash(f"{{\n{publish}\n}} 2>&1", GITHUB_RUN_ID="16", success=False)
+    created = (repo.path / "created-race-head").read_text(encoding="utf-8")
+    raced_ref = f"refs/heads/{branch}"
+    require(repo.git("--git-dir=remote.git", "rev-parse", raced_ref) == created, "preserve the raced head")
+    require(draft.exists() and not repo.exists("withdrawal-8"), "a failed comment leaves the PR open without a marker")
+    require(
+        f"Tracking branch {branch} changed during publication of PR #8." in failed
+        and "close it and keep the branch" in failed,
+        "the workflow must identify the PR and branch to recover after a failed comment",
+    )
+    repo.touch("fail-close")
+    repo.bash(
+        "gh pr close 8 --repo owner/test --comment "
+        '"Withdrawn because the branch changed during publication. The branch was preserved."',
+        success=False,
+    )
+    require(draft.exists() and repo.exists("withdrawal-8"), "the withdrawal comment must survive a failed close")
+    repo.bash(publish, GITHUB_RUN_ID="16", DRAFT_STATE="ready", DRAFT_DISARMED="true")
+    require(draft.exists(), "a withdrawal retry needs the current pull request head")
+    repo.git("fetch", "-q", "origin")
+    repo.bash(publish, GITHUB_RUN_ID="16", DRAFT_STATE="ready")
+    require(not repo.exists("superseded-comments.json"), "a withdrawn draft must not receive a supersession link")
+    require(
+        not draft.exists() and repo.exists("withdrawn-draft.md"),
+        "a pending withdrawal must close the PR even after it is marked ready",
+    )
+    require(repo.git("--git-dir=remote.git", "rev-parse", raced_ref) == created, "preserve the raced head")
+    (repo.path / "race-create").unlink()
 
 
 def event(repo: Repo, head: str, base: str, branch: str, *, bot: bool = False, fork: bool = False) -> None:  # noqa: PLR0913 - event varies both actor and source repository
