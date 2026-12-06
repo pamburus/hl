@@ -14,6 +14,8 @@ from typing import TypedDict, cast
 
 from lib.cmd import SHOWN, UTF8, output, succeeds, try_output, warn
 
+REPORT_LOCATION = "See the forward-merge workflow run summaries for later attempts."
+
 
 class Head(TypedDict):
     """The commit GitHub selected as the pull request head."""
@@ -43,28 +45,28 @@ def report(source: str, source_sha: str, target: str, run_url: str, diagnostics:
     lines = diagnostics.read_bytes().decode(**SHOWN).removesuffix("\n").split("\n")
     paths = "".join(f"    {line}\n" for line in lines)
     return (
-        "The forward merge needs manual resolution.\n\n"
-        f"* Source (`{source}`): `{source_sha}`\n"
-        f"* Target (`{target}`): `{target_sha}`\n"
-        f"* [Workflow run]({run_url})\n\n"
-        f"#### Conflicted paths and merge diagnostics\n\n{paths}"
+        f"[View the workflow run]({run_url})\n\n"
+        "<details>\n<summary>Merge diagnostics</summary>\n\n"
+        f"{paths}\n"
+        f"* Source commit for `{source}` is `{source_sha}`.\n"
+        f"* Target commit for `{target}` is `{target_sha}`.\n\n"
+        "</details>\n"
     )
 
 
 def description(conflict_report: str, source: str, target: str, guidelines: str) -> str:
-    """Add the maintainer handoff to the first report in the draft description."""
+    """Put the maintainer's next steps before the technical details."""
     return (
-        f"{conflict_report}\n"
-        "See the forward-merge workflow run summaries for later attempts.\n\n"
-        "#### Resolve and submit for review\n\n"
-        f"Use the [manual forward-merge instructions]({guidelines}). Start a separate branch from the current "
-        f"`{target}`, merge `{source}`, resolve and stage the conflicts, and finish the merge with the forward-merge "
-        "helper.\n\n"
-        f"Open a pull request to `{target}` from your maintainer account. List the resolved files and explain the "
-        "choices. Wait for CodeRabbit, CodeQL, CI, and **Repository Checks / Validation** to pass. "
-        "Obtain approval of the current head from another maintainer and wait for the **Forward Merge / Approval** "
-        "check. "
-        "Land it as a merge commit, then close this tracking draft.\n"
+        f"Changes from `{source}` need a manual merge into `{target}`.\n\n"
+        "### Resolve the conflicts\n\n"
+        f"1. Start a branch from `{target}` and merge `{source}` using the "
+        f"[manual forward-merge instructions]({guidelines}).\n"
+        f"2. Open a PR into `{target}` from your maintainer account. Explain how you resolved the conflicts "
+        "and wait for CodeRabbit, CodeQL, CI, and **Repository Checks / Validation** to pass.\n"
+        "3. Get approval from another maintainer for the latest commit and wait for **Forward Merge / Approval**. "
+        "Choose **Create a merge commit**, then close this draft.\n\n"
+        f"{REPORT_LOCATION}\n\n"
+        f"{conflict_report}"
     )
 
 

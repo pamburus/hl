@@ -524,6 +524,10 @@ def check_conflict_publication(repo: Repo) -> None:
     ):
         require(expected in report, f"draft report must include {expected}")
 
+    require(
+        report.index("### Resolve the conflicts") < report.index("<details>") < report.index("Cargo.toml"),
+        "the draft must show the resolution steps before the collapsible diagnostics",
+    )
     check_conflict_ownership(repo, publish, tracking, report)
     check_conflict_refresh(repo, publish, tracking)
     repo.output.write_text("", encoding="utf-8")
