@@ -148,7 +148,7 @@ clean:
     @rm -f result*
 
 [doc('Run the standard local CI checks')]
-ci: check test lint audit fmt-check check-schema test-release-notes test-forward-merge test-label-resolved-issues test-check-pr-issues test-lint-files test-retarget-prs
+ci: check test lint audit fmt-check check-schema test-release-notes test-forward-merge test-label-resolved-issues test-check-pr-issues test-lint-files test-retarget-prs test-setup-nightly
     @echo "✅ All local CI checks passed"
 
 [doc('Check the release notes that git-cliff makes for each way a change can land')]
@@ -175,6 +175,10 @@ test-lint-files:
 [doc('Check which pull requests the retargeting job closes or moves')]
 test-retarget-prs: (setup "jq")
     @bash build/ci/test-retarget-prs.sh
+
+[doc('Check that formatting setup requires the plain nightly toolchain')]
+test-setup-nightly:
+    @bash build/ci/test-setup-nightly.sh
 
 [doc('Generate code coverage')]
 coverage: (setup "coverage")
