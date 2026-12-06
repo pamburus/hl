@@ -65,6 +65,9 @@ EXPECTED = """
 
 ## Fixed
 
+- Bump foo from 1.0.0 to 1.1.0 in #scope by @ in #81
+- Bump foo from 1.1.0 to 1.2.0 in #other by @ in #82
+- Reject bump foo from 1.0.0 to 2.0.0 in #scope by @ in #63, #64
 - Correct second merged change by @ in #11, #17, #39, #40
 - Correct inner squashed change by @ in #15
 - Crash in pull request with no commits of its own by @ in #27
@@ -81,6 +84,7 @@ EXPECTED = """
 - Crash from earlier release by @ in #18
 - Crash from earlier and this release by @ in #60
 - Correct local branch change
+- Handle input in #tag by @ in #61, #62
 
 ## Performance
 
@@ -95,6 +99,11 @@ EXPECTED = """
 
 - Change develop meanwhile
 - Repair build of outer feature by @ in #36
+
+## Dependencies
+
+- Bump foo from 1.0.0 to 1.2.0 by @ in #65, #66
+- Bump foo from 1.2.0 to 1.3.0 in #scope by @ in #67
 
 
 **Full Changelog**: https://github.com///compare/v0.0.1...v0.0.2"""
@@ -315,6 +324,21 @@ def fix_regressions(repo: Repo) -> None:
     repo.commit("fix: correct local branch change")
     repo.switch("develop")
     repo.merge("topic", "Merge branch 'topic' into develop")
+
+    # Scoped and unscoped subjects that contain part of the rendered PR suffix.
+    repo.commit("fix: handle input in #tag (#61)")
+    repo.commit("fix: crash in input handling (#62)", "Regressed-by: #61")
+    repo.commit("fix(parser): reject bump foo from 1.0.0 to 2.0.0 in #scope (#63)")
+    repo.commit("fix(parser): crash when rejecting a bump (#64)", "Regressed-by: #63")
+
+    # Qualifiers distinguish subjects that otherwise look like dependency bumps.
+    repo.commit("fix(parser): bump foo from 1.0.0 to 1.1.0 in #scope (#81)")
+    repo.commit("fix(parser): bump foo from 1.1.0 to 1.2.0 in #other (#82)")
+
+    # Dependency bumps still combine into a single version range.
+    repo.commit("build(deps): bump foo from 1.0.0 to 1.1.0 (#65)")
+    repo.commit("build(deps): bump foo from 1.1.0 to 1.2.0 (#66)")
+    repo.commit("build(deps): bump foo from 1.2.0 to 1.3.0 in #scope (#67)")
 
 
 def differs(case: str, actual: str) -> bool:
