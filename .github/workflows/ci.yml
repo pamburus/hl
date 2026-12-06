@@ -65,7 +65,10 @@ jobs:
       # The result does not depend on the platform, so one run is enough.
       - name: Lint YAML files with yamllint
         if: runner.os == 'Linux'
-        run: git ls-files -z -- '*.yml' '*.yaml' .yamllint | xargs -0 pipx run yamllint==1.38.0 --no-warnings --format github
+        env:
+          # renovate: datasource=pypi depName=yamllint
+          YAMLLINT_VERSION: "1.38.0"
+        run: git ls-files -z -- '*.yml' '*.yaml' .yamllint | xargs -0 pipx run "yamllint==${YAMLLINT_VERSION}" --no-warnings --format github
 
       - name: Run Check
         run: cargo check --locked --workspace

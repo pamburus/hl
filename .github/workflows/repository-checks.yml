@@ -112,6 +112,11 @@ jobs:
         timeout-minutes: 2
         run: scripts/test-label-resolved-issues.py
 
+      - name: Test the Cargo security updater
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' }}
+        timeout-minutes: 2
+        run: scripts/test-cargo-audit-fix.py
+
       - name: Check pull request retargeting
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         timeout-minutes: 2
