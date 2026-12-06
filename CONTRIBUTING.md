@@ -114,6 +114,7 @@ The project [constitution](.specify/memory/constitution.md) is mandatory and tak
   - lists and references in messages, descriptions, issues and comments
   - what pull request descriptions contain
   - issue references
+- [Development Tools](docs/guidelines/tooling.md): scripts as uv scripts, the same tool versions locally and in CI, and vendored files left out of the linters
 - Maintain product specifications through the Spec Kit workflow. Every change that affects the specifications MUST update them in the same pull request. See [Maintaining specifications](docs/guidelines/specifications.md).
 
 ### Getting Started
@@ -206,15 +207,15 @@ For a performance-sensitive change, run `just bench-compare` once the review has
 
 ## Development Setup
 
-hl is written in Rust. The common tasks are [just](https://just.systems) recipes, which install the tools they need on first use. Run `just` to list them.
+hl is written in Rust. The common tasks are [just](https://just.systems) recipes, which install the tools they need on first use, or run them without installing them where they can, such as the linters of Markdown and YAML files. When they find no way to get a tool other than the prerequisites below, they tell how to install it and exit with status 69. Run `just` to list them.
 
 ### Prerequisites
 
 - [Rust](https://rustup.rs/) via rustup, which picks the toolchain from `rust-toolchain.toml`; formatting additionally uses the nightly toolchain
-- [just](https://just.systems/man/en/packages.html) 1.51 or later
-- [uv](https://docs.astral.sh/uv/getting-started/installation/), which runs the Python scripts of the repository, including the one with which the just recipes install their tools, see [`scripts/README.md`](scripts/README.md#python-scripts)
+- [just](https://just.systems/man/en/packages.html) 1.53.0 or newer
+- [uv](https://docs.astral.sh/uv/getting-started/installation/), which runs the Python scripts of the repository, including the one with which the just recipes install or run their tools, see [`scripts/README.md`](scripts/README.md#python-scripts); the just recipes install it with cargo-binstall if it is missing
 - [GitHub CLI](https://cli.github.com) (`gh`), authenticated with `gh auth login`
-- [jq](https://jqlang.org), used by the pull request retargeting test in `just ci`
+- bash, which the recipes that still run shell scripts need; on Windows, it comes with [Git for Windows](https://gitforwindows.org), see [#2067](https://github.com/pamburus/hl/issues/2067)
 - A Rust-compatible IDE or editor (VS Code with rust-analyzer, IntelliJ IDEA, etc.)
 
 ### Building from Source

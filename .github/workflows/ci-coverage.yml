@@ -39,10 +39,6 @@ jobs:
           - platform: Windows
             os: windows-latest
 
-    env:
-      # renovate: datasource=crate depName=rustfilt
-      RUSTFILT_VERSION: "0.2.1"
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -55,10 +51,10 @@ jobs:
       - name: Setup Rust cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
-      - name: Install coverage tools
-        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+      - name: Setup rustfilt
+        uses: ./.github/actions/setup-tool
         with:
-          tool: rustfilt@${{ env.RUSTFILT_VERSION }}
+          tool: rustfilt
 
       - name: Install uv
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0

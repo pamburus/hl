@@ -48,6 +48,7 @@ from pathlib import Path
 
 from lib.cmd import UTF8, executable
 from lib.git import isolated_env, run_git
+from lib.versions import tool_version
 
 ROOT = Path(__file__).resolve().parent.parent
 PREPROCESSOR = "scripts/cliff-merged-pr.py"
@@ -354,10 +355,7 @@ def differs(case: str, actual: str) -> bool:
 
 def version_note() -> str:
     """Return a note on the version of git-cliff, because another version may render the notes differently."""
-    try:
-        pinned = (ROOT / ".github" / "actions" / "setup-git-cliff" / "version").read_text(encoding="utf-8").strip()
-    except OSError:
-        return "Note: the git-cliff version could not be read from .github/actions/setup-git-cliff/version"
+    pinned = tool_version("git-cliff")
     used = subprocess.run(["git-cliff", "--version"], check=False, capture_output=True, **UTF8).stdout.split()
     if used[1:2] != [pinned]:
         return f"Note: rendered with git-cliff {' '.join(used[1:2])}, while CI and the release workflow use {pinned}"
