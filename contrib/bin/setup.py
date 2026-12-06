@@ -118,7 +118,7 @@ def setup_cargo_nightly() -> None:
     """Install the nightly toolchain."""
     setup_cargo()
     setup_rustup()
-    if "nightly" not in output("rustup", "toolchain", "list"):
+    if not succeeds("rustup", "run", "nightly", "cargo", "--version"):
         print("installing nightly toolchain")
         run("rustup", "toolchain", "install", "nightly")
 

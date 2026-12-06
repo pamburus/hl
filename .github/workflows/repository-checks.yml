@@ -75,6 +75,11 @@ jobs:
         timeout-minutes: 2
         run: scripts/test-lint-files.py
 
+      - name: Test nightly toolchain setup
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' }}
+        timeout-minutes: 2
+        run: bash build/ci/test-setup-nightly.sh
+
       - name: Setup git-cliff
         id: git-cliff
         if: ${{ !cancelled() && steps.uv.outcome == 'success' }}
