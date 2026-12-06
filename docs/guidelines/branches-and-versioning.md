@@ -17,8 +17,9 @@ Choose the target branch by the kind of change.
 * **Product changes.** Make fixes for released behavior on the oldest supported line that needs them, usually `stable`, so that they reach users in the next patch release. Target `develop` with other product changes.
 * **Tooling and development guidelines.** Target `develop` when the change brings no value to `stable` or depends on product changes in `develop`. Examples include the performance gate, stress tests, benchmark comparison, and per-platform coverage, which relies on integration tests in `develop`. Target `stable` with all other tooling and development guideline changes. The forward merge carries them to `develop`.
 * **Dependency updates.** Use these rules for product and tooling dependencies. An update confined to tooling that belongs on `develop` goes to `develop`.
-  * Target `stable` with routine lockfile updates within existing version requirements, GitHub Actions updates, and Nix flake updates. Security updates that fit a patch release and preserve its minimum supported Rust version also go to `stable`, even when they require raising a dependency version requirement in `Cargo.toml`.
-  * Target `develop` with other upgrades to dependency version requirements in `Cargo.toml`, increases to the minimum supported Rust version, and similar requirements bumps. This includes a non-security requirement bump that fixes tooling used on `stable`.
+  * Target `stable` with patch-level Cargo lockfile updates that fit the existing version requirements and pins in its `Cargo.toml` manifests and preserve its minimum supported Rust version. The same limits apply to security updates.
+  * Target `stable` with GitHub Actions and Nix flake updates that apply to that branch.
+  * Target `develop` with Cargo updates that require raising a dependency version requirement, relaxing a pin, or increasing the minimum supported Rust version.
 
 The `master` branch stays the default branch on GitHub, so that tools reading the default branch, such as `cargo binstall --git`, see the latest release. It does not accept pull requests. The release workflow fast-forwards it to each stable release that is newer than the current one. Pull requests opened against it are moved to `develop` automatically.
 
@@ -41,21 +42,27 @@ A forward merge:
 * MUST bump the target's version as described in [Forward merges](#forward-merges) below, unless the version of the source is the same as at the merge base. Every change that can affect the built program bumps the version of its line, so such a merge brings none, and keeps the target's version, as a pull request with such changes would.
 * For `nix/binary-hashes.nix`, keeps the target's side on conflict. The file changes only in releases, so a conflict means an older line was released after the target's release.
 
-The [forward-merge workflow](../../.github/workflows/forward-merge.yml) merges `stable` into `develop` whenever either of them moves: it makes the merge on the branch `merge/stable-into-develop` and keeps a pull request from it open, with auto-merge as a merge commit. When Git reports a conflict that needs a person, the workflow finishes successfully with a notice and lists the conflicts in the run summary. It skips the push and pull request steps. Other errors still fail the job. To resolve a conflict, make the merge as below, on the branch made anew from `develop`, and replace the branch with it, since the merge it has may come from an older `stable`:
+The [forward-merge workflow](../../.github/workflows/forward-merge.yml) merges `stable` into `develop` whenever either moves. It uses the reserved branch `merge/stable-into-develop` and opens an app-authored pull request with auto-merge as a merge commit. Regular CI runs on this pull request. The publishing app needs **Commit statuses: Read and write** to attest the exact head and base before publication. The four required CodeQL jobs report success without scanning an attested automatic PR. Branch and scheduled scans still run. CodeRabbit skips reviews of PRs opened by the publishing app.
+
+When Git reports a conflict that needs a person, the run summary lists the conflicts. Make the merge on your own branch from the current target:
 
 ```bash
 git fetch origin
-git switch -C merge/stable-into-develop origin/develop
+git switch -c merge/manual-stable-into-develop/my-resolution origin/develop
 ./scripts/forward-merge.py origin/stable --into develop
 # After resolving the files it listed
 git add <files>
 ./scripts/forward-merge.py origin/stable --into develop --continue
-git push --force-with-lease=merge/stable-into-develop origin HEAD:merge/stable-into-develop
+git push -u origin HEAD
 ```
 
-If the script reports a conflict without starting a merge, start it with `git merge --no-commit --no-ff origin/stable` on the same branch. Resolve the conflicts Git reports, stage the resolved files, and run the script with `--continue` as above so it sets the versions, rebuilds the lock file and writes the merge commit before you push.
+Replace `<name>` with a unique branch suffix. If the script reports a conflict without starting a merge, start it with `git merge --no-commit --no-ff origin/stable`, then resolve, stage and continue as above.
 
-The workflow keeps the work of a person, a merge or a fix on top of one, while the merge branch contains the current `develop`, and opens the pull request for it, or updates the open one, with auto-merge, as for its own merges. Until that pull request lands, the workflow doesn't merge newer changes of `stable`, so if its checks fail, fix the merge on the branch: amend it, push a fix on top of it, or make it again the same way, and push it. Once `develop` moves, the workflow stops with an error if rebuilding would discard a person’s commit unique to the merge branch. Keep the old head locally, rebuild the merge on the new `develop`, reapply any manual resolutions and fixes, and push with `--force-with-lease`.
+Open the pull request to `develop` from your maintainer account. In the description, list the resolved files and explain what behavior the resolutions preserve or change. Include the applicable [issue declaration](commits.md#issue-references) for the resolution itself. Use `Issue: none` for a pure forward merge. Wait for CodeRabbit, CodeQL, regular CI and approval of the current head from another person with write access. Repository checks also require that approval for PRs whose history brings in commits from `stable`, regardless of the branch name. Use **Create a merge commit** to land it.
+
+If a person pushes to the reserved branch, repository checks block the updated bot PR without an attestation for that head. The workflow disarms and closes the bot PR when it detects an unattested head with work missing from the release lines, preserving the branch. Recover the work on a manual branch. If `develop` has moved, rebuild from its current head and reapply the resolutions. Once the work is safely on the manual branch, remove the reserved branch with a lease so automation can resume.
+
+When deploying the attestation policy for the first time, check that the publishing app can write commit statuses before merging the tooling to `stable`. Pause updates to `develop` until the first attested forward merge installs the new workflow there. Wait for any old forward-merge runs to finish, and resolve or close any remaining app PR before the cutover. Save the reserved head before removing it and move any manual work to a maintainer branch. The push to `stable` starts the new workflow. Retry a failed run from its Actions page. If an update to `develop` starts the old workflow during cutover, let it finish. If it left an unattested reserved head, save that head, move any manual work to a maintainer branch, and remove the reserved branch with a lease. Then rerun the new workflow from `stable`. Watch the first automatic PR for its attestation, required Analyze checks and regular CI. The PR checks load policy from protected `stable`, so this first merge can install the workflow on `develop`.
 
 [`scripts/forward-merge.py`](../../scripts/forward-merge.py) makes such a merge on that branch: it resolves the versions of the crates and `Cargo.lock`, and leaves every other conflict, including one in `nix/binary-hashes.nix`, for a person. See the [scripts](../../scripts/README.md#forward-mergepy-and-test-forward-mergepy).
 

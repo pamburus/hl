@@ -188,6 +188,7 @@ def init(repo: Repo) -> None:
     repo.git("config", "log.showSignature", "true")
     repo.git("add", "-A")
     repo.commit("chore: initial commit")
+    repo.commit("feat: add feature in earlier release (#5)")
     repo.git("tag", "v0.0.1")
 
 
