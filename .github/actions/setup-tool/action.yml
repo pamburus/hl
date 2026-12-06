@@ -40,6 +40,14 @@ runs:
       with:
         tool: ${{ inputs.tool }}@${{ steps.version.outputs.version }}
 
+    # The commit preprocessor of git-cliff runs with uv. It keeps the cache directory of an earlier setup of uv in the job.
+    - name: Install uv for git-cliff
+      if: inputs.tool == 'git-cliff'
+      uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      with:
+        # The preprocessor has no dependencies, so there is nothing to cache.
+        enable-cache: false
+
     # Only sets ruff up, as the recipes run it with their scripts.
     - name: Setup ruff
       if: inputs.tool == 'ruff'

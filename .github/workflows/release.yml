@@ -92,12 +92,6 @@ jobs:
           VERSION=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "${{ github.event.repository.name }}") | .version')
           echo "version=${VERSION?}" >> "$GITHUB_OUTPUT"
 
-      - name: Install uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
-        with:
-          # The commit preprocessor of git-cliff has no dependencies, so there is nothing to cache.
-          enable-cache: false
-
       - name: Setup git-cliff
         uses: ./.github/actions/setup-tool
         with:
