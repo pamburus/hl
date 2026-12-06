@@ -374,16 +374,24 @@ def conflict_pr(branch: str, number: int, *, state: str) -> dict[str, object]:
 def mock_conflict_links(args: list[str]) -> None:
     """Serve the old draft's comments and allow a failed first attempt."""
     comments = Path("superseded-comments.json")
+    instructions = Path("landing-instructions.json")
     match args:
         case ["api", "--paginate", "--slurp", endpoint] if endpoint.startswith("repos/owner/test/issues/"):
             number = endpoint.split("/")[4]
             withdrawal = Path(f"withdrawal-{number}")
             if withdrawal.exists():
                 print(json.dumps([[{"user": {"login": "test[bot]"}, "body": withdrawal.read_text(encoding="utf-8")}]]))
+            elif number == "17" and instructions.exists():
+                print(instructions.read_text(encoding="utf-8"))
             elif number == "2" and comments.exists():
                 print(json.dumps([json.loads(comments.read_text(encoding="utf-8"))]))
             else:
                 print("[]")
+        case ["api", "--method", "POST", "repos/owner/test/issues/17/comments", "-f", body]:
+            require(not instructions.exists(), "refresh must not duplicate the landing instructions")
+            instructions.write_text(
+                json.dumps([[{"user": {"login": "test[bot]"}, "body": body.removeprefix("body=")}]]), encoding="utf-8"
+            )
         case ["api", "--method", "POST", "repos/owner/test/issues/2/comments", "-f", body]:
             require(body == "body=Superseded by #9.", "the former draft must link to its replacement")
             failure = Path("fail-link")
@@ -635,6 +643,12 @@ def check_legacy_migration(repo: Repo, publish: str, tracking: str) -> None:
     """Replace empty legacy reports while preserving commits that change files."""
     draft = repo.path / "draft.md"
     draft_branch = repo.path / "draft-branch"
+    draft_number = repo.path / "draft-number"
+    original_number = draft_number.read_text(encoding="utf-8")
+    original_body = draft.read_text(encoding="utf-8")
+    legacy_body = "Open a PR into `develop` from your maintainer account.\n\nMaintainer notes\n"
+    draft.write_text(legacy_body, encoding="utf-8")
+    draft_number.write_text("17", encoding="utf-8")
     draft_branch.write_text(CONFLICT_PREFIX, encoding="utf-8")
     original_head = repo.rev(tracking)
     legacy_ref = f"refs/heads/{CONFLICT_PREFIX}"
@@ -656,9 +670,18 @@ def check_legacy_migration(repo: Repo, publish: str, tracking: str) -> None:
     repo.bash(publish, GITHUB_RUN_ID="11")
     require(repo.rev(legacy_tracking) == repo.rev("origin/stable"), "the fixed-name draft must migrate in place")
     require(repo.exists("draft-disarmed"), "publication must disable auto-merge")
-    require("Maintainer notes" in draft.read_text(encoding="utf-8"), "migration must preserve the edited description")
+    repo.bash(publish, GITHUB_RUN_ID="12", DRAFT_DISARMED="true")
+    require(
+        draft.read_text(encoding="utf-8") == legacy_body + "\nMaintainer notes\n",
+        "migration must preserve the edited description and concurrent notes",
+    )
+    instructions = json.loads((repo.path / "landing-instructions.json").read_text(encoding="utf-8"))[0][0]["body"]
+    for expected in ("Use this pull request", "Keep auto-merge off", "/blob/stable/"):
+        require(expected in instructions, f"the existing draft's correction must include {expected}")
 
     require(repo.rev(tracking) == original_head, "refresh must not move the separate incident branch")
+    draft.write_text(original_body, encoding="utf-8")
+    draft_number.write_text(original_number, encoding="utf-8")
     draft_branch.write_text(CONFLICT_BRANCH, encoding="utf-8")
 
 
@@ -992,6 +1015,12 @@ def check_conflict_merge_heads(repo: Repo, approval_step: str, base: str, stable
     repo.bash(approval_step, success=False)
     event(repo, head, base, CONFLICT_BRANCH, bot=True, fork=True)
     repo.bash(approval_step, success=False)
+    event(repo, head, base, CONFLICT_BRANCH, bot=True)
+    event_data = json.loads((repo.path / "event.json").read_text(encoding="utf-8"))
+    event_data["pull_request"]["user"]["id"] = 999
+    repo.write("event.json", event_data)
+    failure = repo.bash(approval_step, success=False)
+    require("A maintainer must open" in failure, "only the publishing app may use the conflict PR exception")
 
     # A signed follow-up merge cannot replace the signed resolution.
     repo.commit("topic")

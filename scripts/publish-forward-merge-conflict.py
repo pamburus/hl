@@ -173,6 +173,20 @@ def previous_incident(repo: str, retired: set[int]) -> int | None:
     )
 
 
+def announce_manual_landing(repo: str, pr: PullRequest, target: str, guidelines: str) -> None:
+    """Correct the old generated instructions while preserving the edited description."""
+    if f"Open a PR into `{target}` from your maintainer account." not in (pr["body"] or ""):
+        return
+    number = pr["number"]
+    message = (
+        "Use this pull request to land the signed conflict resolution. Keep auto-merge off and follow the "
+        f"[current manual forward-merge instructions]({guidelines}). "
+        "This supersedes the landing steps in the draft description."
+    )
+    if message not in app_comments(repo, number):
+        output("gh", "api", "--method", "POST", f"repos/{repo}/issues/{number}/comments", "-f", f"body={message}")
+
+
 def link_predecessor(repo: str, pr: PullRequest, retired: set[int]) -> None:
     """Link back from the old PR once, including after a failed publication retry."""
     if pr["user"]["login"] != os.environ["BOT_NAME"]:
@@ -237,7 +251,8 @@ def main() -> None:
     workflow = os.environ["GITHUB_WORKFLOW_SHA"]
     run_id = os.environ["GITHUB_RUN_ID"]
     run_url = f"{server}/actions/runs/{run_id}"
-    guidelines = f"{server}/blob/{workflow}/docs/guidelines/branches-and-versioning.md#fixes-for-released-lines"
+    guidelines_path = "docs/guidelines/branches-and-versioning.md#fixes-for-released-lines"
+    guidelines = f"{server}/blob/{workflow}/{guidelines_path}"
     head = output("git", "rev-parse", f"refs/remotes/origin/{source}").rstrip()
     drafts = conflict_drafts(repo, target, prefix)
     active = [pr for pr in drafts if pr["state"] == "open"]
@@ -252,6 +267,8 @@ def main() -> None:
     retired = retired_drafts(drafts)
     if active and not refreshable_draft(repo, active[0], previous, retired):
         return
+    if active:
+        announce_manual_landing(repo, active[0], target, f"{server}/blob/{source}/{guidelines_path}")
     if not branch_can_advance(branch, previous, head, source, target):
         return
 
