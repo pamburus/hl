@@ -109,11 +109,11 @@ Regressed-by: #N
 Closes: #M
 ```
 
-For a `fix` commit, the release notes list its pull request on the line of pull request N instead of on a line of its own, because users of releases never saw the regression. If N is not part of the same release, the fix gets its own line as usual. So does a fix when following the `Regressed-by` footers back from it never leads to a pull request with a commit that is not such a fix, as when a fix names itself or two fixes name each other.
+The release notes start with lines for commits other than fixes whose `Regressed-by` footers all name pull requests in the current release. This gives a fix its own line if any named cause is outside the release. Starting from those lines, the notes link each regression fix through its in-release causes, following chains of fixes as needed. A fix with only in-release causes gets its own line if it cannot be linked this way, as when a fix names only itself or two fixes only name each other.
 
 When the introducing commit came through nested pull requests, such as a pull request merged into a feature branch that another pull request then landed, N is the innermost one: the pull request the commit was first merged or squashed into. The release notes give the commit that number, so the outer pull request matches only if it has commits of its own.
 
-Because the fix gets no line of its own, a commit with a `Regressed-by` footer MUST contain only the fix of that regression. Other changes go to their own pull requests. An internal regression repair MAY include the footer with its appropriate commit type, such as `build`. It keeps its own line in the release notes and is also linked from pull request N when both appear in the same release. So does every other commit of a pull request landed as a merge commit, which the release notes list one by one.
+Because the fix can be folded into another line, a commit with `Regressed-by` footers MUST contain only fixes for the named regressions. Other changes go to their own pull requests. An internal regression repair MAY include the footer with its appropriate commit type, such as `build`. It keeps its own line in the release notes and is also linked from pull request N when both appear in the same release. So does every other commit of a pull request landed as a merge commit, which the release notes list one by one.
 
 Until the release, the `resolved` label marks open issues that commits on a release line close. To keep it accurate:
 

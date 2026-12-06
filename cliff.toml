@@ -73,11 +73,9 @@ body = """
     {%- endif -%}
 {% endmacro -%}
 
-{#- A commit with a `Regressed-by: #N` footer, where pull request N is in this release, is listed on the line of
-    pull request N. A fix gets no line of its own; any other commit keeps its line, so that its change is not lost.
-    That includes the other commits of a fix pull request landed as a merge commit. A fix keeps its line too when
-    following the footers back from it never leads to a pull request with a commit that is no such fix, as with a fix
-    that names itself or fixes that name each other. -#}
+{#- Start with lines for commits other than fixes with exclusively in-release causes. Join regression fixes to
+    those lines through their in-release causes. A fix that joins no line also keeps its own entry, as with a fix
+    that names only itself or fixes that only name each other. -#}
 {%- set_global release_prs = [] -%}
 {%- for commit in commits -%}
     {%- set pr_num = self::pr_of(message=commit.message) -%}
@@ -85,27 +83,34 @@ body = """
         {%- set_global release_prs = release_prs | concat(with=pr_num) -%}
     {%- endif -%}
 {%- endfor -%}
-{#- Each item of causes is "<cause>><fix>", and each item of fix_causes is "<commit id>:<cause>><fix>" for a fix.
-    The pull requests of the commits that are no fixes start the list of those that reach a line. -#}
+{#- Each item of causes is "<cause>><fix>". Each item of fix_causes is "<commit id>:<cause>><fix>" for a fix
+    eligible to be folded into a cause's line. The other commits' pull requests seed reached. -#}
 {%- set_global causes = [] -%}
 {%- set_global fix_causes = [] -%}
 {%- set_global reached = [] -%}
 {%- for commit in commits -%}
     {%- set fix_pr = self::pr_of(message=commit.message) -%}
     {%- if fix_pr != "" -%}
-        {%- set_global is_fix = false -%}
+        {%- set_global commit_fix_causes = [] -%}
+        {%- set_global has_outside_cause = false -%}
         {%- for footer in commit.footers | default(value=[]) -%}
-            {%- set cause = footer.value | trim -%}
-            {%- if footer.token == "Regressed-by" and cause in release_prs -%}
-                {%- set_global causes = causes | concat(with=cause ~ ">" ~ fix_pr) -%}
-                {%- if commit.group is containing("Fixed") -%}
-                    {%- set_global fix_causes = fix_causes | concat(with=commit.id ~ ":" ~ cause ~ ">" ~ fix_pr) -%}
-                    {%- set_global is_fix = true -%}
+            {%- if footer.token == "Regressed-by" -%}
+                {%- set cause = footer.value | trim -%}
+                {%- if cause in release_prs -%}
+                    {%- set edge = cause ~ ">" ~ fix_pr -%}
+                    {%- set_global causes = causes | concat(with=edge) -%}
+                    {%- if commit.group is containing("Fixed") -%}
+                        {%- set_global commit_fix_causes = commit_fix_causes | concat(with=commit.id ~ ":" ~ edge) -%}
+                    {%- endif -%}
+                {%- else -%}
+                    {%- set_global has_outside_cause = true -%}
                 {%- endif -%}
             {%- endif -%}
         {%- endfor -%}
-        {%- if not is_fix -%}
+        {%- if has_outside_cause or commit_fix_causes | length == 0 -%}
             {%- set_global reached = reached | concat(with=fix_pr) -%}
+        {%- else -%}
+            {%- set_global fix_causes = fix_causes | concat(with=commit_fix_causes) -%}
         {%- endif -%}
     {%- endif -%}
 {%- endfor -%}
