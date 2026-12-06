@@ -55,7 +55,7 @@ EXPECTED = """
 
 ## Added
 
-- Added squashed feature by @ in #10, #16, #35, #28, #29
+- Added squashed feature by @ in #10, #16, #35, #60, #28, #29
 - Added first merged feature by @ in #11, #17, #39, #40
 - Added outer feature by @ in #13, #36, #20
 - Added inner merged feature by @ in #14, #19
@@ -79,6 +79,7 @@ EXPECTED = """
 - Correct release-line merged change by @ in #24
 - Correct release-line direct change by @ in #22
 - Crash from earlier release by @ in #18
+- Crash from earlier and this release by @ in #60
 - Correct local branch change
 
 ## Performance
@@ -305,6 +306,9 @@ def fix_regressions(repo: Repo) -> None:
 
     # A squashed fix of a regression from a pull request in an earlier release.
     repo.commit("fix: crash from earlier release (#18)", "Regressed-by: #5")
+
+    # A fix with both causes keeps its own line and is linked from the in-release cause.
+    repo.commit("fix: crash from earlier and this release (#60)", "Regressed-by: #5", "Regressed-by: #10")
 
     # A branch merged without a pull request.
     repo.switch("-c", "topic")
