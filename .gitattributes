@@ -40,7 +40,7 @@ src/cli.rs                                   review=high
 
 # Release and branch automation: workflows that publish releases, push to branches or run on privileged triggers
 # (pull_request_target, workflow_run), and the actions and scripts they run
-.github/actions/setup-git-cliff/**           review=high
+.github/actions/setup-tool/**                review=high
 .github/workflows/auto-merge-dependabot.yml  review=high
 .github/workflows/build.yml                  review=high
 .github/workflows/label-resolved-issues.yml  review=high
