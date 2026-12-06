@@ -213,6 +213,7 @@ def main() -> int:
     next_check = time.monotonic()
 
     while True:
+        started = time.monotonic()
         info = query(args.pr)
         if info is not None:
             waiter.url = info["url"]
@@ -224,7 +225,7 @@ def main() -> int:
                 return status
 
         # An event triggers an earlier check but does not move the schedule.
-        if time.monotonic() >= next_check:
+        if started >= next_check:
             next_check = time.monotonic() + interval
             interval = min(interval * 2, MAX_INTERVAL)
         if not waiter.wait(next_check):
