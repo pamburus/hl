@@ -1,0 +1,45 @@
+name: Forward Merge
+
+on:
+  pull_request:
+    branches: [develop]
+    types: [opened, reopened, synchronize, edited, ready_for_review]
+  pull_request_review:
+    types: [submitted, dismissed]
+
+permissions:
+  contents: read
+  pull-requests: read
+  statuses: read
+
+defaults:
+  run:
+    shell: bash -euo pipefail {0}
+
+jobs:
+  approval:
+    # GitHub reports skipped jobs before resolving expressions in their names.
+    # The quoted skip label must stay distinct from the required Approval context.
+    name: ${{ 'Approval' }}
+    if: github.event.pull_request.base.ref == 'develop'
+    runs-on: ubuntu-latest
+    concurrency:
+      # Keep one run active and at most one pending for this revision.
+      group: forward-merge-approval-${{ github.event.pull_request.number }}-${{ github.sha }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check forward-merge review requirements
+        run: |
+          # Load both policy scripts from stable, even when the forward merge modifies them.
+          policy="$(mktemp -d)"
+          git archive refs/remotes/origin/stable build/ci/check-forward-merge-review.sh \
+            build/ci/verified-forward-merge.sh | tar -x -C "$policy"
+          bash "$policy/build/ci/check-forward-merge-review.sh"
+        env:
+          GH_TOKEN: ${{ github.token }}

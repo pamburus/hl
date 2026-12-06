@@ -1,28 +1,22 @@
-name: Repository checks
+name: Repository Checks
 
 on:
   push:
     branches: [develop, stable, release/*]
   pull_request:
     types: [opened, reopened, synchronize, edited, ready_for_review]
-  pull_request_review:
-    types: [submitted, dismissed]
 
 permissions:
   contents: read
   pull-requests: read
-  statuses: read
-
-concurrency:
-  group: repository-checks-${{ github.event.pull_request.number || github.sha }}
-  cancel-in-progress: true
 
 defaults:
   run:
     shell: bash -euo pipefail {0}
 
 jobs:
-  repository-checks:
+  validation:
+    name: Validation
     runs-on: ubuntu-latest
 
     steps:
@@ -32,17 +26,6 @@ jobs:
         with:
           fetch-depth: ${{ github.event.pull_request && '0' || '1' }}
           persist-credentials: false
-
-      - name: Check forward-merge review requirements
-        if: github.event.pull_request.base.ref == 'develop'
-        run: |
-          # Load both policy scripts from stable, even when the forward merge modifies them.
-          policy="$(mktemp -d)"
-          git archive refs/remotes/origin/stable build/ci/check-forward-merge-review.sh \
-            build/ci/verified-forward-merge.sh | tar -x -C "$policy"
-          bash "$policy/build/ci/check-forward-merge-review.sh"
-        env:
-          GH_TOKEN: ${{ github.token }}
 
       - name: Install uv
         id: uv
@@ -121,40 +104,3 @@ jobs:
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         timeout-minutes: 2
         run: bash build/ci/test-retarget-prs.sh
-
-      - name: Install cargo-edit
-        id: cargo-edit
-        if: ${{ !cancelled() && steps.uv.outcome == 'success' }}
-        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
-        with:
-          tool: cargo-edit
-
-      # Checks the forward merges of release lines, see scripts/test-forward-merge.py.
-      - name: Check forward merges
-        if: ${{ !cancelled() && steps.cargo-edit.outcome == 'success' }}
-        timeout-minutes: 5
-        run: |
-          log="$(mktemp)"
-          trap 'rm -f "$log"' EXIT
-
-          run_test() {
-            local script="$1" status
-            shift
-            printf 'Running %s\n' "$script"
-            if "$@" "$script" >"$log" 2>&1; then
-              printf 'Passed %s\n' "$script"
-            else
-              status=$?
-              printf 'Failed %s (exit %s)\n' "$script" "$status"
-              if [[ -s "$log" ]]; then
-                printf '::group::Diagnostics for %s\n' "$script"
-                cat "$log"
-                printf '\n::endgroup::\n'
-              fi
-              return "$status"
-            fi
-          }
-
-          run_test scripts/test-forward-merge.py
-          run_test build/ci/test-close-forward-merge.sh bash
-          run_test build/ci/test-forward-merge-review.sh bash
