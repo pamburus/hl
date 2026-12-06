@@ -78,16 +78,18 @@ fn init_cargo_package(dir: &Path, with_workspace_crate: bool) {
     }
 }
 
+const GIT_ENV_OVERRIDES: &[&str] = &[
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+];
+
 /// Runs a `git` command in `dir` with inherited repo environment overrides stripped.
 fn git(dir: &Path, args: &[&str]) -> String {
     let mut command = Command::new("git");
-    for var in [
-        "GIT_DIR",
-        "GIT_WORK_TREE",
-        "GIT_INDEX_FILE",
-        "GIT_OBJECT_DIRECTORY",
-        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-    ] {
+    for var in GIT_ENV_OVERRIDES {
         command.env_remove(var);
     }
     let output = command.current_dir(dir).args(args).output().unwrap();
@@ -128,8 +130,12 @@ fn plain_cargo_build_version(dir: &Path, target_dir: &Path) -> String {
         "RUSTFLAGS",
         "CARGO_ENCODED_RUSTFLAGS",
         "CARGO_TARGET_DIR",
+        "CARGO_BUILD_TARGET",
         "LLVM_PROFILE_FILE",
-    ] {
+    ]
+    .into_iter()
+    .chain(GIT_ENV_OVERRIDES.iter().copied())
+    {
         build.env_remove(var);
     }
     let status = build
