@@ -40,6 +40,7 @@ jobs:
       # only required for workflows in private repositories
       actions: read
       contents: read
+      statuses: read
 
     strategy:
       fail-fast: false
@@ -65,6 +66,23 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # Keep each required Analyze check successful on an attested PR. Push and scheduled scans always run.
+      - name: Check for a verified automatic forward merge
+        id: forward-merge
+        if: >-
+          github.event.pull_request.base.ref == 'develop' &&
+          github.event.pull_request.head.ref == 'merge/stable-into-develop'
+        shell: bash
+        run: |
+          # Shared policy lands on protected stable first, including when this PR installs it on develop.
+          if git fetch --no-tags --depth=1 origin refs/heads/stable &&
+             policy="$(git show FETCH_HEAD:build/ci/verified-forward-merge.sh)" &&
+             bash -c "$policy"; then
+            echo "verified=true" >> "$GITHUB_OUTPUT"
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+
       # Add any setup steps before running the `github/codeql-action/init` action.
       # This includes steps like installing compilers or runtimes (`actions/setup-node`
       # or others). This is typically only required for manual builds.
@@ -73,6 +91,7 @@ jobs:
 
       # Initializes the CodeQL tools for scanning.
       - name: Initialize CodeQL
+        if: steps.forward-merge.outputs.verified != 'true'
         uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           languages: ${{ matrix.language }}
@@ -91,7 +110,7 @@ jobs:
       # ℹ️ Command-line programs to run using the OS shell.
       # 📚 See https://docs.github.com/en/actions/using-workflows/workflow-syntax-for-github-actions#jobsjob_idstepsrun
       - name: Run manual build steps
-        if: matrix.build-mode == 'manual'
+        if: steps.forward-merge.outputs.verified != 'true' && matrix.build-mode == 'manual'
         shell: bash
         run: |
           echo 'If you are using a "manual" build mode for one or more of the' \
@@ -102,6 +121,7 @@ jobs:
           exit 1
 
       - name: Perform CodeQL Analysis
+        if: steps.forward-merge.outputs.verified != 'true'
         uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           category: "/language:${{matrix.language}}"

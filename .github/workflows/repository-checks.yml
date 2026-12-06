@@ -5,9 +5,13 @@ on:
     branches: [develop, stable, release/*]
   pull_request:
     types: [opened, reopened, synchronize, edited, ready_for_review]
+  pull_request_review:
+    types: [submitted, dismissed]
 
 permissions:
   contents: read
+  pull-requests: read
+  statuses: read
 
 concurrency:
   group: repository-checks-${{ github.event.pull_request.number || github.sha }}
@@ -26,8 +30,22 @@ jobs:
         id: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
+          fetch-depth: ${{ github.event.pull_request && '0' || '1' }}
           persist-credentials: false
+
+      - name: Check forward-merge review requirements
+        if: >-
+          github.event.pull_request.base.ref == 'develop' &&
+          (github.event.pull_request.head.ref == 'merge/stable-into-develop' ||
+           startsWith(github.event.pull_request.head.ref, 'merge/manual-stable-into-develop/'))
+        run: |
+          # Load both policy scripts from stable, even when the forward merge modifies them.
+          policy="$(mktemp -d)"
+          git archive refs/remotes/origin/stable build/ci/check-forward-merge-review.sh \
+            build/ci/verified-forward-merge.sh | tar -x -C "$policy"
+          bash "$policy/build/ci/check-forward-merge-review.sh"
+        env:
+          GH_TOKEN: ${{ github.token }}
 
       - name: Install uv
         id: uv
@@ -46,7 +64,7 @@ jobs:
       - name: Check issue references and follow-up actions
         if: >-
           ${{ !cancelled() && steps.uv.outcome == 'success' &&
-              github.event_name == 'pull_request' &&
+              github.event.pull_request &&
               github.event.pull_request.user.type != 'Bot' }}
         run: scripts/check-pr-issues.py
 
@@ -116,3 +134,4 @@ jobs:
         run: |
           scripts/test-forward-merge.py
           bash build/ci/test-close-forward-merge.sh
+          bash build/ci/test-forward-merge-review.sh
