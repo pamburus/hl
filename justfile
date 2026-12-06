@@ -204,8 +204,11 @@ check-schema: (setup "schema")
 # the result identical everywhere rather than depending on what happens to be installed locally. The
 # Rust toolchain comes from the same place because the fallback container has none; a machine with
 # `nix` installed uses it directly, one without falls back to Docker.
+# Keep Docker's Cargo artifacts off the bind mount, where rustc can intermittently fail to read them.
+capnp-nix-docker := nix-docker-base + "-e CARGO_TARGET_DIR=/tmp/cargo-capnp " + nix-docker-image + " "
+
 [doc("Regenerate the Cap'n Proto bindings with the pinned compiler")]
-regenerate-capnp: (run-nix "shell" "--inputs-from" "path:." "nixpkgs#capnproto" "nixpkgs#cargo" "nixpkgs#rustc" "nixpkgs#gcc" "--command" "contrib/bin/regenerate-capnp.sh")
+regenerate-capnp: (nix-run-local-or-docker capnp-nix-docker "nix" "shell" "--inputs-from" "path:." "nixpkgs#capnproto" "nixpkgs#cargo" "nixpkgs#rustc" "nixpkgs#gcc" "--command" "contrib/bin/regenerate-capnp.sh")
 
 [doc('Install binary and man pages')]
 install: (setup "build") install-man-pages
