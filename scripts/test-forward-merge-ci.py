@@ -399,6 +399,7 @@ def mock_conflict_links(args: list[str]) -> None:
         case ["api", "--method", "POST", endpoint, "-f", body] if endpoint in (
             "repos/owner/test/issues/17/comments",
             "repos/owner/test/issues/18/comments",
+            "repos/owner/test/issues/19/comments",
         ):
             instructions = Path(f"landing-instructions-{endpoint.split('/')[4]}.json")
             require(not instructions.exists(), "refresh must not duplicate the landing instructions")
@@ -617,7 +618,7 @@ def check_conflict_publication(repo: Repo) -> None:
         "Push the signed resolution to this draft's branch",
         "keep auto-merge off",
         "Wait for CodeQL and CI, including `Test / Other`, to pass.",
-        "PR / Approve",
+        "Review the resolution and wait for `PR / Approve`",
     ):
         require(expected in report, f"draft report must include {expected}")
 
@@ -626,7 +627,7 @@ def check_conflict_publication(repo: Repo) -> None:
         "the draft must show the resolution steps before the collapsible diagnostics",
     )
     require(
-        report.index("Get approval") < report.index("`PR / Approve`") < report.index("Create a merge commit"),
+        report.index("Review the resolution") < report.index("`PR / Approve`") < report.index("Create a merge commit"),
         "the draft must place the approval check between the review and the merge",
     )
     check_conflict_ownership(repo, publish, tracking, report)
@@ -697,12 +698,16 @@ def check_legacy_migration(repo: Repo, publish: str, tracking: str) -> None:
 
     require(repo.rev(tracking) == original_head, "refresh must not move the separate incident branch")
     draft_branch.write_text(CONFLICT_BRANCH, encoding="utf-8")
-    draft_number.write_text("18", encoding="utf-8")
-    previous_body = "Open a PR into `develop` from your maintainer account.\n\nMaintainer notes\n"
-    draft.write_text(previous_body, encoding="utf-8")
-    repo.bash(publish, GITHUB_RUN_ID="12", DRAFT_DISARMED="true")
-    check_landing_instructions(repo, 18)
-    require(draft.read_text(encoding="utf-8") == previous_body, "refresh must preserve the edited description")
+    for number, obsolete in (
+        (18, "Open a PR into `develop` from your maintainer account."),
+        (19, "Get approval from another maintainer for the latest commit and wait for `PR / Approve`."),
+    ):
+        draft_number.write_text(str(number), encoding="utf-8")
+        previous_body = f"{obsolete}\n\nMaintainer notes\n"
+        draft.write_text(previous_body, encoding="utf-8")
+        repo.bash(publish, GITHUB_RUN_ID="12", DRAFT_DISARMED="true")
+        check_landing_instructions(repo, number)
+        require(draft.read_text(encoding="utf-8") == previous_body, "refresh must preserve the edited description")
 
     draft.write_text(original_body, encoding="utf-8")
     draft_number.write_text(original_number, encoding="utf-8")
@@ -990,7 +995,7 @@ def check_protected_checkout(repo: Repo, approval_step: str, scripts: Path) -> N
 
 
 def check_conflict_approval(repo: Repo, approval_step: str, base: str, stable: str, head: str) -> None:
-    """The original app PR requires a signed resolution and an independent approval."""
+    """The original app PR can land a signed resolution with auto-merge off and no reviews."""
     repo.write("live-pr.json", {"auto_merge": None})
     repo.write("resolution-head.json", head)
     resolution = {
@@ -999,25 +1004,15 @@ def check_conflict_approval(repo: Repo, approval_step: str, base: str, stable: s
         "committer": {"id": 789, "type": "User"},
     }
     repo.write("resolution.json", resolution)
+    repo.write("reviews.json", [[]])
     check_conflict_merge_heads(repo, approval_step, base, stable, head)
 
     event(repo, head, base, CONFLICT_BRANCH, bot=True)
     repo.write("resolution-head.json", head)
-    review(repo, head)
-    for field, value in (
-        ("commit", {"verification": {"verified": False}}),
-        ("author", {"id": 456, "type": "User"}),
-        ("committer", {"id": 456, "type": "User"}),
-    ):
-        repo.write("resolution.json", {**resolution, field: value})
-        repo.bash(approval_step, success=False)
+    repo.write("resolution.json", {**resolution, "commit": {"verification": {"verified": False}}})
+    failure = repo.bash(approval_step, success=False)
+    require("GitHub-verified signed resolution" in failure, "approval must reject an unverified resolution")
     repo.write("resolution.json", resolution)
-    review(repo, base)
-    repo.bash(approval_step, success=False)
-    review(repo, head)
-    repo.write("permission.json", {"permission": "read"})
-    repo.bash(approval_step, success=False)
-    repo.write("permission.json", {"permission": "write"})
     repo.write("live-pr.json", {"auto_merge": {"merge_method": "merge"}})
     failure = repo.bash(approval_step, success=False)
     require("Disable auto-merge" in failure, "approval must reject auto-merge enabled after the event")
@@ -1027,7 +1022,6 @@ def check_conflict_approval(repo: Repo, approval_step: str, base: str, stable: s
 
 def check_conflict_merge_heads(repo: Repo, approval_step: str, base: str, stable: str, head: str) -> None:
     """Recognize the resolution merge in either parent order, on either app conflict branch."""
-    review(repo, head)
     event(repo, head, base, CONFLICT_BRANCH, bot=True)
     repo.bash(approval_step)
 
@@ -1036,12 +1030,10 @@ def check_conflict_merge_heads(repo: Repo, approval_step: str, base: str, stable
     repo.git("merge", "-q", "--no-ff", base, "-m", "Resolve from the stable side")
     stable_first = repo.rev()
     repo.write("resolution-head.json", stable_first)
-    review(repo, stable_first)
     event(repo, stable_first, base, CONFLICT_PREFIX, bot=True)
     repo.bash(approval_step)
 
     repo.write("resolution-head.json", head)
-    review(repo, head)
     event(repo, head, base, "merge/conflict-stable-into-develop-unrelated", bot=True)
     repo.bash(approval_step, success=False)
     event(repo, head, base, CONFLICT_BRANCH, bot=True, fork=True)
@@ -1070,7 +1062,6 @@ def check_conflict_merge_heads(repo: Repo, approval_step: str, base: str, stable
     for invalid_head in (repo.rev("origin/stable"), follow_up, extra_parent, repo.rev()):
         event(repo, invalid_head, base, CONFLICT_BRANCH, bot=True)
         repo.write("resolution-head.json", invalid_head)
-        review(repo, invalid_head)
         failure = repo.bash(approval_step, success=False)
         require("joins stable and develop" in failure, "only the resolution merge can satisfy the conflict policy")
 

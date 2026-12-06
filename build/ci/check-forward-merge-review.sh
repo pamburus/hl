@@ -51,10 +51,7 @@ esac
 
 number=$(jq -r '.pull_request.number' "$GITHUB_EVENT_PATH")
 author=$(jq -r '.pull_request.user.id' "$GITHUB_EVENT_PATH")
-resolution_author=$author
-resolution_committer=$author
 if [[ "$app_conflict" == true ]]; then
-    # The publishing app opens the PR. The signed resolution identifies the people who cannot approve it.
     # Retries and review events can carry an older snapshot of this setting.
     auto_merge_off=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$number" --jq '.auto_merge == null')
     if [[ "$auto_merge_off" != true ]]; then
@@ -79,8 +76,7 @@ if [[ "$app_conflict" == true ]]; then
         echo '::error::Push a GitHub-verified signed resolution merge to the conflict PR.'
         exit 1
     fi
-    resolution_author=$(jq -r '.author.id // 0' <<< "$resolution")
-    resolution_committer=$(jq -r '.committer.id' <<< "$resolution")
+    exit 0
 elif ! jq -e --arg repo "$GITHUB_REPOSITORY" '
     .pull_request | .head.repo.full_name == $repo and .user.type == "User" and
         (.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR")
@@ -89,12 +85,11 @@ elif ! jq -e --arg repo "$GITHUB_REPOSITORY" '
     exit 1
 fi
 reviewers=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/pulls/$number/reviews" |
-    jq -r --argjson author "$author" --argjson resolution_author "$resolution_author" \
-        --argjson resolution_committer "$resolution_committer" --arg head "$head" '
+    jq -r --argjson author "$author" --arg head "$head" '
         flatten | map(select(.state != "COMMENTED" and .state != "PENDING")) |
         group_by(.user.id) | map(max_by(.id)) | .[] |
         select(.state == "APPROVED" and .commit_id == $head and .user.type == "User" and
-            .user.id != $author and .user.id != $resolution_author and .user.id != $resolution_committer) | .user.login
+            .user.id != $author) | .user.login
     ')
 while IFS= read -r reviewer; do
     if [[ -n "$reviewer" ]] &&
