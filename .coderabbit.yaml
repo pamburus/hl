@@ -9,6 +9,7 @@ reviews:
     # Dependency update pull requests are checked by CI.
     ignore_usernames:
       - "dependabot[bot]"
+      # Repository checks reject unattested forward merges on the app PR. Manual resolutions use a maintainer PR.
       - "missionis[bot]"
   path_filters:
     # Generated from the Cap'n Proto schema.

@@ -69,8 +69,11 @@ def main() -> None:
     """Read the pull request event and check the commits it introduces."""
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
     pr = event["pull_request"]
-    revision_range = f"{pr['base']['sha']}..{pr['head']['sha']}"
-    trailers = fields(output("git", "log", "-z", "--format=%(trailers:only,unfold)", revision_range))
+    revisions = [f"{pr['base']['sha']}..{pr['head']['sha']}"]
+    if pr["base"]["ref"] == "develop" and pr["head"]["ref"].startswith("merge/manual-stable-into-develop/"):
+        # Issues from the source line were already declared in the stable PRs.
+        revisions.append("^refs/remotes/origin/stable")
+    trailers = fields(output("git", "log", "-z", "--format=%(trailers:only,unfold)", *revisions))
     errors = validate(pr["body"] or "", trailers)
     for error in errors:
         warn(error)
