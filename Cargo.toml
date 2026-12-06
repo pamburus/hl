@@ -25,9 +25,9 @@ members = [
 ]
 
 [workspace.dependencies]
-anstream = "1"
-anyhow = "1"
-assert_matches = "1"
+anstream = "~1.0"
+anyhow = "~1.0"
+assert_matches = "~1.5"
 base32 = "0.5"
 byte-strings = "0.3"
 bytefmt = "0.1"
@@ -37,95 +37,95 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "serd
 chrono-english = "0.2"
 chrono-tz = { version = "0.10", features = ["serde"] }
 ciborium = "0.2"
-clap = { version = "4", features = ["derive", "env", "string", "wrap_help"] }
-clap_complete = { version = "4" }
+clap = { version = "~4.6", features = ["derive", "env", "string", "wrap_help"] }
+clap_complete = { version = "~4.6" }
 clap_mangen = { git = "https://github.com/pamburus/rust-clap.git", rev = "20f0ffd737581a5ebf7479d2174f2c197f25c94d" }
 clean-path = "0.2"
 closure = "0.3"
 collection_macros = "0.2"
 color-print = "0.3"
 config = { version = "0.15", features = ["json", "toml", "yaml"] }
-const-str = "1"
+const-str = "~1.1"
 criterion = "0.8"
 crossbeam-channel = "0.5"
 crossbeam-queue = "0.3"
 crossbeam-utils = "0.8"
 deko = "0.6"
-derive-where = "1"
-derive_more = { version = "2", features = ["deref", "deref_mut", "display", "eq", "from", "into", "into_iterator"] }
+derive-where = "~1.7"
+derive_more = { version = "~2.1", features = ["deref", "deref_mut", "display", "eq", "from", "into", "into_iterator"] }
 digest-io = "0.1"
-dirs = "7"
+dirs = "~7.0"
 dirs-sys = "0.5"
 encstr = { path = "./crates/encstr" }
-enum-map = "2"
-enumset = "1"
+enum-map = "~2.7"
+enumset = "~1.1"
 enumset-ext = { path = "./crates/enumset-ext", features = ["clap", "serde"] }
 enumset-serde = { path = "./crates/enumset-serde" }
 env_logger = "0.11"
-flate2 = "1"
-fnv = "1"
+flate2 = "~1.1"
+fnv = "~1.0"
 heapless = "0.9"
 heapopt = { path = "./crates/heapopt" }
 hex = "0.4"
-humantime = "2"
+humantime = "~2.4"
 itertools = "0.15"
-itoa = { version = "1", default-features = false }
-json = { package = "serde_json", version = "1", features = ["raw_value"] }
-known-folders = "1"
-kqueue = "1"
+itoa = { version = "~1.0", default-features = false }
+json = { package = "serde_json", version = "~1.0", features = ["raw_value"] }
+known-folders = "~1.4"
+kqueue = "~1.2"
 libc = "0.2"
-liblzma = { version = "*", features = ["static"] }
+liblzma = { version = "0.4", features = ["static"] }
 lifecycle = { path = "./crates/lifecycle" }
 log = "0.4"
 logos = "0.16"
-maplit = "1"
-memchr = "2"
+maplit = "~1.0"
+memchr = "~2.8"
 mline = { path = "./crates/mline" }
 mockall = "0.15"
-more-asserts = "0"
+more-asserts = "0.3"
 nonzero_ext = "0.3"
-notify = { version = "8", features = ["macos_kqueue"] }
-num_cpus = "1"
-once_cell = "1"
-owo-colors = "4"
+notify = { version = "~8.2", features = ["macos_kqueue"] }
+num_cpus = "~1.17"
+once_cell = "~1.21"
+owo-colors = "~4.4"
 pager = { path = "./crates/pager" }
-pest = "2"
-pest_derive = "2"
-proc-macro2 = "1"
-quote = "1"
+pest = "~2.9"
+pest_derive = "~2.9"
+proc-macro2 = "~1.0"
+quote = "~1.0"
 rand = "0.10"
-regex = "1"
+regex = "~1.13"
 rstest = "0.27"
-rust-embed = "8"
-semver = "1"
-serde = { version = "1", features = ["derive"] }
+rust-embed = "~8.14"
+semver = "~1.0"
+serde = { version = "~1.0", features = ["derive"] }
 serde-logfmt = { path = "./crates/serde-logfmt" }
 serde-value = "0.7"
-serde_plain = "1"
+serde_plain = "~1.0"
 sha2 = "0.11"
-shellwords = "1"
+shellwords = "~1.1"
 signal-hook = "0.4"
-snap = "1"
+snap = "~1.1"
 stats_alloc = "0.1"
 strsim = "0.11"
 strum = { version = "0.28", features = ["derive"] }
 styled-help = { path = "./crates/styled-help" }
-syn = { version = "3", features = ["extra-traits", "full"] }
+syn = { version = "~3.0", features = ["extra-traits", "full"] }
 terminal_size = "0.4"
-thiserror = "2"
-titlecase = "3"
-toml = "1"
-unicode-segmentation = "1"
+thiserror = "~2.0"
+titlecase = "~3.6"
+toml = "~1.2"
+unicode-segmentation = "~1.13"
 unicode-width = "0.2"
-utf8-supported = "1"
-which = "8"
-wild = "2"
+utf8-supported = "~1.0"
+which = "~8.0"
+wild = "~2.2"
 wildcard = { path = "crates/wildcard" }
-wildmatch = "2"
+wildmatch = "~2.7"
 winapi-util = { version = "0.1" }
 windows-sys = "0.61"
 wyhash = "0.6"
-yaml = { package = "yaml-peg", version = "1" }
+yaml = { package = "yaml-peg", version = "~1.0" }
 
 [workspace.package]
 version = "0.36.6-alpha.4"
@@ -246,10 +246,10 @@ toml.workspace = true
 # Use native-tls on Windows ARM64 to avoid ring/clang requirement
 # Use rustls (default) on all other platforms
 [target.'cfg(all(target_os = "windows", target_arch = "aarch64"))'.build-dependencies]
-ureq = { version = "3", default-features = false, features = ["gzip", "native-tls", "platform-verifier"] }
+ureq = { version = "~3.5", default-features = false, features = ["gzip", "native-tls", "platform-verifier"] }
 
 [target.'cfg(not(all(target_os = "windows", target_arch = "aarch64")))'.build-dependencies]
-ureq = "3"
+ureq = "~3.5"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 kqueue.workspace = true

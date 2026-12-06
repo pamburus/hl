@@ -128,7 +128,7 @@ The `master` branch holds only the latest release and does not accept pull reque
 
 ### Pull Request Guidelines
 
-Cargo dependency updates for `stable` must fit the existing requirements and pins in its `Cargo.toml` manifests and preserve its minimum supported Rust version. This applies to security updates too. See [Branches and Versioning](docs/guidelines/branches-and-versioning.md#branches) for where to target dependency updates.
+Cargo dependency updates for `stable` must preserve its minimum supported Rust version and fit within an hl patch release. Automated updates, including security fixes, must fit the existing requirements and pins in the `Cargo.toml` manifests. Maintainer pull requests can deliberately change those requirements or pins under the same patch release and Rust version rules. See [Branches and Versioning](docs/guidelines/branches-and-versioning.md#branches) for where to target dependency updates.
 
 #### Responsibility for automated contributions
 
@@ -211,7 +211,7 @@ hl is written in Rust. The common tasks are [just](https://just.systems) recipes
 ### Prerequisites
 
 - [Rust](https://rustup.rs/) via rustup, which picks the toolchain from `rust-toolchain.toml`; formatting additionally uses the nightly toolchain
-- [just](https://just.systems/man/en/packages.html)
+- [just](https://just.systems/man/en/packages.html) 1.51 or later
 - [uv](https://docs.astral.sh/uv/getting-started/installation/), which runs the Python scripts of the repository, including the one with which the just recipes install their tools, see [`scripts/README.md`](scripts/README.md#python-scripts)
 - [GitHub CLI](https://cli.github.com) (`gh`), authenticated with `gh auth login`
 - [jq](https://jqlang.org), used by the pull request retargeting test in `just ci`

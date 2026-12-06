@@ -1,0 +1,283 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended",
+    "helpers:pinGitHubActionDigests"
+  ],
+  "ignorePresets": [
+    ":semanticPrefixFixDepsChoreOthers"
+  ],
+  "baseBranchPatterns": [
+    "stable",
+    "develop"
+  ],
+  "enabledManagers": [
+    "cargo",
+    "github-actions",
+    "pep723",
+    "custom.regex",
+    "custom.jsonata"
+  ],
+  "timezone": "Etc/UTC",
+  "labels": [
+    "dependencies"
+  ],
+  "semanticCommits": "enabled",
+  "semanticCommitType": "build",
+  "semanticCommitScope": "deps",
+  "prConcurrentLimit": 1,
+  "minimumReleaseAge": "7 days",
+  "automerge": false,
+  "cargo": {
+    "lockFileMaintenance": {
+      "enabled": true,
+      "schedule": [
+        "* * * * 5"
+      ]
+    }
+  },
+  "vulnerabilityAlerts": {
+    "enabled": false
+  },
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Tool versions annotated in workflows or setup.py",
+      "managerFilePatterns": [
+        "/^\\.github/workflows/[^/]+\\.ya?ml$/",
+        "contrib/bin/setup.py"
+      ],
+      "matchStrings": [
+        "# renovate: datasource=(?<datasource>[a-z-]+) depName=(?<depName>[^\\s]+)(?: (?:packageName|package)=(?<packageName>[^\\s]+))?(?: extractVersion=(?<extractVersion>[^\\s]+))?[ \\t]*\\r?\\n[ \\t]*[A-Z][A-Z0-9_]*[ \\t]*[:=][ \\t]*[\"\\x27](?<currentValue>[^\"\\x27\\r\\n]+)[\"\\x27]"
+      ]
+    },
+    {
+      "customType": "regex",
+      "description": "The git-cliff version shared by local setup, CI and release notes",
+      "managerFilePatterns": [
+        ".github/actions/setup-git-cliff/version"
+      ],
+      "matchStrings": [
+        "^(?<currentValue>\\d+\\.\\d+\\.\\d+)\\s*$"
+      ],
+      "depNameTemplate": "git-cliff",
+      "datasourceTemplate": "crate"
+    },
+    {
+      "customType": "jsonata",
+      "description": "Shared development tools, excluding versions bundled by an action",
+      "managerFilePatterns": [
+        ".github/tool-versions.json"
+      ],
+      "fileFormat": "json",
+      "matchStrings": [
+        "$each($, function($tool, $name) { $tool[$exists(datasource) and $exists(package) and $exists(version) and $not($exists(`bundled-by`))].{\"depName\": $name, \"datasource\": datasource, \"packageName\": package, \"currentValue\": version, \"extractVersion\": `extract-version`} })"
+      ]
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "Run Cargo updates on Friday",
+      "matchManagers": [
+        "cargo"
+      ],
+      "addLabels": [
+        "rust"
+      ],
+      "schedule": [
+        "* * * * 5"
+      ]
+    },
+    {
+      "description": "Use only lockfile maintenance for routine Cargo updates on stable",
+      "matchBaseBranches": [
+        "stable"
+      ],
+      "matchManagers": [
+        "cargo"
+      ],
+      "matchJsonata": [
+        "$exists(updateType) and updateType != 'lockFileMaintenance'"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "Update Cargo requirements on develop",
+      "matchBaseBranches": [
+        "develop"
+      ],
+      "matchManagers": [
+        "cargo"
+      ],
+      "rangeStrategy": "bump"
+    },
+    {
+      "description": "Refresh the shared Cargo lockfile once from the stable workspace root",
+      "matchManagers": [
+        "cargo"
+      ],
+      "matchUpdateTypes": [
+        "lockFileMaintenance"
+      ],
+      "matchJsonata": [
+        "baseBranch != 'stable' or packageFile != 'Cargo.toml'"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "Review the clap fork revision on develop; git commits have no release timestamp",
+      "matchManagers": [
+        "cargo"
+      ],
+      "matchPackageNames": [
+        "https://github.com/pamburus/rust-clap.git"
+      ],
+      "minimumReleaseAge": null
+    },
+    {
+      "description": "Keep the Cap'n Proto runtime and generator in step",
+      "matchManagers": [
+        "cargo"
+      ],
+      "matchPackageNames": [
+        "capnp",
+        "capnpc"
+      ],
+      "groupName": "Cap'n Proto crates",
+      "groupSlug": "capnp"
+    },
+    {
+      "description": "Keep Actions updates on a weekly Saturday schedule",
+      "matchManagers": [
+        "github-actions"
+      ],
+      "addLabels": [
+        "github-actions"
+      ],
+      "schedule": [
+        "* * * * 6"
+      ],
+      "separateMinorPatch": true
+    },
+    {
+      "description": "Keep every reference to CodeQL actions together",
+      "matchManagers": [
+        "github-actions"
+      ],
+      "matchPackageNames": [
+        "github/codeql-action",
+        "github/codeql-action/**"
+      ],
+      "groupName": "CodeQL actions"
+    },
+    {
+      "description": "Review versionless runner labels and Rust toolchains under the branch guide",
+      "matchManagers": [
+        "github-actions"
+      ],
+      "matchDatasources": [
+        "github-runners",
+        "rust-version"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "Review moves of the Rust toolchain action with the toolchain it installs",
+      "matchManagers": [
+        "github-actions"
+      ],
+      "matchPackageNames": [
+        "dtolnay/rust-toolchain"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "Keep standalone tool updates in separate PRs on the hosted run cadence",
+      "matchManagers": [
+        "pep723",
+        "custom.regex",
+        "custom.jsonata"
+      ],
+      "separateMinorPatch": true,
+      "groupName": "Tool {{depName}}"
+    },
+    {
+      "description": "Breaking action and tool updates go to develop",
+      "matchBaseBranches": [
+        "stable"
+      ],
+      "matchManagers": [
+        "github-actions",
+        "pep723",
+        "custom.regex",
+        "custom.jsonata"
+      ],
+      "matchJsonata": [
+        "isBreaking = true or updateType in [\"major\", \"replacement\", \"rollback\"] or (updateType = \"minor\" and $exists($match(currentVersion, /^v?0\\./)))"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "Compatible shared action and tool updates flow forward from stable",
+      "matchBaseBranches": [
+        "develop"
+      ],
+      "matchManagers": [
+        "github-actions",
+        "pep723",
+        "custom.regex",
+        "custom.jsonata"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch",
+        "digest",
+        "pin",
+        "pinDigest"
+      ],
+      "matchJsonata": [
+        "$not(isBreaking = true or updateType in [\"major\", \"replacement\", \"rollback\"] or (updateType = \"minor\" and $exists($match(currentVersion, /^v?0\\./))))"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "Cache and artifact actions are used only by develop",
+      "matchBaseBranches": [
+        "develop"
+      ],
+      "matchManagers": [
+        "github-actions"
+      ],
+      "matchPackageNames": [
+        "actions/cache",
+        "actions/download-artifact",
+        "actions/upload-artifact"
+      ],
+      "enabled": true
+    },
+    {
+      "description": "Tools in develop-only CI and scripts follow develop",
+      "matchBaseBranches": [
+        "develop"
+      ],
+      "matchManagers": [
+        "pep723",
+        "custom.regex",
+        "custom.jsonata"
+      ],
+      "matchFileNames": [
+        "build/ci/**",
+        "scripts/bench-compare.py",
+        "scripts/generate-logs.py",
+        "scripts/perf-gate.py",
+        "scripts/stress-test.py"
+      ],
+      "enabled": true
+    }
+  ],
+  "pep723": {
+    "managerFilePatterns": [
+      "/^(?:build|contrib|scripts)\\/.*\\.py$/"
+    ]
+  }
+}
