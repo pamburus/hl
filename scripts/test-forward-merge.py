@@ -324,12 +324,13 @@ def stand_in(repo: Repo, tool: str, script: str) -> Iterator[dict[str, str]]:
 
 
 @contextmanager
-def failing_conflicts() -> Iterator[dict[str, str]]:
-    """Yield the variables with which a Python script fails to write git's conflict messages to its errors.
+def failing_conflicts() -> Iterator[tuple[dict[str, str], Path]]:
+    """Yield the environment that makes conflict output fail and the path that records the failure.
 
     Python imports `sitecustomize` from PYTHONPATH at its start, which here wraps the errors of the script.
     """
     code = """import sys
+from pathlib import Path
 
 
 class Failing:
@@ -338,6 +339,7 @@ class Failing:
 
     def write(self, text):
         if "CONFLICT" in text:
+            Path(__file__).with_name("conflict-output-failed").touch()
             raise OSError("the errors cannot be written")
         return self.stream.write(text)
 
@@ -349,7 +351,7 @@ sys.stderr = Failing(sys.stderr)
 """
     with tempfile.TemporaryDirectory() as tmp:
         Path(tmp, "sitecustomize.py").write_text(code, **UTF8)
-        yield {"PYTHONPATH": tmp}
+        yield {"PYTHONPATH": tmp}, Path(tmp, "conflict-output-failed")
 
 
 def merging(repo: Repo) -> bool:
@@ -455,8 +457,9 @@ def check_unshown_conflicts(repo: Repo, failures: list[str], case: str) -> None:
     shown = re.findall(r"^CONFLICT .*", proc.stderr, re.MULTILINE)
     check(failures, case, "the conflicts shown at a refused start", shown, [])
     check_merging(repo, failures, case, expected=False)
-    with failing_conflicts() as env:
+    with failing_conflicts() as (env, failed):
         repo.merge("stable", "--into", "develop", env=env)
+        check(failures, case, "the injected conflict output failure", failed.exists(), expected=True)
     check_merging(repo, failures, case, expected=True)
     repo.git("merge", "--abort")
 
@@ -736,11 +739,23 @@ def check_interrupted_start(repo: Repo, failures: list[str]) -> None:
     """Check a start interrupted, as by Ctrl-C, right after the merge was applied, which steps back to the target."""
     case = "interrupted start"
     head = repo.git("rev-parse", "HEAD").strip()
-    script = """case " $* " in *" diff-index "*) kill -INT $PPID; sleep 1;; esac
+    script = """case "$1 $2 $3" in
+    "read-tree -m -u")
+        real "$@" || exit
+        : > "$FAULT_MARKER.applied"
+        exit;;
+    "diff-index --quiet --cached")
+        if [ -f "$FAULT_MARKER.applied" ]; then
+            kill -INT $PPID && : > "$FAULT_MARKER"
+            sleep 1
+        fi;;
+esac
 real "$@"
 """
-    with stand_in(repo, "git", script) as env:
-        proc = repo.merge("backport-stable", "--into", "develop", env=env)
+    with tempfile.TemporaryDirectory() as tmp, stand_in(repo, "git", script) as env:
+        sent = Path(tmp, "interrupt-sent")
+        proc = repo.merge("backport-stable", "--into", "develop", env=env | {"FAULT_MARKER": str(sent)})
+        check(failures, case, "the interrupt sent during diff-index", sent.exists(), expected=True)
     check(failures, case, "the run", "stopped" if proc.returncode else "finished", "stopped")
     check_merging(repo, failures, case, expected=False)
     check(failures, case, "the changes", repo.git("status", "--porcelain"), "")
@@ -776,12 +791,14 @@ def check_stray_changes(repo: Repo, failures: list[str]) -> None:
     script = """case " $* " in *" set-version "*)
     previous=
     for arg in "$@"; do [ "$previous" = --manifest-path ] && root=$(dirname "$arg"); previous=$arg; done
-    [ -f "$root/.git" ] && printf '// stray\\n' >> "$root/src/main.rs";;
+    [ -f "$root/.git" ] && printf '// stray\\n' >> "$root/src/main.rs" && : > "$FAULT_MARKER";;
 esac
 real "$@"
 """
-    with stand_in(repo, "cargo", script) as env:
-        repo.merge("backport-stable", "--into", "develop", env=env)
+    with tempfile.TemporaryDirectory() as tmp, stand_in(repo, "cargo", script) as env:
+        written = Path(tmp, "stray-line-written")
+        repo.merged(case, "backport-stable", "--into", "develop", env=env | {"FAULT_MARKER": str(written)})
+        check(failures, case, "the injected stray line written to a copy", written.exists(), expected=True)
     stray = "taken" if "// stray" in repo.read("src/main.rs") else "left"
     check(failures, case, "the changes that the script did not make", stray, "left")
     repo.git("reset", "--quiet", "--hard", head)
