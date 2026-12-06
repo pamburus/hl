@@ -32,17 +32,21 @@ It builds a repository with these changes in a temporary directory, renders the 
 with the expected notes below. It renders them a second time with a range that ends at the release tag while HEAD is on
 another branch, with CLIFF_TIP set to that tag. A warning of the preprocessor fails the test. With `--print`, it prints
 the notes of the first rendering instead, to update the expected ones.
+
+It also checks the arguments that cliff-changes.py gives git-cliff for untagged historical commits and an unpushed HEAD
+that moves during the GitHub probe.
 """
 
 import argparse
 import difflib
+import os
 import shutil
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
-from lib.cmd import UTF8
+from lib.cmd import UTF8, executable
 from lib.git import isolated_env, run_git
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -331,6 +335,51 @@ def version_note() -> str:
     return ""
 
 
+def check_changes(repo: Repo) -> bool:
+    """Check the range and heading passed by just changes, with stand-ins for GitHub, Cargo and git-cliff."""
+    tools = repo.path / "bin"
+    tools.mkdir()
+    for name in ("gh", "cargo", "git-cliff"):
+        tool = tools / name
+        shutil.copyfile(ROOT / "scripts" / "test-release-notes-tool.sh", tool)
+        tool.chmod(0o755)
+    env = {
+        "PATH": f"{tools}{os.pathsep}{os.environ.get('PATH', os.defpath)}",
+        "MOVE_HEAD_TO": "",
+        "REAL_GIT_CLIFF": str(executable("git-cliff")),
+    }
+    historical = []
+    for layout, version in (("package", "0.0.3"), ("workspace", "0.0.4")):
+        shutil.copyfile(ROOT / "scripts" / f"test-release-notes-{layout}.toml", repo.path / "Cargo.toml")
+        repo.git("add", "Cargo.toml")
+        repo.commit(f"chore: use {layout} manifest")
+        historical.append((repo.run("git", "rev-parse", "HEAD").stdout.strip(), version))
+    repo.commit("feat: add unpushed release-note marker (#123)")
+    head = repo.run("git", "rev-parse", "HEAD").stdout.strip()
+    script = str(ROOT / "scripts" / "cliff-changes.py")
+
+    failed = False
+    for end, version in historical:
+        proc = repo.run(sys.executable, script, "v0.0.1", end, env=env)
+        if proc.returncode != 0 or proc.stdout.splitlines() != [end, f"--tag=v{version}", f"v0.0.1..{end}"]:
+            print(
+                f"historical commit {end}: unexpected git-cliff arguments or failure\n{proc.stdout}{proc.stderr}",
+                file=sys.stderr,
+            )
+            failed = True
+
+    proc = repo.run(sys.executable, script, "v0.0.1", env=env | {"MOVE_HEAD_TO": historical[0][0]})
+    if (
+        proc.returncode != 0
+        or proc.stdout.splitlines()[:4] != [head, "--tag=v0.0.5", f"v0.0.1..{head}", "--offline"]
+        or "Added unpushed release-note marker by @ in #123" not in proc.stdout
+        or "warning: GitHub does not have HEAD" not in proc.stderr
+    ):
+        print(f"unpushed HEAD: unexpected git-cliff arguments or notes\n{proc.stdout}{proc.stderr}", file=sys.stderr)
+        failed = True
+    return failed
+
+
 def main() -> int:
     """Run the test, and return the exit status."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -353,6 +402,7 @@ def main() -> int:
         repo.commit("chore: change another branch")
         actual = repo.render("v0.0.1..v0.0.2", env={"CLIFF_TIP": "v0.0.2", "pr": "42"})
         failed = differs("range ending at a tag, with CLIFF_TIP", actual) or failed
+        failed = check_changes(repo) or failed
 
     if failed:
         if note := version_note():

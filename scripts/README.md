@@ -300,7 +300,7 @@ To render the notes of a range that does not end at HEAD, pass its end to `just 
 just changes v0.36.3 v0.36.4
 ```
 
-git-cliff reads the authors from GitHub, starting at the end of the range, so the end must be pushed. For a HEAD that is not pushed, `just changes` warns, and the changes since the last release on `master` show `by @` with no author; for another commit that is not pushed, it stops with an error.
+git-cliff reads the authors from GitHub, starting at the end of the range. For an unpushed HEAD, `just changes` warns and renders the notes without GitHub author metadata. For another unpushed commit, it stops with an error.
 
 Requires uv, git-cliff, and git 2.34 or later with ssh-keygen, to sign a test merge. `just changes` also needs cargo and gh with a login. `just` installs git-cliff when it is missing; where the package manager has none, it installs the version CI uses.
 

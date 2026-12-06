@@ -11,9 +11,9 @@ end is HEAD.
 
 git-cliff reads the authors from the GitHub commit list that starts at the end of the range. For a range ending at HEAD
 it reads the list of the default branch instead, and master holds only releases. So the range ends at the commit hash,
-which GitHub must have. For a HEAD that GitHub does not have, the range ends at HEAD with a warning, and the changes
-since the last release on master show 'by @' with no author; for another commit that GitHub does not have, it stops
-with an error.
+which GitHub must have to look up authors from that point. For an unpushed HEAD, the script warns and renders without
+GitHub author metadata, using the resolved hash for the range and pull request numbering. For another commit that
+GitHub does not have, the script stops with an error.
 
 Requires git, git-cliff, gh with a login, and cargo.
 """
@@ -43,7 +43,10 @@ def version_at(end: str, head: str) -> str:
         versions = [package["version"] for package in metadata["packages"] if package["name"] == "hl"]
     else:
         manifest = tomllib.loads(output("git", "show", f"{end}:Cargo.toml"))
-        versions = [manifest.get("workspace", {}).get("package", {}).get("version")]
+        version = manifest.get("package", {}).get("version")
+        if version == {"workspace": True}:
+            version = manifest.get("workspace", {}).get("package", {}).get("version")
+        versions = [version]
     if not versions or not versions[0]:
         warn(f"error: cannot find the version of hl at {end}")
         sys.exit(1)
@@ -75,6 +78,7 @@ def main() -> int:
         stderr=subprocess.STDOUT,
         **UTF8,
     )
+    cliff_args = ["git-cliff", f"--tag={tag}", f"{since}..{end}"]
     if check.returncode != 0:
         error = check.stdout.rstrip("\n")
         if "No commit found for SHA" not in error:
@@ -83,14 +87,12 @@ def main() -> int:
         if end != head:
             warn(f"error: GitHub does not have {opts.until}, push it first")
             return 1
-        warn(
-            "warning: GitHub does not have HEAD, so the changes since the last release on master show 'by @' with no "
-            "author; push HEAD to list the authors"
-        )
-        end = "HEAD"
+        warn("warning: GitHub does not have HEAD; push HEAD to list the authors")
+        # git-cliff also uses the range end for the GitHub commit list, which rejects an unpushed hash.
+        cliff_args.append("--offline")
 
     env = os.environ | {"GITHUB_REPO": REPO, "GITHUB_TOKEN": output("gh", "auth", "token").strip(), "CLIFF_TIP": end}
-    return subprocess.run(["git-cliff", f"--tag={tag}", f"{since}..{end}"], env=env, check=False).returncode
+    return subprocess.run(cliff_args, env=env, check=False).returncode
 
 
 if __name__ == "__main__":
