@@ -40,12 +40,14 @@ def own_files(root: Path, *pathspec: str) -> list[Path]:
     """Return the files of the repository that match the pathspecs, relative to its root, in order.
 
     The new files that are not ignored are included, and the files deleted from the worktree are left out. So are the
-    vendored files of `.specify/`, which are kept the same as upstream, so that the linters do not check them. Git runs
-    without the variables that a hook sets, which could point it at the index of another repository.
+    vendored files of `.specify/`, which are kept the same as upstream, so that the linters do not check them, but not
+    those of `.specify/memory/`, which the repository maintains. Git runs without the variables that a hook sets, which
+    could point it at the index of another repository.
     """
-    args = ("ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", *pathspec, ":!:.specify/")
+    args = ("ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", *pathspec)
     out = output("git", "-C", str(root), *args, env=env())
-    return sorted(Path(name) for name in fields(out) if (root / name).is_file())
+    names = (name for name in fields(out) if not name.startswith(".specify/") or name.startswith(".specify/memory/"))
+    return sorted(Path(name) for name in names if (root / name).is_file())
 
 
 def isolated_env() -> dict[str, str]:

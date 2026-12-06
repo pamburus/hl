@@ -2,7 +2,8 @@
 *.tmp
 /.claude
 /.debug
-/.vscode
+/.vscode/*
+!/.vscode/settings.json
 /.worktrees
 /.zed
 /*.log

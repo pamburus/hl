@@ -3,8 +3,13 @@
 # requires-python = ">=3.12"
 # dependencies = []
 # ///
-"""Installs the tools of each setup that is given, or tells how to install them."""
+"""Installs the tools of each setup that is given, or runs a tool without installing it, or tells how to install them.
 
+It exits with EX_UNAVAILABLE when it finds no way to install or run a tool, so that a caller can tell that apart from a
+failure of the tool itself.
+"""
+
+import json
 import re
 import shutil
 import subprocess
@@ -13,9 +18,14 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import NoReturn
 
-GIT_CLIFF_VERSION = (
-    Path(__file__).absolute().parent.parent.parent / ".github" / "actions" / "setup-git-cliff" / "version"
-)
+# The versions of the tools, which CI sets up too.
+TOOL_VERSIONS = Path(__file__).absolute().parent.parent.parent / ".github" / "tool-versions.json"
+
+
+def tool_version(tool: str) -> str:
+    """Return the version of a tool in the versions file."""
+    versions: dict[str, dict[str, str]] = json.loads(TOOL_VERSIONS.read_text(encoding="utf-8"))
+    return versions[tool]["version"]
 
 
 def found(command: str) -> bool:
@@ -25,6 +35,9 @@ def found(command: str) -> bool:
 
 # The status of a command that is not found, as a shell reports it.
 NOT_FOUND = 127
+
+# The status with which the script exits when it finds no way to install or run a tool, from sysexits.h.
+EX_UNAVAILABLE = 69
 
 
 def launch(
@@ -72,16 +85,17 @@ def please_install(tool: str, see: str | None = None) -> NoReturn:
     else:
         print(f"Please install {tool}")
         print(f"See {see}")
-    sys.exit(1)
+    sys.exit(EX_UNAVAILABLE)
 
 
 def install(tool: str) -> bool:
-    """Install a tool with the first of brew, apt-get, yum and pacman found, and return whether there was one."""
+    """Install a tool with the first of brew, apt-get, yum, pacman and scoop found, and return whether there was one."""
     managers = [
         ("brew", ["brew", "install"]),
         ("apt-get", ["sudo", "apt-get", "install"]),
         ("yum", ["sudo", "yum", "install"]),
         ("pacman", ["sudo", "pacman", "-S"]),
+        ("scoop", ["scoop", "install"]),
     ]
     for manager, command in managers:
         if found(manager):
@@ -91,16 +105,31 @@ def install(tool: str) -> bool:
 
 
 def setup_jq() -> None:
-    """Check that jq is installed."""
-    if not found("jq"):
-        please_install("jq", "https://stedolan.github.io/jq/")
+    """Install jq."""
+    if not found("jq") and not install("jq"):
+        please_install("jq", "https://jqlang.org/download/")
 
 
 def setup_termframe() -> None:
     """Install termframe."""
-    if not found("termframe"):
+    if found("termframe"):
+        return
+    if found("brew"):
         run("brew", "tap", "pamburus/homebrew-tap")
         run("brew", "install", "termframe")
+    else:
+        binstall_github("pamburus/termframe", "termframe", tool_version("termframe"))
+
+
+def binstall_github(repo: str, crate: str, version: str) -> None:
+    """Install the binary of a version of a crate that is not on crates.io from its repository on GitHub.
+
+    cargo-binstall takes the version from the manifest of the default branch, which may not be released yet, unless
+    the version is given, so it always is.
+    """
+    binstall(
+        "--git", f"https://github.com/{repo}", f"{crate}@{version}", "--no-confirm", "--disable-strategies", "compile"
+    )
 
 
 def rust_is_required() -> NoReturn:
@@ -142,15 +171,17 @@ def binstall(*args: str) -> None:
 
 
 def setup_cargo_edit() -> None:
-    """Install cargo-edit."""
-    if not succeeds("cargo", "set-version", "--help"):
-        binstall("cargo-edit")
+    """Install the version of cargo-edit that CI uses, unless it is installed."""
+    pinned = tool_version("cargo-edit")
+    binstall_pinned(
+        "cargo-set-version", pinned, f"cargo-edit@{pinned}", "--locked", "--no-confirm", probe=("cargo", "set-version")
+    )
 
 
 def setup_rustfilt() -> None:
-    """Install rustfilt."""
-    if not found("rustfilt"):
-        binstall("rustfilt")
+    """Install the version of rustfilt that CI uses, unless it is installed."""
+    pinned = tool_version("rustfilt")
+    binstall_pinned("rustfilt", pinned, f"rustfilt@{pinned}", "--locked", "--no-confirm")
 
 
 def setup_rustup() -> None:
@@ -183,19 +214,11 @@ def setup_clippy() -> None:
 
 
 def setup_cargo_audit() -> None:
-    """Install cargo-audit."""
-    if found("cargo-audit"):
-        return
-    if found("brew"):
-        run("brew", "install", "cargo-audit")
-    elif found("apk"):
-        run("sudo", "apk", "add", "cargo-audit")
-    elif found("pacman"):
-        run("sudo", "pacman", "-S", "cargo-audit")
-    elif found("cargo"):
-        binstall("cargo-audit")
-    else:
-        please_install("cargo-audit")
+    """Install the version of cargo-audit that the security update workflow uses, unless it is installed."""
+    pinned = tool_version("cargo-audit")
+    binstall_pinned(
+        "cargo-audit", pinned, f"cargo-audit@{pinned}", "--locked", "--no-confirm", probe=("cargo", "audit")
+    )
 
 
 def setup_cargo_outdated() -> None:
@@ -205,33 +228,46 @@ def setup_cargo_outdated() -> None:
 
 
 def setup_coverage_tools() -> None:
-    """Install the tools of build/ci/coverage.py."""
-    setup_llvm_profdata()
+    """Install the tools of build/ci/coverage.sh."""
     setup_rustfilt()
+    setup_jq()
+    setup_llvm_profdata()
+
+
+def has_version(probe: tuple[str, ...], version: str) -> bool:
+    """Return whether a command is installed at a version, as it prints it with `--version` after a name.
+
+    The name differs from the command for some tools, such as `rust_demangle` for rustfilt, so only the version counts.
+    """
+    proc = launch((*probe, "--version"), quiet=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    match proc.stdout.split():
+        case [_, printed] if proc.returncode == 0:
+            return printed == version
+        case _:
+            return False
+
+
+def binstall_pinned(command: str, version: str, *args: str, probe: tuple[str, ...] = ()) -> None:
+    """Install a command at a version with cargo-binstall, unless the command found on PATH has that version.
+
+    The probe is how the recipes run the command, such as `cargo audit` for cargo-audit, and the command itself if it
+    is not given. If another version still comes first after that, which cargo-binstall cannot change, it exits with
+    EX_UNAVAILABLE, so that a recipe does not run a version other than the one CI uses.
+    """
+    probe = probe or (command,)
+    if has_version(probe, version):
+        return
+    binstall(*args)
+    if not has_version(probe, version):
+        print(f"{shutil.which(command) or command} comes first on PATH and is not {command} {version}, which CI uses")
+        print("Please remove it, or put the bin directory of cargo first on PATH")
+        sys.exit(EX_UNAVAILABLE)
 
 
 def setup_taplo() -> None:
-    """Install taplo."""
-    if not found("taplo"):
-        binstall("taplo-cli", "--locked", "--features=lsp")
-
-
-def setup_tombi() -> None:
-    """Install tombi."""
-    if found("tombi"):
-        return
-    if found("brew"):
-        run("brew", "install", "tombi")
-    elif found("uv"):
-        run("uv", "tool", "install", "tombi")
-    else:
-        please_install("tombi")
-
-
-def setup_schema_tools() -> None:
-    """Install the tools that check the schemas."""
-    setup_tombi()
-    setup_taplo()
+    """Install the version of taplo that CI uses, unless it is installed."""
+    pinned = tool_version("taplo")
+    binstall_pinned("taplo", pinned, f"taplo-cli@{pinned}", "--locked", "--features=lsp", "--no-confirm")
 
 
 def setup_gh() -> None:
@@ -240,57 +276,16 @@ def setup_gh() -> None:
         please_install("gh")
 
 
-def install_git_cliff_binary() -> None:
-    """Install the version of git-cliff that CI and the release workflow use, which the release notes test expects."""
-    binstall(f"git-cliff@{GIT_CLIFF_VERSION.read_text(encoding='utf-8').strip()}", "--locked", "--no-confirm")
-
-
 def setup_git_cliff() -> None:
-    """Install git-cliff."""
-    if found("git-cliff"):
-        return
-    if found("brew"):
-        run("brew", "install", "git-cliff")
-    elif found("apt-get") or found("yum"):
-        manager = "apt-get" if found("apt-get") else "yum"
-        if launch(("sudo", manager, "install", "git-cliff")).returncode != 0:
-            install_git_cliff_binary()
-    elif found("pacman"):
-        run("sudo", "pacman", "-S", "git-cliff")
-    else:
-        install_git_cliff_binary()
+    """Install the version of git-cliff that CI and the release workflow use, unless it is installed."""
+    pinned = tool_version("git-cliff")
+    binstall_pinned("git-cliff", pinned, f"git-cliff@{pinned}", "--locked", "--no-confirm")
 
 
 def setup_bat() -> None:
     """Install bat."""
     if not found("bat") and not install("bat"):
         binstall("bat", "--locked")
-
-
-def setup_markdownlint() -> None:
-    """Install markdownlint-cli2."""
-    if found("markdownlint-cli2"):
-        return
-    if found("brew"):
-        run("brew", "install", "markdownlint-cli2")
-    elif found("npm"):
-        run("npm", "install", "markdownlint-cli2", "--global")
-    else:
-        please_install("markdownlint-cli2")
-
-
-def setup_yamllint() -> None:
-    """Install yamllint."""
-    if found("yamllint"):
-        return
-    if found("brew"):
-        run("brew", "install", "yamllint")
-    elif found("uv"):
-        run("uv", "tool", "install", "yamllint")
-    elif found("pipx"):
-        run("pipx", "install", "yamllint")
-    else:
-        please_install("yamllint")
 
 
 SETUPS: dict[str, Callable[[], None]] = {
@@ -304,22 +299,77 @@ SETUPS: dict[str, Callable[[], None]] = {
     "gh": setup_gh,
     "git-cliff": setup_git_cliff,
     "jq": setup_jq,
-    "markdown-lint": setup_markdownlint,
     "outdated": setup_cargo_outdated,
-    "schema": setup_schema_tools,
+    "schema": setup_taplo,
     "screenshots": setup_termframe,
-    "yaml-lint": setup_yamllint,
 }
+
+
+# The ways to run each tool that runs without installing it, at its version in the versions file, in order of
+# preference, with where to get it otherwise. An installed copy is not used, since its version may differ. A function
+# gives them, so that the versions file is read only when a tool runs. markdownlint-cli2 runs with the Node.js that uv
+# provides last, since the Node.js of the system may be too old for it.
+# The arguments that check whether a runner can run a tool, and the check of the result of running the tool with them.
+Probe = tuple[tuple[str, ...], Callable[[subprocess.CompletedProcess[str]], bool]]
+
+
+def runners(tool: str) -> tuple[tuple[tuple[str, ...], ...], Probe, str] | None:
+    """Return the ways to run a tool, how to probe them, and where to get it otherwise, or None for an unknown tool."""
+    match tool:
+        case "markdownlint-cli2":
+            version = tool_version(tool)
+            package = f"markdownlint-cli2@{version}"
+            return (
+                (("npx", "--yes", package), ("uv", "tool", "run", "--from", "nodejs-wheel", "npx", "--yes", package)),
+                # It takes `--version` for a glob of files to lint, and prints its version first in its help, with
+                # status 2.
+                (("--help",), lambda proc: proc.stdout.startswith(f"markdownlint-cli2 v{version} ")),
+                "https://github.com/DavidAnson/markdownlint-cli2#install",
+            )
+        case "tombi":
+            return (
+                (("uv", "tool", "run", f"tombi=={tool_version(tool)}"),),
+                (("--version",), lambda proc: proc.returncode == 0),
+                "https://tombi-toml.github.io/tombi/docs/installation",
+            )
+        case _:
+            return None
+
+
+TOOLS = ("markdownlint-cli2", "tombi")
+
+
+def run_tool(tool: str, args: list[str]) -> NoReturn:
+    """Run a tool with the first of its runners that works, and exit with its status.
+
+    Each runner is probed first, so that a runner that cannot run the tool, such as a Node.js that is too old, is told
+    apart from a failure of the tool, and the next one is tried.
+    """
+    found_runners = runners(tool)
+    if found_runners is None:
+        print(f"Unknown tool {tool}")
+        sys.exit(1)
+    commands, (probe, works), see = found_runners
+    for command in commands:
+        proc = launch((*command, *probe), quiet=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        if works(proc):
+            sys.exit(launch((*command, *args)).returncode)
+    please_install(tool, see)
 
 
 def usage() -> NoReturn:
     """Print the usage and exit."""
     print(f"Usage: {sys.argv[0]} [options] <setup>...")
+    print(f"       {sys.argv[0]} run <tool> [<arg>...]")
     print("Options:")
     print("  --help  Display this help message")
     print("Setups:")
     for name in SETUPS:
         print(f"  {name}")
+    print("Tools:")
+    for name in TOOLS:
+        print(f"  {name}")
+    print(f"Exits with {EX_UNAVAILABLE} when it finds no way to install or run a tool.")
     sys.exit(1)
 
 
@@ -328,6 +378,10 @@ def main() -> None:
     args = sys.argv[1:]
     if args and args[0] in {"-h", "-?", "--help"}:
         usage()
+    if args and args[0] == "run":
+        if len(args) == 1:
+            usage()
+        run_tool(args[1], args[2:])
     if args and args[0] == "--":
         args = args[1:]
     elif args and args[0].startswith("-"):

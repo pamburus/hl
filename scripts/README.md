@@ -6,7 +6,7 @@ This directory contains development tools for the HL project.
 
 The Python scripts here, in [`build/ci`](../build/ci) and in [`contrib/bin`](../contrib/bin), are [uv](https://docs.astral.sh/uv/) scripts: each has the `#!/usr/bin/env -S uv run --script` shebang and lists the Python version and the dependencies it requires in its [inline metadata](https://packaging.python.org/en/latest/specifications/inline-script-metadata/), so uv runs it with them, and none has to be installed. The scripts in this directory share code in the [`lib`](lib) package, which they import from their own directory. Where a shebang does not work, as on Windows, run a script with `uv run <script>`.
 
-[`lint-python.py`](lint-python.py) checks all Python files of the repository with [ruff](https://docs.astral.sh/ruff/), [Pylint](https://pylint.readthedocs.io/), and [mypy](https://mypy.readthedocs.io/), as configured in [`pyproject.toml`](../pyproject.toml): ruff with all its rules, except those that conflict with each other or with the scripts, Pylint with only `redefined-outer-name` enabled, and mypy in strict mode, in an environment with the dependencies of each script. It fails for a Python file outside a package that is not a uv script.
+[`lint-python.py`](lint-python.py) checks all Python files of the repository with [ruff](https://docs.astral.sh/ruff/), [Pylint](https://pylint.readthedocs.io/), and [mypy](https://mypy.readthedocs.io/), as configured in [`pyproject.toml`](../pyproject.toml): ruff with all its rules, except those that conflict with each other or with the scripts, Pylint with only `redefined-outer-name` enabled, and mypy in strict mode, in an environment with the dependencies of each script. It fails for a Python file outside a package that is not a uv script. ruff runs at the version in [`.github/tool-versions.json`](../.github/tool-versions.json): the one on PATH if it has that version, as in the CI workflow, which sets it up with its action, or else with `uv tool run`.
 
 ```bash
 # Lint, type check and check the formatting, as `just ci` and the CI workflow do
@@ -19,9 +19,15 @@ just fix
 
 [`lint-shell.py`](lint-shell.py) checks the GitHub Actions workflows with [actionlint](https://github.com/rhysd/actionlint), including the shell code of their `run` steps, and the shell scripts of the repository, found by their `.sh` suffix or their shebang, with [ShellCheck](https://www.shellcheck.net). It leaves out the scripts of `.specify/`, which are kept the same as upstream, and the composite actions of `.github/actions/`, which actionlint does not read. Both tools are pinned in the script, so `just lint-shell` and the CI workflow run the same versions.
 
-[`lint-spelling.py`](lint-spelling.py) checks the spelling of the files of the repository, including the hidden ones such as the workflows, with [typos](https://github.com/crate-ci/typos). It takes its files from the same list as `lint-python.py` and `lint-shell.py`, and [`.typos.toml`](../.typos.toml) lists the files it leaves out, such as those that speckit generates, so that typos skips them too when it runs on its own, as in an editor. The words that are spelled so on purpose are listed there, each for the type of the files it occurs in. typos is pinned in the script, so `just lint-spelling` and the CI workflow run the same version.
+[`lint-spelling.py`](lint-spelling.py) checks the spelling of the files of the repository, including the hidden ones such as the workflows, with [typos](https://github.com/crate-ci/typos). The script gives typos the files of the repository by name, so that the developer's own ignore files leave none out, and [`.typos.toml`](../.typos.toml) lists the files it leaves out, such as those that speckit generates, and the words that are spelled so on purpose, each for the type of the files it occurs in. The CI workflow runs typos with its action, which finds the same files in a clean checkout, and the script runs the version that the action bundles, as set in [`.github/tool-versions.json`](../.github/tool-versions.json).
 
-[`test-lint-files.py`](test-lint-files.py) lists the files of a test repository, as the linters do, with `GIT_INDEX_FILE` set to the index of another repository, as a git hook can have it, and checks that the list leaves out the files that only the other index tracks. It is part of `just ci` (`just test-lint-files`), and the repository checks workflow runs it.
+[`check-tool-versions.py`](check-tool-versions.py) checks that each action that bundles a tool, and takes no version input, bundles the version of it in [`.github/tool-versions.json`](../.github/tool-versions.json), which the recipes run, by reading the files of the action at each commit the workflows pin. An update of such an action then fails CI until the versions file follows it. It is part of `just ci` (`just check-tool-versions`), and the repository checks workflow runs it.
+
+[`lint-yaml.py`](lint-yaml.py) checks the YAML files of the repository with [yamllint](https://yamllint.readthedocs.io), as configured in [`.yamllint`](../.yamllint). It takes its files from the same list as `lint-python.py` and `lint-shell.py`. yamllint is pinned in the script, so `just lint-yaml` and the CI workflow run the same version.
+
+[`test-lint-files.py`](test-lint-files.py) lists the files of a test repository, as the linters do, with `GIT_INDEX_FILE` set to the index of another repository, as a git hook can have it, and checks that the list leaves out the files that only the other index tracks. It also checks that the list leaves out the vendored files of `.specify/`, but not those of `.specify/memory/`, which the repository maintains. It is part of `just ci` (`just test-lint-files`), and the repository checks workflow runs it.
+
+[`test-setup-run.py`](test-setup-run.py) checks how [`contrib/bin/setup.py`](../contrib/bin/setup.py) runs a tool without installing it, how the just recipes install uv, and that the recipes that need Docker or Nix exit with status 69 without them, with fake commands in a temporary directory for PATH. It is part of `just ci` (`just test-setup-run`), and the repository checks workflow runs it.
 
 ## stress-test.py
 
@@ -302,7 +308,7 @@ just changes v0.36.3 v0.36.4
 
 git-cliff reads the authors from GitHub, starting at the end of the range. For an unpushed HEAD, `just changes` warns and renders the notes without GitHub author metadata. For another unpushed commit, it stops with an error.
 
-Requires uv, git-cliff, and git 2.34 or later with ssh-keygen, to sign a test merge. `just changes` also needs cargo and gh with a login. `just` installs git-cliff when it is missing; where the package manager has none, it installs the version CI uses.
+Requires uv, git-cliff, and git 2.34 or later with ssh-keygen, to sign a test merge. `just changes` also needs cargo and gh with a login. `just` installs the version of git-cliff that CI uses, from [`.github/tool-versions.json`](../.github/tool-versions.json), unless it is installed, and stops when another version comes first on PATH.
 
 ## label-resolved-issues.py and test-label-resolved-issues.py
 

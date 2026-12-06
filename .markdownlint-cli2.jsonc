@@ -1,0 +1,5 @@
+{
+  // The files to lint, here so that the recipe and the CI action lint the same ones. The constitution is the one file
+  // of .specify that the repository maintains, see docs/guidelines/tooling.md.
+  "globs": ["*.md", ".specify/memory/*.md"]
+}

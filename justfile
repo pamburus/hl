@@ -2,6 +2,8 @@
 # Run `just --list` to see all available commands
 
 set lazy
+set lists
+set unstable
 
 # NixOS helpers
 
@@ -62,23 +64,22 @@ lint: lint-rust lint-markdown lint-yaml lint-python lint-shell lint-spelling
 lint-rust: clippy
 
 [doc('• Lint Markdown files')]
-lint-markdown: (setup "markdown-lint")
-    @markdownlint-cli2 "*.md"
+lint-markdown: (run-tool "markdownlint-cli2")
 
 [doc('• Lint YAML files')]
-lint-yaml: (setup "yaml-lint")
-    @git ls-files -z -- '*.yml' '*.yaml' .yamllint | xargs -0 yamllint --no-warnings
+lint-yaml: check-uv
+    @scripts/lint-yaml.py
 
 [doc('• Lint, type check and check the formatting of Python scripts')]
-lint-python:
+lint-python: check-uv
     @scripts/lint-python.py
 
 [doc('• Lint GitHub Actions workflows and shell scripts')]
-lint-shell:
+lint-shell: check-uv
     @scripts/lint-shell.py
 
 [doc('• Check the spelling of code, docs and configuration')]
-lint-spelling:
+lint-spelling: check-uv
     @scripts/lint-spelling.py
 
 # Run the Rust linter (clippy)
@@ -94,11 +95,10 @@ fix-clippy: (setup "clippy")
     cargo clippy --workspace --all-targets --all-features --fix --allow-dirty --allow-staged
 
 [private]
-fix-markdown: (setup "markdown-lint")
-    @markdownlint-cli2 "*.md" --fix
+fix-markdown: (run-tool "markdownlint-cli2" "--fix")
 
 [private]
-fix-python:
+fix-python: check-uv
     @scripts/lint-python.py fix
 
 [doc('Check for security vulnerabilities in dependencies')]
@@ -121,11 +121,10 @@ fmt-rust: (setup "build-nightly")
 fmt-nix: (run-nixfmt nix-files)
 
 [doc('Format TOML files')]
-fmt-toml: (setup "schema")
-    tombi format
+fmt-toml: (run-tool "tombi" ["format"])
 
 [doc('Format Python scripts')]
-fmt-python:
+fmt-python: check-uv
     @scripts/lint-python.py format
 
 [doc('Check formatting without applying changes (for CI)')]
@@ -148,14 +147,14 @@ clean:
     @rm -f result*
 
 [doc('Run the standard local CI checks')]
-ci: check test lint audit fmt-check check-schema test-release-notes test-forward-merge test-label-resolved-issues test-check-pr-issues test-cargo-audit-fix test-lint-files test-retarget-prs test-setup-nightly
+ci: check test lint audit fmt-check check-schema check-tool-versions test-release-notes test-forward-merge test-label-resolved-issues test-check-pr-issues test-cargo-audit-fix test-lint-files test-retarget-prs test-setup-nightly test-setup-run
     @echo "✅ All local CI checks passed"
 
 [doc('Dry-run Renovate against GitHub using the local config')]
 [env("RENOVATE_TOKEN", if env("RENOVATE_TOKEN", "") == "" { shell("gh auth token") } else { env("RENOVATE_TOKEN") })]
 [env("RENOVATE_CONFIG_FILE", justfile_directory() / ".github/renovate.json")]
 [env("RENOVATE_X_IGNORE_RE2", "true")]
-renovate-dry-run:
+renovate-dry-run: (need "renovate" "https://docs.renovatebot.com/getting-started/running/#cli")
     renovate --platform=github --onboarding=false --require-config=ignored --dry-run=full pamburus/hl
 
 [doc('Check the stable Cargo security updater')]
@@ -167,19 +166,19 @@ test-release-notes: (setup "git-cliff")
     @scripts/test-release-notes.py
 
 [doc('Check the forward merges of release lines that scripts/forward-merge.py makes')]
-test-forward-merge: (setup "cargo-edit")
+test-forward-merge: (setup "cargo-edit") (setup "jq")
     @scripts/test-forward-merge-ci.py
 
 [doc('Check which issues scripts/label-resolved-issues.py takes the resolved label from')]
-test-label-resolved-issues:
+test-label-resolved-issues: check-uv
     @scripts/test-label-resolved-issues.py
 
 [doc('Check which declarations and follow-up items count toward issue references')]
-test-check-pr-issues:
+test-check-pr-issues: check-uv
     @uv run --with-requirements scripts/check-pr-issues.py --script scripts/test-check-pr-issues.py
 
 [doc('Check that the linters check only the files of the repository, also from a git hook')]
-test-lint-files:
+test-lint-files: check-uv
     @scripts/test-lint-files.py
 
 [doc('Check which pull requests the retargeting job closes or moves')]
@@ -187,8 +186,12 @@ test-retarget-prs: (setup "jq")
     @bash build/ci/test-retarget-prs.sh
 
 [doc('Check that formatting setup requires the plain nightly toolchain')]
-test-setup-nightly:
+test-setup-nightly: check-uv
     @bash build/ci/test-setup-nightly.sh
+
+[doc('Check how setup runs tools without installing them, and its exit status when it cannot')]
+test-setup-run: check-uv
+    @scripts/test-setup-run.py
 
 [doc('Generate code coverage')]
 coverage: (setup "coverage")
@@ -202,9 +205,12 @@ uncovered base="origin/develop": (setup "coverage")
 bench *args: (setup "build")
     cargo bench --workspace --locked {{ args }}
 
+[doc('Check that the actions that bundle a tool bundle the version of it that the recipes use')]
+check-tool-versions: check-uv
+    @scripts/check-tool-versions.py
+
 [doc('Validate files against their schemas')]
-check-schema: (setup "schema")
-    tombi lint
+check-schema: (run-tool "tombi" ["lint"]) (setup "schema")
     taplo check
 
 # Regenerates the checked-in Cap'n Proto bindings with the compiler pinned in `flake.lock`.
@@ -217,7 +223,7 @@ check-schema: (setup "schema")
 capnp-nix-docker := nix-docker-base + "-e CARGO_TARGET_DIR=/tmp/cargo-capnp " + nix-docker-image + " "
 
 [doc("Regenerate the Cap'n Proto bindings with the pinned compiler")]
-regenerate-capnp: (nix-run-local-or-docker capnp-nix-docker "nix" "shell" "--inputs-from" "path:." "nixpkgs#capnproto" "nixpkgs#cargo" "nixpkgs#rustc" "nixpkgs#gcc" "--command" "contrib/bin/regenerate-capnp.sh")
+regenerate-capnp: (nix-run-local-or-docker capnp-nix-docker "nix" ["shell", "--inputs-from", "path:.", "nixpkgs#capnproto", "nixpkgs#cargo", "nixpkgs#rustc", "nixpkgs#gcc", "--command", "contrib/bin/regenerate-capnp.sh"])
 
 [doc('Install binary and man pages')]
 install: (setup "build") install-man-pages
@@ -250,7 +256,7 @@ bump type="alpha": (setup "cargo-edit")
 
 [doc('List changes since the previous release, or in a range, example: `just changes v0.36.3 v0.36.4`')]
 [script]
-changes since="auto" until="HEAD": (setup "git-cliff" "bat" "gh")
+changes since="auto" until="HEAD": (setup ["git-cliff", "bat", "gh"])
     set -euo pipefail
     scripts/cliff-changes.py "{{ since }}" "{{ until }}" | bat -l md --paging=never
 
@@ -264,17 +270,17 @@ screenshots: (setup "screenshots") build
     @contrib/bin/screenshot.py dark cafe.log
 
 [doc('Nix-specific commands (require Nix to be installed)')]
-nix-dev:
+nix-dev: (need "nix" "https://nixos.org/download")
     nix develop
 
 [doc('Run all Nix flake checks')]
-nix-check: (run-nix "flake" "check" "--all-systems" "--print-build-logs")
+nix-check: (run-nix ["flake", "check", "--all-systems", "--print-build-logs"])
 
 [doc('Update all Nix flake inputs')]
-nix-update: (run-nix "flake" "update")
+nix-update: (run-nix ["flake", "update"])
 
 [doc('Build all defined Nix package variants')]
-nix-build: (run-nix "build" ".#default" "--out-link" (nix-result / "default")) (run-nix "build" ".#bin" "--out-link" (nix-result / "bin"))
+nix-build: (run-nix ["build", ".#default", "--out-link", (nix-result / "default")]) (run-nix ["build", ".#bin", "--out-link", (nix-result / "bin")])
 
 [doc('Show the dependency tree of the Nix derivation')]
 nix-deps:
@@ -284,6 +290,7 @@ nix-deps:
         nix-tree ./result
     else
         echo "Error: nix-tree is not installed. Run 'nix develop' to enter a shell where it is available"
+        exit 69
     fi
 
 [doc('Show `hl --help`')]
@@ -303,14 +310,14 @@ mmd2svg:
     if ! command -v docker > /dev/null; then
         echo "Error: Docker is not installed"
         echo "Please install Docker from: https://www.docker.com/get-started"
-        exit 1
+        exit 69
     fi
 
     # Check if Docker daemon is running
     if ! docker info > /dev/null 2>&1; then
         echo "Error: Docker is not running"
         echo "Please start Docker Desktop or your Docker daemon"
-        exit 1
+        exit 69
     fi
 
     # Find and convert all .mmd files
@@ -344,6 +351,10 @@ nix-run-local-or-docker docker cmd *args:
     set -euo pipefail
     if command -v {{ cmd }} >/dev/null 2>&1; then
         {{ cmd }} {{ args }}
+    elif ! command -v docker >/dev/null 2>&1; then
+        echo "Error: neither {{ cmd }} nor Docker is installed"
+        echo "Please install Nix from https://nixos.org/download or Docker from https://www.docker.com/get-started"
+        exit 69
     else
         just build-nix-docker-image
         {{ docker }} {{ cmd }} {{ args }}
@@ -364,8 +375,25 @@ build-nix-docker-image:
 
 # Helper recipe to ensure required tools are available for a given task
 [private]
-setup *tools:
+setup *tools: check-uv
     @contrib/bin/setup.py {{ tools }}
+
+# Helper recipe to run a tool with the first of its runners that works, which may run it without installing it
+[positional-arguments]
+[private]
+run-tool tool *args: check-uv
+    @contrib/bin/setup.py run "$@"
+
+# Helper recipe to stop with status 69 and a link to install a tool that the recipes cannot install, if it is missing
+[private]
+need tool url:
+    @{{ if !which(tool) { "echo 'Error: " + tool + " is not installed. Please install it from " + url + "' && exit 69" } }}
+
+# Helper recipe to install uv, which runs the scripts of the repository, with cargo-binstall if it is missing
+[private]
+check-uv:
+    {{ if !which("uv") { if !which("cargo-binstall") { "cargo install cargo-binstall --locked" } } }}
+    {{ if !which("uv") { "cargo binstall uv --no-confirm" } }}
 
 # Helper to evaluate repository state hash needed for version build metadata
 [private]

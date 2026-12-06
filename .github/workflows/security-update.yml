@@ -21,9 +21,6 @@ jobs:
     name: Security Patches
     runs-on: ubuntu-24.04
     if: github.ref_name == 'master' || github.ref_name == 'stable'
-    env:
-      # renovate: datasource=crate depName=cargo-audit
-      CARGO_AUDIT_VERSION: "0.23.0"
     steps:
       - name: Checkout stable
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -40,10 +37,14 @@ jobs:
         with:
           toolchain: ${{ steps.msrv.outputs.version }}
 
+      - name: Read tool versions
+        id: versions
+        uses: ./.github/actions/tool-versions
+
       - name: Install cargo-audit
         uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
-          tool: cargo-audit@${{ env.CARGO_AUDIT_VERSION }}
+          tool: cargo-audit@${{ fromJSON(steps.versions.outputs.json)['cargo-audit'].version }}
 
       - name: Install uv
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
