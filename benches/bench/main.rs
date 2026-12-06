@@ -1,3 +1,5 @@
+#![allow(clippy::unwrap_used, reason = "benchmarks require successful setup and execution")]
+
 // std imports
 use std::{
     alloc::System,
@@ -35,6 +37,12 @@ fn hash<T: Hash>(value: T) -> String {
     value.hash(&mut hasher);
     let hash = hasher.finish().to_be_bytes();
     base32::encode(Alphabet::Rfc4648Lower { padding: false }, &hash[..])
+}
+
+// Reference benchmarks measure third-party code and language or library primitives rather than the workspace code.
+// Setting HL_BENCH_NO_REFERENCE skips them, so that comparing with a baseline shows only changes in the workspace code.
+fn reference() -> bool {
+    std::env::var_os("HL_BENCH_NO_REFERENCE").is_none()
 }
 
 trait BencherExt {
@@ -81,7 +89,7 @@ impl<'a> BencherExt for Bencher<'a> {
                 }
                 let overhead = start.elapsed();
 
-                total += elapsed - min(elapsed, overhead);
+                total += elapsed.saturating_sub(overhead);
 
                 n -= k as u64;
             }
@@ -120,7 +128,7 @@ impl<'a> BencherExt for Bencher<'a> {
                 }
                 let overhead = start.elapsed();
 
-                total += elapsed - min(elapsed, overhead);
+                total += elapsed.saturating_sub(overhead);
 
                 black_box(inputs);
 

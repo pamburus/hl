@@ -411,7 +411,7 @@ impl Indicator {
         });
 
         Self {
-            value: String::from_utf8(buf).unwrap(),
+            value: String::from_utf8(buf).expect("styled indicator is UTF-8"),
             width: indicator.text.width()
                 + indicator.outer.prefix.width()
                 + indicator.outer.suffix.width()
@@ -430,7 +430,7 @@ pub struct ExpandedValuePrefix {
 impl From<&themecfg::Style> for ExpandedValuePrefix {
     fn from(style: &themecfg::Style) -> Self {
         Self {
-            value: styled(style.into(), &Self::default().value),
+            value: styled(&style.into(), &Self::default().value),
         }
     }
 }
@@ -452,7 +452,7 @@ pub struct ExpandedValueSuffix {
 impl From<&themecfg::Style> for ExpandedValueSuffix {
     fn from(style: &themecfg::Style) -> Self {
         Self {
-            value: styled(style.into(), &Self::default().value),
+            value: styled(&style.into(), &Self::default().value),
         }
     }
 }
@@ -467,8 +467,8 @@ impl Default for ExpandedValueSuffix {
 
 // ---
 
-fn styled(style: Style, text: &str) -> String {
-    if style == Style::reset() {
+fn styled(style: &Style, text: &str) -> String {
+    if *style == Style::reset() {
         return text.into();
     }
 
@@ -476,7 +476,7 @@ fn styled(style: Style, text: &str) -> String {
     style.with(&mut buf, |buf| {
         buf.extend(text.as_bytes());
     });
-    String::from_utf8(buf).unwrap()
+    String::from_utf8(buf).expect("styled text is UTF-8")
 }
 
 // ---

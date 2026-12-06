@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use super::*;
 
 use chrono::TimeZone;
@@ -7,15 +9,31 @@ use serde_logfmt::logfmt;
 
 use crate::settings::{Field, FieldShowOption};
 
+fn parse(s: &str) -> Record<'_> {
+    try_parse(s).unwrap()
+}
+
+fn try_parse(s: &str) -> Result<Record<'_>> {
+    let items = RawRecord::parser().parse(s.as_bytes()).collect_vec();
+    assert_eq!(items.len(), 1);
+    let raw = items.into_iter().next().unwrap()?.record;
+    let parser = Parser::new(ParserSettings::default());
+    Ok(parser.parse(&raw))
+}
+
+#[test]
+fn test_raw_value_format_readable_decodes_string() {
+    let value = RawValue::String(EncodedString::json(r#""line\n\u00e9""#));
+    let mut buf = b"value: ".to_vec();
+    value.format_readable(&mut buf);
+    assert_eq!(buf, "value: line\né".as_bytes());
+}
+
 #[test]
 fn test_raw_record_parser_empty_line() {
     let parser = RawRecordParser::new();
-    let stream = parser.parse(b"");
-    let mut stream = match stream {
-        s @ RawRecordStream::Empty => s,
-        _ => panic!(),
-    };
-
+    let mut stream = parser.parse(b"");
+    assert!(matches!(stream, RawRecordStream::Empty));
     assert!(stream.next().is_none());
 }
 
@@ -23,9 +41,8 @@ fn test_raw_record_parser_empty_line() {
 fn test_raw_record_parser_empty_object() {
     let parser = RawRecordParser::new();
     let stream = parser.parse(b"{}");
-    let mut stream = match stream {
-        RawRecordStream::Json(s) => s,
-        _ => panic!(),
+    let RawRecordStream::Json(mut stream) = stream else {
+        panic!("expected a JSON stream");
     };
 
     let rec = stream.next().unwrap().unwrap();
@@ -820,18 +837,6 @@ fn test_logfmt_filter_include_absent(#[case] filter: &str, #[case] input: &str, 
     assert_eq!(filter.apply(&record), expected);
 }
 
-fn parse(s: &str) -> Record<'_> {
-    try_parse(s).unwrap()
-}
-
-fn try_parse(s: &str) -> Result<Record<'_>> {
-    let items = RawRecord::parser().parse(s.as_bytes()).collect_vec();
-    assert_eq!(items.len(), 1);
-    let raw = items.into_iter().next().unwrap()?.record;
-    let parser = Parser::new(ParserSettings::default());
-    Ok(parser.parse(&raw))
-}
-
 #[test]
 fn test_field_filter_regex_matching() {
     let filter = FieldFilter::parse("caller~~=source\\.py$").unwrap();
@@ -960,4 +965,37 @@ fn test_object_parser_invalid_type() {
     let obj = RawObject::Json(json::from_str(r#"12"#).unwrap());
     let result = obj.parse();
     assert!(matches!(result, Err(Error::JsonParseError(_))));
+}
+
+#[rstest]
+#[case::inserted("level", true)]
+#[case::same_length_and_first_byte("lever", true)]
+#[case::other_length("levels", false)]
+#[case::other_first_byte("bevel", false)]
+#[case::empty("", false)]
+#[case::long_same_first_byte(&"l".repeat(100), true)]
+fn test_key_filter(#[case] key: &str, #[case] expected: bool) {
+    let mut filter = KeyFilter::default();
+    filter.insert("level");
+    filter.insert(&"l".repeat(63));
+    assert_eq!(filter.may_contain(key), expected);
+}
+
+#[test]
+fn test_key_filter_empty_key() {
+    let mut filter = KeyFilter::default();
+    filter.insert("");
+    assert!(filter.may_contain(""));
+    assert!(!filter.may_contain("a"));
+}
+
+#[rstest]
+#[case::predefined("level", Some(Level::Error), 0)]
+#[case::passes_filter("lever", None, 1)]
+#[case::rejected_by_filter("bevel", None, 1)]
+fn test_parse_key_filter(#[case] key: &str, #[case] level: Option<Level>, #[case] fields: usize) {
+    let input = format!(r#"{{"{key}":"error"}}"#);
+    let rec = parse(&input);
+    assert_eq!(rec.level, level);
+    assert_eq!(rec.fields().count(), fields);
 }

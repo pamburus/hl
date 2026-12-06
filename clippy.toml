@@ -1,0 +1,13 @@
+allow-unwrap-in-consts = false
+allow-unwrap-in-tests = true
+
+disallowed-methods = [
+    { path = "std::process::exit", reason = "return the exit code from `main`, or ask for it with `hl::stop::Stop::exit` on other threads" },
+    { path = "clap::Parser::parse", reason = "it exits the process on an error, use `try_parse` and return the exit code from `main`" },
+    { path = "clap::Parser::parse_from", reason = "it exits the process on an error, use `try_parse_from` and return the exit code from `main`" },
+    { path = "clap::Command::get_matches", reason = "it exits the process on an error, use `try_get_matches` and return the exit code from `main`" },
+    { path = "clap::Parser::update_from", reason = "it exits the process on an error, use `try_update_from` and return the exit code from `main`" },
+    { path = "clap::Command::get_matches_mut", reason = "it exits the process on an error, use `try_get_matches_from_mut` and return the exit code from `main`" },
+    { path = "clap::Command::get_matches_from", reason = "it exits the process on an error, use `try_get_matches_from` and return the exit code from `main`" },
+    { path = "clap::error::Error::exit", reason = "it exits the process, print the error and return the exit code from `main`" },
+]

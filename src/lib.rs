@@ -10,6 +10,10 @@ pub mod fmtx;
 pub mod formatting;
 pub mod help;
 pub mod index;
+#[allow(
+    clippy::unwrap_used,
+    reason = "Cap'n Proto generates pointer setters that call unwrap"
+)]
 pub mod index_capnp;
 pub mod input;
 pub mod iox;
@@ -18,6 +22,7 @@ pub mod output;
 pub mod pager;
 pub mod query;
 pub mod settings;
+pub mod stop;
 pub mod syntax;
 pub mod theme;
 pub mod themecfg;
@@ -29,18 +34,16 @@ pub mod types;
 // private modules
 mod console;
 mod eseq;
-mod fileid;
 mod filtering;
-mod fsmon;
 mod model;
 mod number;
+mod pool;
 mod replay;
 mod scanning;
 mod serdex;
+mod signal_common;
 mod tee;
 mod vfs;
-#[cfg(windows)]
-mod win_file_id;
 mod xerr;
 
 // test utilities
@@ -57,14 +60,17 @@ pub use app::{App, FieldOptions, Options, SegmentProcessor};
 pub use datefmt::{DateTimeFormatter, LinuxDateFormat};
 pub use filtering::DefaultNormalizing;
 pub use formatting::RecordFormatter;
-pub use model::{FieldFilterSet, Filter, Level, Parser, ParserSettings, RecordFilter};
+pub use model::{FieldFilterSet, Filter, Level, Origin, Parser, ParserSettings, RecordFilter};
 pub use query::Query;
 pub use scanning::{Delimit, Delimiter, SearchExt};
+// Let the Criterion target exercise the same reader as the application.
+#[doc(hidden)]
+pub use scanning::{Scanner, SegmentBufFactory};
 pub use settings::Settings;
 pub use theme::Theme;
 
 // public uses (platform-specific)
-pub use console::enable_ansi_support;
+pub use console::{enable_ansi_support, hold_console_utf8};
 
 // public type aliases
 pub type IncludeExcludeKeyFilter = filtering::IncludeExcludeKeyFilter<DefaultNormalizing>;

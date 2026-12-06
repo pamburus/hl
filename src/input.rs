@@ -20,7 +20,7 @@ use crate::{
     index::{Index, Indexer, SourceBlock, SourceMetadata},
     iox::ReadFill,
     replay::{ReplayBufCreator, ReplayBufReader, ReplaySeekReader},
-    scanning::{Delimiter, Search},
+    scanning::{Delimiter, Lookahead, Search},
     tee::TeeReader,
     vfs::{FileSystem, LocalFileSystem},
     xerr::HighlightQuoted,
@@ -30,6 +30,55 @@ use crate::{
 
 pub type SequentialStream = Box<dyn ReadMeta + Send + Sync>;
 pub type RandomAccessStream = Box<dyn ReadSeekMeta + Send + Sync>;
+
+// ---
+
+/// Decodes input while preserving the bytes already buffered during format detection.
+pub(crate) struct InputDecoder<R: Read>(AnyDecoder<BufReader<RetryInterrupted<R>>>);
+
+impl<R: Read> InputDecoder<R> {
+    pub(crate) fn new(source: R) -> Self {
+        Self(AnyDecoder::new(BufReader::new(RetryInterrupted(source))))
+    }
+
+    fn kind(&mut self) -> io::Result<Format> {
+        self.0.kind()
+    }
+
+    pub(crate) fn source_mut(&mut self) -> &mut impl Read {
+        self.0.get_mut()
+    }
+}
+
+impl<R: Read> Read for InputDecoder<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let n = self.0.read(buf)?;
+        // Deko can return the detection prefix by itself. Include any buffered plain
+        // bytes so a live scanner can see a continuation after a trailing newline.
+        if n == buf.len() || self.0.get_ref().buffer().is_empty() || self.kind()? != Format::Verbatim {
+            return Ok(n);
+        }
+        let source = self.0.get_mut();
+        let extra = min(buf.len() - n, source.buffer().len());
+        buf[n..n + extra].copy_from_slice(&source.buffer()[..extra]);
+        source.consume(extra);
+        Ok(n + extra)
+    }
+}
+
+struct RetryInterrupted<R>(R);
+
+impl<R: Read> Read for RetryInterrupted<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        // Retry at the source so an interruption cannot leave deko's detector without its reader.
+        loop {
+            match self.0.read(buf) {
+                Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+                result => return result,
+            }
+        }
+    }
+}
 
 // ---
 
@@ -63,6 +112,11 @@ impl InputPath {
         Ok(Self { original, canonical })
     }
 
+    /// Returns the name of the file as shown to the user.
+    pub fn name(&self) -> String {
+        self.original.to_string_lossy().into_owned()
+    }
+
     /// Creates an ephemeral path.
     pub fn ephemeral(original: PathBuf) -> Self {
         Self {
@@ -93,31 +147,26 @@ impl InputReference {
     /// Preliminarily opens the input file to ensure it exists and is readable
     /// and protect it from being suddenly deleted while we need it.
     pub fn hold(&self) -> io::Result<InputHolder> {
-        let (reference, stream): (_, Option<Box<dyn ReadSeekMeta + Send + Sync>>) = match self {
-            Self::Stdin => (self.clone(), None),
+        self.hold_with(&fsio::OpenOptions::new())
+    }
+
+    /// Holds the input as [`InputReference::hold`] does, opening the file with `options`.
+    pub fn hold_with(&self, options: &fsio::OpenOptions) -> io::Result<InputHolder> {
+        match self {
+            Self::Stdin => Ok(InputHolder { held: Held::Stdin }),
             Self::File(path) => {
-                let meta = fs::metadata(&path.canonical).map_err(|e| {
-                    io::Error::new(
-                        e.kind(),
-                        format!("failed to get information on {}: {}", self.description(), e),
-                    )
+                let file = options.open(&path.canonical).map_err(|e| match e.kind() {
+                    io::ErrorKind::IsADirectory => {
+                        io::Error::new(e.kind(), format!("{} is a directory", self.description()))
+                    }
+                    _ => self.open_error(&e),
                 })?;
-                if meta.is_dir() {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidInput,
-                        format!("{} is a directory", self.description()),
-                    ));
-                }
-                let stream =
-                    Box::new(File::open(&path.canonical).map_err(|e| {
-                        io::Error::new(e.kind(), format!("failed to open {}: {}", self.description(), e))
-                    })?);
 
-                (InputReference::File(path.clone()), Some(stream))
+                Ok(InputHolder {
+                    held: Held::File(path.clone(), file),
+                })
             }
-        };
-
-        Ok(InputHolder::new(reference, stream))
+        }
     }
 
     /// Completely opens the input for reading.
@@ -134,12 +183,72 @@ impl InputReference {
         }
     }
 
+    /// Returns `e`, an error opening the input, with the input it is about, so that it is told apart from the others.
+    fn open_error(&self, e: &io::Error) -> io::Error {
+        io::Error::new(e.kind(), format!("failed to open {}: {}", self.description(), e))
+    }
+
+    /// Returns `e`, an error following the input, with the input it is about, so that it is told apart from the others.
+    pub fn follow_error(&self, e: &io::Error) -> io::Error {
+        io::Error::new(e.kind(), format!("failed to follow {}: {e}", self.description()))
+    }
+
+    /// Returns the name of the input as shown to the user.
+    pub fn name(&self) -> String {
+        match self {
+            Self::Stdin => "<stdin>".to_owned(),
+            Self::File(path) => path.name(),
+        }
+    }
+
     #[inline]
     fn path(&self) -> Option<&PathBuf> {
         match self {
             Self::Stdin => None,
             Self::File(path) => Some(&path.canonical),
         }
+    }
+}
+
+// ---
+
+/// Describes an input of a run, for the records that come from it.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct InputDescriptor {
+    /// The position of the input in the list of inputs.
+    pub index: usize,
+    /// The name of the input as shown to the user.
+    pub name: String,
+}
+
+impl InputDescriptor {
+    /// Creates a new input descriptor.
+    pub fn new(index: usize, name: impl Into<String>) -> Self {
+        Self {
+            index,
+            name: name.into(),
+        }
+    }
+}
+
+impl From<(usize, String)> for InputDescriptor {
+    /// Creates a descriptor from an index and a name, as produced by enumerating input names.
+    fn from((index, name): (usize, String)) -> Self {
+        Self::new(index, name)
+    }
+}
+
+impl<'a> From<(usize, &'a InputReference)> for InputDescriptor {
+    /// Creates a descriptor from an index and an input reference, as produced by enumerating inputs.
+    fn from((index, input): (usize, &'a InputReference)) -> Self {
+        (index, input.name()).into()
+    }
+}
+
+impl<'a> From<(usize, &'a InputHolder)> for InputDescriptor {
+    /// Creates a descriptor from an index and an input holder, as produced by enumerating inputs.
+    fn from((index, input): (usize, &'a InputHolder)) -> Self {
+        (index, input.held.name()).into()
     }
 }
 
@@ -188,32 +297,173 @@ impl<T> Meta for Cursor<T> {
 impl<T: Meta> Meta for Mutex<T> {
     #[inline]
     fn metadata(&self) -> io::Result<Option<Metadata>> {
-        self.lock().unwrap().metadata()
+        self.lock()
+            .map_err(|_| io::Error::other("metadata lock is poisoned"))?
+            .metadata()
     }
 }
 
 // ---
 
-type InputStream = Box<dyn ReadSeekMeta + Send + Sync>;
+/// What an [`InputHolder`] holds of its input, together with the input it is of.
+enum Held {
+    /// The standard input, which is opened only once it is read.
+    Stdin,
+    /// A file held open by [`InputReference::hold`] or [`InputReference::hold_with`].
+    File(InputPath, File),
+    /// A file that is opened only once the input is.
+    Pending(InputPath),
+    /// A stream given as is, which is read in place of the input it refers to.
+    Stream(InputReference, RandomAccessStream),
+}
+
+impl Held {
+    /// Builds a reference to the input this is of.
+    fn reference(&self) -> InputReference {
+        match self {
+            Self::Stdin => InputReference::Stdin,
+            Self::File(path, _) | Self::Pending(path) => InputReference::File(path.clone()),
+            Self::Stream(reference, _) => reference.clone(),
+        }
+    }
+
+    /// Returns the name of the input this is of, as shown to the user.
+    fn name(&self) -> String {
+        match self {
+            Self::Stdin => InputReference::Stdin.name(),
+            Self::File(path, _) | Self::Pending(path) => path.name(),
+            Self::Stream(reference, _) => reference.name(),
+        }
+    }
+
+    /// Opens the input for reading.
+    /// This includes decoding compressed files if needed.
+    fn open(self) -> io::Result<Input> {
+        let (reference, stream) = match self {
+            Self::Stdin => (InputReference::Stdin, Stream::Sequential(Box::new(stdin()))),
+            Self::File(path, file) => {
+                let reference = InputReference::File(path);
+                let stream = Self::file_stream(&reference, file)?;
+                (reference, stream)
+            }
+            Self::Pending(path) => return InputReference::File(path).open(),
+            Self::Stream(reference, stream) => {
+                let stream = match reference {
+                    InputReference::Stdin => Stream::Sequential(Stream::RandomAccess(stream).into_sequential()),
+                    InputReference::File(_) => Stream::RandomAccess(stream),
+                };
+                (reference, stream)
+            }
+        };
+        Ok(Input::new(reference, stream))
+    }
+
+    /// Returns the stream of `file`, with random access only to a regular file.
+    ///
+    /// A pipe or a device on Windows can be sought with no effect, so what is read from it to detect its format would
+    /// be lost once the stream is sought back.
+    ///
+    /// The stream of any other file has no metadata, so it is indexed in memory: its size and modification time do not
+    /// change with what it gives, so they cannot tell whether an index saved earlier still describes it.
+    fn file_stream(reference: &InputReference, file: fs::File) -> io::Result<Stream> {
+        Ok(if fsio::is_regular_file(&file).map_err(|e| reference.open_error(&e))? {
+            Stream::RandomAccess(Box::new(file))
+        } else {
+            Stream::Sequential(Box::new(file.with_metadata(None)))
+        })
+    }
+
+    /// Prepares the held `file` to be followed from its last `entries` entries.
+    ///
+    /// A regular file is read from where its last entries start, unless it is compressed, which is decoded from its
+    /// start. Any other file, such as a FIFO, a device or a Windows named pipe, is decoded from where it is.
+    fn follow_file(path: InputPath, file: File, entries: u64, delimiter: Delimiter) -> io::Result<Following> {
+        // A link is followed as given, so that it is resolved again once it points at another file, as with `tail -F`.
+        // A named pipe tells it is a file on Windows, so the type of its handle tells it apart.
+        if !fsio::is_regular_file(&file)? {
+            return Ok(Following::File {
+                path: path.original,
+                file,
+                start: 0,
+                decode: true,
+            });
+        }
+        let original = path.original.clone();
+        // The clone shares the position of the file, so it is where the tail starts.
+        let mut clone = file.try_clone()?;
+        let mut input = Self::File(path, file).open()?.tail(entries, delimiter)?;
+        let position = input.position()?;
+        // A compressed file is decoded as a sequential stream, from its start.
+        let decode = matches!(input.stream, Stream::Sequential(_));
+        drop(input);
+        let start = if decode {
+            clone.seek(SeekFrom::Start(0))?
+        } else {
+            position
+        };
+        Ok(Following::File {
+            path: original,
+            file: clone,
+            start,
+            decode,
+        })
+    }
+}
+
+/// How an input is read when it is followed.
+pub enum Following {
+    /// A stream given as is, at its last entries, which is read once to its end.
+    Once(Input),
+    /// The standard input, which is decoded as it is read.
+    Stdin,
+    /// A file held open, read from `start`, and decoded if `decode` is set.
+    File {
+        path: PathBuf,
+        file: File,
+        start: u64,
+        decode: bool,
+    },
+    /// A file that is waited for, and read from its start once it can be opened.
+    Waiting(PathBuf),
+}
 
 /// A holder of an input file.
 /// It can be used to ensure the input file is not suddenly deleting while it is needed.
 pub struct InputHolder {
-    pub reference: InputReference,
-    pub stream: Option<InputStream>,
+    held: Held,
 }
 
 impl InputHolder {
-    /// Creates a new input holder.
-    pub fn new(reference: InputReference, stream: Option<InputStream>) -> Self {
-        Self { reference, stream }
+    /// Creates a new input holder, which holds `stream` if it is given, or nothing yet otherwise.
+    pub fn new(reference: InputReference, stream: Option<RandomAccessStream>) -> Self {
+        let held = match (reference, stream) {
+            (reference, Some(stream)) => Held::Stream(reference, stream),
+            (InputReference::Stdin, None) => Held::Stdin,
+            (InputReference::File(path), None) => Held::Pending(path),
+        };
+        Self { held }
+    }
+
+    /// Prepares the input to be followed from its last `entries` entries, and returns it with a reference to it.
+    ///
+    /// An error preparing a held file tells it is about following it.
+    pub fn into_follow(self, entries: u64, delimiter: Delimiter) -> io::Result<(InputReference, Following)> {
+        let reference = self.held.reference();
+        let following = match self.held {
+            held @ Held::Stream(..) => Following::Once(held.open()?.tail(entries, delimiter)?),
+            Held::Stdin => Following::Stdin,
+            Held::File(path, file) => {
+                Held::follow_file(path, file, entries, delimiter).map_err(|e| reference.follow_error(&e))?
+            }
+            Held::Pending(path) => Following::Waiting(path.original),
+        };
+        Ok((reference, following))
     }
 
     /// Opens the input file for reading.
     /// This includes decoding compressed files if needed.
     pub fn open(self) -> io::Result<Input> {
-        let stream = Self::stream(&self.reference, self.stream)?;
-        Ok(Input::new(self.reference, stream))
+        self.held.open()
     }
 
     /// Indexes the input file and returns IndexedInput that can be used to access the data in random order.
@@ -224,25 +474,6 @@ impl InputHolder {
     {
         self.open()?.indexed(indexer, delimiter)
     }
-
-    fn stream(reference: &InputReference, stream: Option<InputStream>) -> io::Result<Stream> {
-        Ok(match &reference {
-            InputReference::Stdin => match stream {
-                Some(stream) => Stream::Sequential(Stream::RandomAccess(stream).into_sequential()),
-                None => Stream::Sequential(Self::stdin(stream)),
-            },
-            InputReference::File(_) => match stream {
-                Some(stream) => Stream::RandomAccess(stream),
-                None => Stream::RandomAccess(reference.hold()?.stream.unwrap()),
-            },
-        })
-    }
-
-    fn stdin(stream: Option<InputStream>) -> SequentialStream {
-        stream
-            .map(|s| Box::new(StreamOver(s)) as SequentialStream)
-            .unwrap_or_else(|| Box::new(stdin()))
-    }
 }
 
 /// Represents already opened and decoded input file or stdin.
@@ -252,6 +483,9 @@ pub struct Input {
 }
 
 impl Input {
+    /// The size of the blocks the end of a file is read in to find its last entries.
+    const TAIL_BLOCK_SIZE: usize = 64 * 1024;
+
     fn new(reference: InputReference, stream: Stream) -> Self {
         Self {
             reference: reference.clone(),
@@ -279,6 +513,15 @@ impl Input {
         InputReference::Stdin.open()
     }
 
+    /// Returns the byte position reading starts from, so it must be called before reading.
+    /// A sequential stream is never seeked, so it is taken to start from zero.
+    pub fn position(&mut self) -> io::Result<u64> {
+        match &mut self.stream {
+            Stream::Sequential(_) => Ok(0),
+            Stream::RandomAccess(stream) => stream.stream_position(),
+        }
+    }
+
     /// Seeks to the last `entries` entries of the input.
     pub fn tail(mut self, entries: u64, delimiter: Delimiter) -> io::Result<Self> {
         match &mut self.stream {
@@ -288,15 +531,44 @@ impl Input {
         Ok(self)
     }
 
+    /// A file that cannot be seeked from its end, as in procfs, or that is shorter than its size, as in sysfs, is read
+    /// from its start to find its last entries, as `tail` does for a file whose size it cannot rely on.
     fn seek_tail(stream: &mut RandomAccessStream, entries: u64, delimiter: Delimiter) -> io::Result<()> {
-        const BUF_SIZE: usize = 64 * 1024;
+        let pos = match Self::tail_position(stream, entries, delimiter.clone()) {
+            Ok(pos) => pos,
+            Err(err) if matches!(err.kind(), io::ErrorKind::InvalidInput | io::ErrorKind::UnexpectedEof) => {
+                stream.seek(SeekFrom::Start(0))?;
+                let mut data = Vec::new();
+                stream.read_to_end(&mut data)?;
+                Self::tail_position(&mut Cursor::new(data), entries, delimiter)?
+            }
+            Err(err) => return Err(err),
+        };
+        stream.seek(SeekFrom::Start(pos))?;
+        Ok(())
+    }
+
+    /// Returns the position of the last `entries` entries of `stream`, found by reading it backwards from its end.
+    fn tail_position<S: Read + Seek>(stream: &mut S, entries: u64, delimiter: Delimiter) -> io::Result<u64> {
+        Self::tail_position_in_blocks(stream, entries, delimiter, &mut [0; Self::TAIL_BLOCK_SIZE])
+    }
+
+    /// Returns the position of the last `entries` entries of `stream`, found by reading it backwards from its end in
+    /// blocks of the size of `scratch`.
+    fn tail_position_in_blocks<S: Read + Seek>(
+        stream: &mut S,
+        entries: u64,
+        delimiter: Delimiter,
+        scratch: &mut [u8],
+    ) -> io::Result<u64> {
         let searcher = delimiter.into_searcher();
-        let mut scratch = [0; BUF_SIZE];
         let mut count: u64 = 0;
         let mut pos = stream.seek(SeekFrom::End(0))?;
         let file_size = pos;
+        // Describes the data after the block, which decides on a delimiter that the block ends with.
+        let mut after = Lookahead::End;
         while pos != 0 {
-            let n = min(BUF_SIZE as u64, pos);
+            let n = min(scratch.len() as u64, pos);
             pos -= n;
             pos = stream.seek(SeekFrom::Start(pos))?;
             let bn = n as usize;
@@ -305,7 +577,11 @@ impl Input {
             stream.read_exact(buf)?;
 
             let mut r = bn;
-            while let Some(i) = searcher.search_r(&buf[..r], pos == 0) {
+            // The slice is followed by the data that `after` describes until a delimiter is found, and then ends
+            // right before it, even when the delimiter starts at the end of the block.
+            let mut next = &after;
+            while let Some(i) = searcher.search_r_within(&buf[..r], pos == 0, next) {
+                next = &Lookahead::End;
                 // Skip trailing delimiter at EOF
                 if pos + i.end as u64 == file_size {
                     r = i.start;
@@ -313,20 +589,14 @@ impl Input {
                 }
                 count += 1;
                 if count == entries {
-                    stream.seek(SeekFrom::Start(pos + i.end as u64))?;
-                    return Ok(());
+                    return Ok(pos + i.end as u64);
                 }
                 r = i.start;
             }
 
-            if r != 0 && pos != 0 {
-                if let Some(i) = searcher.partial_match_r(&buf[..r]) {
-                    pos += i as u64;
-                }
-            }
+            after = searcher.lookahead(&buf[..r], next);
         }
-        stream.seek(SeekFrom::Start(pos))?;
-        Ok(())
+        Ok(pos)
     }
 }
 
@@ -344,11 +614,11 @@ impl Stream {
     /// If not, converts it to a sequential stream.
     pub fn verified(self) -> Self {
         match self {
-            Self::Sequential(stream) => Self::Sequential(stream),
+            Self::Sequential(stream) => Self::Sequential(Box::new(PipeStream(stream))),
             Self::RandomAccess(stream) => {
                 let mut stream = stream;
                 if stream.stream_position().is_err() {
-                    Self::Sequential(Box::new(stream))
+                    Self::Sequential(Box::new(PipeStream(stream)))
                 } else {
                     Self::RandomAccess(stream)
                 }
@@ -361,13 +631,13 @@ impl Stream {
         match self {
             Self::Sequential(stream) => {
                 let meta = stream.metadata().ok().flatten();
-                Self::Sequential(Box::new(AnyDecoder::new(BufReader::new(stream)).with_metadata(meta)))
+                Self::Sequential(Box::new(InputDecoder::new(stream).with_metadata(meta)))
             }
             Self::RandomAccess(mut stream) => {
                 if let Ok(size) = stream.stream_position() {
                     log::debug!("detecting format of random access stream");
                     let meta = stream.metadata().ok().flatten();
-                    let kind = AnyDecoder::new(BufReader::new(&mut stream)).kind().ok();
+                    let kind = InputDecoder::new(&mut stream).kind().ok();
                     log::debug!("format detected: {:?}", &kind);
                     stream.seek(SeekFrom::Start(size)).ok();
                     match kind {
@@ -376,7 +646,7 @@ impl Stream {
                         }
                         Some(_) => {
                             log::debug!("creating decoder");
-                            let dec = AnyDecoder::new(BufReader::new(stream));
+                            let dec = InputDecoder::new(stream);
                             log::debug!("decoder created");
                             return Self::Sequential(Box::new(dec.with_metadata(meta)));
                         }
@@ -435,10 +705,37 @@ impl Meta for Stream {
 
 // ---
 
+/// A sequential stream, such as a pipe, which also ends once the server of a named pipe disconnects it (see
+/// [`fsio::end_of_pipe`]).
+struct PipeStream<R>(R);
+
+impl<R: Read> Read for PipeStream<R> {
+    #[inline]
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        fsio::end_of_pipe(self.0.read(buf))
+    }
+}
+
+impl<R: Meta> Meta for PipeStream<R> {
+    #[inline]
+    fn metadata(&self) -> io::Result<Option<Metadata>> {
+        self.0.metadata()
+    }
+}
+
+// ---
+
 /// A wrapper around a stream that adds context to the returned errors.
 pub struct TaggedStream<R> {
     reference: InputReference,
     stream: R,
+}
+
+impl<R> TaggedStream<R> {
+    /// Returns `stream`, whose errors name the input of `reference`.
+    pub fn new(reference: InputReference, stream: R) -> Self {
+        Self { reference, stream }
+    }
 }
 
 impl<R> Deref for TaggedStream<R> {
@@ -702,7 +999,11 @@ impl BlockEntries<IndexedInput> {
             let mut buf = Vec::new();
             let source_block = block.source_block();
             buf.resize(source_block.size.try_into()?, 0);
-            let mut stream = block.input.stream.lock().unwrap();
+            let mut stream = block
+                .input
+                .stream
+                .lock()
+                .map_err(|_| io::Error::other("input stream lock is poisoned"))?;
             stream.seek(SeekFrom::Start(source_block.offset))?;
             stream.read_fill(&mut buf)?;
             let total = (source_block.stat.entries_valid + source_block.stat.entries_invalid).try_into()?;
@@ -819,18 +1120,13 @@ where
 {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         loop {
-            if self.item.is_none() {
-                match self.iter.next() {
-                    None => {
-                        return Ok(0);
-                    }
-                    Some(result) => {
-                        self.item = Some(result?);
-                    }
-                };
-            }
-
-            let input = self.item.as_mut().unwrap();
+            let input = match &mut self.item {
+                Some(input) => input,
+                None => match self.iter.next() {
+                    Some(result) => self.item.insert(result?),
+                    None => return Ok(0),
+                },
+            };
             let n = input.stream.read(buf).map_err(|e| {
                 io::Error::new(
                     e.kind(),

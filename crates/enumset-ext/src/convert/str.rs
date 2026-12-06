@@ -105,6 +105,15 @@ impl<T> ClapParser<T> {
 }
 
 #[cfg(feature = "clap")]
+impl<T: EnumSetType + fmt::Display> ClapParser<T> {
+    fn values() -> impl Iterator<Item = clap::builder::PossibleValue> {
+        EnumSet::all()
+            .iter()
+            .map(|v: T| clap::builder::PossibleValue::new(v.to_string()))
+    }
+}
+
+#[cfg(feature = "clap")]
 impl<T> Default for ClapParser<T> {
     fn default() -> Self {
         Self::new()
@@ -132,9 +141,15 @@ where
                 for value in s.split(',') {
                     let value = value.trim();
                     let value: T = T::from_str(value).map_err(|_| {
-                        clap::builder::PossibleValuesParser::new(self.possible_values().unwrap())
-                            .parse_ref(cmd, arg, std::ffi::OsStr::new(value))
-                            .unwrap_err()
+                        let parser = clap::builder::PossibleValuesParser::new(Self::values());
+                        match parser.parse_ref(cmd, arg, std::ffi::OsStr::new(value)) {
+                            Err(error) => error,
+                            Ok(_) => clap::Error::raw(
+                                clap::error::ErrorKind::InvalidValue,
+                                format!("cannot parse {value:?}"),
+                            )
+                            .with_cmd(cmd),
+                        }
                     })?;
                     set.insert(value);
                 }
@@ -143,11 +158,7 @@ where
     }
 
     fn possible_values(&self) -> Option<Box<dyn Iterator<Item = clap::builder::PossibleValue> + '_>> {
-        Some(Box::new(
-            EnumSet::all()
-                .iter()
-                .map(|v: T| clap::builder::PossibleValue::new(v.to_string())),
-        ))
+        Some(Box::new(Self::values()))
     }
 }
 

@@ -64,6 +64,12 @@ High-performance log viewer and processor that transforms logs in JSON and logfm
     cargo install --locked --git https://github.com/pamburus/hl.git
     ```
 
+* Install a prebuilt binary using [cargo-binstall](https://github.com/cargo-bins/cargo-binstall)
+
+    ```sh
+    cargo binstall --git https://github.com/pamburus/hl hl
+    ```
+
 * Download latest release from [download page](https://github.com/pamburus/hl/releases/latest)
 
 </details>
@@ -95,6 +101,12 @@ High-performance log viewer and processor that transforms logs in JSON and logfm
 
     ```sh
     cargo install --locked --git https://github.com/pamburus/hl.git
+    ```
+
+* Install a prebuilt binary using [cargo-binstall](https://github.com/cargo-bins/cargo-binstall)
+
+    ```sh
+    cargo binstall --git https://github.com/pamburus/hl hl
     ```
 
 </details>
@@ -131,6 +143,12 @@ High-performance log viewer and processor that transforms logs in JSON and logfm
 
     ```sh
     cargo install --locked --git https://github.com/pamburus/hl.git
+    ```
+
+* Install a prebuilt binary using [cargo-binstall](https://github.com/cargo-bins/cargo-binstall)
+
+    ```sh
+    cargo binstall --git https://github.com/pamburus/hl hl
     ```
 
 </details>
@@ -581,6 +599,8 @@ See other [screenshots](https://github.com/pamburus/hl-extra/blob/37b444fcd81256
     Runs without a pager in follow mode, following the changes in three log files in the current directory and sorting them chronologically at a default interval of 100ms.
     Preloads 100 lines from the end of each file before filtering.
 
+Follow mode runs until it is stopped. Stopping it with Ctrl-C or `SIGTERM` (e.g. `kill`, `docker stop`, or Kubernetes pod termination) exits with status 0.
+
 ### Configuration files
 
 * Configuration files are automatically loaded if found in predefined platform-specific locations.
@@ -655,6 +675,7 @@ Theme overlays allow you to apply multiple theme modifications on top of your ba
 * Overlays are applied in the specified order, allowing fine-grained control over theme composition
 * Empty array `[]` or omitting `theme-overlays` means no overlays are applied
 * Overlay themes are typically tagged with `overlay` and excluded from default theme listings (use `--list-themes=overlay` to view them)
+* On narrow terminals, `--list-themes` falls back to one theme per row.
 
 #### Selecting themes with preview
 
@@ -755,6 +776,9 @@ For complete theme configuration reference, see __[Theme Configuration Guide](do
   * Note: It is recommended to use `draw_bold_text_with_bright_colors: false` setting
 
 ### Complete set of options and flags
+
+When the reader closes a pipe carrying help from standard output, hl exits successfully and quietly.
+If writing to a destination specified with `--output` or `-o` fails, hl reports the error on stderr and exits with status 1.
 
 ```text
 JSON and logfmt log converter to human readable representation

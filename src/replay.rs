@@ -11,6 +11,7 @@ use std::{
 };
 
 // third-party imports
+use nonzero_ext::nonzero;
 use snap::{read::FrameDecoder, write::FrameEncoder};
 
 // local imports
@@ -18,7 +19,7 @@ use crate::iox::ReadFill;
 
 // ---
 
-const DEFAULT_SEGMENT_SIZE: Option<NonZeroUsize> = NonZeroUsize::new(256 * 1024);
+const DEFAULT_SEGMENT_SIZE: NonZeroUsize = nonzero!(256_usize * 1024);
 
 // ---
 
@@ -99,7 +100,7 @@ impl ReplayBufCreator {
     /// Create a builder for ReplayBufCreator with the default options.
     pub fn build() -> ReplayBufCreatorBuilder {
         ReplayBufCreatorBuilder {
-            segment_size: DEFAULT_SEGMENT_SIZE.unwrap(),
+            segment_size: DEFAULT_SEGMENT_SIZE,
         }
     }
 
@@ -112,7 +113,11 @@ impl ReplayBufCreator {
     fn prepare(&mut self) -> Result<()> {
         if self.buf.size % self.buf.segment_size != 0 {
             assert_eq!(self.scratch.len(), 0);
-            self.buf.segments.pop().unwrap().decode(self.scratch.backstage())?;
+            self.buf
+                .segments
+                .pop()
+                .expect("a non-aligned replay buffer ends in a partial segment")
+                .decode(self.scratch.backstage())?;
         }
         Ok(())
     }
@@ -591,10 +596,16 @@ impl<Key: Copy + Clone + Eq + PartialEq + Ord + PartialOrd + Hash> Cache for Min
     type Key = Key;
 
     fn cache<F: FnOnce() -> Result<Buf>>(&mut self, key: Key, f: F) -> Result<&[u8]> {
-        if self.data.as_ref().map(|v| v.0) != Some(key) {
-            self.data = Some((key, f()?));
+        match &mut self.data {
+            Some((cached_key, buf)) => {
+                if *cached_key != key {
+                    *buf = f()?;
+                    *cached_key = key;
+                }
+                Ok(buf)
+            }
+            slot @ None => Ok(&slot.insert((key, f()?)).1),
         }
-        Ok(&self.data.as_ref().unwrap().1)
     }
 }
 
@@ -630,11 +641,12 @@ impl<Key: Copy + Clone + Eq + PartialEq + Ord + PartialOrd + Hash> Cache for Lru
 
     fn cache<F: FnOnce() -> Result<Buf>>(&mut self, key: Key, f: F) -> Result<&[u8]> {
         let now = Instant::now();
-        if self.timestamps.len() == self.limit && !self.timestamps.contains_key(&key) {
-            if let Some((&(timestamp, i), &_)) = self.data.iter().next() {
-                self.timestamps.remove(&i);
-                self.data.remove(&(timestamp, i));
-            }
+        if self.timestamps.len() == self.limit
+            && !self.timestamps.contains_key(&key)
+            && let Some((&(timestamp, i), &_)) = self.data.iter().next()
+        {
+            self.timestamps.remove(&i);
+            self.data.remove(&(timestamp, i));
         }
 
         Ok(match self.timestamps.entry(key) {
@@ -646,7 +658,10 @@ impl<Key: Copy + Clone + Eq + PartialEq + Ord + PartialOrd + Hash> Cache for Lru
                 }
             }
             Entry::Occupied(mut e) => {
-                let buf = self.data.remove(&(*e.get(), key)).unwrap();
+                let buf = self
+                    .data
+                    .remove(&(*e.get(), key))
+                    .expect("LRU cache timestamp has no buffer");
                 e.insert(now);
                 match self.data.entry((now, key)) {
                     BTreeEntry::Vacant(e) => e.insert(buf),
@@ -701,7 +716,7 @@ impl<F: ReaderFactory> RewindingReader<F, MinimalCache<u64>> {
     pub fn build(factory: F) -> RewindingReaderBuilder<F, MinimalCache<u64>> {
         RewindingReaderBuilder {
             factory,
-            block_size: DEFAULT_SEGMENT_SIZE.unwrap(),
+            block_size: DEFAULT_SEGMENT_SIZE,
             cache: MinimalCache::new(),
             position: 0,
         }
@@ -748,7 +763,7 @@ impl<F: ReaderFactory, C: Cache<Key = u64>> Read for RewindingReader<F, C> {
                     found_end = true;
                 }
                 data.resize(k, 0);
-                inner_pos += u64::try_from(k).unwrap();
+                inner_pos += k as u64;
                 Ok(data)
             })?;
             let offset = (self.position % self.block_size) as usize;
@@ -757,7 +772,7 @@ impl<F: ReaderFactory, C: Cache<Key = u64>> Read for RewindingReader<F, C> {
             let n = min(dst.len(), src.len());
             dst[..n].copy_from_slice(&src[..n]);
             i += n;
-            self.position += u64::try_from(n).unwrap();
+            self.position += n as u64;
             if found_end {
                 self.size = Some(inner_pos);
             }
@@ -826,7 +841,10 @@ impl<F: ReaderFactory, C: Cache> RewindingReaderBuilder<F, C> {
         Ok(RewindingReader {
             inner: self.factory.new_reader()?,
             factory: self.factory,
-            block_size: self.block_size.try_into().unwrap(),
+            block_size: self
+                .block_size
+                .try_into()
+                .map_err(|err| Error::new(ErrorKind::InvalidInput, err))?,
             cache: self.cache,
             position: self.position,
             inner_pos: 0,

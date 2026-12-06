@@ -15,7 +15,6 @@ use pager::PagerProcess;
 pub use config::{PagerConfig, PagerProfile, PagerRole, PagerRoleConfig};
 pub use selection::{
     EnvProvider, Error, ExeChecker, PagerOverride, PagerSelector, SelectedPager, SystemEnv, SystemExeChecker,
-    is_available,
 };
 
 /// Monitors a pager process and invokes a callback with the outcome when it exits.

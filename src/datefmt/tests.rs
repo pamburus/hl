@@ -35,6 +35,13 @@ fn test_default_formatter() {
 }
 
 #[test]
+fn test_formatter_max_length_counts_utf8_bytes() {
+    let formatter = DateTimeFormatter::new(format("é %Y-%m-%d"), Tz::IANA(UTC));
+    assert_eq!(formatter.max_length(), "é 2022-06-01".len());
+    assert_eq!(formatter.max_width().chars, "é 2022-06-01".chars().count());
+}
+
+#[test]
 fn test_compile_offset() {
     assert_eq!(format("%:z"), vec![Item::TimeZoneOffset((Flags::empty(), 2))]);
 }
@@ -80,7 +87,7 @@ fn test_reformat_rfc3339() {
                 let buf = Vec::<u8>::with_capacity(128);
                 let format = LinuxDateFormat::new(fmt).compile();
                 let formatter = DateTimeFormatter::new(format, tz(*tzv));
-                (formatter, buf, tsr.clone())
+                (formatter, buf, tsr)
             };
             let payload = |(formatter, mut buf, tsr): (DateTimeFormatter, Vec<u8>, rfc3339::Timestamp)| {
                 formatter.reformat_rfc3339(&mut buf, tsr);
@@ -143,7 +150,7 @@ fn test_year_padding_flags_rfc3339() {
     let format = LinuxDateFormat::new("%-Y").compile();
     let formatter = DateTimeFormatter::new(format, tz(0));
     let mut buf = Vec::new();
-    formatter.reformat_rfc3339(&mut buf, tsr.clone());
+    formatter.reformat_rfc3339(&mut buf, tsr);
     let result = String::from_utf8(buf).unwrap();
     assert_eq!(result, "2023"); // Should trigger NoPadding branch
 

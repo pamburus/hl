@@ -9,22 +9,98 @@ use super::config::{
 use super::selection::{EnvProvider, Error, ExeChecker, PagerSelector, SelectedPager};
 use crate::condition::{ModeCondition, OsCondition};
 use crate::output::OutputDelimiter;
+use crate::testing::assets;
 
 // ---
 // Test data files embedded at compile time
 // ---
 
-const SINGLE_PROFILE: &str = include_str!("../testing/assets/pagers/single-profile.toml");
-const PROFILE_WITH_ENV: &str = include_str!("../testing/assets/pagers/profile-with-env.toml");
-const PRIORITY_LIST: &str = include_str!("../testing/assets/pagers/priority-list.toml");
-const FOLLOW_ENABLED: &str = include_str!("../testing/assets/pagers/follow-enabled.toml");
-const FOLLOW_ENABLED_NO_ENV: &str = include_str!("../testing/assets/pagers/follow-enabled-no-env.toml");
-const MINIMAL_PROFILE: &str = include_str!("../testing/assets/pagers/minimal-profile.toml");
-const PROFILE_WITH_VIEW_ARGS: &str = include_str!("../testing/assets/pagers/profile-with-view-args.toml");
-const EMPTY_PRIORITY: &str = include_str!("../testing/assets/pagers/empty-priority.toml");
-const UNAVAILABLE_FIRST: &str = include_str!("../testing/assets/pagers/unavailable-first.toml");
-const CONDITIONAL_ARGS: &str = include_str!("../testing/assets/pagers/conditional-args.toml");
-const CANDIDATE_WITH_IF: &str = include_str!("../testing/assets/pagers/candidate-with-if.toml");
+const SINGLE_PROFILE: &str = assets::str!("pagers/single-profile.toml");
+const PROFILE_WITH_ENV: &str = assets::str!("pagers/profile-with-env.toml");
+const PRIORITY_LIST: &str = assets::str!("pagers/priority-list.toml");
+const FOLLOW_ENABLED: &str = assets::str!("pagers/follow-enabled.toml");
+const FOLLOW_ENABLED_NO_ENV: &str = assets::str!("pagers/follow-enabled-no-env.toml");
+const MINIMAL_PROFILE: &str = assets::str!("pagers/minimal-profile.toml");
+const PROFILE_WITH_VIEW_ARGS: &str = assets::str!("pagers/profile-with-view-args.toml");
+const EMPTY_PRIORITY: &str = assets::str!("pagers/empty-priority.toml");
+const UNAVAILABLE_FIRST: &str = assets::str!("pagers/unavailable-first.toml");
+const CONDITIONAL_ARGS: &str = assets::str!("pagers/conditional-args.toml");
+const CANDIDATE_WITH_IF: &str = assets::str!("pagers/candidate-with-if.toml");
+
+// ---
+// Helper types and functions
+// ---
+
+#[derive(Debug, serde::Deserialize)]
+struct TestConfig {
+    #[serde(default)]
+    pager: PagerConfig,
+}
+
+fn profile_with_command(command: &str, args: Vec<&str>) -> PagerProfile {
+    PagerProfile {
+        name: "test".to_string(),
+        command: command.to_string(),
+        args: args.into_iter().map(String::from).collect(),
+        env: HashMap::new(),
+        delimiter: None,
+        modes: PagerModes::default(),
+        conditions: Vec::new(),
+    }
+}
+
+// ---
+// Mock providers for testing
+// ---
+
+/// Mock environment provider for isolated testing.
+struct MockEnv {
+    vars: HashMap<String, String>,
+}
+
+impl MockEnv {
+    fn new() -> Self {
+        Self { vars: HashMap::new() }
+    }
+
+    fn with_var(mut self, name: &str, value: &str) -> Self {
+        self.vars.insert(name.to_string(), value.to_string());
+        self
+    }
+}
+
+impl EnvProvider for MockEnv {
+    fn get(&self, name: &str) -> Option<String> {
+        self.vars.get(name).cloned()
+    }
+}
+
+/// Mock executable checker for isolated testing.
+struct MockExeChecker {
+    available: Vec<String>,
+}
+
+impl MockExeChecker {
+    fn with_available(executables: &[&str]) -> Self {
+        Self {
+            available: executables.iter().map(|s| s.to_string()).collect(),
+        }
+    }
+}
+
+impl ExeChecker for MockExeChecker {
+    fn is_available(&self, executable: &str) -> bool {
+        self.available.contains(&executable.to_string())
+    }
+}
+
+fn selector_with_mocks<'a>(
+    config: &'a PagerConfig,
+    env: MockEnv,
+    available: &[&str],
+) -> PagerSelector<'a, MockEnv, MockExeChecker> {
+    PagerSelector::with_providers(config, env, MockExeChecker::with_available(available))
+}
 
 // ---
 // PagerConfig deserialization tests
@@ -416,81 +492,6 @@ fn pager_profile_conditional_args_deserialize() {
 
     assert_eq!(profile.conditions[3].r#if.to_string(), "mode:follow");
     assert_eq!(profile.conditions[3].args, vec!["--tac", "--track"]);
-}
-
-// ---
-// Helper types and functions
-// ---
-
-#[derive(Debug, serde::Deserialize)]
-struct TestConfig {
-    #[serde(default)]
-    pager: PagerConfig,
-}
-
-fn profile_with_command(command: &str, args: Vec<&str>) -> PagerProfile {
-    PagerProfile {
-        name: "test".to_string(),
-        command: command.to_string(),
-        args: args.into_iter().map(String::from).collect(),
-        env: HashMap::new(),
-        delimiter: None,
-        modes: PagerModes::default(),
-        conditions: Vec::new(),
-    }
-}
-
-// ---
-// Mock providers for testing
-// ---
-
-/// Mock environment provider for isolated testing.
-struct MockEnv {
-    vars: HashMap<String, String>,
-}
-
-impl MockEnv {
-    fn new() -> Self {
-        Self { vars: HashMap::new() }
-    }
-
-    fn with_var(mut self, name: &str, value: &str) -> Self {
-        self.vars.insert(name.to_string(), value.to_string());
-        self
-    }
-}
-
-impl EnvProvider for MockEnv {
-    fn get(&self, name: &str) -> Option<String> {
-        self.vars.get(name).cloned()
-    }
-}
-
-/// Mock executable checker for isolated testing.
-struct MockExeChecker {
-    available: Vec<String>,
-}
-
-impl MockExeChecker {
-    fn with_available(executables: &[&str]) -> Self {
-        Self {
-            available: executables.iter().map(|s| s.to_string()).collect(),
-        }
-    }
-}
-
-impl ExeChecker for MockExeChecker {
-    fn is_available(&self, executable: &str) -> bool {
-        self.available.contains(&executable.to_string())
-    }
-}
-
-fn selector_with_mocks<'a>(
-    config: &'a PagerConfig,
-    env: MockEnv,
-    available: &[&str],
-) -> PagerSelector<'a, MockEnv, MockExeChecker> {
-    PagerSelector::with_providers(config, env, MockExeChecker::with_available(available))
 }
 
 // ---
@@ -1063,14 +1064,4 @@ fn selector_candidate_if_matches_selects_profile() {
     let selector = selector_with_mocks(&config, MockEnv::new(), &["less"]);
     let selected = selector.select(PagerRole::View).expect("select failed");
     assert!(matches!(selected, SelectedPager::Pager { .. }));
-}
-
-#[test]
-fn is_available_returns_true_for_existing_binary() {
-    assert!(super::selection::is_available("cat"));
-}
-
-#[test]
-fn is_available_returns_false_for_nonexistent_binary() {
-    assert!(!super::selection::is_available("_nonexistent_binary_xyz_abc_123"));
 }

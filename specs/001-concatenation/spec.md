@@ -1,9 +1,12 @@
 # Feature Specification: Multiple Log File Concatenation
 
-**Feature Name:** Multiple Log File Concatenation
-**Branch:** 001-concatenation
-**Status:** Existing Implementation (Documented)
-**Last Updated:** 2025-11-02
+**Feature Branch**: `001-concatenation`
+
+**Created**: 2025-11-03
+
+**Status**: Existing Implementation (Documented)
+
+**Input**: Document how hl combines multiple log inputs in its default mode.
 
 ## Clarifications
 
@@ -13,6 +16,10 @@
 - Q: Are there limits on the number of files or total size for concatenation? → A: No arbitrary hard limits. The system is constrained only by available file descriptors and system memory. Users can concatenate as many files as the system can handle.
 - Q: What are the performance/latency targets for concatenation? → A: Focus on streaming latency - output begins as soon as data is available. No specific throughput targets; let underlying infrastructure determine throughput.
 - Q: Should hl detect or deduplicate identical log entries across different input files? → A: No deduplication. Concatenation is a transparent pass-through operation; all entries are included as-is. Deduplication is left to downstream tools or manual post-processing.
+
+### Session 2026-11-28
+
+- Q: What happens to raw content (lines that are not records, empty lines) and to records with no usable timestamp in following mode, and when `--input-format` is set? → A: In following mode, the same as in concatenation mode: raw content passes through unless filters are applied or `--input-format` is set to a format other than `auto`, and records with no usable timestamp are kept and filtered as any other record. Where following mode shows them is defined in [Robust File Following](../011-file-following/spec.md) (FR-027, FR-029). Sorting mode discards both. What a forced input format discards is defined by the raw content fallback strategy of [JSON Input Format Support](../004-json-input-format/spec.md#error-handling). The earlier answers, which grouped following mode with sorting mode, did not describe the implemented behavior (issue #1775).
 
 ## Overview
 
@@ -152,6 +159,7 @@ max_message_size = "64 MiB"
 **File Validation:**
 - All input files are validated and opened before any processing begins
 - If any file cannot be opened (permission denied, file not found, etc.), an error is reported immediately
+- A directory given as an input is reported as a directory, also one that cannot be read
 - All validation errors are reported to the user with details about which file(s) failed
 - Application exits with status code 1 if any file validation fails
 - No output is produced if file validation fails
@@ -159,9 +167,11 @@ max_message_size = "64 MiB"
 **Handling of Input Read Failures During Processing:**
 - Malformed input within a file does not stop processing of subsequent inputs
 - Read errors during streaming are reported to stderr but do not prevent processing of remaining files
+- A pipe or a device given by its path, such as a FIFO or a character device on Unix or a named pipe on Windows, is read as it comes (a device on Windows, such as `NUL`, is not read yet, see issue #1846), and all of it is output; a named pipe is exhausted, with no error, when its server closes or disconnects it; in sorting mode, such an input is read anew on every run and never taken from an index saved by an earlier run, since what it gave before cannot be read again
+- A terminal given by its path on Unix is read without becoming the controlling terminal of the process, so that its hangups and job control signals do not reach it
 
 **Handling of stdin Failures:**
-- Broken pipe errors indicate the consumer (e.g., pager) has closed; processing terminates gracefully
+- When the standard output reader closes its pipe, processing terminates quietly with status 0. For a failed write to a destination specified by `--output` or `-o`, see FR-004b in the [pager specification](../010-pager/spec.md).
 - Other IO errors are reported to the user
 
 ### Performance Characteristics
@@ -196,10 +206,11 @@ max_message_size = "64 MiB"
 - Compression format detection is transparent to concatenation
 
 **Unknown Formats:**
-- Concatenation mode uniquely passes unrecognized formats through transparently
+- Concatenation mode passes unrecognized formats through transparently
 - Files that are not recognized as any compression format and are not valid structured logs are still included in the output
 - This allows concatenation to process mixed or non-standard content without filtering
-- Note: Other modes (sorting, following) may handle unknown formats differently
+- Content that is not a record is discarded instead when filters are applied, or when `--input-format` is set to a format other than `auto`, see the raw content fallback strategy in [JSON Input Format Support](../004-json-input-format/spec.md#error-handling)
+- Note: Following mode handles unknown formats the same way, see [Robust File Following](../011-file-following/spec.md) (FR-029), while sorting mode discards them
 
 ## Implementation Notes
 

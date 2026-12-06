@@ -2,7 +2,7 @@
 name = "hl"
 version.workspace = true
 edition.workspace = true
-rust-version = "1.86.0"
+rust-version = "1.88.0"
 description = "JSON and logfmt log converter to human readable representation"
 repository.workspace = true
 license.workspace = true
@@ -10,14 +10,38 @@ keywords = ["cli", "json", "log", "logfmt", "viewer"]
 categories = ["command-line-utilities", "development-tools", "parsing", "text-processing"]
 build = "build.rs"
 
+# Prebuilt binaries for `cargo binstall --git https://github.com/pamburus/hl hl`.
+# Binstall reads this manifest from the default branch and substitutes its version into the URLs,
+# so the default branch must carry the version of the latest release.
+[package.metadata.binstall]
+pkg-fmt = "tgz"
+bin-dir = "{ bin }{ binary-ext }"
+
+[package.metadata.binstall.overrides]
+x86_64-unknown-linux-gnu = { pkg-url = "{ repo }/releases/download/v{ version }/hl-linux-x86_64-gnu.tar.gz" }
+x86_64-unknown-linux-musl = { pkg-url = "{ repo }/releases/download/v{ version }/hl-linux-x86_64-musl.tar.gz" }
+aarch64-unknown-linux-gnu = { pkg-url = "{ repo }/releases/download/v{ version }/hl-linux-arm64-gnu.tar.gz" }
+aarch64-unknown-linux-musl = { pkg-url = "{ repo }/releases/download/v{ version }/hl-linux-arm64-musl.tar.gz" }
+x86_64-apple-darwin = { pkg-url = "{ repo }/releases/download/v{ version }/hl-macos-x86_64.tar.gz" }
+aarch64-apple-darwin = { pkg-url = "{ repo }/releases/download/v{ version }/hl-macos-arm64.tar.gz" }
+universal-apple-darwin = { pkg-url = "{ repo }/releases/download/v{ version }/hl-macos.tar.gz" }
+x86_64-pc-windows-msvc = { pkg-url = "{ repo }/releases/download/v{ version }/hl-windows.zip", pkg-fmt = "zip" }
+aarch64-pc-windows-msvc = { pkg-url = "{ repo }/releases/download/v{ version }/hl-windows-arm64.zip", pkg-fmt = "zip" }
+
+[lints]
+workspace = true
+
 [workspace]
 members = [
   ".",
   "crates/encstr",
   "crates/enumset-ext",
   "crates/enumset-serde",
+  "crates/fsio",
+  "crates/fsmon",
   "crates/heapopt",
   "crates/lifecycle",
+  "crates/mline",
   "crates/pager",
   "crates/serde-logfmt",
   "crates/styled-help",
@@ -30,9 +54,10 @@ anyhow = "~1.0"
 assert_matches = "~1.5"
 base32 = "0.5"
 byte-strings = "0.3"
+bzip2 = "0.6"
 bytefmt = "0.1"
-capnp = "0.27"
-capnpc = "0.27"
+capnp = "0.28"
+capnpc = "0.28"
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde", "std"] }
 chrono-english = "0.2"
 chrono-tz = { version = "0.10", features = ["serde"] }
@@ -49,8 +74,7 @@ const-str = "~1.1"
 criterion = "0.8"
 crossbeam-channel = "0.5"
 crossbeam-queue = "0.3"
-crossbeam-utils = "0.8"
-deko = "0.6"
+deko = "0.6.1"
 derive-where = "~1.7"
 derive_more = { version = "~2.1", features = ["deref", "deref_mut", "display", "eq", "from", "into", "into_iterator"] }
 digest-io = "0.1"
@@ -64,6 +88,9 @@ enumset-serde = { path = "./crates/enumset-serde" }
 env_logger = "0.11"
 flate2 = "~1.1"
 fnv = "~1.0"
+foldhash = "0.2"
+fsio = { path = "./crates/fsio" }
+fsmon = { path = "./crates/fsmon" }
 heapless = "0.9"
 heapopt = { path = "./crates/heapopt" }
 hex = "0.4"
@@ -72,7 +99,6 @@ itertools = "0.15"
 itoa = { version = "~1.0", default-features = false }
 json = { package = "serde_json", version = "~1.0", features = ["raw_value"] }
 known-folders = "~1.4"
-kqueue = "~1.2"
 libc = "0.2"
 liblzma = { version = "0.4", features = ["static"] }
 lifecycle = { path = "./crates/lifecycle" }
@@ -84,7 +110,7 @@ mline = { path = "./crates/mline" }
 mockall = "0.15"
 more-asserts = "0.3"
 nonzero_ext = "0.3"
-notify = { version = "~8.2", features = ["macos_kqueue"] }
+notify = "~8.2"
 num_cpus = "~1.17"
 once_cell = "~1.21"
 owo-colors = "~4.4"
@@ -95,8 +121,8 @@ proc-macro2 = "~1.0"
 quote = "~1.0"
 rand = "0.10"
 regex = "~1.13"
-rstest = "0.27"
-rust-embed = "~8.14"
+rstest = "0.29"
+rust-embed = { version = "~8.14", features = ["debug-embed"] }
 semver = "~1.0"
 serde = { version = "~1.0", features = ["derive"] }
 serde-logfmt = { path = "./crates/serde-logfmt" }
@@ -111,6 +137,7 @@ strsim = "0.11"
 strum = { version = "0.28", features = ["derive"] }
 styled-help = { path = "./crates/styled-help" }
 syn = { version = "~3.0", features = ["extra-traits", "full"] }
+tempfile = "3"
 terminal_size = "0.4"
 thiserror = "~2.0"
 titlecase = "~3.6"
@@ -123,15 +150,32 @@ wild = "~2.2"
 wildcard = { path = "crates/wildcard" }
 wildmatch = "~2.7"
 winapi-util = { version = "0.1" }
-windows-sys = "0.61"
+windows-sys = "0.101"
 wyhash = "0.6"
 yaml = { package = "yaml-peg", version = "~1.0" }
 
 [workspace.package]
-version = "0.36.6-alpha.4"
+version = "0.37.0-alpha.64"
 edition = "2024"
 repository = "https://github.com/pamburus/hl"
 license = "MIT"
+
+# Every crate of the workspace inherits these with `lints.workspace = true`.
+[workspace.lints.rust]
+trivial_numeric_casts = "warn"
+unsafe_op_in_unsafe_fn = "warn"
+unused_lifetimes = "warn"
+
+[workspace.lints.clippy]
+dbg_macro = "warn"
+implicit_clone = "warn"
+manual_let_else = "warn"
+needless_pass_by_value = "warn"
+should_panic_without_expect = "warn"
+todo = "warn"
+unchecked_time_subtraction = "warn"
+unimplemented = "warn"
+unwrap_used = "deny"
 
 [[bench]]
 harness = false
@@ -155,7 +199,6 @@ config.workspace = true
 const-str.workspace = true
 crossbeam-channel.workspace = true
 crossbeam-queue.workspace = true
-crossbeam-utils.workspace = true
 deko.workspace = true
 derive_more.workspace = true
 digest-io.workspace = true
@@ -168,6 +211,9 @@ enumset-ext.workspace = true
 enumset-serde.workspace = true
 env_logger.workspace = true
 flate2.workspace = true
+foldhash.workspace = true
+fsio.workspace = true
+fsmon.workspace = true
 heapless.workspace = true
 heapopt.workspace = true
 hex.workspace = true
@@ -183,7 +229,6 @@ logos.workspace = true
 memchr.workspace = true
 mline.workspace = true
 nonzero_ext.workspace = true
-notify.workspace = true
 num_cpus.workspace = true
 once_cell.workspace = true
 owo-colors.workspace = true
@@ -221,6 +266,7 @@ yaml.workspace = true
 assert_matches.workspace = true
 base32.workspace = true
 byte-strings.workspace = true
+bzip2.workspace = true
 clean-path.workspace = true
 criterion.workspace = true
 fnv.workspace = true
@@ -230,6 +276,7 @@ rand.workspace = true
 regex.workspace = true
 rstest.workspace = true
 stats_alloc.workspace = true
+tempfile.workspace = true
 wildmatch.workspace = true
 
 [build-dependencies]
@@ -251,14 +298,14 @@ ureq = { version = "~3.5", default-features = false, features = ["gzip", "native
 [target.'cfg(not(all(target_os = "windows", target_arch = "aarch64")))'.build-dependencies]
 ureq = "~3.5"
 
-[target.'cfg(target_os = "macos")'.dependencies]
-kqueue.workspace = true
-
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_Console"] }
+windows-sys = { workspace = true, features = ["Wdk_Storage_FileSystem", "Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_IO"] }
+
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_IO", "Win32_System_Pipes", "Win32_System_Threading"] }
 
 [profile.release]
 opt-level = 3

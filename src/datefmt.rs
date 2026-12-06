@@ -16,6 +16,8 @@ use crate::timezone::Tz;
 
 // ---
 
+const WIDTH_SAMPLE: NaiveDateTime = DateTime::from_timestamp_nanos(1_654_041_600_999_999_999).naive_utc();
+
 pub struct TextWidth {
     pub bytes: usize,
     pub chars: usize,
@@ -64,7 +66,7 @@ impl DateTimeFormatter {
     #[inline]
     pub fn max_length(&self) -> usize {
         let mut counter = Counter::new();
-        let ts = DateTime::from_timestamp(1654041600, 999_999_999).unwrap().naive_utc();
+        let ts = WIDTH_SAMPLE;
         let ts = DateTime::from_naive_utc_and_offset(ts, self.tz.offset_from_utc_date(&ts.date()).fix());
         self.format(&mut counter, ts);
         counter.result()
@@ -72,14 +74,17 @@ impl DateTimeFormatter {
 
     pub fn max_width(&self) -> TextWidth {
         let mut buf = Vec::new();
-        let ts = DateTime::from_timestamp(1654041600, 999_999_999).unwrap().naive_utc();
+        let ts = WIDTH_SAMPLE;
         let ts = DateTime::from_naive_utc_and_offset(ts, self.tz.offset_from_utc_date(&ts.date()).fix());
 
         self.format(&mut buf, ts);
 
         TextWidth {
             bytes: buf.len(),
-            chars: std::str::from_utf8(&buf).unwrap().chars().count(),
+            chars: std::str::from_utf8(&buf)
+                .expect("formatted date is UTF-8")
+                .chars()
+                .count(),
         }
     }
 }

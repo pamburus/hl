@@ -4,7 +4,7 @@ use std::{
 };
 
 use serde::Deserialize;
-use serde::de::{self, DeserializeSeed, IntoDeserializer, MapAccess, SeqAccess, Visitor};
+use serde::de::{self, DeserializeSeed, IntoDeserializer, MapAccess, Visitor};
 
 use super::error::{Error, Result};
 
@@ -209,21 +209,21 @@ impl<'de> de::Deserializer<'de> for &mut Deserializer<'de> {
     where
         V: Visitor<'de>,
     {
-        unimplemented!()
+        Err(Error::NotImplemented)
     }
 
     fn deserialize_f64<V>(self, _visitor: V) -> Result<V::Value>
     where
         V: Visitor<'de>,
     {
-        unimplemented!()
+        Err(Error::NotImplemented)
     }
 
     fn deserialize_char<V>(self, _visitor: V) -> Result<V::Value>
     where
         V: Visitor<'de>,
     {
-        unimplemented!()
+        Err(Error::NotImplemented)
     }
 
     #[inline]
@@ -249,7 +249,7 @@ impl<'de> de::Deserializer<'de> for &mut Deserializer<'de> {
     where
         V: Visitor<'de>,
     {
-        unimplemented!()
+        Err(Error::NotImplemented)
     }
 
     fn deserialize_byte_buf<V>(self, _visitor: V) -> Result<V::Value>
@@ -690,7 +690,7 @@ impl<'de> Parser<'de> {
                         }
                     }
 
-                    n => char::from_u32(n as u32).unwrap(),
+                    n => char::from_u32(n as u32).ok_or(Error::InvalidUnicodeCodePoint)?,
                 };
 
                 if !ignore {
@@ -767,17 +767,6 @@ struct KeyValueSequence<'a, 'de: 'a> {
 impl<'a, 'de> KeyValueSequence<'a, 'de> {
     fn new(de: &'a mut Deserializer<'de>) -> Self {
         KeyValueSequence { de }
-    }
-}
-
-impl<'de, 'a> SeqAccess<'de> for KeyValueSequence<'a, 'de> {
-    type Error = Error;
-
-    fn next_element_seed<T>(&mut self, _seed: T) -> Result<Option<T::Value>>
-    where
-        T: DeserializeSeed<'de>,
-    {
-        unimplemented!()
     }
 }
 

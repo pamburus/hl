@@ -4,7 +4,7 @@ use std::env;
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, ExitCode};
 use std::time::{Duration, Instant};
 
 // third-party imports
@@ -26,11 +26,12 @@ const BUILD_CAPNP_DIR: &str = ".build/capnp";
 const MAX_FETCH_ATTEMPTS: u32 = 3;
 const BASE_FETCH_TIMEOUT: Duration = Duration::from_secs(2);
 
-fn main() {
+fn main() -> ExitCode {
     if let Err(e) = run() {
         eprintln!("{:?}", e);
-        std::process::exit(1);
+        return ExitCode::FAILURE;
     }
+    ExitCode::SUCCESS
 }
 
 fn run() -> Result<()> {
@@ -189,10 +190,10 @@ fn build_capnp() -> Result<()> {
         if hash_file.is_file() {
             let file = File::open(&hash_file)
                 .map_err(|e| anyhow!("Failed to open hash file {}: {}", hash_file.display(), e))?;
-            if let Ok(stored_hashes) = json::from_reader::<_, HashInfo>(file) {
-                if hashes.is_current_against(&stored_hashes) {
-                    continue;
-                }
+            if let Ok(stored_hashes) = json::from_reader::<_, HashInfo>(file)
+                && hashes.is_current_against(&stored_hashes)
+            {
+                continue;
             }
         }
 
@@ -224,7 +225,7 @@ fn build_capnp() -> Result<()> {
             ..hashes
         };
 
-        std::fs::write(&hash_file, json::to_string_pretty(&hashes).unwrap())?;
+        std::fs::write(&hash_file, json::to_string_pretty(&hashes)?)?;
     }
     Ok(())
 }
@@ -361,7 +362,7 @@ where
                 }
             }
         }
-        Err(last_error.unwrap())
+        Err(last_error.unwrap_or_else(|| anyhow!("no attempts configured for fetching {url}")))
     }
 }
 
@@ -372,7 +373,9 @@ where
 {
     let cache = std::sync::Mutex::new(HashMap::<String, Result<Hash, String>>::new());
     move |url: &str| {
-        let mut cache = cache.lock().unwrap();
+        let mut cache = cache
+            .lock()
+            .map_err(|_| anyhow!("schema download cache lock is poisoned"))?;
         if let Some(cached) = cache.get(url) {
             return cached.clone().map_err(|e| anyhow!("{}", e));
         }

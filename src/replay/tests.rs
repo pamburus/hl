@@ -7,6 +7,43 @@ fn dual(b: &[u8]) -> (&str, &[u8]) {
     (str::from_utf8(b).unwrap(), b)
 }
 
+fn test_rewinding_reader<F: FnOnce(usize, &str) -> Box<dyn ReadSeek>>(f: F) {
+    let mut r = f(4, "Lorem ipsum dolor sit amet.");
+
+    let mut buf3 = vec![0; 3];
+    assert_eq!(r.read(&mut buf3).unwrap(), 3);
+    assert_eq!(dual(&buf3), dual("Lor".as_bytes()));
+
+    let mut buf4 = vec![0; 4];
+    assert_eq!(r.read(&mut buf4).unwrap(), 4);
+    assert_eq!(dual(&buf4), dual("em i".as_bytes()));
+
+    let mut buf6 = vec![0; 6];
+    assert_eq!(r.read(&mut buf6).unwrap(), 6);
+    assert_eq!(dual(&buf6), dual("psum d".as_bytes()));
+
+    assert_eq!(r.seek(SeekFrom::Start(1)).unwrap(), 1);
+
+    assert_eq!(r.read(&mut buf4).unwrap(), 4);
+    assert_eq!(dual(&buf4), dual("orem".as_bytes()));
+
+    assert_eq!(r.seek(SeekFrom::Current(7)).unwrap(), 12);
+
+    let mut buf5 = vec![0; 5];
+    assert_eq!(r.read(&mut buf5).unwrap(), 5);
+    assert_eq!(dual(&buf5), dual("dolor".as_bytes()));
+
+    assert_eq!(r.seek(SeekFrom::End(-5)).unwrap(), 22);
+
+    assert_eq!(r.read(&mut buf4).unwrap(), 4);
+    assert_eq!(dual(&buf4), dual("amet".as_bytes()));
+
+    assert_eq!(r.read(&mut buf3).unwrap(), 1);
+    assert_eq!(dual(&buf3[..1]), dual(".".as_bytes()));
+
+    assert_eq!(r.read(&mut buf3).unwrap(), 0);
+}
+
 #[test]
 fn test_replay_buf() {
     let mut w = ReplayBufCreator::build().segment_size(nonzero!(4_usize)).done();
@@ -50,41 +87,43 @@ fn test_replay_buf_reader() {
     assert_eq!(dual(&buf), dual(b"sit amet."));
 }
 
-fn test_rewinding_reader<F: FnOnce(usize, &str) -> Box<dyn ReadSeek>>(f: F) {
-    let mut r = f(4, "Lorem ipsum dolor sit amet.");
+#[test]
+// Fails because of https://github.com/pamburus/hl/issues/1963.
+#[should_panic(expected = "assertion `left == right` failed\n  left: 3\n right: 0")]
+fn test_replay_buf_appends_after_flushing_partial_segment() {
+    let mut writer = ReplayBufCreator::new();
+    writer.write_all(b"abc").unwrap();
+    writer.flush().unwrap();
+    writer.write_all(b"def").unwrap();
+    writer.write_all(b"ghi").unwrap();
 
-    let mut buf3 = vec![0; 3];
-    assert_eq!(r.read(&mut buf3).unwrap(), 3);
-    assert_eq!(dual(&buf3), dual("Lor".as_bytes()));
+    let mut reader = ReplayBufReader::new(writer.result().unwrap());
+    let mut data = Vec::new();
+    reader.read_to_end(&mut data).unwrap();
+    assert_eq!(data, b"abcdefghi");
+}
 
-    let mut buf4 = vec![0; 4];
-    assert_eq!(r.read(&mut buf4).unwrap(), 4);
-    assert_eq!(dual(&buf4), dual("em i".as_bytes()));
+#[test]
+fn test_minimal_cache_retries_failed_replacement() {
+    let mut cache = MinimalCache::new();
+    assert_eq!(cache.cache(1_u64, || Ok(vec![11])).unwrap(), &[11]);
 
-    let mut buf6 = vec![0; 6];
-    assert_eq!(r.read(&mut buf6).unwrap(), 6);
-    assert_eq!(dual(&buf6), dual("psum d".as_bytes()));
+    let error = cache.cache(2, || Err(Error::other("fill failed"))).unwrap_err();
+    assert_eq!(error.to_string(), "fill failed");
+    assert_eq!(
+        cache.cache(1, || panic!("the previous entry is still cached")).unwrap(),
+        &[11]
+    );
+    assert_eq!(cache.cache(2, || Ok(vec![22])).unwrap(), &[22]);
+}
 
-    assert_eq!(r.seek(SeekFrom::Start(1)).unwrap(), 1);
-
-    assert_eq!(r.read(&mut buf4).unwrap(), 4);
-    assert_eq!(dual(&buf4), dual("orem".as_bytes()));
-
-    assert_eq!(r.seek(SeekFrom::Current(7)).unwrap(), 12);
-
-    let mut buf5 = vec![0; 5];
-    assert_eq!(r.read(&mut buf5).unwrap(), 5);
-    assert_eq!(dual(&buf5), dual("dolor".as_bytes()));
-
-    assert_eq!(r.seek(SeekFrom::End(-5)).unwrap(), 22);
-
-    assert_eq!(r.read(&mut buf4).unwrap(), 4);
-    assert_eq!(dual(&buf4), dual("amet".as_bytes()));
-
-    assert_eq!(r.read(&mut buf3).unwrap(), 1);
-    assert_eq!(dual(&buf3[..1]), dual(".".as_bytes()));
-
-    assert_eq!(r.read(&mut buf3).unwrap(), 0);
+#[test]
+// Fails because of https://github.com/pamburus/hl/issues/1962.
+#[should_panic(expected = "LRU cache timestamp has no buffer")]
+fn test_lru_cache_retries_after_failed_fill() {
+    let mut cache = LruCache::new(3);
+    assert!(cache.cache(1_u64, || Err(Error::other("fill failed"))).is_err());
+    assert_eq!(cache.cache(1, || Ok(vec![7])).expect("retry returns the value"), &[7]);
 }
 
 #[test]

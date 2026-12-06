@@ -316,12 +316,9 @@ impl<'a, E: EnvProvider, C: ExeChecker> PagerSelector<'a, E, C> {
         profiles: bool,
     ) -> Result<Option<SelectedPager>, Error> {
         // HL_PAGER is the sole candidate-selection gate.
-        let pager_var = match structured.pager.as_deref() {
-            Some(v) => v,
-            None => {
-                log::debug!("structured env candidate has no pager var, skipping");
-                return Ok(None);
-            }
+        let Some(pager_var) = structured.pager.as_deref() else {
+            log::debug!("structured env candidate has no pager var, skipping");
+            return Ok(None);
         };
 
         let pager_value = match self.env_provider.get(pager_var) {
@@ -525,13 +522,6 @@ fn selected_pager_from_profile(profile: &PagerProfile, name: &str, role: PagerRo
         env,
         delimiter,
     }
-}
-
-// ---
-
-/// Checks if an executable is available in PATH.
-pub fn is_available(executable: &str) -> bool {
-    which::which(executable).is_ok()
 }
 
 // ---

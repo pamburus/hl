@@ -5,3 +5,6 @@ edition.workspace = true
 description = "Lifecycle management utilities for drop notification and async cleanup"
 repository.workspace = true
 license.workspace = true
+
+[lints]
+workspace = true

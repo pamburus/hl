@@ -1,6 +1,5 @@
 // std imports
 use std::io;
-use std::process::exit;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -8,135 +7,94 @@ use std::time::{Duration, Instant};
 use windows_sys::{
     Win32::{
         Foundation::{FALSE, TRUE},
-        System::Console::{CTRL_C_EVENT, SetConsoleCtrlHandler},
+        System::Console::{CTRL_BREAK_EVENT, CTRL_C_EVENT, SetConsoleCtrlHandler},
     },
     core::BOOL,
 };
 
 // local imports
 use crate::error::*;
+use crate::stop::Stop;
+
+pub use crate::signal_common::SignalExitStatus;
+use crate::signal_common::{State, lock, shutdown};
 
 // ---
 
-/// Exit code used when the process is terminated by Ctrl-C, matching `0x80 + SIGINT` on Unix.
-const EXIT_CODE: i32 = 0x80 + 2;
+/// Signal number reported for Ctrl-C, matching `SIGINT` on Unix.
+const SIGINT: i32 = 2;
+
+/// Signal number reported for Ctrl-Break, matching `SIGBREAK` of the C runtime.
+const SIGBREAK: i32 = 21;
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
 
+/// Ends the process through a [`Stop`] on Ctrl-C or Ctrl-Break, from when it is created until it is dropped.
+///
+/// After it is dropped, Ctrl-C and Ctrl-Break are ignored for the rest of the process, which is then ending.
 pub struct SignalHandler {}
 
 impl SignalHandler {
-    pub fn run<F>(max_count: usize, timeout: Duration, f: F) -> Result<()>
-    where
-        F: FnOnce() -> Result<()>,
-    {
-        let _guard = Self::new(max_count, timeout)?;
-        f()
-    }
-
-    fn new(max_count: usize, timeout: Duration) -> Result<Self> {
-        *lock() = Some(State::new(max_count, timeout));
+    /// Installs the handler, which ignores up to `max_count` presses of Ctrl-C that come within `timeout` of each
+    /// other.
+    pub fn new(max_count: usize, timeout: Duration, status: SignalExitStatus, stop: Stop) -> Result<Self> {
+        *lock(&STATE) = Some(State::new(max_count, timeout, status, stop));
 
         if unsafe { SetConsoleCtrlHandler(Some(handler), TRUE) } == FALSE {
-            *lock() = None;
+            *lock(&STATE) = None;
             return Err(io::Error::last_os_error().into());
         }
 
         Ok(Self {})
     }
+
+    /// Sets the number of presses of Ctrl-C to ignore and how the process reports its exit after a signal.
+    pub fn configure(&self, max_count: usize, status: SignalExitStatus) {
+        if let Some(state) = lock(&STATE).as_mut() {
+            state.configure(max_count, status);
+        }
+    }
 }
 
 impl Drop for SignalHandler {
     fn drop(&mut self) {
-        unsafe { SetConsoleCtrlHandler(Some(handler), FALSE) };
-        *lock() = None;
+        // The handler stays registered, so that an event that comes while the process ends after this is ignored,
+        // instead of ending the process before it has restored the console.
+        *lock(&STATE) = None;
     }
 }
 
 // ---
 
-struct State {
-    max_count: usize,
-    timeout: Duration,
-    count: usize,
-    ts: Instant,
-}
-
-impl State {
-    fn new(max_count: usize, timeout: Duration) -> Self {
-        Self {
-            max_count,
-            timeout,
-            count: 0,
-            ts: Instant::now(),
-        }
-    }
-
-    /// Registers an interrupt and returns `true` if the process should exit.
-    fn interrupt(&mut self, now: Instant) -> bool {
-        if self.count < self.max_count {
-            self.count += 1;
-        }
-        if now.duration_since(self.ts) > self.timeout {
-            self.count = 0;
-        }
-        self.ts = now;
-        self.count == self.max_count
-    }
-}
-
-fn lock() -> std::sync::MutexGuard<'static, Option<State>> {
-    STATE.lock().unwrap_or_else(|e| e.into_inner())
-}
-
 unsafe extern "system" fn handler(ctrl_type: u32) -> BOOL {
     log::debug!("console control handler received event {ctrl_type}");
 
-    if ctrl_type != CTRL_C_EVENT {
+    let signal = match ctrl_type {
+        CTRL_C_EVENT => SIGINT,
+        CTRL_BREAK_EVENT => SIGBREAK,
         // Let the next handler (ultimately the default one) process other events.
-        return FALSE;
-    }
-
-    let should_exit = match lock().as_mut() {
-        Some(state) => state.interrupt(Instant::now()),
-        None => return FALSE,
+        _ => return FALSE,
     };
 
-    if should_exit {
-        log::debug!("console control handler calling exit({EXIT_CODE})");
-        exit(EXIT_CODE);
-    }
+    let end = {
+        let mut state = lock(&STATE);
+        // Without a state, the process is already ending, and returns from `main` on its own.
+        let Some(state) = state.as_mut() else {
+            return TRUE;
+        };
+        if signal == SIGINT {
+            log::info!("received Ctrl-C");
+            state.interrupt(Instant::now())
+        } else {
+            // Ctrl-Break is a request to terminate, as SIGTERM is on Unix, so it is never ignored.
+            log::info!("received Ctrl-Break");
+            Some(state.terminate())
+        }
+    };
 
-    TRUE
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_interrupt_zero_count_exits_immediately() {
-        let start = Instant::now();
-        let mut state = State::new(0, Duration::from_secs(1));
-        assert!(state.interrupt(start));
-    }
-
-    #[test]
-    fn test_interrupt_exits_after_max_count() {
-        let start = Instant::now();
-        let mut state = State::new(3, Duration::from_secs(1));
-        assert!(!state.interrupt(start));
-        assert!(!state.interrupt(start + Duration::from_millis(100)));
-        assert!(state.interrupt(start + Duration::from_millis(200)));
-    }
-
-    #[test]
-    fn test_interrupt_resets_after_timeout() {
-        let start = Instant::now();
-        let mut state = State::new(2, Duration::from_secs(1));
-        assert!(!state.interrupt(start));
-        assert!(!state.interrupt(start + Duration::from_secs(2)));
-        assert!(!state.interrupt(start + Duration::from_millis(2500)));
-        assert!(state.interrupt(start + Duration::from_millis(3000)));
+    // The lock is released before ending, so that dropping the handler does not wait for it.
+    match end {
+        Some((status, stop)) => shutdown(signal, status, &stop),
+        None => TRUE,
     }
 }

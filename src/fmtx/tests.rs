@@ -114,6 +114,22 @@ fn test_aligner_left() {
 }
 
 #[test]
+fn test_aligner_wide() {
+    // A width above the size of the inline buffer is aligned with a buffer on the heap.
+    let mut buf = Vec::new();
+    aligned(
+        &mut buf,
+        Some(Adjustment::new(Alignment::Right, Padding::new(0, 70))),
+        |mut aligner| {
+            aligner.extend_from_slice(&[1, 2, 3]);
+        },
+    );
+    let mut expected = vec![0; 67];
+    expected.extend([1, 2, 3]);
+    assert_eq!(buf, expected);
+}
+
+#[test]
 fn test_aligner_center() {
     let mut buf = Vec::new();
     aligned(

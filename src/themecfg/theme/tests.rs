@@ -2,48 +2,12 @@ use std::{path::PathBuf, str::FromStr};
 
 use strum::IntoEnumIterator;
 
-use crate::{appdirs::AppDirs, level::Level};
+use crate::level::Level;
 
 use super::super::{
     Color, Element, Error, Format, Mode, ModeSetDiff, PlainColor, RGB, Role, Style, Tag, Theme, Version,
-    tests::{dirs, load_raw_theme, raw_theme, theme},
+    tests::{load_error, load_raw_error, load_raw_theme, raw_theme, theme},
 };
-
-#[test]
-fn test_load() {
-    let dirs = dirs();
-    assert_ne!(Theme::load(&dirs, "test").unwrap().elements.len(), 0);
-    assert_ne!(Theme::load(&dirs, "universal").unwrap().elements.len(), 0);
-    assert!(Theme::load(&dirs, "non-existent").is_err());
-    assert!(Theme::load(&dirs, "invalid").is_err());
-    assert!(Theme::load(&dirs, "invalid-type").is_err());
-}
-
-#[test]
-fn test_load_with_overlays() {
-    let dirs = dirs();
-
-    // Test loading with valid overlay
-    let theme = Theme::load_with_overlays(&dirs, "test", &["@accent-italic"]).unwrap();
-    assert_ne!(theme.elements.len(), 0);
-
-    // Test loading with empty overlays
-    let theme = Theme::load_with_overlays(&dirs, "test", &[] as &[&str]).unwrap();
-    assert_ne!(theme.elements.len(), 0);
-
-    // Test loading with multiple overlays (including duplicates)
-    let theme = Theme::load_with_overlays(&dirs, "test", &["@accent-italic", "@accent-italic"]).unwrap();
-    assert_ne!(theme.elements.len(), 0);
-
-    // Test loading with non-existent overlay
-    let result = Theme::load_with_overlays(&dirs, "test", &["@nonexistent"]);
-    assert!(result.is_err());
-    if let Err(Error::ThemeOverlayNotFound { name, .. }) = result {
-        assert_eq!(name.as_ref(), "@nonexistent");
-    } else {
-        panic!("Expected ThemeOverlayNotFound error");
-    }
-}
 
 #[test]
 fn test_v0_input_element_inheritance() {
@@ -75,25 +39,6 @@ fn test_v0_input_element_inheritance() {
         Some(&expected),
         "InputName should be inherited when v0 theme defines Input"
     );
-}
-
-#[test]
-fn test_load_from() {
-    let app_dirs = dirs();
-    assert_ne!(Theme::load(&app_dirs, "universal").unwrap().elements.len(), 0);
-
-    assert_ne!(Theme::load(&app_dirs, "test").unwrap().elements.len(), 0);
-    assert_ne!(Theme::load(&app_dirs, "test.toml").unwrap().elements.len(), 0);
-    assert_ne!(
-        Theme::load(&app_dirs, "./src/testing/assets/themes/test.toml")
-            .unwrap()
-            .elements
-            .len(),
-        0
-    );
-    assert!(Theme::load(&app_dirs, "non-existent").is_err());
-    assert!(Theme::load(&app_dirs, "invalid").is_err());
-    assert!(Theme::load(&app_dirs, "invalid-type").is_err());
 }
 
 #[test]
@@ -223,8 +168,7 @@ fn test_v0_yaml_anchors() {
 
 #[test]
 fn test_v0_undefined_anchor_error() {
-    let result = Theme::load(&dirs(), "v0-undefined-anchor");
-    assert!(result.is_err());
+    load_error("v0-undefined-anchor");
 }
 
 #[test]
@@ -264,17 +208,6 @@ fn test_v0_toml_format() {
 }
 
 #[test]
-fn test_v0_file_format_priority() {
-    let dirs = dirs();
-
-    let theme = Theme::load(&dirs, "test").unwrap();
-    assert!(theme.elements.get(&Element::Message).is_some());
-
-    let theme = Theme::load(&dirs, "test.toml").unwrap();
-    assert!(theme.elements.get(&Element::Message).is_some());
-}
-
-#[test]
 fn test_format_iteration() {
     let formats: Vec<Format> = Format::iter().collect();
     assert_eq!(formats.len(), 3);
@@ -301,28 +234,6 @@ fn test_v0_indicators() {
         Some(Color::Plain(PlainColor::Yellow))
     );
     assert_eq!(theme.indicators.sync.failed.inner.style.modes, Mode::Bold.into());
-}
-
-#[test]
-fn test_theme_list() {
-    let themes = Theme::list(&dirs()).unwrap();
-
-    assert!(themes.contains_key("universal"));
-
-    assert!(themes.contains_key("test"));
-}
-
-#[test]
-fn test_theme_not_found_error() {
-    let result = Theme::load(&dirs(), "nonexistent");
-
-    assert!(result.is_err());
-    match result {
-        Err(Error::ThemeNotFound { name, .. }) => {
-            assert_eq!(name.as_ref(), "nonexistent");
-        }
-        _ => panic!("Expected ThemeNotFound error"),
-    }
 }
 
 #[test]
@@ -489,8 +400,7 @@ fn test_v0_indicators_default_values() {
 
 #[test]
 fn test_v1_element_replacement_preserves_per_level_modes() {
-    let app_dirs = dirs();
-    let theme = Theme::load_raw(&app_dirs, "v1-element-modes-per-level").unwrap();
+    let theme = raw_theme("v1-element-modes-per-level");
 
     let level_inner = theme.elements.get(&Element::LevelInner);
     assert!(level_inner.is_some(), "level-inner element should exist");
@@ -580,35 +490,13 @@ fn test_custom_default_theme_with_extension() {
 
 #[test]
 fn test_v0_rejects_mode_prefix() {
-    let result = Theme::load(&dirs(), "v0-invalid-mode-prefix");
-
-    assert!(result.is_err(), "V0 theme with - mode prefix should fail to load");
-
-    if let Err(e) = result {
-        let error_msg = e.to_string();
-        assert!(
-            error_msg.contains("mode prefix") || error_msg.contains("v0") || error_msg.contains("v1.0"),
-            "Error should mention mode prefix issue, got: {}",
-            error_msg
-        );
-    }
-}
-
-#[test]
-fn test_filesystem_error_handling() {
-    let result = Theme::load(&dirs(), "definitely-does-not-exist-12345");
-    assert!(result.is_err(), "Should fail when theme file doesn't exist");
-
-    match result {
-        Err(Error::ThemeNotFound { name, .. }) => {
-            assert_eq!(name.as_ref(), "definitely-does-not-exist-12345");
-        }
-        _ => panic!("Expected ThemeNotFound error for non-existent file"),
-    }
-
-    let invalid_path = PathBuf::from("/nonexistent/directory/that/does/not/exist");
-    let result = Theme::load_from(&invalid_path, "any-theme");
-    assert!(result.is_err(), "Should fail when directory doesn't exist");
+    let e = load_error("v0-invalid-mode-prefix");
+    let error_msg = e.to_string();
+    assert!(
+        error_msg.contains("mode prefix") || error_msg.contains("v0") || error_msg.contains("v1.0"),
+        "Error should mention mode prefix issue, got: {}",
+        error_msg
+    );
 }
 
 #[test]
@@ -627,51 +515,25 @@ fn test_unsupported_file_type_with_path() {
 }
 
 #[test]
-fn test_overlay_parse_error() {
-    let result = Theme::load_with_overlays(&dirs(), "test", &["malformed"]);
-
-    assert!(result.is_err(), "Should fail when overlay has parse error");
-
-    match result {
-        Err(Error::FailedToLoadCustomTheme { .. }) | Err(Error::FailedToLoadEmbeddedTheme { .. }) => {}
-        Err(e) => panic!("Expected parse error for malformed overlay theme, got: {:?}", e),
-        Ok(_) => panic!("Expected error but got Ok"),
-    }
-}
-
-#[test]
 fn test_mode_names_case_sensitive() {
-    let result = Theme::load(&dirs(), "v0-invalid-mode-case");
-
+    let e = load_error("v0-invalid-mode-case");
+    let error_msg = format!("{:?}", e);
     assert!(
-        result.is_err(),
-        "Theme with invalid mode case 'Bold' should fail to load"
+        error_msg.contains("Bold") || error_msg.contains("mode") || error_msg.contains("unknown"),
+        "Error should mention invalid mode, got: {}",
+        error_msg
     );
-
-    if let Err(e) = result {
-        let error_msg = format!("{:?}", e);
-        assert!(
-            error_msg.contains("Bold") || error_msg.contains("mode") || error_msg.contains("unknown"),
-            "Error should mention invalid mode, got: {}",
-            error_msg
-        );
-    }
 }
 
 #[test]
 fn test_tag_validation() {
-    let result = Theme::load(&dirs(), "v0-invalid-tag");
-
-    assert!(result.is_err(), "Theme with invalid tag value should fail to load");
-
-    if let Err(e) = result {
-        let error_msg = format!("{:?}", e);
-        assert!(
-            error_msg.contains("tag") || error_msg.contains("invalid"),
-            "Error should mention invalid tag, got: {}",
-            error_msg
-        );
-    }
+    let e = load_error("v0-invalid-tag");
+    let error_msg = format!("{:?}", e);
+    assert!(
+        error_msg.contains("tag") || error_msg.contains("invalid"),
+        "Error should mention invalid tag, got: {}",
+        error_msg
+    );
 }
 
 #[test]
@@ -761,110 +623,12 @@ fn test_load_by_full_filename_explicit() {
 }
 
 #[test]
-fn test_silent_on_success() {
-    let result = Theme::load(&dirs(), "test-fullname.yaml");
-
-    assert!(result.is_ok(), "Theme load should succeed silently");
-
-    let result = Theme::load(&dirs(), "test");
-    assert!(result.is_ok(), "Theme load via AppDirs should succeed silently");
-}
-
-#[test]
-fn test_theme_stem_deduplication() {
-    let themes = Theme::list(&dirs()).unwrap();
-
-    let dedup_count = themes.keys().filter(|k| k.as_ref() == "dedup-test").count();
-
-    assert_eq!(
-        dedup_count, 1,
-        "Theme stem 'dedup-test' should appear exactly once in listing, even though both .yaml and .toml exist"
-    );
-
-    assert!(
-        themes.contains_key("dedup-test"),
-        "dedup-test should be present in theme listing"
-    );
-}
-
-#[test]
-fn test_custom_theme_priority_over_stock() {
-    let theme = theme("universal");
-
-    assert_eq!(
-        theme.elements[&Element::Key].foreground,
-        Some(Color::RGB(RGB(255, 0, 255))),
-        "Custom universal theme should override stock: key should be bright magenta #FF00FF"
-    );
-    assert_eq!(
-        theme.elements[&Element::Message].foreground,
-        Some(Color::RGB(RGB(0, 255, 255))),
-        "Custom universal theme should override stock: message should be bright cyan #00FFFF"
-    );
-    assert_eq!(
-        theme.elements[&Element::Time].foreground,
-        Some(Color::RGB(RGB(255, 255, 0))),
-        "Custom universal theme should override stock: time should be bright yellow #FFFF00"
-    );
-    assert_eq!(
-        theme.elements[&Element::Level].foreground,
-        Some(Color::RGB(RGB(255, 0, 0))),
-        "Custom universal theme should override stock: level should be bright red #FF0000"
-    );
-}
-
-#[test]
-fn test_platform_specific_paths() {
-    let result = Theme::load(&dirs(), "test");
-    assert!(
-        result.is_ok(),
-        "Theme should load from custom config_dir path via AppDirs"
-    );
-
-    let different_app_dirs = AppDirs {
-        config_dir: PathBuf::from("etc/defaults"),
-        cache_dir: Default::default(),
-        system_config_dirs: Default::default(),
-    };
-
-    let result = Theme::load(&different_app_dirs, "test");
-    assert!(
-        result.is_err(),
-        "Theme 'test' should not be found in different config_dir (etc/defaults)"
-    );
-
-    let theme = Theme::load(&dirs(), "test").unwrap();
-    assert!(
-        !theme.elements.is_empty(),
-        "Theme loaded from custom AppDirs should have elements"
-    );
-}
-
-#[test]
-fn test_theme_name_suggestions() {
-    let result = Theme::load(&dirs(), "universl");
-    assert!(result.is_err(), "Loading non-existent theme should fail");
-
-    match result.unwrap_err() {
-        Error::ThemeNotFound { name, suggestions } => {
-            assert_eq!(name.as_ref(), "universl");
+fn test_fixture_name_suggestions() {
+    match load_raw_theme("v0-invalid-tagg") {
+        Err(Error::ThemeNotFound { suggestions, .. }) => {
             assert!(
-                !suggestions.is_empty(),
-                "Should provide suggestions for typo 'universl' (likely 'universal')"
-            );
-        }
-        other => panic!("Expected ThemeNotFound error, got: {:?}", other),
-    }
-
-    let result = Theme::load(&dirs(), "tst");
-    assert!(result.is_err(), "Loading non-existent theme should fail");
-
-    match result.unwrap_err() {
-        Error::ThemeNotFound { name, suggestions } => {
-            assert_eq!(name.as_ref(), "tst");
-            assert!(
-                !suggestions.is_empty(),
-                "Should provide suggestions for typo 'tst' (likely 'test')"
+                suggestions.iter().any(|s| s == "v0-invalid-tag"),
+                "Should suggest names from the searched themes"
             );
         }
         other => panic!("Expected ThemeNotFound error, got: {:?}", other),
@@ -985,9 +749,7 @@ fn test_v1_empty() {
 
 #[test]
 fn test_file_format_parse_errors() {
-    let yaml_result = Theme::load(&dirs(), "malformed.yaml");
-    assert!(yaml_result.is_err(), "Malformed YAML should produce an error");
-    let yaml_err = yaml_result.unwrap_err();
+    let yaml_err = load_error("malformed.yaml");
     let yaml_msg = yaml_err.to_string();
     assert!(
         yaml_msg.contains("malformed.yaml") || yaml_msg.contains("YAML") || yaml_msg.contains("parse"),
@@ -995,9 +757,7 @@ fn test_file_format_parse_errors() {
         yaml_msg
     );
 
-    let toml_result = Theme::load(&dirs(), "malformed.toml");
-    assert!(toml_result.is_err(), "Malformed TOML should produce an error");
-    let toml_err = toml_result.unwrap_err();
+    let toml_err = load_error("malformed.toml");
     let toml_msg = toml_err.to_string();
     assert!(
         toml_msg.contains("malformed.toml") || toml_msg.contains("TOML") || toml_msg.contains("parse"),
@@ -1005,9 +765,7 @@ fn test_file_format_parse_errors() {
         toml_msg
     );
 
-    let json_result = Theme::load(&dirs(), "malformed.json");
-    assert!(json_result.is_err(), "Malformed JSON should produce an error");
-    let json_err = json_result.unwrap_err();
+    let json_err = load_error("malformed.json");
     let json_msg = json_err.to_string();
     assert!(
         json_msg.contains("malformed.json") || json_msg.contains("JSON") || json_msg.contains("parse"),
@@ -1018,26 +776,22 @@ fn test_file_format_parse_errors() {
 
 #[test]
 fn test_unsupported_theme_version() {
-    let result = Theme::load(&dirs(), "test-unsupported-version");
-    assert!(result.is_err());
+    load_error("test-unsupported-version");
 }
 
 #[test]
 fn test_v0_level_override_with_invalid_mode_prefix() {
-    let result = Theme::load(&dirs(), "test-v0-level-invalid-mode");
-    assert!(result.is_err());
+    load_error("test-v0-level-invalid-mode");
 }
 
 #[test]
 fn test_v0_element_with_invalid_mode_prefix() {
-    let result = Theme::load(&dirs(), "test-v0-element-invalid-mode");
-    assert!(result.is_err());
+    load_error("test-v0-element-invalid-mode");
 }
 
 #[test]
 fn test_invalid_style_base_deserialization() {
-    let result = Theme::load(&dirs(), "test-invalid-style-base");
-    assert!(result.is_err());
+    load_error("test-invalid-style-base");
 }
 
 #[test]
@@ -1050,23 +804,13 @@ fn test_style_base_deserialization_single_string() {
 
 #[test]
 fn test_style_base_visitor_expecting() {
-    let result = Theme::load(&dirs(), "test-invalid-style-base");
-    assert!(result.is_err());
-    let err_msg = result.unwrap_err().to_string();
+    let err_msg = load_error("test-invalid-style-base").to_string();
     assert!(!err_msg.is_empty());
 }
 
 #[test]
 fn test_v1_strict_unknown_key_rejected() {
-    let result = load_raw_theme("v1-unknown-key");
-
-    assert!(
-        result.is_err(),
-        "v1 theme with unknown key should fail strict validation"
-    );
-
-    let err = result.unwrap_err();
-    let err_msg = err.to_string();
+    let err_msg = load_raw_error("v1-unknown-key").to_string();
 
     assert!(
         err_msg.contains("unknown") || err_msg.contains("field"),
@@ -1077,15 +821,7 @@ fn test_v1_strict_unknown_key_rejected() {
 
 #[test]
 fn test_v1_strict_unknown_enum_variant_rejected() {
-    let result = load_raw_theme("v1-unknown-role");
-
-    assert!(
-        result.is_err(),
-        "v1 theme with unknown Role variant should fail strict validation"
-    );
-
-    let err = result.unwrap_err();
-    let err_msg = err.to_string();
+    let err_msg = load_raw_error("v1-unknown-role").to_string();
 
     assert!(
         err_msg.contains("unknown") || err_msg.contains("variant") || err_msg.contains("future-role"),

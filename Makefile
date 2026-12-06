@@ -97,7 +97,7 @@ screenshots: build
 .PHONY: coverage
 coverage: contrib-coverage
 	@contrib/bin/setup.py coverage
-	@$(SHELL) build/ci/coverage.sh
+	@build/ci/coverage.py
 
 ## Skip ignored tracked files
 .PHONY: skip-ignored

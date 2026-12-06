@@ -22,6 +22,7 @@ use std::{
     num::{NonZero, NonZeroU32},
     path::{Path, PathBuf},
     sync::Arc,
+    thread,
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -30,10 +31,8 @@ type FileSource<M> = (PathBuf, Box<dyn FileRead<Metadata = M> + Send + Sync>);
 
 // third-party imports
 use capnp::{message, serialize::read_message};
-use closure::closure;
 use crossbeam_channel as channel;
 
-use crossbeam_utils::thread;
 use derive_more::{Deref, From};
 use digest_io::IoWrapper;
 use itertools::izip;
@@ -50,6 +49,7 @@ use crate::{
     model::{Parser, ParserSettings, RawRecord},
     scanning::{Delimit, Delimiter, Scanner, SearchExt, Segment, SegmentBuf, SegmentBufFactory},
     settings::PredefinedFields,
+    stop::resume_thread_panic,
     vfs::{FileRead, FileSystem, LocalFileSystem},
 };
 
@@ -289,6 +289,11 @@ pub struct Indexer<FS = LocalFileSystem> {
     format: Option<InputFormat>,
 }
 
+enum IndexPreparation {
+    Current(Index),
+    Rebuild { path: PathBuf, previous: Option<Index> },
+}
+
 impl<FS: FileSystem + Sync> Indexer<FS>
 where
     FS::Metadata: SourceMetadata,
@@ -314,12 +319,7 @@ where
     pub fn index(&self, source_path: &Path) -> Result<Index> {
         let (source_path, mut stream) = self.open_source(source_path)?;
         let meta = Metadata::from(&stream.metadata()?)?;
-        let (index_path, index, actual) = self.prepare(&source_path, &meta)?;
-        if actual {
-            return Ok(index.unwrap());
-        }
-
-        self.build_index_from_stream(&mut stream, &source_path, &meta, &index_path, index)
+        self.index_reader(&mut stream, &source_path, &meta)
     }
 
     /// Builds index for the given file represented by a stream.
@@ -327,13 +327,7 @@ where
     /// The stream may be an uncompressed representation of the file.
     /// The source_path parameter must be the canonical path of the file.
     pub fn index_stream(&self, stream: &mut Reader, source_path: &Path, meta: &fs::Metadata) -> Result<Index> {
-        let meta = &meta.try_into()?;
-        let (index_path, index, actual) = self.prepare(source_path, meta)?;
-        if actual {
-            return Ok(index.unwrap());
-        }
-
-        self.build_index_from_stream(stream, source_path, meta, &index_path, index)
+        self.index_reader(stream, source_path, &meta.try_into()?)
     }
 
     /// Builds an in-memory index for the given stream.
@@ -350,13 +344,21 @@ where
         )
     }
 
-    fn prepare(&self, source_path: &Path, meta: &Metadata) -> Result<(PathBuf, Option<Index>, bool)> {
+    fn index_reader(&self, stream: &mut Reader, source_path: &Path, meta: &Metadata) -> Result<Index> {
+        match self.prepare(source_path, meta)? {
+            IndexPreparation::Current(index) => Ok(index),
+            IndexPreparation::Rebuild { path, previous } => {
+                self.build_index_from_stream(stream, source_path, meta, &path, previous.as_ref())
+            }
+        }
+    }
+
+    fn prepare(&self, source_path: &Path, meta: &Metadata) -> Result<IndexPreparation> {
         assert_eq!(source_path, &self.fs.canonicalize(source_path)?);
 
         let hash = hex::encode(sha256(source_path.to_string_lossy().as_bytes()));
         let index_path = self.dir.join(PathBuf::from(hash));
-        let mut existing_index = None;
-        let mut actual = false;
+        let mut previous = None;
 
         log::debug!("source path:     {}", source_path.display());
         log::debug!("index file path: {}", index_path.display());
@@ -367,7 +369,7 @@ where
                 Ok(file) => file,
                 Err(err) => {
                     return Err(Error::FailedToOpenFileForReading {
-                        path: index_path.clone(),
+                        path: index_path,
                         source: err,
                     });
                 }
@@ -379,12 +381,15 @@ where
                     index.source().modified
                 );
                 if meta.len == index.source().size && meta.modified == index.source().modified {
-                    actual = true;
+                    return Ok(IndexPreparation::Current(index));
                 }
-                existing_index = Some(index);
+                previous = Some(index);
             }
         }
-        Ok((index_path, existing_index, actual))
+        Ok(IndexPreparation::Rebuild {
+            path: index_path,
+            previous,
+        })
     }
 
     fn build_index_from_stream(
@@ -393,7 +398,7 @@ where
         source_path: &Path,
         meta: &Metadata,
         index_path: &Path,
-        existing_index: Option<Index>,
+        existing_index: Option<&Index>,
     ) -> Result<Index> {
         let mut output = match self.fs.create(index_path) {
             Ok(output) => output,
@@ -414,11 +419,11 @@ where
         metadata: &Metadata,
         input: &mut Reader,
         output: &mut Writer,
-        existing_index: Option<Index>,
+        existing_index: Option<&Index>,
     ) -> Result<Index> {
         let n = self.concurrency;
         let sfi = Arc::new(SegmentBufFactory::new(self.buffer_size.try_into()?));
-        thread::scope(|scope| -> Result<Index> {
+        let index = thread::scope(|scope| -> Result<Index> {
             // prepare receive/transmit channels for input data
             let (txi, rxi): (Vec<_>, Vec<_>) = (0..n).map(|_| channel::bounded(1)).unzip();
             // prepare receive/transmit channels for output data
@@ -426,44 +431,48 @@ where
                 .map(|_| channel::bounded::<(usize, Stat, Chronology, Option<Hash>)>(1))
                 .unzip();
             // spawn reader thread
-            let reader = scope.spawn(closure!(clone sfi, |_| -> Result<()> {
+            let reader = scope.spawn(move || -> Result<()> {
                 let scanner = Scanner::new(sfi, &self.delimiter);
-                for (sn, item) in scanner.items(input).with_max_segment_size(self.max_message_size.try_into()?).enumerate() {
+                // The empty last part of an entry that ends right after a whole part adds no block.
+                let items = scanner
+                    .items(input)
+                    .with_max_segment_size(self.max_message_size.try_into()?)
+                    .filter(|item| !matches!(item, Ok(Segment::Incomplete(segment, ..)) if segment.data().is_empty()));
+                for (sn, item) in items.enumerate() {
                     if txi[sn % n].send((sn, item?)).is_err() {
                         break;
                     }
                 }
                 Ok(())
-            }));
+            });
             // spawn processing threads
             for (rxi, txo) in izip!(rxi, txo) {
-                scope.spawn(closure!(ref sfi, ref existing_index, |_| {
+                scope.spawn(move || {
                     for (sn, segment) in rxi.iter() {
                         let (stat, chronology, segment, hash) = match segment {
                             Segment::Complete(segment) => {
                                 let hash = Hash::WyHash(wyhash::wyhash(segment.data(), 0));
                                 let (stat, chronology) = existing_index
-                                    .as_ref()
                                     .and_then(|index| Self::match_segment(index, sn, &hash))
                                     .unwrap_or_else(|| self.process_segment(&segment));
                                 (stat, chronology, segment, Some(hash))
                             }
-                            Segment::Incomplete(segment, _) => {
+                            Segment::Incomplete(segment, ..) => {
                                 let mut stat = Stat::new();
                                 stat.add_invalid();
                                 (stat, Chronology::default(), segment, None)
                             }
                         };
                         let size = segment.data().len();
-                        sfi.recycle(segment);
+                        drop(segment);
                         if txo.send((size, stat, chronology, hash)).is_err() {
                             break;
                         };
                     }
-                }));
+                });
             }
             // spawn builder thread
-            let builder = scope.spawn(move |_| -> Result<Index> {
+            let builder = scope.spawn(move || -> Result<Index> {
                 let bs = usize::try_from(self.buffer_size)?;
                 let mut index = Index {
                     source: SourceFile {
@@ -479,25 +488,21 @@ where
                 let mut sn = 0;
                 while let Ok((size, stat, chronology, hash)) = rxo[sn % n].recv() {
                     index.source.stat.merge(&stat);
-                    index.source.blocks.push(SourceBlock::new(
-                        offset,
-                        size.try_into()?,
-                        stat,
-                        chronology,
-                        hash,
-                    ));
+                    index
+                        .source
+                        .blocks
+                        .push(SourceBlock::new(offset, size.try_into()?, stat, chronology, hash));
                     offset += u64::try_from(size)?;
                     sn += 1;
                 }
                 Ok(index)
             });
             // collect errors from reader and builder threads
-            reader.join().unwrap()?;
-            let index = builder.join().unwrap()?;
-            index.save(output)?;
-            Ok(index)
-        })
-        .unwrap()
+            resume_thread_panic(reader.join())?;
+            resume_thread_panic(builder.join())
+        })?;
+        index.save(output)?;
+        Ok(index)
     }
 
     fn process_segment(&self, segment: &SegmentBuf) -> (Stat, Chronology) {
@@ -567,16 +572,17 @@ where
                 let mut mask: u64 = 0;
                 for (i, line) in chunk.iter().enumerate() {
                     if i == 0 {
+                        let jump_offset = u32::try_from(jumps.len()).expect("segment jump offsets fit in u32");
                         offsets.push(OffsetPair {
                             bytes: line.2,
-                            jumps: jumps.len().try_into().unwrap(),
+                            jumps: jump_offset,
                         });
                     }
-                    if let Some(prev) = prev {
-                        if line.1 != prev + 1 {
-                            mask |= 1 << i;
-                            jumps.push(line.2);
-                        }
+                    if let Some(prev) = prev
+                        && line.1 != prev + 1
+                    {
+                        mask |= 1 << i;
+                        jumps.push(line.2);
                     }
                     prev = Some(line.1);
                 }
@@ -827,22 +833,12 @@ impl Index {
 
     fn load_hash(hash: schema::hash::Reader) -> Result<Option<Hash>> {
         match hash.get_algorithm().ok() {
-            Some(schema::HashAlgorithm::Sha256) => {
-                let value = hash.get_value()?;
-                if value.len() == 32 {
-                    Ok(Some(Hash::Sha256(value.try_into().unwrap())))
-                } else {
-                    Ok(None)
-                }
-            }
-            Some(schema::HashAlgorithm::WyHash) => {
-                let value = hash.get_value()?;
-                if value.len() == 8 {
-                    Ok(Some(Hash::WyHash(u64::from_be_bytes(value.try_into().unwrap()))))
-                } else {
-                    Ok(None)
-                }
-            }
+            Some(schema::HashAlgorithm::Sha256) => Ok(hash.get_value()?.try_into().ok().map(Hash::Sha256)),
+            Some(schema::HashAlgorithm::WyHash) => Ok(hash
+                .get_value()?
+                .try_into()
+                .ok()
+                .map(|bytes| Hash::WyHash(u64::from_be_bytes(bytes)))),
             Some(schema::HashAlgorithm::GxHash64) => Ok(None),
             None => Ok(None),
         }
@@ -1188,7 +1184,7 @@ fn level_mask_higher_or_eq(flag: u64) -> u64 {
 }
 
 const VALID_MAGIC: u64 = 0x484c2d494e444558;
-const CURRENT_VERSION: u64 = 4;
+const CURRENT_VERSION: u64 = 7;
 
 /*
 ---

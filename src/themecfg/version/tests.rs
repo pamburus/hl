@@ -6,6 +6,22 @@ use super::super::tests::load_raw_theme;
 use super::Version;
 use crate::themecfg::{Format, MergeFlags, MergeOptions, Theme};
 
+#[rstest]
+#[case("4294967296.0")]
+#[case("1.4294967296")]
+#[case("42949672959.0")]
+#[case("1.42949672959")]
+#[case("1.50000000000")]
+fn test_theme_version_component_out_of_range(#[case] input: &str) {
+    assert_eq!(Version::parse(input), None);
+    let error = json::from_str::<Version>(&format!("\"{input}\"")).unwrap_err();
+    let message = error.to_string();
+    assert!(
+        message.contains(input) && message.contains("outside the range 0 to 4294967295"),
+        "{message}"
+    );
+}
+
 #[test]
 fn test_theme_version_parsing() {
     // Valid versions
@@ -13,6 +29,14 @@ fn test_theme_version_parsing() {
     assert_eq!(Version::from_str("1.10").unwrap(), Version::new(1, 10));
     assert_eq!(Version::from_str("2.123").unwrap(), Version::new(2, 123));
     assert_eq!(Version::from_str("0.0").unwrap(), Version::new(0, 0));
+    assert_eq!(
+        Version::from_str("4294967295.4294967295").unwrap(),
+        Version::new(u32::MAX, u32::MAX)
+    );
+    assert!(matches!(
+        Version::from_str("1.4294967296x"),
+        Err(crate::themecfg::Error::InvalidVersion(_))
+    ));
 
     // Invalid versions - leading zeros
     assert!(Version::from_str("1.01").is_err());
@@ -110,6 +134,20 @@ fn test_v0_version_0_1_rejected() {
         err_msg.contains("0.1") && err_msg.contains("not supported"),
         "Error should indicate version 0.1 is not supported, got: {}",
         err_msg
+    );
+}
+
+#[test]
+fn test_invalid_theme_version_reports_expected_format() {
+    // Theme configuration spec, US5 acceptance scenario 4.
+    let err = Theme::from_buf(br#"version = "1.03""#, Format::Toml).unwrap_err();
+
+    let message = err.to_string();
+    assert!(
+        message.lines().any(|line| {
+            line.contains("\"1.03\"") && line.contains("expected major.minor") && line.contains("1.0, 1.1, 1.2")
+        }),
+        "{message}"
     );
 }
 

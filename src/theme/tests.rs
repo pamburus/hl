@@ -1,17 +1,9 @@
 use super::*;
 
-use crate::{
-    appdirs::AppDirs,
-    themecfg::{self, Color, PlainColor, RGB, RawTheme},
-};
-
-// Helper function to create test AppDirs
-fn dirs() -> AppDirs {
-    themecfg::tests::dirs()
-}
+use crate::themecfg::{self, Color, PlainColor, RGB, RawTheme};
 
 fn theme(name: &str) -> Theme {
-    Theme::load(&dirs(), name).unwrap()
+    themecfg::tests::theme(name).into()
 }
 
 #[test]

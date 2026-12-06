@@ -192,7 +192,7 @@ test-setup-nightly:
 
 [doc('Generate code coverage')]
 coverage: (setup "coverage")
-    @bash build/ci/coverage.sh
+    @build/ci/coverage.py
 
 [doc('Show uncovered changed lines comparing to {{base}}')]
 uncovered base="origin/develop": (setup "coverage")
@@ -201,6 +201,19 @@ uncovered base="origin/develop": (setup "coverage")
 [doc('Run benchmarks')]
 bench *args: (setup "build")
     cargo bench --workspace --locked {{ args }}
+
+[doc('Compare benchmarks of the working tree with where it forked from {{base}}, without reference benchmarks, example: `just bench-compare origin/develop timestamp`')]
+[positional-arguments]
+bench-compare base="origin/develop" *args: (setup "build")
+    @base="$1"; shift; scripts/bench-compare.py --base "$base" -- "$@"
+
+[doc('Run stress tests on a release build, `profile` is `quick` or `full`, example: `just stress-test full --case long-line`')]
+stress-test profile="quick" *args: build-release
+    @scripts/stress-test.py --hl "${CARGO_TARGET_DIR:-target}/release/hl" --profile {{ profile }} {{ args }}
+
+[doc('Compare instruction counts of the working tree with where it forked from {{base}}, in Docker on macOS, example: `just perf-gate origin/develop --mode sort`')]
+perf-gate base="origin/develop" *args:
+    @scripts/perf-gate.py --base {{ base }} {{ args }}
 
 [doc('Validate files against their schemas')]
 check-schema: (setup "schema")

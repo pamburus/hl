@@ -1,8 +1,11 @@
 # Feature Specification: Theme Configuration System
 
 **Feature Branch**: `007-theme-config-system`
-**Created**: 2024-12-25  
-**Status**: Draft  
+
+**Created**: 2024-12-25
+
+**Status**: Draft
+
 **Input**: Define the complete theme configuration system including loading, validation, inheritance semantics, and versioning for both v0 (existing) and v1 (new) theme formats.
 
 ## Clarifications
@@ -95,13 +98,13 @@
 
 - Q: Does v1 still use nested styling scope for parent/inner pairs, or does v1 replace it entirely with property-level merging? → A: V1 keeps nested styling scope for parent/inner pairs AND adds property-level merging for roles
 
-- Q: What are the exact version validation rules and maximum supported version? → A: Support only v1.0 initially; reject any other version (v1.1+, v2.0+) until implemented
+- Q: What are the exact version validation rules and maximum supported version? → A: The initial release supported v1.0. See FR-036 for current version support.
 
 - Q: Are theme names case-sensitive when loading (e.g., "MyTheme" vs "mytheme")? → A: Platform-dependent - case-sensitive on Linux/macOS, case-insensitive on Windows
 
 - Q: What happens with unknown tags, empty tag arrays, or conflicting tags (e.g., both "dark" and "light")? → A: Validate known tags only, allow empty array, allow conflicting tags (theme author's choice). Note: dark+light are not conflicting - means theme is compatible with both dark and light modes.
 
-- Q: What is the absolute minimum valid theme that can be successfully loaded? → A: Empty file OR minimal version declaration (v1 requires `version: "1.0"`, v0 can be completely empty)
+- Q: What is the absolute minimum valid theme that can be successfully loaded? → A: Empty file OR minimal version declaration (v1 requires a supported version declaration (FR-036), v0 can be completely empty)
 
 ### Session 2024-12-25 (Ninth Pass)
 
@@ -213,7 +216,7 @@
 
 - Q: Can theme names contain special characters like spaces, dots, unicode, or other non-ASCII characters? → A: Theme names can contain any valid filename characters per platform filesystem rules (no restrictions beyond filesystem limitations like /, \, null); however, the recommendation is to use lowercase kebab-case style (e.g., "my-theme", "dark-blue") for consistency and portability across platforms; dots in names are allowed but may create ambiguity with extensions (e.g., "theme.backup.yaml" has stem "theme.backup")
 
-- Q: What happens if no theme names meet the Jaro similarity threshold of 0.75 for suggestions? → A: Omit suggestions entirely - if no themes meet the 0.75 threshold, the error message shows only "Theme not found" without a suggestions section; showing an empty suggestion list or lowering the threshold doesn't help the user, so suggestions are only included when at least one theme meets the quality threshold
+- Q: What happens if no theme names meet the Jaro similarity threshold of 0.75 for suggestions? → A: Report which theme could not be found and omit the suggestions section entirely.
 
 ### Session 2025-12-28 (Sixteenth Pass)
 
@@ -377,7 +380,7 @@ Theme authors can define parent element styles (like `level`, `input-number`, `l
 
 ### User Story 3 - Level-Specific Element Overrides (Priority: P3)
 
-Theme authors can override element styles for specific log levels (trace, debug, info, warning, error), allowing different visual treatments for different severity levels while maintaining a consistent base theme.
+Theme authors can override element styles for specific log levels (trace, debug, info, warning, error), allowing different visual treatments for different severity levels while maintaining a consistent base theme. V1.1 also supports overrides for entries without a recognized level via `levels.unknown`.
 
 **Why this priority**: This is a key v0 feature for semantic log coloring. It's lower priority than basic loading/inheritance but essential for practical theme authoring.
 
@@ -467,11 +470,19 @@ Theme authors can specify theme version (e.g., "1.0") to opt into new v1 feature
 
 3. **Given** a theme file with version="2.0"
    **When** the user attempts to load it
-   **Then** the system rejects it with error "Unsupported theme version 2.0, maximum supported is 1.x"
+   **Then** the system rejects it with error `theme version 2.0 is not supported (latest is 1.1)`
 
 4. **Given** a theme file with version="1.03" (invalid - leading zero in minor)
    **When** the user attempts to load it
-   **Then** the system rejects it with error "Invalid version format, expected 1.0, 1.1, 1.2, etc."
+   **Then** the system rejects the theme, identifies the malformed value, and shows examples of well-formed versions
+
+5. **Given** a theme file with `version = "1.1"` that defines the `unknown` style role and a level override for `unknown`
+   **When** the theme is loaded
+   **Then** it uses v1 semantics and accepts both definitions
+
+6. **Given** a theme file with `version = "1.2"`
+   **When** the user attempts to load it
+   **Then** the system rejects it with error `theme version 1.2 is not supported (latest is 1.1)`
 
 ---
 
@@ -526,7 +537,7 @@ Theme authors using v1 can define semantic roles (like "warning", "error", "succ
 - What happens if the embedded configuration file is missing, corrupted, or doesn't have a theme setting? (Answer: Build validation error if missing/corrupted; runtime error if missing theme field per FR-005a - exits with "failed to load configuration: missing configuration field 'theme'")
 - What error message is shown when role inheritance depth exceeds 64 levels? (Answer: Specific error per FR-046a: "Role inheritance depth exceeded: maximum 64 levels (chain: role1 → role2 → ... → roleN)" with depth info and affected roles)
 - Can theme names contain special characters like spaces, dots, unicode, or other non-ASCII characters? (Answer: Yes per FR-002d - any valid filename characters allowed; recommendation is lowercase kebab-case for portability)
-- What happens if no theme names meet the Jaro similarity threshold of 0.75 for suggestions? (Answer: Omit suggestions entirely per FR-006c - error shows only "Theme not found" without suggestions section if none meet threshold)
+- What happens if no theme names meet the Jaro similarity threshold of 0.75 for suggestions? (Answer: Report which theme could not be found and omit the suggestions section entirely, per FR-006c.)
 - Can inner elements be defined without corresponding parent elements? (Answer: Yes - inner elements are valid on their own; in v1 they fall back to @base theme's parent element, in v0 they use empty/terminal default for the parent)
 - What happens when the theme directory doesn't exist or isn't readable? (Answer: Skip custom themes silently, continue with stock themes only - no error, no directory creation)
 - How does a custom @base theme merge with the embedded @base theme? (Answer: Custom @base merges like any other theme - elements from custom theme completely replace embedded @base elements at theme merge level; property-level merging happens during resolution; merge strategy depends on custom theme version per FR-016 (v0) or FR-041 (v1))
@@ -536,7 +547,6 @@ Theme authors using v1 can define semantic roles (like "warning", "error", "succ
 - Should the system support .yml extension alongside .yaml for YAML theme files? (Answer: Yes - both .yml and .yaml supported with same priority in extension search order per updated FR-002)
 - What happens when filesystem operations fail (permission denied on theme file, I/O error during read, disk full)? (Answer: Exit with error to stderr per FR-007)
 - What happens when a theme file exists but has restrictive permissions (not readable)? (Answer: Exit with permission denied error to stderr - same as other filesystem errors per FR-007)
-
 
 ## Requirements *(mandatory)*
 
@@ -607,7 +617,7 @@ Theme authors using v1 can define semantic roles (like "warning", "error", "succ
 
 - **FR-006b**: System MUST exit with specific error message to stderr when a user explicitly specifies a theme file with an unsupported extension (any extension other than .yaml, .yml, .toml, or .json): "Unsupported theme file extension '.ext' - supported extensions are: .yaml, .yml, .toml, .json"
 
-- **FR-006c**: System MUST omit the suggestions section entirely from the error message if no theme names meet the Jaro similarity threshold of 0.75; when no themes meet the quality threshold, the error message shows only "Theme not found: <theme-name>" without including a suggestions section; suggestions are only included when at least one theme meets the 0.75 threshold, ensuring that only helpful suggestions are shown to users
+- **FR-006c**: When a theme cannot be found, the error message MUST identify the requested theme and indicate that it could not be found. The system MUST omit the suggestions section entirely if no theme names meet the Jaro similarity threshold of 0.75.
 
 - **FR-007**: System MUST exit with error to stderr when filesystem operations fail during theme loading, reporting the specific error (permission denied, I/O error, disk read failure, etc.); this applies both when a requested theme file exists but cannot be read due to permissions, and when other I/O errors occur during the read operation
 
@@ -615,17 +625,17 @@ Theme authors using v1 can define semantic roles (like "warning", "error", "succ
 
 - **FR-009**: System MUST be silent on successful theme loading (no output to stdout/stderr) following standard CLI behavior; errors only are reported to stderr
 
-- **FR-010**: System MUST parse theme files with the following top-level sections: `elements`, `levels`, `indicators`, `tags`, `$palette` (all sections optional); an empty theme file is valid for v0, v1 requires at minimum `version: "1.0"`
+- **FR-010**: System MUST parse theme files with the following top-level sections: `elements`, `levels`, `indicators`, `tags`, `$palette` (all sections optional); an empty theme file is valid for v0, v1 requires a supported version declaration (FR-036)
 
 - **FR-010a**: System MUST accept completely empty theme files as valid v0 themes (all sections missing, inherits from terminal defaults and parent/inner relationships)
 
-- **FR-010b**: System MUST accept v1 theme files with only `version: "1.0"` field as valid (all other sections optional, inherits from `@base` theme)
+- **FR-010b**: System MUST accept v1 theme files with only a supported `version` field (FR-036) as valid (all other sections optional, inherits from `@base` theme)
 
 - **FR-010c**: System MUST ignore unknown top-level sections in theme files when the theme version is supported by the application (forward compatibility within same version)
 
-- **FR-010d**: System MUST reject themes with unsupported version numbers (e.g., v1.1+ or v2.0+ when not implemented) before parsing sections; if version is unsupported, exit with error without processing unknown sections
+- **FR-010d**: System MUST reject themes with unsupported version numbers (e.g., `1.2` or `2.0`) before parsing sections; if version is unsupported, exit with error without processing unknown sections
 
-- **FR-010e**: System MUST treat level names in `levels` section as case-sensitive (valid: trace, debug, info, warning, error; invalid: Trace, ERROR, etc.); unknown or invalid level names are ignored (not loaded) rather than causing error
+- **FR-010e**: System MUST treat level names in the `levels` section as case-sensitive. The v0 loader validates each level’s style pack before discarding entries with unrecognized names (FR-018a). Invalid style packs cause loading to fail. In a v0 theme, a valid `levels.unknown` style pack is discarded without applying an override. The v1 loader rejects unrecognized names and supports the `unknown` key introduced in v1.1 (FR-036).
 
 - **FR-010f**: System MUST recognize that v0 theme schema does NOT include a `styles` section (only v1 and later versions support styles); if a v0 theme file contains a `styles` section, the system MUST ignore it silently per the forward compatibility rule for unknown top-level sections (FR-010c); this ensures v0 themes cannot accidentally define styles, and style deduction (FR-031) remains the only mechanism for creating style roles in v0 themes
 
@@ -666,7 +676,7 @@ Theme authors using v1 can define semantic roles (like "warning", "error", "succ
 
 - **FR-018**: System MUST treat empty modes array `[]` identically to absent modes field (both inherit from parent)
 
-- **FR-018a**: System MUST treat level names in the `levels` section as case-sensitive (valid: trace, debug, info, warning, error); unknown or invalid level names (e.g., "critical", "Error") are silently ignored and not loaded
+- **FR-018a**: System MUST treat level names in the `levels` section as case-sensitive (valid: trace, debug, info, warning, error); entries with unrecognized names (e.g., "critical", "Error") are discarded after style-pack validation (FR-010e)
 
 - **FR-018b**: In v1, system MUST treat empty modes array `[]` identically to absent modes field (both inherit from parent/role); since v1 modes are diff operations (add/remove), an empty array means "no mode operations specified" which results in inheriting all modes from the base style/role; v1 modes never replace the whole set, only modify it through +/- operations
 
@@ -734,7 +744,7 @@ Theme authors using v1 can define semantic roles (like "warning", "error", "succ
 
 - **FR-030**: System MUST provide theme listing grouped by origin (stock/custom) showing theme names only in compact multi-column layout with bullets (no tags or paths in listing output) when output is a terminal; when output is not a terminal (pipe/redirect), output plain list with one theme name per line without grouping or styling
 
-- **FR-030a**: System MUST detect whether output is a terminal and adjust theme listing format accordingly: terminal output uses terminal-width-aware multi-column layout with alphabetical sorting within each group; non-terminal output uses plain list format (one name per line) without grouping
+- **FR-030a**: System MUST detect whether output is a terminal and adjust theme listing format accordingly. Terminal output uses a width-aware column count with a minimum of one column, preserving group headings, bullets, and alphabetical sorting within each group. When the terminal is too narrow to fit a padded column, each theme is printed on its own row. Non-terminal output uses plain list format (one name per line) without grouping.
 
 - **FR-030b**: System MUST display each theme by stem name only once in theme listings, even when multiple file formats exist for the same stem (e.g., if both theme.yaml and theme.toml exist, list shows "theme" once, representing the loadable theme per extension priority)
 
@@ -762,25 +772,25 @@ Theme authors using v1 can define semantic roles (like "warning", "error", "succ
 
 - **FR-033**: System MUST treat themes without `version` field as v0
 
-- **FR-034**: System MUST support version field with format "major.minor" where major=1 and minor is non-negative integer without leading zeros (e.g., "1.0")
+- **FR-034**: A well-formed theme version string MUST use `major.minor`, with two non-negative decimal integers without leading zeros. Each component MUST be in the range 0 through 4294967295 inclusive. If the syntax is valid but either component exceeds the range, the system MUST reject the value and report the accepted range before checking version compatibility.
 
-- **FR-035**: System MUST validate version string against pattern `^1\.(0|[1-9][0-9]*)$` and reject malformed versions
+- **FR-035**: System MUST reject malformed theme version strings, identify the rejected value, and show examples of well-formed versions
 
-- **FR-036**: System MUST support only version="1.0" initially; reject v1.1+ with error "Unsupported theme version 1.X, only version 1.0 is currently supported"; reject v2.0+ with error "Unsupported theme version 2.0, maximum supported major version is 1"
+- **FR-036**: System MUST support `1.0` and `1.1` as v1 theme versions. Theme authors MUST declare `version = "1.1"` when defining or referencing the `unknown` style role or using the `unknown` entry under `levels`, so loaders that only support `1.0` reject the theme before reading those entries.
 
-- **FR-036a**: System MUST treat future minor versions (v1.1, v1.2, etc.) as unsupported until explicitly implemented; version support can be extended in future releases
+- **FR-036a**: System MUST reject future minor versions (`1.2` and higher in the v1 series) and future major versions (`2.0` and higher) until implemented.
 
-- **FR-037**: System MUST provide version-specific error messages: for v1.1+: "Unsupported theme version 1.X, only version 1.0 is currently supported"; for v2.0+: "Unsupported theme version 2.Y, maximum supported major version is 1"
+- **FR-037**: System MUST report a well-formed but unsupported version as `theme version {requested} is not supported (latest is {latest})`, where `{requested}` is the supplied version and `{latest}` is `1.1`.
 
 #### V1 Enhanced Inheritance (Future)
 
-- **FR-038**: V1 system MUST include an embedded `@base` theme that explicitly defines all 28 v0 elements and all 18 v1 roles with reasonable defaults; this theme is invisible when listing themes (not shown in stock or custom groups)
+- **FR-038**: V1 system MUST include an embedded `@base` theme that explicitly defines all 28 v0 elements and all 19 roles defined as of v1.1 with reasonable defaults; this theme is invisible when listing themes (not shown in stock or custom groups)
 
 - **FR-038a**: V1 `@base` theme MUST define roles with inheritance chains where more specific roles inherit from more generic ones (e.g., specific roles reference `primary` or `secondary` via `style` field), providing flexibility so old themes remain compatible with newer app versions and look consistent even without defining new roles explicitly; the `default` role MUST always be defined in the embedded @base theme (guaranteed invariant, tested during development) since it serves as the implicit base for all other roles per FR-039b
 
 - **FR-039**: V1 themes MUST support `styles` section as an object map where keys are role names (from predefined enum) and values are style objects containing optional foreground, background, modes, and an optional `style` field that references another role for parent/base inheritance (e.g., `styles: {warning: {style: "primary", foreground: "#FFA500", modes: [bold]}}`)
 
-- **FR-039a**: V1 role names MUST be from the predefined enum (kebab-case, case-sensitive): default, primary, secondary, strong, muted, accent, accent-secondary, message, key, value, syntax, status, level, trace, debug, info, warning, error. Undefined role names or incorrect case (e.g., "Primary") are rejected with error. Element and role names exist in separate namespaces and can overlap without conflict.
+- **FR-039a**: V1 role names MUST be from the predefined enum (kebab-case, case-sensitive): default, primary, secondary, strong, muted, accent, accent-secondary, message, key, value, syntax, status, level, trace, debug, info, warning, error, and `unknown` (introduced in v1.1). Undefined role names or incorrect case (e.g., "Primary") are rejected with error. Element and role names exist in separate namespaces and can overlap without conflict.
 
 - **FR-039b**: V1 `default` role serves as the implicit base for all roles that do not explicitly specify a `style` field; properties set in `default` (foreground, background, modes) apply to all other roles unless overridden
 
@@ -790,7 +800,7 @@ Theme authors using v1 can define semantic roles (like "warning", "error", "succ
 
 - **FR-040**: V1 themes MUST support `style` property on elements to reference role names
 
-- **FR-040a**: System MUST validate role names in the `style` field during initial theme file parsing (fail-fast approach); if an element's `style` field references a role name that is not in the predefined role enum (default, primary, secondary, strong, muted, accent, accent-secondary, message, syntax, status, level, trace, debug, info, warning, error), the system exits with error immediately when parsing that file; this provides immediate feedback to theme authors and catches typos early, before any merge or resolution operations
+- **FR-040a**: System MUST validate role names in the `style` field during initial theme file parsing (fail-fast approach); if an element's `style` field references a role name that is not in the predefined role enum (FR-039a), the system exits with error immediately when parsing that file; this provides immediate feedback to theme authors and catches typos early, before any merge or resolution operations
 
 - **FR-041**: V1 themes MUST resolve element styles using the following order: 1) Start with element from @base theme (if defined), 2) Merge with base element from user theme (properties in base override @base), producing a "base element definition", 3) For non-level-specific resolution: resolve the base element definition (steps 4-6 below); For level-specific resolution: resolve base element definition and level-specific element definition separately, then merge the resolved results (per FR-041e), 4) If the element definition has a `style` field, resolve the role recursively (following role-to-role `style` references up to 64 levels depth), applying role properties to fill in undefined properties, 5) Apply explicit properties from the element definition (foreground, background, modes) which override role properties, 6) Apply parent→inner element inheritance by merging resolved parent element into resolved inner element (inner's resolved properties override parent's resolved properties)
 
@@ -836,15 +846,15 @@ Theme authors using v1 can define semantic roles (like "warning", "error", "succ
 
 - **Theme**: Complete theme configuration containing element styles, level-specific overrides, indicators, version, and metadata tags
 
-- **@base Theme** (v1 only): Embedded theme that explicitly defines all 28 v0 elements and all 18 v1 roles with reasonable defaults. Not visible in theme listings. All user themes (both v0 and v1) implicitly inherit from `@base` when roles or styles are not explicitly defined. More specific roles in `@base` typically inherit from more generic ones via `style` field (e.g., `warning: {style: "primary", ...}`), ensuring old themes remain compatible with newer app versions by falling back to consistent generic styles. Users CAN create custom themes named `@base` which merge with the embedded `@base` following normal theme merge rules (FR-001b): at theme merge level, custom elements completely replace embedded elements; property-level merging happens during style resolution based on custom theme's version.
+- **@base Theme** (v1 only): Embedded theme that explicitly defines all 28 v0 elements and all 19 roles defined as of v1.1 with reasonable defaults. Not visible in theme listings. All user themes (both v0 and v1) implicitly inherit from `@base` when roles or styles are not explicitly defined. More specific roles in `@base` typically inherit from more generic ones via `style` field (e.g., `warning: {style: "primary", ...}`), ensuring old themes remain compatible with newer app versions by falling back to consistent generic styles. Users CAN create custom themes named `@base` which merge with the embedded `@base` following normal theme merge rules (FR-001b): at theme merge level, custom elements completely replace embedded elements; property-level merging happens during style resolution based on custom theme's version.
 
-- **Theme Version**: Version identifier following "major.minor" format (e.g., "1.0") where major=1 and minor is non-negative integer without leading zeros. Currently only version="1.0" is supported; future minor versions (1.1, 1.2, etc.) will be added as needed. Used to determine which schema and merge semantics apply.
+- **Theme Version**: Identifier in `major.minor` format that selects the schema and merge semantics. See FR-036 for supported v1 versions.
 
 - **Element**: Named visual element in log output (28 distinct elements in v0) including: input, input-number, input-number-inner, input-name, input-name-inner, time, level, level-inner, logger, logger-inner, caller, caller-inner, message, message-delimiter, field, key, array, object, string, number, boolean, boolean-true, boolean-false, null, ellipsis
 
 - **Style**: Visual appearance specification with optional foreground color, optional background color, and optional text modes list. In v0, modes is a simple array of mode names. In v1, modes is an array of mode operations (+mode to add, -mode to remove, plain mode defaults to +mode), and styles can have an optional `style` field that references a parent/base style for inheritance.
 
-- **Role** (v1 only): Named style defined in the `styles` section that can be referenced by elements or other roles. Role names must be from the predefined enum (kebab-case, case-sensitive): default, primary, secondary, strong, muted, accent, accent-secondary, message, key, value, syntax, status, level, trace, debug, info, warning, error. The `default` role is the implicit base for all roles that don't specify a `style` field - properties set in `default` apply to all other roles unless overridden. Roles support inheritance via the optional `style` field (e.g., `warning: {style: "primary", foreground: "#FFA500", modes: [+bold, -italic]}`).
+- **Role** (v1 only): Named style defined in the `styles` section that can be referenced by elements or other roles. Role names must be from the predefined enum (kebab-case, case-sensitive): default, primary, secondary, strong, muted, accent, accent-secondary, message, key, value, syntax, status, level, trace, debug, info, warning, error, and `unknown` (introduced in v1.1). The `default` role is the implicit base for all roles that don't specify a `style` field - properties set in `default` apply to all other roles unless overridden. Roles support inheritance via the optional `style` field (e.g., `warning: {style: "primary", foreground: "#FFA500", modes: [+bold, -italic]}`).
 
 - **Color**: Visual color value in one of three formats:
   - ANSI basic: named colors (case-sensitive: default, black, red, green, yellow, blue, magenta, cyan, white, bright-black, bright-red, bright-green, bright-yellow, bright-blue, bright-magenta, bright-cyan, bright-white)
@@ -853,7 +863,7 @@ Theme authors using v1 can define semantic roles (like "warning", "error", "succ
 
 - **Mode**: Text rendering mode (case-sensitive: bold, faint, italic, underline, slow-blink, rapid-blink, reverse, conceal, crossed-out). In v0, modes are plain values in an array. In v1, modes are operations: +mode (add), -mode (remove), or plain mode (defaults to +mode). V1 modes are internally stored as two unordered sets (adds/removes) and final output uses only adds in enum declaration order.
 
-- **Level**: Log severity level (trace, debug, info, warning, error)
+- **Level**: Log severity level (trace, debug, info, warning, error). The v1.1 theme key `unknown` applies to entries without a recognized level.
 
 - **Tag**: Theme classification metadata with allowed values: dark, light, 16color, 256color, truecolor. Tags are optional and can be combined (e.g., dark+light means theme works in both modes, dark+256color means dark theme optimized for 256-color terminals). Empty tag array is valid.
 
@@ -891,7 +901,7 @@ Theme authors using v1 can define semantic roles (like "warning", "error", "succ
 
 - **SC-006**: All v0 inheritance edge cases documented in this spec have corresponding passing unit tests
 
-- **SC-007**: Version validation correctly accepts all valid v1 version strings (1.0 through 1.999) and rejects all invalid formats (100% accuracy)
+- **SC-007**: Version validation MUST accept 100% of supported v1 version declarations and report the correct error category for 100% of rejected declarations, distinguishing unsupported versions, malformed strings, and out-of-range components
 
 - **SC-008**: Theme schema validation via tombi/taplo produces zero false positives for valid v0 themes
 
@@ -927,21 +937,21 @@ Theme authors using v1 can define semantic roles (like "warning", "error", "succ
 - Theme files are relatively small (< 10KB typical, < 100KB expected maximum in practice, but no hard limits enforced)
 - Theme loading performance requirement (<50ms) applies to all scenarios including edge cases with 64-level role chains and maximum complexity
 - Themes are loaded once at application startup and remain constant for the lifetime of the process; changing themes requires restarting the application
-- Minimum valid theme: v0 can be completely empty file (inherits terminal defaults); v1 requires at minimum `version: "1.0"` field (inherits from `@base` theme)
+- Minimum valid theme: v0 can be completely empty file (inherits terminal defaults); v1 requires a supported version declaration (inherits from the `@base` theme)
 - V1 property resolution order: 1) @base element, 2) merge base element, 3) merge level-specific element, 4) resolve `style` field (role resolution fills undefined properties), 5) explicit properties from merged element override role; this ensures level-specific can change role reference and explicit properties always win
 - Custom theme files named `@base` ARE allowed and merge with the embedded v1 @base theme following normal theme merge rules (FR-001b); the embedded `@base` is excluded from theme listings but custom `@base` themes are loaded and merged; other theme names starting with `@` can be used normally
 - File extension determines which parser is used (YAML/TOML/JSON); if file content doesn't match extension, parser fails with error to stderr (no auto-detection of actual format)
-- Unknown top-level sections in theme files are ignored when the theme version is supported (forward compatibility); if theme version is unsupported, error occurs before section parsing; level names in `levels` section are case-sensitive (trace, debug, info, warning, error); unknown or invalid level names are silently ignored
+- Unknown top-level sections in theme files are ignored when the theme version is supported (forward compatibility); if theme version is unsupported, error occurs before section parsing. See FR-010e for level name validation.
 - Unknown element properties (properties other than foreground, background, modes, and in v1: style) are silently ignored for forward compatibility; this allows newer themes with additional properties to work on older app versions
 - Element names and role names exist in separate namespaces; element and role names can overlap without conflict (e.g., can have both an element named "message" and a role named "message" in v1)
-- In v1, all user themes implicitly inherit from the embedded `@base` theme, which explicitly defines all 28 v0 elements and all 16 v1 roles with reasonable defaults; undefined roles/elements in user themes fall back to `@base` definitions
+- In v1, all user themes implicitly inherit from the embedded `@base` theme, which explicitly defines all 28 v0 elements and all roles listed in FR-039a with reasonable defaults; undefined roles/elements in user themes fall back to `@base` definitions
 - V1 `@base` theme defines roles with inheritance chains where more specific roles inherit from more generic ones (e.g., `info: {style: "primary"}`, `warning: {style: "accent"}`), providing flexibility and forward compatibility - old themes work with newer app versions by falling back to consistent generic role styles
 - Theme name matching when loading themes follows platform filesystem conventions: case-sensitive on Linux/macOS (e.g., "MyTheme" ≠ "mytheme"), case-insensitive on Windows (e.g., "MyTheme" matches "mytheme.yaml")
 - Tags are validated against allowed values (dark, light, 16color, 256color, truecolor); unknown tags cause error; empty array is allowed; multiple tags including combinations like dark+light (compatible with both modes) are allowed; no tag combinations are considered conflicting
 - Theme listing format is terminal-aware: when output is a terminal, use multi-column layout (terminal-width-aware) with alphabetical sorting within groups (stock/custom); when output is not a terminal (pipe/redirect), use plain list format with one theme name per line without grouping or styling; each theme shown by stem name once even if multiple formats exist
 - All identifiers are case-sensitive: element names (e.g., "message" ≠ "Message"), role names (e.g., "primary" ≠ "Primary"), mode names (e.g., "bold" ≠ "Bold"), level names (e.g., "error" ≠ "Error"), ANSI basic color names (e.g., "black" ≠ "Black"); RGB hex color codes are case-insensitive for letters A-F
-- Currently only version="1.0" is supported for v1 themes; version="1.1" or higher minor versions are rejected until implemented; version="2.0" or higher major versions are rejected as unsupported
-- V1 role names are restricted to a predefined enum (kebab-case, case-sensitive): default, primary, secondary, strong, muted, accent, accent-secondary, message, syntax, status, level, trace, debug, info, warning, error. User themes can only define roles from this list; undefined role names or incorrect case are rejected with error. The `default` role is the implicit base for all roles that don't specify a `style` field - properties set in `default` (foreground, background, modes) apply to all other roles unless explicitly overridden.
+- V1 themes can declare `1.0` or `1.1`. Future minor and major versions produce the unsupported-version error in FR-037.
+- V1 role names are restricted to the predefined enum in FR-039a. Undefined role names or incorrect case are rejected with an error. The `default` role is the implicit base for all roles that don't specify a `style` field - properties set in `default` (foreground, background, modes) apply to all other roles unless explicitly overridden.
 - V1 property precedence: element explicit properties override role properties; this allows elements to reference a role for base styling while overriding specific properties
 - V1 does NOT support custom `include` directive for theme-to-theme inheritance; only `@base` inheritance is available (custom includes may be added in future versions)
 - V1 role-to-role inheritance chains via the `style` field support a maximum depth of 64 levels; deeper chains or circular references cause theme loading to fail with error

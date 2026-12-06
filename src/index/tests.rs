@@ -6,6 +6,15 @@ use std::{path::Component, time::Duration};
 
 use crate::vfs::{self, MockFileSystem};
 use assert_matches::assert_matches;
+use rstest::rstest;
+
+struct FailingReader;
+
+impl Read for FailingReader {
+    fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+        Err(io::Error::other("read error"))
+    }
+}
 
 #[test]
 fn test_process_file_success() {
@@ -123,6 +132,101 @@ fn test_indexer() {
     let index2 = indexer.index(&PathBuf::from("test.log")).unwrap();
     assert_eq!(index2.source.size, index1.source.size);
     assert_eq!(index2.source.modified, index1.source.modified);
+}
+
+#[test]
+fn test_indexer_reports_cache_open_error() {
+    let source_path = Path::new("/tmp/test.log");
+    let cache_dir = PathBuf::from("/tmp/cache");
+    let cache_path = cache_dir.join(hex::encode(sha256(b"/tmp/test.log")));
+    let mut fs = MockFileSystem::<MockSourceMetadata>::new();
+    fs.expect_canonicalize().returning(|path| Ok(path.to_path_buf()));
+    fs.expect_exists().with(eq(cache_path.clone())).returning(|_| Ok(true));
+    fs.expect_open()
+        .with(eq(cache_path.clone()))
+        .returning(|_| Err(io::Error::new(io::ErrorKind::PermissionDenied, "cache is unreadable")));
+
+    let indexer = Indexer::new(1, cache_dir, IndexerSettings::with_fs(fs));
+    let metadata = Metadata {
+        len: 0,
+        modified: (0, 0),
+    };
+    let result = indexer.index_reader(&mut io::empty(), source_path, &metadata);
+    assert_matches!(
+        result,
+        Err(Error::FailedToOpenFileForReading { path, source })
+            if path == cache_path && source.kind() == io::ErrorKind::PermissionDenied
+    );
+}
+
+#[test]
+fn test_load_sha256_hash_checks_length() {
+    let mut message = message::Builder::new_default();
+    let mut hash = message.init_root::<schema::hash::Builder>();
+    hash.set_algorithm(schema::HashAlgorithm::Sha256);
+
+    let digest = [0xab; 32];
+    hash.set_value(&digest);
+    assert!(
+        matches!(Index::load_hash(hash.reborrow().into_reader()), Ok(Some(Hash::Sha256(bytes))) if bytes == digest)
+    );
+
+    hash.set_value(&digest[..31]);
+    assert!(matches!(Index::load_hash(hash.into_reader()), Ok(None)));
+}
+
+#[test]
+fn test_indexer_reuses_unchanged_blocks_when_rebuilding() {
+    let source = Path::new("/tmp/test.log");
+    let first = b"ts=2024-01-02T03:04:05Z msg=unchanged\n";
+    let old = b"ts=2024-01-02T03:04:06Z msg=old\n";
+    let changed = b"ts=2024-01-02T03:04:07Z msg=updated\n";
+    let mut fs = MockFileSystem::<vfs::mem::Metadata>::new();
+    fs.expect_canonicalize().returning(|path| Ok(path.to_path_buf()));
+    fs.expect_exists().returning(|_| Ok(true));
+    fs.expect_create()
+        .returning(|path| vfs::mem::FileSystem::new().create(path));
+    let mut indexer = Indexer::new(
+        1,
+        PathBuf::from("/tmp/cache"),
+        IndexerSettings {
+            buffer_size: NonZeroU32::new(first.len().try_into().unwrap()).unwrap().into(),
+            ..IndexerSettings::with_fs(fs)
+        },
+    );
+    let old_data = [first.as_slice(), old].concat();
+    let old_meta = Metadata {
+        len: old_data.len() as u64,
+        modified: (0, 0),
+    };
+    let mut cached = indexer
+        .process_file(source, &old_meta, &mut io::Cursor::new(old_data), &mut io::sink(), None)
+        .unwrap();
+    assert_eq!(cached.source.blocks.len(), 2);
+
+    // Mark both cached blocks so reparsing and cache reuse are distinguishable.
+    cached.source.blocks[0].stat.entries_valid = 10;
+    cached.source.blocks[1].stat.entries_valid = 20;
+    let cache_path = indexer.dir.join(hex::encode(sha256(cached.source.path.as_bytes())));
+    let cache = vfs::mem::FileSystem::new();
+    cached.save(&mut cache.create(&cache_path).unwrap()).unwrap();
+    indexer
+        .fs
+        .expect_open()
+        .with(eq(cache_path))
+        .returning(move |path| cache.open(path));
+
+    let changed_data = [first.as_slice(), changed].concat();
+    let changed_meta = Metadata {
+        len: changed_data.len() as u64,
+        ..old_meta
+    };
+    let rebuilt = indexer
+        .index_reader(&mut io::Cursor::new(changed_data), source, &changed_meta)
+        .unwrap();
+    assert_eq!(rebuilt.source.blocks.len(), 2);
+    assert_eq!(rebuilt.source.blocks[0].stat.entries_valid, 10);
+    assert_eq!(rebuilt.source.blocks[1].stat.entries_valid, 1);
 }
 
 #[test]
@@ -287,14 +391,6 @@ fn test_indexer_with_json_delimiter() {
 }
 
 // ---
-
-struct FailingReader;
-
-impl Read for FailingReader {
-    fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
-        Err(io::Error::other("read error"))
-    }
-}
 
 #[test]
 fn test_stat_default() {
@@ -613,6 +709,63 @@ fn test_indexer_large_entries_across_blocks() {
         .map(|b| b.stat.entries_valid + b.stat.entries_invalid)
         .sum();
     assert_eq!(total_entries, 100);
+}
+
+#[test]
+fn test_indexer_long_entry_ending_on_buffer_boundary() {
+    use crate::scanning::Delimiter;
+
+    let fs = vfs::mem::FileSystem::new();
+
+    // An unterminated entry too large to be read at once, ending right after a whole buffer
+    let mut file = fs.create(&PathBuf::from("test.log")).unwrap();
+    file.write_all(&[b'x'; 2048]).unwrap();
+
+    let indexer = Indexer::new(
+        1,
+        PathBuf::from("/tmp/cache"),
+        IndexerSettings {
+            buffer_size: nonzero!(1024u32).into(),
+            max_message_size: nonzero!(1024u32).into(),
+            delimiter: Delimiter::Newline,
+            ..IndexerSettings::with_fs(fs)
+        },
+    );
+
+    let index = indexer.index(&PathBuf::from("test.log")).unwrap();
+
+    // Each part is a block, and the empty last part adds none
+    let sizes: Vec<_> = index.source.blocks.iter().map(|b| b.size).collect();
+    assert_eq!(sizes, vec![1024, 1024]);
+    assert_eq!(index.source.stat.entries_invalid, 2);
+}
+
+// A whitespace-only line does not join the logfmt record before it, also when it ends the file without a trailing
+// newline, so the records are indexed as valid (spec 006, Auto-Detection). Indexes cached before this rule miss the
+// first record, so the index version changed.
+#[rstest]
+#[case::between(&b"ts=2024-01-01T00:00:00Z level=info msg=a\n   \nts=2024-01-01T00:00:01Z level=info msg=b\n"[..], 2)]
+#[case::at_end(&b"ts=2024-01-01T00:00:00Z level=info msg=a\n   "[..], 1)]
+fn test_indexer_whitespace_only_line_after_logfmt_record(#[case] data: &[u8], #[case] valid: u64) {
+    use crate::scanning::Delimiter;
+
+    let fs = vfs::mem::FileSystem::new();
+
+    let mut file = fs.create(&PathBuf::from("test.log")).unwrap();
+    file.write_all(data).unwrap();
+
+    let indexer = Indexer::new(
+        1,
+        PathBuf::from("/tmp/cache"),
+        IndexerSettings {
+            delimiter: Delimiter::PrettyCompatible,
+            ..IndexerSettings::with_fs(fs)
+        },
+    );
+
+    let index = indexer.index(&PathBuf::from("test.log")).unwrap();
+
+    assert_eq!(index.source.stat.entries_valid, valid);
 }
 
 #[test]

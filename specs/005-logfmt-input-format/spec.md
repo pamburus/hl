@@ -1,9 +1,12 @@
 # Feature Specification: Logfmt Input Format Support
 
-**Feature Name:** Logfmt Input Format Support  
-**Feature ID:** 005-logfmt-input-format  
-**Status:** Existing Implementation (Documented)  
-**Last Updated:** 2026-10-21  
+**Feature Branch**: `005-logfmt-input-format`
+
+**Created**: 2025-11-03
+
+**Status**: Existing Implementation (Documented)
+
+**Input**: Document how hl reads logfmt logs.
 
 ## Clarifications
 
@@ -11,16 +14,19 @@
 
 - Q: When a logfmt record has duplicate keys, which value should be preserved? → A: Duplicate keys are NOT collapsed. Each key/value pair is treated as an independent field in the output, displayed in the same order they appear in the input. When filters apply to a key that appears multiple times, OR logic is used: if ANY of the key/value pairs with that key match the filter, the entire message passes the filter.
 - Q: Does type inference in logfmt affect filtering operations? → A: No. Logfmt uses the same two-tier filtering approach as JSON: (1) Field filtering (`-f`) uses string-based matching only; (2) Query filtering (`-q`) with numeric operators requires the field value to successfully parse as a number. Type inference is used only for output formatting/display, not for filtering comparisons.
-- Q: When logfmt parsing fails in auto mode, what should happen? → A: Same as JSON: try remaining supported input formats sequentially. If none match, process as raw line: pass through unfiltered in concatenation mode, or discard if filters are applied or sorting/following mode is enabled.
-- Q: How should empty lines and records with no key-value pairs be handled? → A: Empty lines (blank or whitespace-only) are treated as raw content and follow the raw content fallback strategy: pass through unfiltered in concatenation mode, discard with filters or in sorting/following mode.
+- Q: When logfmt parsing fails in auto mode, what should happen? → A: Same as JSON: try remaining supported input formats sequentially. If none match, process as raw line: pass through unfiltered in concatenation and following modes, or discard if filters are applied or sorting mode is enabled (see Session 2026-11-28).
+- Q: How should empty lines and records with no key-value pairs be handled? → A: Empty lines (blank or whitespace-only) are treated as raw content and follow the raw content fallback strategy: pass through unfiltered in concatenation and following modes, discard with filters, with `--input-format` set to a format other than `auto`, or in sorting mode (see Session 2026-11-28).
 
 ### Session 2026-10-21
 
 - Q: Should keys that are not valid bare keys be accepted when quoted, as some writers (e.g. Go `log/slog`) produce them? → A: Yes. A key that starts with `"` is a quoted string with the same syntax and escapes as a quoted value (JSON string syntax), e.g. `"user name"=alice`, `"items[0]"=1`, `""=x`. The set of characters allowed in bare keys is unchanged and stays strict, so characters like `{`, `[`, `(`, `,` and `'` are still rejected in bare keys. This keeps logfmt distinguishable from JSON and plain text, and avoids compatibility obligations for input no logfmt spec defines.
 - Q: What happens to a quoted key that contains escape sequences? → A: Like a JSON key with escape sequences, the line is not parsed as a record and follows the raw content fallback strategy. Quoted keys without escape sequences are fully supported.
 
+### Session 2026-11-28
+
+- Q: What happens to raw content (lines that are not records, empty lines) and to records with no usable timestamp in following mode, and when `--input-format` is set? → A: In following mode, the same as in concatenation mode: raw content passes through unless filters are applied or `--input-format` is set to a format other than `auto`, and records with no usable timestamp are kept and filtered as any other record. Where following mode shows them is defined in [Robust File Following](../011-file-following/spec.md) (FR-027, FR-029). Sorting mode discards both. When `--input-format` is set to a format other than `auto`, every line that is not a record of that format, including empty lines and records of other formats, is raw content and is discarded in every mode, with no error. The earlier answers, which grouped following mode with sorting mode, and the acceptance criteria that expected parsing errors for content that does not match a forced format, did not describe the implemented behavior (issue #1775).
+
 ## Overview
-</parameter>
 
 The logfmt input format support feature enables `hl` to parse and process structured logs in logfmt format (key=value pairs). Logfmt logs are automatically detected and parsed into structured records, extracting fields that downstream features can filter, format, and display.
 
@@ -74,7 +80,7 @@ This feature works with line-delimited logfmt records where each line contains s
 - Given a log file
 - When I run `hl --input-format logfmt logfile.log`
 - Then the file is forcibly parsed as logfmt
-- And non-logfmt content results in parsing errors
+- And lines that are not logfmt records, including empty lines and JSON records, are discarded in every mode, with no error
 
 ### US-5: Handle Quoted Values
 **As a** a user with complex logfmt data  
@@ -131,7 +137,7 @@ This feature works with line-delimited logfmt records where each line contains s
 
 **Logfmt Format:**
 - Each line is a complete logfmt record
-- Lines are separated by newline (LF, CR, or CRLF depending on configuration)
+- Lines are separated by LF or CRLF by default; `--delimiter` selects another delimiter, such as CR, see [Input Message Delimiter](../006-input-message-delimiter/spec.md)
 - Each record consists of space-separated key=value pairs
 - Key names are bare (unquoted) or quoted strings
 - Values can be unquoted strings, quoted strings, numbers, or booleans
@@ -161,10 +167,7 @@ This feature works with line-delimited logfmt records where each line contains s
 1. If the line starts with `{`, parse as JSON (handled by JSON input format)
 2. Otherwise, try logfmt parsing
 3. If logfmt parsing fails, try remaining supported input formats
-4. If no format matches, process as raw line:
-   - In concatenation mode (no filters, no sorting/following): pass through unfiltered
-   - If any filters are applied: discard the line
-   - In sorting or following mode: discard the line
+4. If no format matches, process as raw line, see the raw content fallback strategy under [Error Handling](#error-handling)
 
 ### Processing Pipeline
 
@@ -182,15 +185,16 @@ Line → Format Detection → Logfmt Parsing → Record Fields → Downstream Fe
 ### Error Handling
 
 **Parsing Failures:**
-- If a line cannot be parsed as logfmt, the line is attempted with remaining supported formats
-- If all formats fail, the line is treated as raw content per the fallback strategy above
-- Parsing errors typically include line number and error details
-- Raw lines are handled based on mode: pass through in concatenation, discarded with filters or in structured modes
+- With `--input-format` set to `auto`, a line that cannot be parsed as logfmt is attempted with the remaining supported formats, and if all of them fail, it is treated as raw content
+- With `--input-format logfmt`, a line that cannot be parsed as logfmt is raw content
+- No parsing error is reported
+- Raw lines are handled as in [JSON Input Format Support](../004-json-input-format/spec.md#error-handling) (**Unknown Formats (Raw Line Handling)**): discarded, with no error, when `--input-format` is set to a format other than `auto`, when filters are applied, or in sorting mode; otherwise passed through in concatenation mode and in following mode, as defined in [Robust File Following](../011-file-following/spec.md) (FR-027, FR-029)
+- With `--input-format logfmt`, every line that is not a logfmt record is raw content, including empty lines and JSON records
 
 **Empty Records and Whitespace-Only Lines:**
 - Empty lines (completely blank or containing only whitespace) are treated as raw content
-- They follow the same fallback strategy as unparseable lines: pass through unfiltered in concatenation mode, discard if filters are applied or in sorting/following mode
-- This ensures no data loss in concatenation mode while maintaining consistent filtering behavior
+- They follow the same fallback strategy as unparseable lines: pass through unfiltered in concatenation and following modes, discard if filters are applied, if `--input-format` is set to a format other than `auto`, or in sorting mode
+- This ensures no data loss in concatenation and following modes when no filter is applied and no input format is forced, while maintaining consistent filtering behavior
 
 **Type Inference:**
 - Logfmt format itself defines all values as strings (no type system)
@@ -212,7 +216,7 @@ Line → Format Detection → Logfmt Parsing → Record Fields → Downstream Fe
 ## Configuration & CLI
 
 **CLI Flags:**
-- `--input-format logfmt` — Force logfmt parsing regardless of content
+- `--input-format logfmt` — Force logfmt parsing regardless of content; lines that are not logfmt records are discarded
 
 **Environment Variables:**
 - `HL_INPUT_FORMAT=logfmt` — Force logfmt format

@@ -1,9 +1,9 @@
 // std imports
 use std::{
     default::Default,
-    io::{IsTerminal, Write, stdin, stdout},
+    io::{ErrorKind, IsTerminal, Write, stdin, stdout},
     path::PathBuf,
-    process,
+    process::ExitCode,
     sync::Arc,
     time::Duration,
 };
@@ -24,12 +24,13 @@ use hl::{
     datefmt::LinuxDateFormat,
     error::*,
     help,
-    input::InputReference,
+    input::{InputHolder, InputPath, InputReference},
     output::{OutputDelimiter, OutputStream},
     pager::{PagerRole, PagerSelector, PagerWatcher},
     query::Query,
     settings::{AsciiModeOpt, InputInfo, Settings},
-    signal::SignalHandler,
+    signal::{SignalExitStatus, SignalHandler},
+    stop::{Outcome, Stop},
     theme::Theme,
     timeparse::parse_time,
     timezone::Tz,
@@ -39,9 +40,25 @@ use lifecycle::AsyncDrop;
 const HL_DEBUG_LOG: &str = "HL_DEBUG_LOG";
 const HL_DEBUG_LOG_STYLE: &str = "HL_DEBUG_LOG_STYLE";
 
+/// How close to each other interrupts have to come to be counted together.
+const INTERRUPT_TIMEOUT: Duration = Duration::from_secs(1);
+
 // ---
 
-fn bootstrap() -> Result<Settings> {
+/// Returns the parsed options, or prints the help, the version or the usage error that parsing ended with and ends
+/// the process with its exit code, as clap does, but through `stop`.
+fn parsed<T>(result: std::result::Result<T, clap::Error>, stop: &Stop) -> T {
+    match result {
+        Ok(opt) => opt,
+        Err(err) => {
+            // A failed write, such as to a closed output, is ignored, as clap does.
+            err.print().ok();
+            stop.exit(u8::try_from(err.exit_code()).unwrap_or(2))
+        }
+    }
+}
+
+fn bootstrap(stop: &Stop) -> Result<Settings> {
     if std::env::var(HL_DEBUG_LOG).is_ok() {
         logger::Builder::from_env(logger::Env::new().filter(HL_DEBUG_LOG).write_style(HL_DEBUG_LOG_STYLE))
             .format_timestamp_micros()
@@ -54,7 +71,9 @@ fn bootstrap() -> Result<Settings> {
             .init()
     }
 
-    let opt = cli::BootstrapOpt::parse().args;
+    log::info!("hl {} started", env!("VERSION"));
+
+    let opt = parsed(cli::BootstrapOpt::try_parse(), stop).args;
 
     let (offset, no_default_configs) = opt
         .config
@@ -70,15 +89,15 @@ fn bootstrap() -> Result<Settings> {
     Ok(settings)
 }
 
-fn run() -> Result<()> {
-    // On Windows, force console to UTF-8 for the duration of the program.
-    // This works around PowerShell resetting the output code page.
-    #[cfg(windows)]
-    let _utf8_guard = utf8_supported::set_console_utf8().ok();
+fn run(stop: &Stop) -> Result<()> {
+    // Signals are handled for the whole run, also while a pager shows the help or is waited for, so that a signal
+    // always ends hl through `stop`. It is created first, so that it is dropped last. Until the options are parsed,
+    // the first interrupt ends hl.
+    let signals = SignalHandler::new(0, INTERRUPT_TIMEOUT, SignalExitStatus::Conventional, stop.clone())?;
 
-    let settings = bootstrap()?;
+    let settings = bootstrap(stop)?;
 
-    let opt = cli::Opt::parse_from(wild::args());
+    let opt = parsed(cli::Opt::try_parse_from(wild::args()), stop);
 
     let color_supported = if stdout().is_terminal() {
         if let Err(err) = hl::enable_ansi_support() {
@@ -116,6 +135,8 @@ fn run() -> Result<()> {
         cli::PagingOption::Never => false,
     };
     let paging = if opt.paging_never { false } else { paging };
+    // Until the output is chosen, a pager may be started, such as for the help.
+    signals.configure(interrupt_ignore_count(&opt, paging), signal_exit_status(&opt));
     let role = if opt.follow { PagerRole::Follow } else { PagerRole::View };
     let selector = PagerSelector::new(&settings.pager);
     let start_pager = |role: PagerRole| -> Result<Option<(StartedPager, Option<OutputDelimiter>)>> {
@@ -130,7 +151,9 @@ fn run() -> Result<()> {
             true => anstream::ColorChoice::Always,
             false => anstream::ColorChoice::Never,
         };
-        let output: OutputStream = match start_pager(PagerRole::View)? {
+        let pager = start_pager(PagerRole::View)?;
+        let using_pager = pager.is_some();
+        let output: OutputStream = match pager {
             Some((pager, _)) => Box::new(pager),
             None => Box::new(stdout()),
         };
@@ -139,7 +162,7 @@ fn run() -> Result<()> {
             cli::HelpVerbosity::Short => command().render_help(),
             cli::HelpVerbosity::Long => command().render_long_help(),
         };
-        return write!(&mut out, "{}", help.ansi()).map_err(Error::Io);
+        return help_write_result(write!(&mut out, "{}", help.ansi()), using_pager);
     }
 
     if let Some(shell) = opt.shell_completions {
@@ -297,50 +320,90 @@ fn run() -> Result<()> {
             if x.to_str() == Some("-") {
                 Ok::<_, std::io::Error>(InputReference::Stdin)
             } else {
-                Ok(InputReference::File(x.clone().try_into()?))
+                match InputPath::resolve(x.clone()) {
+                    Ok(path) => Ok(InputReference::File(path)),
+                    // As with `tail -F`, a path that cannot be resolved yet is waited for in follow mode.
+                    Err(err) if opt.follow => {
+                        log::debug!("waiting for {}: {err}", x.display());
+                        Ok(InputReference::File(InputPath::ephemeral(x.clone())))
+                    }
+                    Err(err) => Err(err),
+                }
             }
         })
         .collect::<std::result::Result<Vec<_>, _>>()?;
     if inputs.is_empty() {
         if stdin().is_terminal() {
             let mut cmd = cli::Opt::command();
-            return cmd.print_help().map_err(Error::Io);
+            return help_write_result(cmd.print_help(), false);
         }
         inputs.push(InputReference::Stdin);
     }
 
     let n = inputs.len();
     log::debug!("holding {n} inputs");
+    // In follow mode, a FIFO is opened without waiting for a writer, as following reads it across writers, and so that
+    // the other inputs are followed meanwhile, as with `tail -F`.
+    let mut options = fsio::OpenOptions::new();
+    options.nonblocking(opt.follow);
     let inputs = inputs
         .into_iter()
-        .map(|input| input.hold().map_err(Error::Io))
+        .map(|input| {
+            let held = input.hold_with(&options);
+            (input, held)
+        })
+        .map(|(input, held)| match held {
+            Ok(holder) => Ok(holder),
+            // As with `tail -F`, a file that cannot be opened yet is waited for in follow mode, and so is a directory,
+            // until a file takes its place (FR-026).
+            Err(err) if opt.follow => {
+                log::debug!("waiting for {}: {err}", input.description());
+                Ok(InputHolder::new(input, None))
+            }
+            Err(err) => Err(Error::Io(err)),
+        })
         .collect::<Result<Vec<_>>>()?;
 
     let mut _pager_watcher = None;
     let mut pager_delimiter = None;
-    let (output, using_pager): (OutputStream, bool) = match opt.output {
-        Some(output) => (Box::new(std::fs::File::create(PathBuf::from(&output))?), false),
+    let (output, target): (OutputStream, OutputTarget) = match &opt.output {
+        Some(output) => (
+            Box::new(std::fs::File::create(PathBuf::from(output))?),
+            OutputTarget::File,
+        ),
         None => match start_pager(role)? {
             Some((mut pager, delimiter)) => {
                 pager_delimiter = delimiter;
                 _pager_watcher = pager.detach_process().map(|p| {
                     log::debug!("monitoring pager process");
-                    AsyncDrop::new(PagerWatcher::new(p, |result| match result {
-                        Ok(()) => process::exit(0),
+                    let stop = stop.clone();
+                    AsyncDrop::new(PagerWatcher::new(p, move |result| match result {
+                        Ok(()) => stop.exit(0),
                         Err(err) => {
                             let err: Error = err.into();
                             err.log(&AppInfo);
-                            process::exit(1);
+                            stop.exit(1);
                         }
                     }))
                 });
-                (Box::new(pager), true)
+                (Box::new(pager), OutputTarget::Pager)
             }
-            None => (Box::new(stdout()), false),
+            None => {
+                // Following may write nothing for a long time, so a closed output would otherwise be found only at
+                // the next write. It exits the same way as on a failed write to the standard output.
+                let stop = stop.clone();
+                if opt.follow && hl::output::on_stdout_closed(move || stop.exit(0)) {
+                    log::debug!("monitoring standard output");
+                }
+                (Box::new(stdout()), OutputTarget::Stdout)
+            }
         },
     };
 
-    let mut output: OutputStream = Box::new(ExitOnWriteError::new(output, using_pager));
+    let using_pager = matches!(target, OutputTarget::Pager);
+    signals.configure(interrupt_ignore_count(&opt, using_pager), signal_exit_status(&opt));
+
+    let mut output: OutputStream = Box::new(ExitOnWriteError::new(output, target, stop.clone()));
 
     // Create app.
     let app = hl::App::new(hl::Options {
@@ -399,26 +462,56 @@ fn run() -> Result<()> {
     log::debug!("run the app");
 
     // Run the app.
-    let run = || match app.run(inputs, output.as_mut()) {
+    match app.run(inputs, output.as_mut()) {
         Ok(()) => Ok(()),
         Err(Error::Io(ref e)) if e.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
         Err(err) => Err(err),
-    };
+    }
+}
 
-    let interrupt_ignore_count = if opt.follow && !using_pager {
+fn help_write_result(result: std::io::Result<()>, using_pager: bool) -> Result<()> {
+    match result {
+        Err(err) if !using_pager && err.kind() == ErrorKind::BrokenPipe => Ok(()),
+        result => result.map_err(Error::Io),
+    }
+}
+
+/// Returns the number of interrupts to ignore. None are ignored while following without a pager, where an interrupt
+/// is the normal way to stop.
+fn interrupt_ignore_count(opt: &cli::Opt, using_pager: bool) -> usize {
+    if opt.follow && !using_pager {
         0
     } else {
         opt.interrupt_ignore_count
-    };
-
-    // Run the app with signal handling.
-    SignalHandler::run(interrupt_ignore_count, std::time::Duration::from_secs(1), run)
+    }
 }
 
-fn main() {
-    if let Err(err) = run() {
-        err.log(&AppInfo);
-        process::exit(1);
+/// Returns how hl reports its exit after a signal. In follow mode, a signal is the normal way to stop, so it is not
+/// reported as a failure.
+fn signal_exit_status(opt: &cli::Opt) -> SignalExitStatus {
+    if opt.follow {
+        SignalExitStatus::Success
+    } else {
+        SignalExitStatus::Conventional
+    }
+}
+
+fn main() -> ExitCode {
+    // On Windows, force console to UTF-8 for the duration of the program.
+    // This works around PowerShell resetting the output code page.
+    // It is held here, as the process always ends by returning from here, so the code page is restored on every exit.
+    let _utf8_guard = hl::hold_console_utf8();
+
+    match hl::stop::run(|stop| run(&stop)) {
+        Outcome::Done(Ok(())) => {
+            log::info!("shutdown complete");
+            ExitCode::SUCCESS
+        }
+        Outcome::Done(Err(err)) => {
+            err.log(&AppInfo);
+            ExitCode::FAILURE
+        }
+        Outcome::Exit(code) => ExitCode::from(code),
     }
 }
 
@@ -435,33 +528,48 @@ impl AppInfoProvider for AppInfo {
 
 // ---
 
+enum OutputTarget {
+    File,
+    Pager,
+    Stdout,
+}
+
 struct ExitOnWriteError<W> {
     inner: W,
-    using_pager: bool,
+    target: OutputTarget,
+    stop: Stop,
 }
 
 impl<W> ExitOnWriteError<W> {
-    fn new(inner: W, using_pager: bool) -> Self {
-        Self { inner, using_pager }
+    fn new(inner: W, target: OutputTarget, stop: Stop) -> Self {
+        Self { inner, target, stop }
     }
 
-    fn inspect<R>(res: std::io::Result<R>, using_pager: bool) -> std::io::Result<R> {
-        res.inspect_err(|err| {
+    fn inspect<R>(&self, res: std::io::Result<R>) -> std::io::Result<R> {
+        res.map_err(|err| {
             log::debug!("write error: {}", err);
-            // Exit with 141 (128 + SIGPIPE) when writing to pager fails
-            // This matches git and other tools' behavior
-            let exit_code = if using_pager { 141 } else { 0 };
-            process::exit(exit_code);
+            let exit_code = match self.target {
+                OutputTarget::File => {
+                    Error::Io(err).log(&AppInfo);
+                    1
+                }
+                // Follow the SIGPIPE convention for a failed write to the pager.
+                OutputTarget::Pager => 141,
+                OutputTarget::Stdout => 0,
+            };
+            self.stop.exit(exit_code);
         })
     }
 }
 
 impl<W: Write> Write for ExitOnWriteError<W> {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        Self::inspect(self.inner.write(buf), self.using_pager)
+        let res = self.inner.write(buf);
+        self.inspect(res)
     }
 
     fn flush(&mut self) -> std::io::Result<()> {
-        Self::inspect(self.inner.flush(), self.using_pager)
+        let res = self.inner.flush();
+        self.inspect(res)
     }
 }

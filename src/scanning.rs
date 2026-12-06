@@ -7,12 +7,12 @@ use std::ops::{Deref, Range};
 use std::sync::Arc;
 
 // third-party imports
-use crossbeam_queue::SegQueue;
-use memchr::{memchr, memrchr};
+use memchr::{memchr, memmem, memrchr};
 use serde::{Deserialize, Serialize};
 
 // local imports
 use crate::error::*;
+use crate::pool::{Pool, Pooled, Recycler};
 
 // ---
 
@@ -171,8 +171,10 @@ impl Delimit for char {
     #[inline]
     fn into_searcher(self) -> Self::Searcher {
         let mut buf = [0; 4];
-        self.encode_utf8(&mut buf);
-        SubStrSearcher::new(heapless::Vec::from_slice(&buf[..self.len_utf8()]).unwrap())
+        let len = self.encode_utf8(&mut buf).len();
+        let mut buf = heapless::Vec::from_array(buf);
+        buf.truncate(len);
+        SubStrSearcher::new(buf)
     }
 }
 
@@ -256,15 +258,110 @@ impl Delimit for Newline {
 
 // ---
 
+/// Describes the data after a buffer, as far as a searcher needs it to decide on a delimiter at the end of the buffer.
+///
+/// A reader that reads data backwards in blocks makes it with [`Search::lookahead`] from the blocks it has read, so
+/// that it finds the delimiters it would find in all of the data at once.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Lookahead {
+    /// Nothing after the buffer belongs to the entry it ends with, as the buffer ends at the end of the data, or right
+    /// before a delimiter the searcher found before.
+    End,
+    /// More data follows the buffer, which a searcher whose delimiters do not depend on the data after them keeps
+    /// nothing of.
+    More,
+    /// The data after the buffer for [`JsonDelimitSearcher`](json::JsonDelimitSearcher).
+    Json(json::Lookahead),
+    /// The data after the buffer for [`PrettyCompatibleSearcher`](auto::PrettyCompatibleSearcher).
+    Auto(auto::Lookahead),
+    /// The data after the buffer for a searcher of a fixed sequence of bytes.
+    Bytes(BytesLookahead),
+}
+
+/// Holds the first bytes of the data after a buffer, as many as a delimiter that starts in the buffer can reach.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BytesLookahead {
+    prefix: Vec<u8>,
+}
+
+impl Lookahead {
+    /// Checks in a debug build that the lookahead is [`Lookahead::End`] or, as `own` tells, one that the searcher makes
+    /// itself, as a lookahead of another searcher is a mistake of the caller.
+    #[inline]
+    fn debug_check(&self, own: bool) {
+        debug_assert!(own || *self == Self::End, "lookahead of another searcher: {self:?}");
+    }
+}
+
+// ---
+
 /// Defines a token delimiter search algorithm.
 pub trait Search {
     /// Searches for the delimiter in the buffer from the right.
+    ///
+    /// The `edge` flag tells that the buffer ends at the end of the data, and, for a searcher that looks at the start
+    /// of the buffer too, that it starts at the start of the data, see [`Search::search_r_within`].
     #[must_use]
     fn search_r(&self, buf: &[u8], edge: bool) -> Option<Range<usize>>;
 
+    /// Searches for the delimiter in the buffer from the right, telling apart what is known about each edge of it.
+    ///
+    /// The `start` flag tells that the buffer starts at the start of the data.
+    /// The `after` lookahead describes the data after the buffer, see [`Lookahead`]. A delimiter that the data after
+    /// the buffer completes or decides starts in the buffer, and its range ends after it.
+    /// A searcher that does not need `start` or `after` to decide a delimiter may ignore them.
+    #[must_use]
+    #[inline]
+    fn search_r_within(&self, buf: &[u8], start: bool, after: &Lookahead) -> Option<Range<usize>> {
+        _ = start;
+        after.debug_check(*after == Lookahead::More);
+        self.search_r(buf, *after == Lookahead::End)
+    }
+
+    /// Returns the lookahead for the data that starts with `buf` and goes on as `after` describes.
+    ///
+    /// The default keeps nothing of the data, for a searcher whose delimiters do not depend on the data after them.
+    #[must_use]
+    #[inline]
+    fn lookahead(&self, buf: &[u8], after: &Lookahead) -> Lookahead {
+        _ = buf;
+        after.debug_check(*after == Lookahead::More);
+        Lookahead::More
+    }
+
     /// Searches for the delimiter in the buffer from the left.
+    ///
+    /// The `edge` flag tells that the buffer starts at the start of the data, and, for a searcher that looks at the end
+    /// of the buffer too, that it ends at the end of the data, see [`Search::search_l_within`].
     #[must_use]
     fn search_l(&self, buf: &[u8], edge: bool) -> Option<Range<usize>>;
+
+    /// Searches for the delimiter in the buffer from the left, telling apart what is known about each edge of it.
+    ///
+    /// The `start` flag tells that a delimiter at the start of the buffer is found as anywhere else in it, not taken as
+    /// the end of one that begins before the buffer, as at the start of the data, or in a part of a large entry after
+    /// what [`Search::start_after`] tells. Whether it ends a message is then up to the searcher, as for any other
+    /// delimiter it finds.
+    /// The `end` flag tells that the buffer ends at the end of the data, as the `edge` of [`Search::search_r`] does,
+    /// and not, as in a part of a large entry, that the data may go on after it.
+    /// The default calls [`Search::search_l`] with `start`, for a searcher that does not need `end` to decide a
+    /// delimiter.
+    #[must_use]
+    #[inline]
+    fn search_l_within(&self, buf: &[u8], start: bool, end: bool) -> Option<Range<usize>> {
+        _ = end;
+        self.search_l(buf, start)
+    }
+
+    /// Returns the `start` of [`Search::search_l_within`] for the data after `buf`, where `start` is the one for `buf`.
+    ///
+    /// The default returns true, for a searcher whose delimiter does not depend on the data before it.
+    #[must_use]
+    #[inline]
+    fn start_after(&self, buf: &[u8], start: bool) -> bool {
+        _ = (buf, start);
+        true
+    }
 
     /// Searches for a partial match of the delimiter at the right edge of the buffer.
     ///
@@ -321,8 +418,28 @@ impl Search for Box<dyn Search> {
     }
 
     #[inline(always)]
+    fn search_r_within(&self, buf: &[u8], start: bool, after: &Lookahead) -> Option<Range<usize>> {
+        self.as_ref().search_r_within(buf, start, after)
+    }
+
+    #[inline(always)]
+    fn lookahead(&self, buf: &[u8], after: &Lookahead) -> Lookahead {
+        self.as_ref().lookahead(buf, after)
+    }
+
+    #[inline(always)]
     fn search_l(&self, buf: &[u8], edge: bool) -> Option<Range<usize>> {
         self.as_ref().search_l(buf, edge)
+    }
+
+    #[inline(always)]
+    fn search_l_within(&self, buf: &[u8], start: bool, end: bool) -> Option<Range<usize>> {
+        self.as_ref().search_l_within(buf, start, end)
+    }
+
+    #[inline(always)]
+    fn start_after(&self, buf: &[u8], start: bool) -> bool {
+        self.as_ref().start_after(buf, start)
     }
 
     #[inline(always)]
@@ -343,8 +460,28 @@ impl Search for Arc<dyn Search> {
     }
 
     #[inline(always)]
+    fn search_r_within(&self, buf: &[u8], start: bool, after: &Lookahead) -> Option<Range<usize>> {
+        self.as_ref().search_r_within(buf, start, after)
+    }
+
+    #[inline(always)]
+    fn lookahead(&self, buf: &[u8], after: &Lookahead) -> Lookahead {
+        self.as_ref().lookahead(buf, after)
+    }
+
+    #[inline(always)]
     fn search_l(&self, buf: &[u8], edge: bool) -> Option<Range<usize>> {
         self.as_ref().search_l(buf, edge)
+    }
+
+    #[inline(always)]
+    fn search_l_within(&self, buf: &[u8], start: bool, end: bool) -> Option<Range<usize>> {
+        self.as_ref().search_l_within(buf, start, end)
+    }
+
+    #[inline(always)]
+    fn start_after(&self, buf: &[u8], start: bool) -> bool {
+        self.as_ref().start_after(buf, start)
     }
 
     #[inline(always)]
@@ -454,6 +591,38 @@ where
         }
     }
 
+    /// Also finds a delimiter that starts at the end of the buffer and ends in the bytes after it.
+    #[inline]
+    fn search_r_within(&self, buf: &[u8], _start: bool, after: &Lookahead) -> Option<Range<usize>> {
+        after.debug_check(matches!(after, Lookahead::Bytes(_)));
+        let needle = self.delimiter.deref().as_ref();
+        // A delimiter shorter than two bytes cannot be split by the end of the buffer.
+        if needle.len() > 1
+            && let Lookahead::Bytes(after) = after
+        {
+            // Neither the end of the buffer nor the lookahead holds a whole delimiter, so any delimiter found in them
+            // together starts in the buffer and ends after it.
+            let tail = &buf[buf.len() - min(needle.len().saturating_sub(1), buf.len())..];
+            if let Some(i) = memmem::rfind(&[tail, &after.prefix].concat(), needle) {
+                let start = buf.len() - tail.len() + i;
+                return Some(start..start + needle.len());
+            }
+        }
+        self.search_r(buf, false)
+    }
+
+    #[inline]
+    fn lookahead(&self, buf: &[u8], after: &Lookahead) -> Lookahead {
+        let n = self.len().saturating_sub(1);
+        let mut prefix = buf[..min(n, buf.len())].to_vec();
+        after.debug_check(matches!(after, Lookahead::Bytes(_)));
+        if let Lookahead::Bytes(after) = after {
+            let rest = n - prefix.len();
+            prefix.extend_from_slice(&after.prefix[..min(rest, after.prefix.len())]);
+        }
+        Lookahead::Bytes(BytesLookahead { prefix })
+    }
+
     #[inline]
     fn search_l(&self, buf: &[u8], _edge: bool) -> Option<Range<usize>> {
         let needle = self.delimiter.deref().as_ref();
@@ -558,9 +727,10 @@ impl Search for NewlineSearcher {
 // ---
 
 /// Contains a pre-allocated data buffer for a Segment and data size.
-#[derive(Eq)]
+///
+/// A buffer taken from a [`SegmentBufFactory`] returns to it when dropped.
 pub struct SegmentBuf {
-    buf: Vec<u8>,
+    buf: Pooled<SegmentBufRecycler>,
     size: usize,
 }
 
@@ -577,36 +747,40 @@ impl SegmentBuf {
         self.size
     }
 
-    /// Transforms the SegmentBuf into inner Vec<u8>.
+    /// Returns the size of the buffer, which the data may not fill.
     #[inline]
-    pub fn into_inner(self) -> Vec<u8> {
-        self.buf
+    pub fn capacity(&self) -> usize {
+        self.buf.len()
     }
 
+    /// Shortens the data to the given length, keeping the buffer.
+    /// Has no effect if the data is already shorter.
     #[inline]
-    fn new(capacity: usize) -> Self {
-        let buf = vec![0; capacity];
-        Self { buf, size: 0 }
+    pub fn truncate(&mut self, len: usize) {
+        self.size = self.size.min(len);
+    }
+
+    /// Appends the given data, growing the buffer only if it does not fit.
+    #[inline]
+    pub fn extend_from_slice(&mut self, data: &[u8]) {
+        let end = self.size + data.len();
+        if end > self.buf.len() {
+            // Growing it by the default amortized policy could double the buffer for a few bytes.
+            // The length is read first, as two-phase borrows do not reach through `DerefMut`.
+            let additional = end - self.buf.len();
+            self.buf.reserve_exact(additional);
+            self.buf.resize(end, 0);
+        }
+        self.buf[self.size..end].copy_from_slice(data);
+        self.size = end;
     }
 
     #[inline]
     fn zero() -> Self {
         Self {
-            buf: Vec::new(),
+            buf: Pooled::detached(Vec::new()),
             size: 0,
         }
-    }
-
-    #[inline]
-    fn reset(&mut self) {
-        self.buf.resize(self.buf.capacity(), 0);
-        self.size = 0;
-    }
-
-    #[inline]
-    fn into_reset(mut self) -> Self {
-        self.reset();
-        self
     }
 
     #[inline]
@@ -615,6 +789,8 @@ impl SegmentBuf {
         other
     }
 }
+
+impl Eq for SegmentBuf {}
 
 impl PartialEq for SegmentBuf {
     #[inline]
@@ -633,14 +809,31 @@ impl std::fmt::Debug for SegmentBuf {
     }
 }
 
-impl<T: AsRef<[u8]>> From<T> for SegmentBuf {
+impl From<Vec<u8>> for SegmentBuf {
+    /// Returns a SegmentBuf holding the given data without copying it, in a buffer that does not belong to any pool.
     #[inline]
-    fn from(data: T) -> Self {
-        let size = data.as_ref().len();
+    fn from(data: Vec<u8>) -> Self {
+        let size = data.len();
         Self {
-            buf: data.as_ref().into(),
+            buf: Pooled::detached(data),
             size,
         }
+    }
+}
+
+impl From<&[u8]> for SegmentBuf {
+    /// Returns a SegmentBuf holding a copy of the given data, in a buffer that does not belong to any pool.
+    #[inline]
+    fn from(data: &[u8]) -> Self {
+        data.to_vec().into()
+    }
+}
+
+impl<const N: usize> From<&[u8; N]> for SegmentBuf {
+    /// Returns a SegmentBuf holding a copy of the given data, in a buffer that does not belong to any pool.
+    #[inline]
+    fn from(data: &[u8; N]) -> Self {
+        data.as_slice().into()
     }
 }
 
@@ -652,15 +845,25 @@ impl<T: AsRef<[u8]>> From<T> for SegmentBuf {
 #[derive(Debug, Eq, PartialEq)]
 pub enum Segment {
     Complete(SegmentBuf),
-    Incomplete(SegmentBuf, PartialPlacement),
+    /// Also holds the length of the delimiter the part ends with, zero unless it is the last part,
+    /// and for the last part if the input ended without one.
+    Incomplete(SegmentBuf, PartialPlacement, usize),
 }
 
 impl Segment {
+    /// Returns the data of the segment, whether it is complete or not.
+    #[inline]
+    pub fn data(&self) -> &[u8] {
+        match self {
+            Self::Complete(buf) | Self::Incomplete(buf, ..) => buf.data(),
+        }
+    }
+
     /// Returns a new Segment containing the given SegmentBuf.
     #[inline]
-    fn new(buf: SegmentBuf, placement: Option<PartialPlacement>) -> Self {
+    fn new(buf: SegmentBuf, placement: Option<PartialPlacement>, delimiter: usize) -> Self {
         if let Some(placement) = placement {
-            Self::Incomplete(buf, placement)
+            Self::Incomplete(buf, placement, delimiter)
         } else {
             Self::Complete(buf)
         }
@@ -679,73 +882,49 @@ pub enum PartialPlacement {
 
 // ---
 
-/// Constructs new SegmentBuf's with the configures size and recycles unneeded SegmentBuf's.
-pub struct SegmentBufFactory {
-    buf_size: usize,
-    recycled: SegQueue<SegmentBuf>,
-}
+/// Constructs new SegmentBuf's with the configured size and takes back the ones dropped, see [`SegmentBufRecycler`].
+pub type SegmentBufFactory = Pool<SegmentBufRecycler>;
 
 impl SegmentBufFactory {
     /// Returns a new SegmentBufFactory with the given parameters.
+    #[inline]
     pub fn new(buf_size: usize) -> Self {
-        Self {
-            buf_size,
-            recycled: SegQueue::new(),
-        }
+        Self::with_recycler(SegmentBufRecycler { buf_size })
     }
 
-    /// Returns a new or recycled SegmentBuf.
+    /// Returns a new or recycled SegmentBuf, which returns to the factory when dropped.
     #[inline]
-    pub fn new_segment(&self) -> SegmentBuf {
-        match self.recycled.pop() {
-            Some(buf) => buf.into_reset(),
-            None => SegmentBuf::new(self.buf_size),
-        }
-    }
-
-    /// Recycles the given SegmentBuf.
-    #[inline]
-    pub fn recycle(&self, buf: SegmentBuf) {
-        if buf.buf.capacity() == self.buf_size {
-            self.recycled.push(buf);
+    pub fn new_segment(self: &Arc<Self>) -> SegmentBuf {
+        SegmentBuf {
+            buf: self.take(),
+            size: 0,
         }
     }
 }
 
-// ---
-
-/// Constructs new raw Vec<u8> buffers with the configured size.
-pub struct BufFactory {
+/// Creates the buffers of a [`SegmentBufFactory`] and decides which returned ones it keeps.
+///
+/// Only buffers of exactly the configured size are kept, as the scanner reads into the whole buffer.
+pub struct SegmentBufRecycler {
     buf_size: usize,
-    recycled: SegQueue<Vec<u8>>,
 }
 
-impl BufFactory {
-    /// Returns a new BufFactory with the given parameters.
+impl Recycler for SegmentBufRecycler {
+    type Item = Vec<u8>;
+
     #[inline]
-    pub fn new(buf_size: usize) -> Self {
-        Self {
-            buf_size,
-            recycled: SegQueue::new(),
-        }
+    fn create(&self) -> Vec<u8> {
+        vec![0; self.buf_size]
     }
 
-    /// Returns a new or recycled buffer.
     #[inline]
-    pub fn new_buf(&self) -> Vec<u8> {
-        match self.recycled.pop() {
-            Some(mut buf) => {
-                buf.clear();
-                buf
-            }
-            None => Vec::with_capacity(self.buf_size),
-        }
+    fn reuse(&self, buf: &mut Vec<u8>) {
+        buf.resize(buf.capacity(), 0);
     }
 
-    /// Recycles the given buffer.
     #[inline]
-    pub fn recycle(&self, buf: Vec<u8>) {
-        self.recycled.push(buf);
+    fn keep(&self, buf: &Vec<u8>) -> bool {
+        buf.capacity() == self.buf_size
     }
 }
 
@@ -758,10 +937,29 @@ pub struct ScannerIter<'a, 'b, D: Delimit> {
     next: SegmentBuf,
     searcher: D::Searcher,
     placement: Option<PartialPlacement>,
+    /// The `start` of [`Search::search_l_within`] for `next`, see [`Search::start_after`].
+    start: bool,
+    pending: bool,
     done: bool,
+    live: bool,
+    /// Tests can signal delivery independently of the length returned by Read.
+    #[cfg(test)]
+    delivery_edge: Option<&'b std::cell::Cell<bool>>,
 }
 
 impl<'a, 'b, D: Delimit> ScannerIter<'a, 'b, D> {
+    /// Takes the end of the data read so far as the end of the input when searching for the delimiter, as for a
+    /// stream that is still written to, so that an entry at its end is returned before more is read, which may
+    /// come much later, also with a delimiter that otherwise waits for what comes next. A read that fills the buffer
+    /// is not taken as the end, as more may follow at once. An entry that fits in the buffer and that the data read
+    /// so far shows to go on is still held until its end is read, as with a pretty-printed JSON object for the auto
+    /// delimiter, see [`Search::search_r`] of [`auto::PrettyCompatibleSearcher`].
+    #[inline]
+    pub fn live(mut self) -> Self {
+        self.live = true;
+        self
+    }
+
     #[inline]
     pub fn with_max_segment_size(self, max_segment_size: usize) -> ScannerJumboIter<'a, 'b, D> {
         ScannerJumboIter::new(self, max_segment_size)
@@ -775,29 +973,62 @@ impl<'a, 'b, D: Delimit> ScannerIter<'a, 'b, D> {
             next: scanner.sf.new_segment(),
             searcher: scanner.delimiter.clone().into_searcher(),
             placement: None,
+            start: true,
+            pending: false,
             done: false,
+            live: false,
+            #[cfg(test)]
+            delivery_edge: None,
         }
     }
 
     #[inline]
-    fn split(&mut self, full: bool, edge: bool) -> Option<(SegmentBuf, bool)> {
+    fn at_live_edge(&self, full: bool) -> bool {
+        #[cfg(test)]
+        if let Some(delivery) = self.delivery_edge {
+            return delivery.get();
+        }
+        self.live && !full
+    }
+
+    /// Splits off the data after the last token, or after an incomplete token,
+    /// returning it along with the length of the delimiter it was split at, if any.
+    #[inline]
+    fn split(&mut self, full: bool, edge: bool) -> Option<(SegmentBuf, Option<usize>)> {
         if self.next.len() < 1 {
             return None;
         }
 
         let buf = self.next.data();
         let bs = buf.len();
-        self.searcher
-            .search_r(buf, edge)
-            .map(|range| (range.end, true))
+        // An incomplete token ends at the first delimiter, and the tokens after it start a new segment.
+        // The rest of the token may follow the buffer, so its end is the end of the data only with `edge`.
+        let found = if self.placement.is_some() {
+            self.searcher.search_l_within(buf, self.start, edge)
+        } else {
+            self.searcher.search_r(buf, edge)
+        };
+        found
+            .map(|range| (range.end, Some(range.len())))
             .or_else(|| {
                 if full {
-                    self.searcher.partial_match_r(buf).map(|n| (n, false))
+                    self.searcher.partial_match_r(buf).map(|n| (n, None))
                 } else {
                     None
                 }
             })
-            .and_then(|(n, ok)| self.split_n(bs - n).map(|sb| (sb, ok)))
+            .and_then(|(n, delimiter)| self.split_n(bs - n).map(|sb| (sb, delimiter)))
+    }
+
+    /// Moves on to the part after the one that `next` holds, of a token that goes on after it.
+    #[inline]
+    fn next_part(&mut self) -> Option<PartialPlacement> {
+        self.start = self.searcher.start_after(self.next.data(), self.start);
+        self.placement = self
+            .placement
+            .and(Some(PartialPlacement::Next))
+            .or(Some(PartialPlacement::First));
+        self.placement
     }
 
     #[inline]
@@ -831,50 +1062,52 @@ impl<'a, 'b, D: Delimit> Iterator for ScannerIter<'a, 'b, D> {
         loop {
             let begin = self.next.size;
             let end = bs;
-            let n = match self.input.read(&mut self.next.buf[begin..end]) {
-                Ok(n) => n,
-                Err(err) => {
-                    self.done = true;
-                    return Some(Err(err.into()));
+            // Tokens left after an incomplete token are split before reading more input.
+            let n = if std::mem::take(&mut self.pending) {
+                None
+            } else {
+                match self.input.read(&mut self.next.buf[begin..end]) {
+                    Ok(n) => Some(n),
+                    Err(err) => {
+                        self.done = true;
+                        return Some(Err(err.into()));
+                    }
                 }
             };
 
-            self.next.size += n;
+            self.next.size += n.unwrap_or(0);
             let full = self.next.size == end;
 
-            let (next, placement) = if n == 0 {
+            let (next, placement, delimiter) = if n == Some(0) {
                 self.done = true;
-                (SegmentBuf::zero(), self.placement.and(Some(PartialPlacement::Last)))
+                (
+                    SegmentBuf::zero(),
+                    self.placement.take().and(Some(PartialPlacement::Last)),
+                    0,
+                )
             } else {
-                match self.split(full, self.done) {
-                    Some((next, true)) => {
-                        let result = (next, self.placement.and(Some(PartialPlacement::Last)));
+                match self.split(full, self.done || self.at_live_edge(full)) {
+                    Some((next, Some(delimiter))) => {
+                        self.pending = self.placement.is_some() && next.len() != 0;
+                        let result = (next, self.placement.and(Some(PartialPlacement::Last)), delimiter);
                         self.placement = None;
+                        self.start = true;
                         result
                     }
-                    Some((next, false)) => {
-                        self.placement = self
-                            .placement
-                            .and(Some(PartialPlacement::Next))
-                            .or(Some(PartialPlacement::First));
-                        (next, self.placement)
-                    }
+                    Some((next, None)) => (next, self.next_part(), 0),
                     None => {
                         if !full {
                             continue;
                         }
-                        self.placement = self
-                            .placement
-                            .and(Some(PartialPlacement::Next))
-                            .or(Some(PartialPlacement::First));
-                        (self.scanner.sf.new_segment(), self.placement)
+                        (self.scanner.sf.new_segment(), self.next_part(), 0)
                     }
                 }
             };
 
             let result = self.next.replace(next);
-            return if result.size != 0 {
-                Some(Ok(Segment::new(result, placement)))
+            // A token split into parts always ends with its last part, empty if the input ended right after a whole part.
+            return if result.size != 0 || placement == Some(PartialPlacement::Last) {
+                Some(Ok(Segment::new(result, placement, delimiter)))
             } else {
                 None
             };
@@ -890,7 +1123,7 @@ impl<'a, 'b, D: Delimit> Iterator for ScannerIter<'a, 'b, D> {
 pub struct ScannerJumboIter<'a, 'b, D: Delimit> {
     inner: ScannerIter<'a, 'b, D>,
     max_segment_size: usize,
-    fetched: VecDeque<(SegmentBuf, PartialPlacement)>,
+    fetched: VecDeque<(SegmentBuf, PartialPlacement, usize)>,
     next: Option<Result<Segment>>,
 }
 
@@ -906,12 +1139,12 @@ impl<'a, 'b, D: Delimit> ScannerJumboIter<'a, 'b, D> {
     }
 
     #[inline]
-    fn push(&mut self, buf: SegmentBuf, placement: PartialPlacement) {
-        self.fetched.push_back((buf, placement));
+    fn push(&mut self, buf: SegmentBuf, placement: PartialPlacement, delimiter: usize) {
+        self.fetched.push_back((buf, placement, delimiter));
     }
 
     #[inline]
-    fn pop(&mut self) -> Option<(SegmentBuf, PartialPlacement)> {
+    fn pop(&mut self) -> Option<(SegmentBuf, PartialPlacement, usize)> {
         self.fetched.pop_front()
     }
 
@@ -924,17 +1157,17 @@ impl<'a, 'b, D: Delimit> ScannerJumboIter<'a, 'b, D> {
 
     #[inline]
     fn complete(&mut self) -> Option<Result<Segment>> {
-        let buf = self
-            .fetched
-            .iter()
-            .flat_map(|(buf, _)| buf.data())
-            .cloned()
-            .collect::<Vec<u8>>();
-        for (buf, _) in self.fetched.drain(..) {
-            self.inner.scanner.sf.recycle(buf);
+        // One allocation of the exact size, filled part by part.
+        let total = self.fetched.iter().map(|(buf, ..)| buf.len()).sum();
+        let mut buf = Vec::with_capacity(total);
+        for (part, ..) in &self.fetched {
+            buf.extend_from_slice(part.data());
         }
+        // The parts return to their pool.
+        self.fetched.clear();
 
-        Some(Ok(Segment::Complete(buf.into())))
+        // From<Vec<u8>> moves the joined Vec in, without another copy.
+        Some(Ok(Segment::Complete(SegmentBuf::from(buf))))
     }
 }
 
@@ -943,8 +1176,8 @@ impl<'a, 'b, D: Delimit> Iterator for ScannerJumboIter<'a, 'b, D> {
 
     fn next(&mut self) -> Option<Self::Item> {
         loop {
-            if let Some((buf, placement)) = self.pop() {
-                return Some(Ok(Segment::Incomplete(buf, placement)));
+            if let Some((buf, placement, delimiter)) = self.pop() {
+                return Some(Ok(Segment::Incomplete(buf, placement, delimiter)));
             }
             if let Some(next) = self.next.take() {
                 return Some(next);
@@ -955,9 +1188,9 @@ impl<'a, 'b, D: Delimit> Iterator for ScannerJumboIter<'a, 'b, D> {
             loop {
                 let next = self.inner.next();
                 match next {
-                    Some(Ok(Segment::Incomplete(buf, placement))) => {
+                    Some(Ok(Segment::Incomplete(buf, placement, delimiter))) => {
                         total += buf.len();
-                        self.push(buf, placement);
+                        self.push(buf, placement, delimiter);
                         if self.can_complete() {
                             return self.complete();
                         }
@@ -977,6 +1210,21 @@ impl<'a, 'b, D: Delimit> Iterator for ScannerJumboIter<'a, 'b, D> {
                     }
                 };
                 if total >= self.max_segment_size {
+                    // A token exactly as large as the limit still fits if the input ends right after it, or the
+                    // last part holds nothing but the delimiter.
+                    if total == self.max_segment_size {
+                        match self.inner.next() {
+                            Some(Ok(Segment::Incomplete(buf, PartialPlacement::Last, delimiter)))
+                                if buf.len() == delimiter =>
+                            {
+                                self.push(buf, PartialPlacement::Last, delimiter);
+                                if self.can_complete() {
+                                    return self.complete();
+                                }
+                            }
+                            next => self.next = next,
+                        }
+                    }
                     break;
                 }
             }

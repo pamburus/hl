@@ -1,23 +1,21 @@
 // std imports
 use std::{
     cmp::{Reverse, max},
-    collections::{BTreeMap, HashMap},
     convert::{TryFrom, TryInto},
     fs,
-    io::{BufWriter, Read, Write},
+    io::{self, BufWriter, Read, Write},
     num::NonZeroUsize,
     ops::Range,
     path::PathBuf,
-    rc::Rc,
     str,
     sync::Arc,
+    thread,
     time::{Duration, Instant},
 };
 
 // third-party imports
 use closure::closure;
 use crossbeam_channel::{self as channel, Receiver, RecvTimeoutError, Sender};
-use crossbeam_utils::thread;
 use enumset::{EnumSet, enum_set};
 use enumset_ext::EnumSetExt;
 use itertools::{Itertools, izip};
@@ -31,20 +29,22 @@ use crate::{
     appdirs::AppDirs,
     datefmt::{DateTimeFormat, DateTimeFormatter},
     error::*,
-    fileid::MetadataExt,
     filtering::{MatchOptions, NoNormalizing},
     fmtx::{Adjustment, Alignment, Padding, aligned},
     formatting::{
         DynRecordWithSourceFormatter, Expansion, RawRecordFormatter, RecordFormatterBuilder, RecordWithSourceFormatter,
     },
-    fsmon::{self, EventKind},
     help,
     index::{Indexer, IndexerSettings, Timestamp},
-    input::{BlockEntry, Input, InputHolder, InputReference},
-    model::{Filter, Parser, ParserSettings, RawRecord, Record, RecordFilter, RecordWithSourceConstructor},
+    input::{BlockEntry, Following, InputDecoder, InputDescriptor, InputHolder, TaggedStream},
+    model::{Filter, Origin, Parser, ParserSettings, RawRecord, Record, RecordFilter, RecordWithSourceConstructor},
+    output::{BufFactory, Chunk},
     query::Query,
-    scanning::{BufFactory, Delimit, Delimiter, Newline, Scanner, SearchExt, Segment, SegmentBuf, SegmentBufFactory},
+    scanning::{
+        Delimit, Delimiter, Newline, PartialPlacement, Scanner, SearchExt, Segment, SegmentBuf, SegmentBufFactory,
+    },
     settings::{AsciiMode, ExpansionMode, FieldShowOption, Fields, Formatting, InputInfo, ResolvedPunctuation},
+    stop::resume_thread_panic,
     theme::{Element, StylingPush, SyncIndicatorPack, Theme},
     themecfg,
     timezone::Tz,
@@ -54,6 +54,12 @@ use crate::{
 // test imports
 #[cfg(test)]
 use crate::testing::Sample;
+
+// ---
+
+mod follow;
+
+use follow::{BlockCredits, Due, InputCredits, MergeWindow, MergeWriter};
 
 // ---
 
@@ -286,7 +292,7 @@ impl App {
 
     pub fn run(&self, inputs: Vec<InputHolder>, output: &mut Output) -> Result<()> {
         if self.options.follow {
-            self.follow(inputs.into_iter().map(|x| x.reference).collect(), output)
+            self.follow(inputs, output)
         } else if self.options.sort {
             self.sort(inputs, output)
         } else {
@@ -295,7 +301,8 @@ impl App {
     }
 
     fn cat(&self, inputs: Vec<InputHolder>, output: &mut Output) -> Result<()> {
-        let input_badges = self.input_badges(inputs.iter().map(|x| &x.reference));
+        let descriptors = inputs.iter().enumerate().map(Into::into).collect_vec();
+        let input_badges = self.input_badges(&descriptors);
 
         let inputs = inputs
             .into_iter()
@@ -304,43 +311,71 @@ impl App {
 
         let n = self.options.concurrency;
         let sfi = Arc::new(SegmentBufFactory::new(self.options.buffer_size.into()));
-        let bfo = BufFactory::new(self.options.buffer_size.into());
+        let bfo = Arc::new(BufFactory::new(self.options.buffer_size.into()));
         let parser = self.parser();
         thread::scope(|scope| -> Result<()> {
             // prepare receive/transmit channels for input data
             let (txi, rxi): (Vec<_>, Vec<_>) = (0..n).map(|_| channel::bounded(1)).unzip();
             // prepare receive/transmit channels for output data
-            let (txo, rxo): (Vec<_>, Vec<_>) = (0..n).map(|_| channel::bounded::<(usize, SegmentBuf)>(1)).unzip();
+            let (txo, rxo): (Vec<_>, Vec<_>) = (0..n).map(|_| channel::bounded::<(usize, Chunk)>(1)).unzip();
             // spawn reader thread
-            let reader = scope.spawn(closure!(clone sfi, |_| -> Result<()> {
+            let reader = scope.spawn(move || -> Result<()> {
                 let mut tx = StripedSender::new(txi);
                 let scanner = Scanner::new(sfi, &self.options.delimiter);
                 for (i, mut input) in inputs.into_iter().enumerate() {
-                    for item in scanner.items(&mut input.stream.as_sequential()).with_max_segment_size(self.options.max_message_size.into()) {
-                        if tx.send((i, item?)).is_none() {
+                    let mut offset = 0;
+                    for item in scanner
+                        .items(&mut input.stream.as_sequential())
+                        .with_max_segment_size(self.options.max_message_size.into())
+                    {
+                        let item = item?;
+                        let len = item.data().len();
+                        if tx.send((i, offset, item)).is_none() {
                             break;
                         }
+                        offset += len as u64;
                     }
                 }
                 Ok(())
-            }));
+            });
             // spawn processing threads
             for (rxi, txo) in izip!(rxi, txo) {
-                scope.spawn(closure!(ref bfo, ref parser, ref sfi, ref input_badges, |_| {
+                scope.spawn(closure!(ref bfo, ref parser, ref descriptors, ref input_badges, || {
                     let mut processor = self.new_segment_processor(parser);
-                    for (i, segment) in rxi.iter() {
-                        let prefix = input_badges.as_ref().map(|b|b[i].as_str()).unwrap_or("");
+                    let show_unparsed = self.allow_unparsed_data();
+                    for (i, offset, segment) in rxi.iter() {
+                        let prefix = input_badges.as_ref().map(|b| b[i].as_str()).unwrap_or("");
                         match segment {
                             Segment::Complete(segment) => {
                                 let mut buf = bfo.new_buf();
-                                processor.process(segment.data(), &mut buf, prefix, None, &mut RecordIgnorer{});
-                                sfi.recycle(segment);
-                                if txo.send((i, buf.into())).is_err() {
+                                let origin = Origin::new(&descriptors[i], offset, segment.data().len());
+                                processor.process(
+                                    segment.data(),
+                                    &mut buf,
+                                    origin,
+                                    prefix,
+                                    None,
+                                    &mut RecordIgnorer {},
+                                );
+                                drop(segment);
+                                if txo.send((i, Chunk::Output(buf))).is_err() {
                                     break;
                                 };
                             }
-                            Segment::Incomplete(segment, _) => {
-                                if txo.send((i, segment)).is_err() {
+                            Segment::Incomplete(segment, part, delimiter) => {
+                                // A log entry too large to be read at once is shown as is, part by part,
+                                // like other text that is not a record. Every segment is sent, even
+                                // with nothing to show, as the writer takes them in order.
+                                // The last part ends with the output delimiter instead of the input one, if any.
+                                let segment = if !show_unparsed {
+                                    drop(segment);
+                                    SegmentBuf::from(b"")
+                                } else if part == PartialPlacement::Last {
+                                    end_last_part(segment, delimiter, self.options.output_delimiter.as_bytes())
+                                } else {
+                                    segment
+                                };
+                                if txo.send((i, Chunk::Segment(segment))).is_err() {
                                     break;
                                 }
                             }
@@ -349,21 +384,16 @@ impl App {
                 }));
             }
             // spawn writer thread
-            let writer = scope.spawn(closure!(ref bfo, |_| -> Result<()> {
+            let writer = scope.spawn(|| -> Result<()> {
                 for (_, buf) in StripedReceiver::new(rxo) {
                     output.write_all(buf.data())?;
-                    bfo.recycle(buf.into_inner());
                 }
                 Ok(())
-            }));
+            });
             // collect errors from reader and writer threads
-            reader.join().unwrap()?;
-            writer.join().unwrap()?;
-            Ok(())
+            resume_thread_panic(reader.join())?;
+            resume_thread_panic(writer.join())
         })
-        .unwrap()?;
-
-        Ok(())
     }
 
     fn sort(&self, inputs: Vec<InputHolder>, output: &mut Output) -> Result<()> {
@@ -389,7 +419,8 @@ impl App {
         fs::create_dir_all(&cache_dir)?;
 
         let indexer = Indexer::new(self.options.concurrency, cache_dir, indexer_settings);
-        let input_badges = self.input_badges(inputs.iter().map(|x| &x.reference));
+        let descriptors = inputs.iter().enumerate().map(Into::into).collect_vec();
+        let input_badges = self.input_badges(&descriptors);
 
         let inputs = inputs
             .into_iter()
@@ -426,7 +457,7 @@ impl App {
                 .map(|_| channel::bounded::<(OutputBlock, usize, usize)>(1))
                 .unzip();
             // spawn pusher thread
-            let pusher = scope.spawn(closure!(|_| -> Result<()> {
+            let pusher = scope.spawn(move || -> Result<()> {
                 let mut blocks: Vec<_> = inputs
                     .into_iter()
                     .enumerate()
@@ -437,20 +468,20 @@ impl App {
                             return None;
                         }
                         if let Some((ts_min, ts_max)) = src.stat.ts_min_max {
-                            if let Some(until) = self.options.filter.basic.until {
-                                if ts_min > until.into() {
-                                    return None;
-                                }
+                            if let Some(until) = self.options.filter.basic.until
+                                && ts_min > until.into()
+                            {
+                                return None;
                             }
-                            if let Some(since) = self.options.filter.basic.since {
-                                if ts_max < since.into() {
-                                    return None;
-                                }
+                            if let Some(since) = self.options.filter.basic.since
+                                && ts_max < since.into()
+                            {
+                                return None;
                             }
-                            if let Some(level) = self.options.filter.basic.level {
-                                if !src.match_level(level) {
-                                    return None;
-                                }
+                            if let Some(level) = self.options.filter.basic.level
+                                && !src.match_level(level)
+                            {
+                                return None;
                             }
                             let offset = block.offset();
                             Some((block, ts_min, ts_max, i, offset))
@@ -460,7 +491,7 @@ impl App {
                     })
                     .collect();
 
-                blocks.sort_by(|a, b| (a.1, a.2, a.3, a.4).partial_cmp(&(b.1, b.2, b.3, b.4)).unwrap());
+                blocks.sort_by_key(|block| (block.1, block.2, block.3, block.4));
 
                 let mut output = StripedSender::new(txp);
                 for (j, (block, ts_min, _, i, _)) in blocks.into_iter().enumerate() {
@@ -469,23 +500,31 @@ impl App {
                     }
                 }
                 Ok(())
-            }));
+            });
             // spawn worker threads
             let mut workers = Vec::with_capacity(n);
             for (rxp, txw) in izip!(rxp, txw) {
-                workers.push(scope.spawn(closure!(ref parser, ref input_badges, |_| -> Result<()> {
-                    let mut processor = self.new_segment_processor(parser);
-                    for (block, ts_min, i, j) in rxp.iter() {
-                        let mut buf = Vec::with_capacity(2 * usize::try_from(block.size())?);
-                        let mut items = Vec::with_capacity(2 * usize::try_from(block.entries_valid())?);
-                        for line in block.into_entries()? {
-                            if line.is_empty() {
-                                continue;
-                            }
-                            let prefix = input_badges.as_ref().map(|b| b[i].as_str()).unwrap_or("");
-                            processor.process(
+                workers.push(scope.spawn(closure!(
+                    ref parser,
+                    ref descriptors,
+                    ref input_badges,
+                    || -> Result<()> {
+                        let mut processor = self.new_segment_processor(parser);
+                        for (block, ts_min, i, j) in rxp.iter() {
+                            let block_offset = block.offset();
+                            let mut buf = Vec::with_capacity(2 * usize::try_from(block.size())?);
+                            let mut items = Vec::with_capacity(2 * usize::try_from(block.entries_valid())?);
+                            for line in block.into_entries()? {
+                                if line.is_empty() {
+                                    continue;
+                                }
+                                let prefix = input_badges.as_ref().map(|b| b[i].as_str()).unwrap_or("");
+                                let origin =
+                                    Origin::new(&descriptors[i], block_offset + line.offset() as u64, line.len());
+                                processor.process(
                                 line.bytes(),
                                 &mut buf,
+                                origin,
                                 prefix,
                                 Some(1),
                                 &mut |record: &Record, location: Range<usize>| {
@@ -501,18 +540,19 @@ impl App {
                                     }
                                 },
                             );
-                        }
+                            }
 
-                        let buf = Arc::new(buf);
-                        if txw.send((OutputBlock { ts_min, buf, items }, i, j)).is_err() {
-                            break;
+                            let buf = Arc::new(buf);
+                            if txw.send((OutputBlock { ts_min, buf, items }, i, j)).is_err() {
+                                break;
+                            }
                         }
+                        Ok(())
                     }
-                    Ok(())
-                })));
+                )));
             }
             // spawn merger thread
-            let merger = scope.spawn(|_| -> Result<()> {
+            let merger = scope.spawn(|| -> Result<()> {
                 let mut input = StripedReceiver::new(rxw);
                 let (mut tsi, mut tso) = (None, None);
                 let mut workspace = Vec::new();
@@ -562,20 +602,15 @@ impl App {
                 Ok(())
             });
 
-            pusher.join().unwrap()?;
+            resume_thread_panic(pusher.join())?;
             for worker in workers {
-                worker.join().unwrap()?;
+                resume_thread_panic(worker.join())?;
             }
-            merger.join().unwrap()?;
-
-            Ok(())
+            resume_thread_panic(merger.join())
         })
-        .unwrap()?;
-
-        Ok(())
     }
 
-    fn prepare_follow_badges<'a, I: IntoIterator<Item = &'a InputReference>>(&self, inputs: I) -> FollowBadges {
+    fn prepare_follow_badges(&self, inputs: &[InputDescriptor]) -> FollowBadges {
         let si = SyncIndicator::from(&self.options.theme.indicators.sync);
 
         let mut badges = self.input_badges(inputs);
@@ -588,14 +623,22 @@ impl App {
         FollowBadges { si, input: badges }
     }
 
-    fn follow(&self, inputs: Vec<InputReference>, output: &mut Output) -> Result<()> {
-        let badges = self.prepare_follow_badges(inputs.iter());
+    fn follow(&self, inputs: Vec<InputHolder>, output: &mut Output) -> Result<()> {
+        let descriptors = inputs.iter().enumerate().map(Into::into).collect_vec();
+        let badges = self.prepare_follow_badges(&descriptors);
 
         let m = inputs.len();
         let n = self.options.concurrency;
         let parser = self.parser();
         let sfi = Arc::new(SegmentBufFactory::new(self.options.buffer_size.into()));
-        let bfo = BufFactory::new(self.options.buffer_size.into());
+        let bfo = Arc::new(BufFactory::new(self.options.buffer_size.into()));
+        let follow = fsmon::Follow::new(fsmon::FollowOptions::default())?;
+        let stopper = follow.stopper();
+        // The inputs can be ahead of the merger by as many blocks as can be processed at once, and as many more, so
+        // that the workers can go on with later blocks while one of them is still busy with the block before them.
+        // Each input can also be ahead by one block with a credit of its own, and each reader waiting for a credit holds
+        // one block it has read.
+        let (credits, input_credits) = BlockCredits::new(2 * n, m);
 
         thread::scope(|scope| -> Result<()> {
             // prepare receive/transmit channels for input data
@@ -604,237 +647,218 @@ impl App {
             let (txo, rxo) = channel::bounded(1);
             // spawn reader threads
             let mut readers = Vec::with_capacity(m);
-            for (i, input_ref) in inputs.into_iter().enumerate() {
-                let delimiter = &self.options.delimiter;
-                let reader = scope.spawn(closure!(clone sfi, clone txi, |_| -> Result<()> {
-                    let scanner = Scanner::new(sfi.clone(), delimiter.clone());
-                    let mut meta = None;
-                    if let InputReference::File(path) = &input_ref {
-                        meta = Some(fs::metadata(&path.canonical)?);
-                    }
-                    let mut input = Some(input_ref.open()?.tail(self.options.tail, delimiter.clone())?);
-                    let is_file = |meta: &Option<fs::Metadata>| meta.as_ref().map(|m|m.is_file()).unwrap_or(false);
-                    let mut blocks = BlockScanner::new(&scanner, self.options.max_message_size.into());
-                    let mut process = |input: &mut Option<Input>, is_file: bool| {
-                        if let Some(input) = input {
-                            blocks.scan(&mut input.stream.as_sequential(), i, &txi)?;
-                            Ok(!is_file)
-                        } else {
-                            Ok(false)
+            for (i, (holder, credits)) in inputs.into_iter().zip(input_credits).enumerate() {
+                let reader = scope.spawn(
+                    closure!(clone sfi, clone txi, ref follow, ref stopper, || -> Result<()> {
+                        let result = self.follow_input(follow, holder, &sfi, i, &txi, credits);
+                        // An error ends following, as a read error does with `tail -F`, while one opening a file is
+                        // waited out in the input itself. It is reported only once all the inputs end, so the others
+                        // are stopped.
+                        if result.is_err() {
+                            stopper.stop();
                         }
-                    };
-                    if let InputReference::File(path) = &input_ref {
-                        if process(&mut input, is_file(&meta))? {
-                            return Ok(())
-                        }
-                        fsmon::run(vec![path.canonical.clone()], |event| {
-                            match event.kind {
-                                EventKind::Modify(_) | EventKind::Create(_) | EventKind::Any | EventKind::Other => {
-                                    if let (Some(old_meta), Ok(new_meta)) = (&meta, fs::metadata(&path.canonical)) {
-                                        if old_meta.len() > new_meta.len() {
-                                            input = None;
-                                        }
-                                        if old_meta.file_id() != new_meta.file_id() {
-                                            input = None;
-                                        }
-                                        meta = Some(new_meta);
-                                    }
-                                    if input.is_none() {
-                                        input = input_ref.open().ok();
-                                    }
-                                    if process(&mut input, is_file(&meta))? {
-                                        return Ok(())
-                                    }
-                                    Ok(())
-                                }
-                                EventKind::Remove(_) => {
-                                    input = None;
-                                    Ok(())
-                                },
-                                EventKind::Access(_) => Ok(()),
-                            }
-                        })
-                    } else {
-                        process(&mut input, is_file(&meta)).map(|_|())
-                    }
-                }));
+                        result
+                    }),
+                );
                 readers.push(reader);
             }
             drop(txi);
 
-            // spawn processing threads
+            // Only the workers keep these channel ends, so the readers and merger both see them disconnect when the
+            // last worker exits.
             let mut workers = Vec::with_capacity(n);
             for _ in 0..n {
                 let worker = scope.spawn(
-                    closure!(ref bfo, ref parser, ref sfi, ref badges, clone rxi, clone txo, |_| {
-                        self.process_segments(parser, bfo, sfi, badges, rxi, txo);
+                    closure!(ref bfo, ref parser, ref badges, ref descriptors, clone rxi, clone txo, || {
+                        self.process_segments(parser, bfo, badges, descriptors, &rxi, &txo);
                     }),
                 );
                 workers.push(worker);
             }
+            drop(rxi);
             drop(txo);
 
             // spawn merger thread
-            let merger = scope.spawn(|_| -> Result<()> { self.merge_segments(&badges, rxo, output, n) });
+            let merger = scope.spawn(|| -> Result<()> {
+                // The credits are dropped as the merger ends, so that the readers stop waiting for them.
+                let result = self.merge_segments(&badges, rxo, output, n, credits);
+                // Nothing more can be shown, so the inputs are not followed any further.
+                stopper.stop();
+                result
+            });
 
-            for reader in readers {
-                reader.join().unwrap()?;
-            }
+            let read = readers
+                .into_iter()
+                .map(|reader| resume_thread_panic(reader.join()))
+                .collect_vec();
 
             for worker in workers {
-                worker.join().unwrap();
+                resume_thread_panic(worker.join());
             }
 
-            merger.join().unwrap()?;
-
-            Ok(())
+            // An error of the merger is reported first, as it stops the inputs, which may fail because of that.
+            resume_thread_panic(merger.join())?;
+            read.into_iter().collect()
         })
-        .unwrap()?;
+    }
 
+    /// Reads the input `i` of a follow, sending its segments to `txi`, until it ends or the follow stops.
+    ///
+    /// It takes one of the `credits` for each segment it sends, see [`BlockCredits`], and sends no more
+    /// once they are disconnected, as the merger ends.
+    ///
+    /// A followed file delivers a stream per file that appears at its path, the first one from its tail, and each of
+    /// the others from its start. A compressed file is decoded, and so are the standard input and a FIFO, as when they
+    /// are not followed.
+    fn follow_input(
+        &self,
+        follow: &fsmon::Follow,
+        holder: InputHolder,
+        sfi: &Arc<SegmentBufFactory>,
+        i: usize,
+        txi: &Sender<(usize, usize, u64, Segment)>,
+        credits: InputCredits,
+    ) -> Result<()> {
+        let delimiter = &self.options.delimiter;
+        let scanner = Scanner::new(sfi.clone(), delimiter.clone());
+        let mut blocks = BlockScanner::new(&scanner, self.options.max_message_size.into(), credits);
+        let (reference, following) = holder.into_follow(self.options.tail, delimiter.clone())?;
+        let context = |e: io::Error| reference.follow_error(&e);
+
+        let (mut input, mut start, mut decode) = match following {
+            // A stream given as is, rather than held by its reference, is read once to its end.
+            Following::Once(mut input) => {
+                blocks.start(input.position()?);
+                return blocks.scan(&mut input.stream.as_sequential(), i, txi);
+            }
+            Following::Stdin => (follow.add_stdin(), 0, true),
+            Following::File {
+                path,
+                file,
+                start,
+                decode,
+            } => (follow.add_file(&path, file).map_err(context)?, start, decode),
+            // A file that could not be opened as following started is waited for, and read from its start once it can
+            // be, as with `tail -F`.
+            Following::Waiting(path) => (follow.add_path_from_start(&path).map_err(context)?, 0, true),
+        };
+
+        while let Some(stream) = input.next_stream().map_err(context)? {
+            blocks.start(start);
+            start = 0;
+            // An unterminated entry at the end of a stream is complete, as nothing more can come to finish it, and so
+            // is one at the end of the decoded data.
+            if decode {
+                let mut decoder = InputDecoder::new(stream);
+                blocks.scan(&mut TaggedStream::new(reference.clone(), &mut decoder), i, txi)?;
+                // The decoded data of some formats, such as bzip2, ends where the compressed data does, which may come
+                // before the end of the file, whose rest is skipped, so that the file is not taken as replaced and
+                // read again.
+                io::copy(
+                    &mut TaggedStream::new(reference.clone(), decoder.source_mut()),
+                    &mut io::sink(),
+                )?;
+            } else {
+                blocks.scan(&mut TaggedStream::new(reference.clone(), stream), i, txi)?;
+            }
+            // The file that takes the place of this one is read from its start, and may be compressed.
+            decode = true;
+        }
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn process_segments(
         &self,
         parser: &Parser,
-        bfo: &BufFactory,
-        sfi: &SegmentBufFactory,
+        bfo: &Arc<BufFactory>,
         badges: &FollowBadges,
-        rxi: Receiver<(usize, usize, Segment)>,
-        txo: Sender<(usize, Vec<u8>, TimestampIndex)>,
+        inputs: &[InputDescriptor],
+        rxi: &Receiver<(usize, usize, u64, Segment)>,
+        txo: &Sender<(usize, Chunk, TimestampIndex)>,
     ) {
         let mut processor = self.new_segment_processor(parser);
-        for (i, j, segment) in rxi.iter() {
-            let prefix = badges
-                .input
-                .as_ref()
-                .map(|b| b[i].as_str())
-                .unwrap_or(&badges.si.placeholder);
+        for (i, j, offset, segment) in rxi.iter() {
+            let prefix = badges.prefix(i);
             match segment {
                 Segment::Complete(segment) => {
                     let mut buf = bfo.new_buf();
                     let mut index_builder = TimestampIndexBuilder {
                         result: TimestampIndex::new(j),
                     };
-                    processor.process(segment.data(), &mut buf, prefix, None, &mut index_builder);
-                    sfi.recycle(segment);
-                    if txo.send((i, buf, index_builder.result)).is_err() {
+                    let origin = Origin::new(&inputs[i], offset, segment.data().len());
+                    processor.process(segment.data(), &mut buf, origin, prefix, None, &mut index_builder);
+                    drop(segment);
+                    if txo.send((i, Chunk::Output(buf), index_builder.result)).is_err() {
                         return;
                     };
                 }
-                Segment::Incomplete(_, _) => {}
+                Segment::Incomplete(segment, part, delimiter) => {
+                    // A log entry too large to be read at once is shown as is, part by part,
+                    // like other text that is not a record. Every block is sent, even
+                    // with nothing to show, as the merger takes them in order.
+                    let mut index = TimestampIndex::new(j);
+                    let buf = if !self.allow_unparsed_data() {
+                        drop(segment);
+                        Chunk::from(Vec::new())
+                    } else {
+                        index.part = Some(part);
+                        split_entry_part(segment, part, delimiter, prefix)
+                    };
+                    if txo.send((i, buf, index)).is_err() {
+                        return;
+                    };
+                }
             }
         }
     }
 
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "the receiver and the credits are dropped as the merger returns, before the inputs are stopped, so that the readers stop waiting for them"
+    )]
     fn merge_segments(
         &self,
         badges: &FollowBadges,
-        rxo: Receiver<(usize, Vec<u8>, TimestampIndex)>,
+        rxo: Receiver<(usize, Chunk, TimestampIndex)>,
         output: &mut Output,
         concurrency: usize,
+        credits: BlockCredits,
     ) -> Result<()> {
-        type Key = (Timestamp, usize, usize, usize); // (ts, input, block, offset)
-        type Line = (Rc<Vec<u8>>, Range<usize>, Instant); // (buf, location, instant)
-
-        let mut window = BTreeMap::<Key, Line>::new();
-        let mut last_ts: Option<Timestamp> = None;
-        let mut prev_ts: Option<Timestamp> = None;
-        let mut source_last_ts: HashMap<usize, Timestamp> = HashMap::new();
-        let mut mem_usage = 0;
+        let delim = self.options.output_delimiter.as_bytes();
         let mem_limit = concurrency * usize::from(self.options.buffer_size);
-        let sync_interval = self.options.sync_interval;
+        let mut window = MergeWindow::new(delim, mem_limit, self.options.sync_interval);
+        let mut writer = MergeWriter::new(badges, delim);
         let mut disconnected = false;
+        // Entries are written one by one, so they are buffered, as the standard output would otherwise make a system
+        // call for each of them.
+        let mut output = BufWriter::new(output);
 
         loop {
             let now = Instant::now();
-            while let Some(first) = window.first_key_value() {
-                // Once all inputs are closed nothing can arrive to be sorted in
-                // between, so the rest of the window is flushed right away.
-                let due = disconnected || mem_usage >= mem_limit || flush_wait(first.1.2, now, sync_interval).is_zero();
-                if !due {
-                    break;
+            let mut written = false;
+            // Once all inputs are closed nothing can arrive to be sorted in
+            // between, so the rest of the window is flushed right away.
+            while let Some(due) = window.pop_due(now, disconnected) {
+                match due {
+                    Due::Entry(entry) => writer.write(&mut output, &entry)?,
+                    Due::Resumed(i, entry) => writer.resume(&mut output, i, &entry)?,
+                    Due::SplitEnd => writer.end_split(&mut output)?,
                 }
-                if let Some(entry) = window.pop_first() {
-                    let sync_indicator = if prev_ts.map(|ts| ts <= entry.0.0).unwrap_or(true) {
-                        &badges.si.synced
-                    } else {
-                        &badges.si.failed
-                    };
-                    prev_ts = Some(entry.0.0);
-                    mem_usage -= entry.1.1.end - entry.1.1.start;
-                    output.write_all(sync_indicator.as_bytes())?;
-                    output.write_all(&entry.1.0[entry.1.1.clone()][badges.si.width..])?;
-                    output.write_all(self.options.output_delimiter.as_bytes())?;
-                }
+                written = true;
+            }
+
+            // The output is buffered, so what was written is flushed here, before waiting for more input.
+            if written {
+                output.flush()?;
             }
 
             if disconnected {
                 break;
             }
 
-            let timeout = window
-                .first_key_value()
-                .map(|first| flush_wait(first.1.2, now, sync_interval))
-                .unwrap_or(Duration::MAX);
-            match rxo.recv_timeout(timeout) {
-                Ok((i, buf, index)) => {
-                    let delim_len = self.options.output_delimiter.len();
-                    let delim = self.options.output_delimiter.as_bytes();
-                    let buf = Rc::new(buf);
-                    let now = Instant::now();
-
-                    // Iterate over gaps between indexed lines and insert them
-                    // into the window with the timestamp of the next indexed
-                    // line (or the last known timestamp for the source as
-                    // fallback for the trailing gap) so they get sorted
-                    // together with parsed records.
-                    let gap_starts =
-                        std::iter::once(0usize).chain(index.lines.iter().map(|l| l.location.end + delim_len));
-                    let gap_ends = index
-                        .lines
-                        .iter()
-                        .map(|l| l.location.start)
-                        .chain(std::iter::once(buf.len()));
-                    let gap_timestamps = index
-                        .lines
-                        .iter()
-                        .map(|l| Some(l.ts))
-                        .chain(std::iter::once(source_last_ts.get(&i).copied()));
-
-                    for ((start, end), ts) in gap_starts.zip(gap_ends).zip(gap_timestamps) {
-                        if start >= end {
-                            continue;
-                        }
-                        let trimmed = if end >= start + delim_len && buf[end - delim_len..end] == *delim {
-                            end - delim_len
-                        } else {
-                            end
-                        };
-                        if start < trimmed {
-                            if let Some(ts) = ts {
-                                mem_usage += trimmed - start;
-                                window.insert((ts, i, index.block, start), (buf.clone(), start..trimmed, now));
-                            } else {
-                                output.write_all(&buf[start..end])?;
-                            }
-                        }
-                    }
-
-                    // Insert indexed lines into the window.
-                    for line in index.lines {
-                        let ts = line.ts;
-                        source_last_ts
-                            .entry(i)
-                            .and_modify(|prev| *prev = max(*prev, ts))
-                            .or_insert(ts);
-                        last_ts = Some(last_ts.map(|v| max(v, ts)).unwrap_or(ts));
-                        mem_usage += line.location.end - line.location.start;
-                        let key = (ts, i, index.block, line.location.start);
-                        let value = (buf.clone(), line.location, now);
-                        window.insert(key, value);
-                    }
-                }
+            match rxo.recv_timeout(window.wait(now)) {
+                Ok((i, buf, index)) => credits.give(i, window.insert(i, buf, index, Instant::now())),
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => disconnected = true,
             }
@@ -851,14 +875,8 @@ impl App {
         ))
     }
 
-    fn input_badges<'a, I: IntoIterator<Item = &'a InputReference>>(&self, inputs: I) -> Option<Vec<String>> {
-        let name = |input: &InputReference| match input {
-            InputReference::Stdin => "<stdin>".to_owned(),
-            InputReference::File(path) => path.original.to_string_lossy().to_string(),
-        };
-
-        let names = inputs.into_iter().map(name).collect_vec();
-        let mut badges = names.iter().map(|x| x.graphemes(true).collect_vec()).collect_vec();
+    fn input_badges(&self, inputs: &[InputDescriptor]) -> Option<Vec<String>> {
+        let names = inputs.iter().map(|input| input.name.as_str()).collect_vec();
 
         let ii = self.options.input_info;
 
@@ -868,43 +886,67 @@ impl App {
             return None;
         }
 
-        if ii.contains(InputInfo::None) && badges.len() < 2 {
+        if ii.contains(InputInfo::None) && names.len() < 2 {
             return None;
         }
 
-        let num_width = format!("{}", badges.len()).len();
+        let names = if ii.contains(InputInfo::Compact) {
+            self.compact_input_names(&names)
+        } else {
+            names.iter().map(|x| x.graphemes(true).collect_vec()).collect_vec()
+        };
+
+        Some(self.render_input_badges(names))
+    }
+
+    /// Shortens the input names for compact input badges.
+    ///
+    /// A common prefix longer than 7 characters is replaced with the common-part
+    /// marker, keeping its last 4 characters, and names that are still too long
+    /// are clipped in the middle. The names are returned as grapheme clusters.
+    fn compact_input_names<'a>(&'a self, names: &[&'a str]) -> Vec<Vec<&'a str>> {
+        let mut names = names.iter().map(|x| x.graphemes(true).collect_vec()).collect_vec();
         let opt = &self.punctuation;
 
-        if ii.contains(InputInfo::Compact) {
-            let pl = common_prefix_len(&badges);
-            for badge in badges.iter_mut() {
-                let cl = opt.input_name_clipping.width();
-                if badge.len() > 24 + cl + pl {
-                    if pl > 7 {
-                        *badge = opt
-                            .input_name_common_part
-                            .graphemes(true)
-                            .chain(badge[pl - 4..pl + 8].iter().cloned())
-                            .chain(opt.input_name_clipping.graphemes(true))
-                            .chain(badge[badge.len() - 16..].iter().cloned())
-                            .collect();
-                    } else {
-                        *badge = badge[0..pl + 12]
-                            .iter()
-                            .cloned()
-                            .chain(opt.input_name_clipping.graphemes(true))
-                            .chain(badge[badge.len() - 12..].iter().cloned())
-                            .collect();
-                    }
-                } else if pl > 7 {
-                    *badge = opt
+        let pl = common_prefix_len(&names);
+        for name in names.iter_mut() {
+            let cl = opt.input_name_clipping.width();
+            if name.len() > 24 + cl + pl {
+                if pl > 7 {
+                    *name = opt
                         .input_name_common_part
                         .graphemes(true)
-                        .chain(badge[pl - 4..].iter().cloned())
+                        .chain(name[pl - 4..pl + 8].iter().cloned())
+                        .chain(opt.input_name_clipping.graphemes(true))
+                        .chain(name[name.len() - 16..].iter().cloned())
+                        .collect();
+                } else {
+                    *name = name[0..pl + 12]
+                        .iter()
+                        .cloned()
+                        .chain(opt.input_name_clipping.graphemes(true))
+                        .chain(name[name.len() - 12..].iter().cloned())
                         .collect();
                 }
+            } else if pl > 7 {
+                *name = opt
+                    .input_name_common_part
+                    .graphemes(true)
+                    .chain(name[pl - 4..].iter().cloned())
+                    .collect();
             }
         }
+
+        names
+    }
+
+    /// Renders themed input badges with the given input names, as grapheme clusters,
+    /// padded to the same width.
+    fn render_input_badges(&self, names: Vec<Vec<&str>>) -> Vec<String> {
+        let ii = self.options.input_info;
+        let mut badges = names;
+        let num_width = format!("{}", badges.len()).len();
+        let opt = &self.punctuation;
 
         if let Some(max_width) = badges.iter().map(|badge| grapheme_slice_width(badge)).max() {
             for badge in badges.iter_mut() {
@@ -956,16 +998,21 @@ impl App {
                 });
             });
 
-            result.push(String::from_utf8(buf).unwrap());
+            result.push(String::from_utf8(buf).expect("input badges contain only text and ANSI escape sequences"));
         }
 
-        Some(result)
+        result
+    }
+
+    /// Returns whether text that is not a record is shown.
+    fn allow_unparsed_data(&self) -> bool {
+        self.options.filter.is_empty() && self.options.input_format.is_none()
     }
 
     fn new_segment_processor<'a>(&'a self, parser: &'a Parser) -> impl SegmentProcess + 'a {
         let options = SegmentProcessorOptions {
             allow_prefix: self.options.allow_prefix,
-            allow_unparsed_data: self.options.filter.is_empty() && self.options.input_format.is_none(),
+            allow_unparsed_data: self.allow_unparsed_data(),
             delimiter: self.options.delimiter.clone(),
             input_format: self.options.input_format,
             output_delimiter: self.options.output_delimiter.clone(),
@@ -1031,6 +1078,7 @@ pub trait SegmentProcess {
         &mut self,
         data: &[u8],
         buf: &mut Vec<u8>,
+        origin: Origin<'_>,
         prefix: &str,
         limit: Option<usize>,
         observer: &mut O,
@@ -1080,14 +1128,22 @@ impl<'a, Formatter: RecordWithSourceFormatter, Filter: RecordFilter> SegmentProc
 impl<'a, Formatter: RecordWithSourceFormatter, Filter: RecordFilter> SegmentProcess
     for SegmentProcessor<'a, Formatter, Filter>
 {
-    fn process<O>(&mut self, data: &[u8], buf: &mut Vec<u8>, prefix: &str, limit: Option<usize>, observer: &mut O)
-    where
+    fn process<O>(
+        &mut self,
+        data: &[u8],
+        buf: &mut Vec<u8>,
+        origin: Origin<'_>,
+        prefix: &str,
+        limit: Option<usize>,
+        observer: &mut O,
+    ) where
         O: RecordObserver,
     {
         let mut i = 0;
         let limit = limit.unwrap_or(usize::MAX);
 
         for chunk in self.delim.split(data) {
+            let chunk_offset = chunk.as_ptr() as usize - data.as_ptr() as usize;
             if chunk.is_empty() {
                 if self.show_unparsed() {
                     buf.extend(prefix.as_bytes());
@@ -1106,12 +1162,12 @@ impl<'a, Formatter: RecordWithSourceFormatter, Filter: RecordFilter> SegmentProc
             while let Some(Ok(ar)) = stream.next() {
                 i += 1;
                 last_offset = ar.offsets.end;
-                if parsed_some {
-                    buf.extend(self.options.output_delimiter.as_bytes());
-                }
                 parsed_some = true;
                 let record = self.parser.parse(&ar.record);
                 if record.matches(&self.filter) {
+                    if produced_some {
+                        buf.extend(self.options.output_delimiter.as_bytes());
+                    }
                     let begin = buf.len();
                     if ar.prefix.is_empty() {
                         buf.extend(prefix.as_bytes());
@@ -1130,8 +1186,12 @@ impl<'a, Formatter: RecordWithSourceFormatter, Filter: RecordFilter> SegmentProc
                         }
                     }
                     let prefix_range = begin..buf.len();
-                    self.formatter
-                        .format_record(buf, prefix_range, record.with_source(&chunk[ar.offsets]));
+                    let source_range = chunk_offset + ar.offsets.start..chunk_offset + ar.offsets.end;
+                    self.formatter.format_record(
+                        buf,
+                        prefix_range,
+                        record.with_source(&chunk[ar.offsets], origin.slice(source_range)),
+                    );
                     let end = buf.len();
                     observer.observe_record(&record, begin..end);
                     produced_some = true;
@@ -1177,34 +1237,62 @@ impl RecordObserver for RecordIgnorer {
 
 // ---
 
-/// Scans an input stream into segments and sends them numbered by block index.
+/// Scans the streams of an input into segments and sends them numbered by block index.
 ///
-/// In follow mode a fresh scan starts on every filesystem event, resuming the
-/// same open stream where the previous one stopped at end of file. The counter
-/// therefore lives here and keeps counting across scans: it is part of the
-/// merge window key `(ts, input, block, offset)`, and restarting it makes lines
-/// of different scans collide on one key, where all but the last are lost.
-struct BlockScanner<'a, D: Delimit> {
+/// A followed input delivers a stream per file that appears at its path, so the
+/// counter lives here and keeps counting across streams: it is part of the
+/// merge window key `(ts, input, block, offset)`, and restarting it makes entries
+/// of different streams collide on one key, where all but the last are lost.
+///
+/// Each segment is also sent with its byte offset in the stream, which keeps
+/// counting until [`BlockScanner::start`] starts a new stream.
+///
+/// A credit is taken from `credits` for each segment sent, see [`BlockCredits`].
+struct BlockScanner<'a, D> {
     scanner: &'a Scanner<D>,
     max_segment_size: usize,
+    credits: InputCredits,
     block: usize,
+    offset: u64,
 }
 
 impl<'a, D: Delimit> BlockScanner<'a, D> {
-    fn new(scanner: &'a Scanner<D>, max_segment_size: usize) -> Self {
+    fn new(scanner: &'a Scanner<D>, max_segment_size: usize, credits: InputCredits) -> Self {
         Self {
             scanner,
             max_segment_size,
+            credits,
             block: 0,
+            offset: 0,
         }
     }
 
-    fn scan(&mut self, stream: &mut dyn Read, i: usize, txi: &Sender<(usize, usize, Segment)>) -> Result<()> {
-        for item in self.scanner.items(stream).with_max_segment_size(self.max_segment_size) {
-            if txi.send((i, self.block, item?)).is_err() {
+    /// Starts counting byte offsets from `offset` for a new stream, such as a replaced file,
+    /// or for a stream that is read from the middle, such as a file seeked to its tail.
+    /// Block numbers keep counting, as they must stay unique for the input.
+    fn start(&mut self, offset: u64) {
+        self.offset = offset;
+    }
+
+    /// Scans `stream` up to its end, sending all its data, including an unterminated entry at its end, and each entry
+    /// as soon as it is read, as the stream is still written to.
+    ///
+    /// Before it sends a segment, it waits for a credit to send it.
+    /// It stops early, without an error, once the receiver or the credits are gone.
+    fn scan(&mut self, stream: &mut dyn Read, i: usize, txi: &Sender<(usize, usize, u64, Segment)>) -> Result<()> {
+        let items = self
+            .scanner
+            .items(stream)
+            .live()
+            .with_max_segment_size(self.max_segment_size);
+        for item in items {
+            let segment = item?;
+            let len = segment.data().len();
+            if !self.credits.take() || txi.send((i, self.block, self.offset, segment)).is_err() {
                 break;
             }
             self.block += 1;
+            self.offset += len as u64;
         }
         Ok(())
     }
@@ -1216,6 +1304,49 @@ impl<'a, D: Delimit> BlockScanner<'a, D> {
 /// follow mode merge window, as of `now`; zero means it is due for output.
 fn flush_wait(received: Instant, now: Instant, sync_interval: Duration) -> Duration {
     sync_interval.saturating_sub(now.saturating_duration_since(received))
+}
+
+/// Returns the data of `segment`, a part of a log entry too large to be read at once, to be sent to the follow mode merger.
+///
+/// The merger counts only the data toward its memory limit, so a part is sent in its own buffer only if it fills most of it,
+/// as a part in the middle usually does. That buffer stays in its pool, to be read into again once the part is written, so
+/// following a long entry does not allocate a buffer for each part. Any other part is copied into a buffer of its size: the
+/// first part, which also gets `prefix`, and the last part, which loses its trailing `delimiter` and a line break before it,
+/// see [`last_part_len`].
+fn split_entry_part(segment: SegmentBuf, part: PartialPlacement, delimiter: usize, prefix: &str) -> Chunk {
+    if part == PartialPlacement::Next && segment.len() * 2 >= segment.capacity() {
+        return Chunk::Segment(segment);
+    }
+    let mut data = segment.data();
+    let prefix = if part == PartialPlacement::First { prefix } else { "" };
+    if part == PartialPlacement::Last {
+        data = &data[..last_part_len(data, delimiter)];
+    }
+    let mut buf = Vec::with_capacity(prefix.len() + data.len());
+    buf.extend_from_slice(prefix.as_bytes());
+    buf.extend_from_slice(data);
+    buf.into()
+}
+
+/// Ends the last part of a log entry too large to be read at once with the output delimiter instead of the input one, if any,
+/// and a line break before it, see [`last_part_len`].
+fn end_last_part(mut segment: SegmentBuf, delimiter: usize, output_delimiter: &[u8]) -> SegmentBuf {
+    segment.truncate(last_part_len(segment.data(), delimiter));
+    segment.extend_from_slice(output_delimiter);
+    segment
+}
+
+/// Returns the length of the last part of a log entry too large to be read at once without the delimiter it ends with,
+/// and without a line break before it, which is dropped too when text that is not a record is split into lines.
+///
+/// Only the last part itself is looked at, so a line break that ends the part before it is kept, see #1709.
+#[inline]
+fn last_part_len(data: &[u8], delimiter: usize) -> usize {
+    // Only the end is checked, as searching for the line break would scan the whole part when it has none.
+    match &data[..data.len() - delimiter] {
+        [rest @ .., b'\n'] => rest.len() - usize::from(rest.last() == Some(&b'\r')),
+        rest => rest.len(),
+    }
 }
 
 // ---
@@ -1247,6 +1378,8 @@ impl<T: FnMut(&Record, Range<usize>)> RecordObserver for T {
 struct TimestampIndex {
     block: usize,
     lines: Vec<TimestampIndexLine>,
+    /// The part of a log entry too large to be read at once that the block holds, if it holds one.
+    part: Option<PartialPlacement>,
 }
 
 impl TimestampIndex {
@@ -1254,6 +1387,7 @@ impl TimestampIndex {
         Self {
             block,
             lines: Vec::new(),
+            part: None,
         }
     }
 }
@@ -1331,6 +1465,16 @@ struct FollowBadges {
     input: Option<Vec<String>>,
 }
 
+impl FollowBadges {
+    /// Returns what an entry of input `i` starts with: its input badge, or the placeholder for the sync indicator.
+    fn prefix(&self, i: usize) -> &str {
+        self.input
+            .as_ref()
+            .map(|b| b[i].as_str())
+            .unwrap_or(&self.si.placeholder)
+    }
+}
+
 struct SyncIndicator {
     width: usize,
     synced: String,
@@ -1341,8 +1485,8 @@ struct SyncIndicator {
 impl From<&SyncIndicatorPack> for SyncIndicator {
     fn from(si: &SyncIndicatorPack) -> Self {
         let width = max(si.synced.width, si.failed.width);
-        let synced = si.synced.value.to_owned() + &" ".repeat(width - si.synced.width);
-        let failed = si.failed.value.to_owned() + &" ".repeat(width - si.failed.width);
+        let synced = si.synced.value.clone() + &" ".repeat(width - si.synced.width);
+        let failed = si.failed.value.clone() + &" ".repeat(width - si.failed.width);
         let placeholder = " ".repeat(width);
 
         Self {

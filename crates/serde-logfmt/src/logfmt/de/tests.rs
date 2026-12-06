@@ -1,4 +1,5 @@
 use super::{super::raw::RawValue, *};
+use rstest::rstest;
 use std::collections::HashMap;
 
 #[test]
@@ -248,4 +249,13 @@ fn test_quoted_key_raw_value() {
 
     let parsed: Test = from_str(r#""a b"="x y""#).unwrap();
     assert_eq!(parsed.v.get(), r#""x y""#);
+}
+
+#[rstest]
+#[case::f32(from_str::<HashMap<&str, f32>>("a=1.5").map(drop))]
+#[case::f64(from_str::<HashMap<&str, f64>>("a=1.5").map(drop))]
+#[case::char(from_str::<HashMap<&str, char>>("a=x").map(drop))]
+#[case::bytes(from_str::<HashMap<&str, &[u8]>>("a=x").map(drop))]
+fn test_unsupported_type_is_an_error(#[case] result: Result<()>) {
+    assert_eq!(result, Err(Error::NotImplemented));
 }
