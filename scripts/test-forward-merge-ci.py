@@ -314,16 +314,27 @@ def mock_conflict(args: list[str]) -> None:
             race = cwd / "race-push"
             if race.exists():
                 run("git", "push", "-q", "./remote.git", f"{race.read_text(encoding='utf-8')}:{CONFLICT_REF}", cwd=cwd)
-        case ["pr", "close", number, "--repo", "owner/test", "--comment", reason]:
-            branch = (cwd / "draft-branch").read_text(encoding="utf-8")
-            closed = cwd / "closed-drafts.json"
-            pulls = json.loads(closed.read_text(encoding="utf-8"))
-            pulls.append(conflict_pr(branch, int(number), state="closed"))
-            closed.write_text(json.dumps(pulls), encoding="utf-8")
-            (cwd / f"withdrawal-{number}").write_text(reason, encoding="utf-8")
-            draft.rename(cwd / "withdrawn-draft.md")
+        case ["pr", "close", number, "--repo", "owner/test", *options]:
+            mock_conflict_close(cwd, draft, number, options)
         case _:
             mock_conflict_links(args)
+
+
+def mock_conflict_close(cwd: Path, draft: Path, number: str, options: list[str]) -> None:
+    """Record the withdrawal comment before attempting to close the draft."""
+    if options:
+        flag, reason = options
+        require(flag == "--comment", "unexpected draft close option")
+        (cwd / f"withdrawal-{number}").write_text(reason, encoding="utf-8")
+    if (cwd / "fail-close").exists():
+        (cwd / "fail-close").unlink()
+        sys.exit(1)
+    branch = (cwd / "draft-branch").read_text(encoding="utf-8")
+    closed = cwd / "closed-drafts.json"
+    pulls = json.loads(closed.read_text(encoding="utf-8"))
+    pulls.append(conflict_pr(branch, int(number), state="closed"))
+    closed.write_text(json.dumps(pulls), encoding="utf-8")
+    draft.rename(cwd / "withdrawn-draft.md")
 
 
 def conflict_pr(branch: str, number: int, *, state: str) -> dict[str, object]:
@@ -351,9 +362,10 @@ def mock_conflict_links(args: list[str]) -> None:
             withdrawal = Path(f"withdrawal-{number}")
             if withdrawal.exists():
                 print(json.dumps([[{"user": {"login": "test[bot]"}, "body": withdrawal.read_text(encoding="utf-8")}]]))
+            elif number == "2" and comments.exists():
+                print(json.dumps([json.loads(comments.read_text(encoding="utf-8"))]))
             else:
-                require(number == "2", "only the prior incident or a withdrawn attempt may be read")
-                print(json.dumps([json.loads(comments.read_text(encoding="utf-8")) if comments.exists() else []]))
+                print("[]")
         case ["api", "--method", "POST", "repos/owner/test/issues/2/comments", "-f", body]:
             require(body == "body=Superseded by #9.", "the former draft must link to its replacement")
             failure = Path("fail-link")
@@ -692,7 +704,12 @@ def check_conflict_replacement(repo: Repo, publish: str, tracking: str, resoluti
     draft.rename(repo.path / "closed-draft.md")
 
     repo.touch("race-create")
-    repo.bash(publish, GITHUB_RUN_ID="16")
+    repo.touch("fail-close")
+    repo.bash(publish, GITHUB_RUN_ID="16", success=False)
+    require(draft.exists() and repo.exists("withdrawal-8"), "the withdrawal comment must survive a failed close")
+    repo.git("fetch", "-q", "origin")
+    repo.bash(publish, GITHUB_RUN_ID="16", DRAFT_DISARMED="true")
+    require(not repo.exists("superseded-comments.json"), "a withdrawn draft must not receive a supersession link")
     branch = f"{CONFLICT_PREFIX}-16-1"
     require(not draft.exists() and repo.exists("withdrawn-draft.md"), "draft with a raced head must be withdrawn")
     created = (repo.path / "created-race-head").read_text(encoding="utf-8")

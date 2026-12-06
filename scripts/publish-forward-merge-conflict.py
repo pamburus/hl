@@ -186,6 +186,19 @@ def link_predecessor(repo: str, pr: PullRequest, retired: set[int]) -> None:
         output("gh", "api", "--method", "POST", f"repos/{repo}/issues/{number}/comments", "-f", f"body={message}")
 
 
+def refreshable_draft(repo: str, pr: PullRequest, previous: str, retired: set[int]) -> bool:
+    """Disarm the draft, finish any pending withdrawal, and repair its backlink."""
+    editable = editable_draft(repo, pr, previous)
+    number = pr["number"]
+    if pr["user"]["login"] == os.environ["BOT_NAME"] and WITHDRAWAL in app_comments(repo, number):
+        # The close command posts the comment before closing the draft.
+        if editable:
+            output("gh", "pr", "close", str(number), "--repo", repo)
+        return False
+    link_predecessor(repo, pr, retired)
+    return editable
+
+
 def create_draft(repo: str, branch: str, target: str, title: str, body: str) -> PullRequest:
     """Return the snapshot of the draft as GitHub created it, including the selected head."""
     result = subprocess.run(
@@ -237,11 +250,8 @@ def main() -> None:
         return
     previous = (try_output("git", "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{branch}") or "").rstrip()
     retired = retired_drafts(drafts)
-    if active:
-        editable = editable_draft(repo, active[0], previous)
-        link_predecessor(repo, active[0], retired)
-        if not editable:
-            return
+    if active and not refreshable_draft(repo, active[0], previous, retired):
+        return
     if not branch_can_advance(branch, previous, head, source, target):
         return
 
