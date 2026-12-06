@@ -48,7 +48,7 @@ When Git reports a conflict that needs a person, the workflow opens or updates a
 
 An older draft on `merge/conflict-stable-into-develop` can still point to an empty report commit based on `develop`. If it does, run the Forward Merge workflow from `stable` while the PR is still a draft. The publisher can move an empty app report to the source commit in place and preserves commits that contain maintainer work. Fetch again and check that the draft head is reachable from `origin/stable` before using the push below.
 
-Make the merge on a local branch from the current target, then push it to the open draft:
+Fetch and inspect the open draft's tip. If it already holds a signed resolution merge that meets the approval policy, continue with review of that commit. Otherwise, make the merge on a local branch from the current target:
 
 ```bash
 git fetch origin
@@ -57,10 +57,19 @@ git switch -c resolve-forward-merge origin/develop
 # After resolving the files it listed
 git add <files>
 ./scripts/forward-merge.py origin/stable --into develop --continue
-git push origin HEAD:refs/heads/<conflict-draft-branch>
 ```
 
-Replace `<conflict-draft-branch>` with the exact head branch of the open draft. The resolution merge commit must be signed and verified by GitHub. If the script reports a conflict without starting a merge, start it with `git merge --no-commit --no-ff origin/stable`, then resolve, stage and continue as above.
+The resolution merge commit must be signed and verified by GitHub. If the script reports a conflict without starting a merge, start it with `git merge --no-commit --no-ff origin/stable`, then resolve, stage and continue as above.
+
+Replace `<conflict-draft-branch>` with the exact head branch of the open draft. If its fetched tip is an ancestor of the new merge, run `git push origin HEAD:refs/heads/<conflict-draft-branch>`.
+
+If the draft tip contains commits outside the new merge's history, the ordinary push will fail. Coordinate with the maintainers who pushed to the draft and first publish the exact fetched tip to a separate backup branch. Reapply their changes while the new merge is in progress, then sign the resulting merge. Its two parents must come directly from the release lines, so merging the draft branch into the resolution would fail the approval check. After verifying the backup and the reapplied changes, update the same draft using an explicit lease:
+
+```bash
+git push --force-with-lease=refs/heads/<conflict-draft-branch>:<saved-draft-tip-sha> origin HEAD:refs/heads/<conflict-draft-branch>
+```
+
+If the lease fails, fetch and inspect the new tip before trying again. Preserve any new maintainer work before updating the draft.
 
 Mark the original draft ready for review and leave auto-merge disabled. In the description, list the resolved files and explain what behavior the resolutions preserve or change. Include the applicable [issue declaration](commits.md#issue-references) for the resolution itself. Use `Issue: none` for a pure forward merge. Wait for CodeQL, CI, and **Repository Checks / Validation** to pass. CodeRabbit skips app-authored PRs. Obtain approval of the current head from another person with write access and wait for the **Forward Merge / Approval** check. That check also requires approval for PRs whose history brings in commits from `stable`, regardless of the branch name. Use **Create a merge commit** to land the original PR. Approval rechecks the live auto-merge setting, including when that setting changes. GitHub schedules these rechecks asynchronously, so leave auto-merge disabled throughout review.
 

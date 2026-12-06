@@ -986,6 +986,8 @@ def check_conflict_merge_heads(repo: Repo, approval_step: str, base: str, stable
     event(repo, stable_first, base, CONFLICT_PREFIX, bot=True)
     repo.bash(approval_step)
 
+    repo.write("resolution-head.json", head)
+    review(repo, head)
     event(repo, head, base, "merge/conflict-stable-into-develop-unrelated", bot=True)
     repo.bash(approval_step, success=False)
     event(repo, head, base, CONFLICT_BRANCH, bot=True, fork=True)
