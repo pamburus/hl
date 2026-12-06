@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.12"
-# dependencies = []
+# dependencies = ["markdown-it-py==4.3.0"]
 # ///
 """Check that a pull request and its commit footers account for the same issues."""
 
@@ -14,6 +14,7 @@ from pathlib import Path
 
 from lib.cmd import output, warn
 from lib.git import fields
+from markdown_it import MarkdownIt
 
 ISSUE = re.compile(r"^Issue: (#(?:[1-9][0-9]*)|none)[ \t]*$", re.MULTILINE)
 CLOSING = re.compile(r"^Closes: (#[1-9][0-9]*)[ \t]*$", re.MULTILINE)
@@ -21,8 +22,20 @@ REFERENCES = re.compile(r"^Refs: (#[1-9][0-9]*(?:,[ \t]*#[1-9][0-9]*)*)[ \t]*$",
 TASK = re.compile(r"^[ \t]*[-*+] \[ \] (#[1-9][0-9]*):[ \t]*\S", re.MULTILINE)
 
 
+def without_fenced_blocks(body: str) -> str:
+    """Blank out the source lines belonging to Markdown code fences."""
+    body = body.replace("\r\n", "\n").replace("\r", "\n")
+    lines = body.split("\n")
+    for token in MarkdownIt().parse(body):
+        if token.type == "fence" and token.map is not None:
+            start, end = token.map
+            lines[start:end] = [""] * (end - start)
+    return "\n".join(lines)
+
+
 def validate(body: str, trailers: Iterable[str]) -> list[str]:
     """Return errors in the PR declaration, commit footers, or follow-up checklist."""
+    body = without_fenced_blocks(body)
     declared = set(ISSUE.findall(body))
     declared_closed = set(CLOSING.findall(body))
     declared.update(declared_closed)
@@ -58,7 +71,7 @@ def main() -> None:
     pr = event["pull_request"]
     revision_range = f"{pr['base']['sha']}..{pr['head']['sha']}"
     trailers = fields(output("git", "log", "-z", "--format=%(trailers:only,unfold)", revision_range))
-    errors = validate((pr["body"] or "").replace("\r\n", "\n"), trailers)
+    errors = validate(pr["body"] or "", trailers)
     for error in errors:
         warn(error)
     if errors:
