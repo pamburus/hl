@@ -7,6 +7,7 @@
 
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -14,13 +15,22 @@ from typing import TypedDict, cast
 
 from lib.cmd import SHOWN, UTF8, output, succeeds, try_output, warn
 
+WITHDRAWAL = "Withdrawn because the branch changed during publication. The branch was preserved."
 REPORT_LOCATION = "See the forward-merge workflow run summaries for later attempts."
+
+
+class Repository(TypedDict):
+    """The repository that owns a pull request's head branch."""
+
+    full_name: str
 
 
 class Head(TypedDict):
     """The commit GitHub selected as the pull request head."""
 
     sha: str
+    ref: str
+    repo: Repository | None
 
 
 class User(TypedDict):
@@ -37,6 +47,9 @@ class PullRequest(TypedDict):
     head: Head
     user: User
     auto_merge: object
+    state: str
+    merged_at: str | None
+    body: str | None
 
 
 def report(source: str, source_sha: str, target: str, run_url: str, diagnostics: Path) -> str:
@@ -79,6 +92,100 @@ def legacy_tracking_only(head: str, target: str, subject: str, bot_email: str) -
     return bool(commits) and not paths.rstrip("\n") and all(line == identity for line in commits)
 
 
+def branch_can_advance(branch: str, previous: str, head: str, source: str, target: str) -> bool:
+    """Keep independent work and allow migration of legacy empty reports."""
+    if not previous or succeeds("git", "merge-base", "--is-ancestor", previous, head):
+        return True
+    subject = f"Track conflicts merging {source} into {target}"
+    if legacy_tracking_only(previous, target, subject, os.environ["BOT_EMAIL"]):
+        return True
+    warn(f"::warning::{branch} contains work outside the source. See the run summary for the conflict.")
+    return False
+
+
+def conflict_drafts(repo: str, target: str, prefix: str) -> list[PullRequest]:
+    """Find this repository's current and historical conflict drafts for the branch pair."""
+    pages = cast(
+        "list[list[PullRequest]]",
+        json.loads(
+            output(
+                "gh",
+                "api",
+                "--paginate",
+                "--slurp",
+                "-X",
+                "GET",
+                f"repos/{repo}/pulls",
+                "-f",
+                f"base={target}",
+                "-f",
+                "state=all",
+                "-F",
+                "per_page=100",
+            )
+        ),
+    )
+    names = re.compile(rf"{re.escape(prefix)}(?:-[0-9]+-[0-9]+)?")
+    return [
+        pr
+        for page in pages
+        for pr in page
+        if (owner := pr["head"]["repo"]) and owner["full_name"] == repo and names.fullmatch(pr["head"]["ref"])
+    ]
+
+
+def editable_draft(repo: str, pr: PullRequest, previous: str) -> bool:
+    """Disarm an app draft and check that its fetched branch still matches."""
+    number = pr["number"]
+    if pr["user"]["login"] != os.environ["BOT_NAME"]:
+        warn(f"::warning::Tracking PR #{number} was not opened by the app.")
+        return False
+    if pr.get("auto_merge") is not None:
+        output("gh", "pr", "merge", str(number), "--repo", repo, "--disable-auto")
+    if not pr["draft"] or pr["head"]["sha"] != previous:
+        warn(f"::warning::Tracking PR #{number} is no longer an app draft at the fetched head.")
+        return False
+    return True
+
+
+def retired_drafts(drafts: list[PullRequest]) -> set[int]:
+    """Identify closed app PRs eligible to receive a supersession link."""
+    bot = os.environ["BOT_NAME"]
+    return {
+        pr["number"]
+        for pr in drafts
+        if pr["state"] == "closed" and pr["merged_at"] is None and pr["user"]["login"] == bot
+    }
+
+
+def app_comments(repo: str, number: int) -> set[str]:
+    """Read the publisher's earlier comments on this pull request."""
+    endpoint = f"repos/{repo}/issues/{number}/comments"
+    pages = json.loads(output("gh", "api", "--paginate", "--slurp", endpoint))
+    bot = os.environ["BOT_NAME"]
+    return {comment["body"] for page in pages for comment in page if comment["user"]["login"] == bot}
+
+
+def previous_incident(repo: str, retired: set[int]) -> int | None:
+    """Select the latest closed incident, skipping withdrawn publication attempts."""
+    return next(
+        (number for number in sorted(retired, reverse=True) if WITHDRAWAL not in app_comments(repo, number)), None
+    )
+
+
+def link_predecessor(repo: str, pr: PullRequest, retired: set[int]) -> None:
+    """Link back from the old PR once, including after a failed publication retry."""
+    if pr["user"]["login"] != os.environ["BOT_NAME"]:
+        return
+    references = re.findall(r"(?m)^Supersedes #([0-9]+)\.$", pr["body"] or "")
+    if len(references) != 1 or (number := int(references[0])) not in retired:
+        return
+    message = f"Superseded by #{pr['number']}."
+    comments = app_comments(repo, number)
+    if WITHDRAWAL not in comments and message not in comments:
+        output("gh", "api", "--method", "POST", f"repos/{repo}/issues/{number}/comments", "-f", f"body={message}")
+
+
 def create_draft(repo: str, branch: str, target: str, title: str, body: str) -> PullRequest:
     """Return the snapshot of the draft as GitHub created it, including the selected head."""
     result = subprocess.run(
@@ -111,69 +218,54 @@ def main() -> None:
     """Publish or refresh the draft for the workflow's branch pair."""
     source = os.environ["SOURCE"]
     target = os.environ["TARGET"]
-    branch = os.environ["CONFLICT_BRANCH"]
+    prefix = os.environ["CONFLICT_BRANCH_PREFIX"]
     repo = os.environ["REPO"]
     server = f"{os.environ['GITHUB_SERVER_URL']}/{repo}"
     workflow = os.environ["GITHUB_WORKFLOW_SHA"]
-    run_url = f"{server}/actions/runs/{os.environ['GITHUB_RUN_ID']}"
+    run_id = os.environ["GITHUB_RUN_ID"]
+    run_url = f"{server}/actions/runs/{run_id}"
     guidelines = f"{server}/blob/{workflow}/docs/guidelines/branches-and-versioning.md#fixes-for-released-lines"
     head = output("git", "rev-parse", f"refs/remotes/origin/{source}").rstrip()
-
-    # Qualify the head with its owner so a fork cannot stand in for the tracking draft.
-    owner = repo.split("/", 1)[0]
-    pulls = cast(
-        "list[PullRequest]",
-        json.loads(
-            output(
-                "gh",
-                "api",
-                "-X",
-                "GET",
-                f"repos/{repo}/pulls",
-                "-f",
-                "state=open",
-                "-f",
-                f"base={target}",
-                "-f",
-                f"head={owner}:{branch}",
-            )
-        ),
-    )
+    drafts = conflict_drafts(repo, target, prefix)
+    active = [pr for pr in drafts if pr["state"] == "open"]
+    if len(active) > 1:
+        warn("::warning::Multiple conflict PRs are open for this branch pair.")
+        return
+    branch = active[0]["head"]["ref"] if active else f"{prefix}-{run_id}-{os.environ['GITHUB_RUN_ATTEMPT']}"
+    if not active and any(pr["head"]["ref"] == branch for pr in drafts):
+        warn(f"::warning::{branch} already has a closed PR. Start a new workflow run to open a new draft.")
+        return
     previous = (try_output("git", "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{branch}") or "").rstrip()
-    if pulls:
-        pr = pulls[0]
-        number = pr["number"]
-        if pr["user"]["login"] != os.environ["BOT_NAME"]:
-            warn(f"::warning::Tracking PR #{number} was not opened by the app.")
+    retired = retired_drafts(drafts)
+    if active:
+        editable = editable_draft(repo, active[0], previous)
+        link_predecessor(repo, active[0], retired)
+        if not editable:
             return
-        if pr.get("auto_merge") is not None:
-            output("gh", "pr", "merge", str(number), "--repo", repo, "--disable-auto")
-        if not pr["draft"] or pr["head"]["sha"] != previous:
-            warn(f"::warning::Tracking PR #{number} is no longer an app draft at the fetched head.")
-            return
-    if previous and not succeeds("git", "merge-base", "--is-ancestor", previous, head):
-        subject = f"Track conflicts merging {source} into {target}"
-        if not legacy_tracking_only(previous, target, subject, os.environ["BOT_EMAIL"]):
-            warn(f"::warning::{branch} contains work outside the source. See the run summary for the conflict.")
-            return
+    if not branch_can_advance(branch, previous, head, source, target):
+        return
 
     if head != previous:
         ref = f"refs/heads/{branch}"
         output("git", "push", f"--force-with-lease={ref}:{previous}", "origin", f"{head}:{ref}")
-    if pulls:
+    if active:
         return
 
     conflict_report = report(source, head, target, run_url, Path(os.environ["RUNNER_TEMP"]) / "forward-merge-conflicts")
     body = description(conflict_report, source, target, guidelines)
+    if (predecessor := previous_incident(repo, retired)) is not None:
+        body = f"Supersedes #{predecessor}.\n\n{body}"
     created = create_draft(repo, branch, target, f"Resolve conflicts merging {source} into {target}", body)
     if created["head"]["sha"] != head:
         # A push can land after our lease check and before GitHub selects the PR head.
         number = created["number"]
-        output("gh", "pr", "close", str(number), "--repo", repo)
+        output("gh", "pr", "close", str(number), "--repo", repo, "--comment", WITHDRAWAL)
         warn(
             "::warning::Tracking branch changed during publication. "
             f"Closed tracking PR #{number} and preserved the branch."
         )
+        return
+    link_predecessor(repo, created, retired)
 
 
 if __name__ == "__main__":

@@ -20,7 +20,8 @@ from lib.git import isolated_env
 ROOT = Path(__file__).resolve().parent.parent
 BRANCH = "merge/stable-into-develop"
 REF = f"refs/heads/{BRANCH}"
-CONFLICT_BRANCH = "merge/conflict-stable-into-develop"
+CONFLICT_PREFIX = "merge/conflict-stable-into-develop"
+CONFLICT_BRANCH = f"{CONFLICT_PREFIX}-10-1"
 CONFLICT_REF = f"refs/heads/{CONFLICT_BRANCH}"
 BOT_EMAIL = "bot@example.org"
 PERSON_EMAIL = "person@example.org"
@@ -265,30 +266,21 @@ def mock_conflict(args: list[str]) -> None:
     cwd = Path.cwd()
     draft = cwd / "draft.md"
     match args:
-        case ["api", "-X", "GET", "repos/owner/test/pulls", *fields]:
-            branch = os.environ["CONFLICT_BRANCH"]
-            require(
-                f"head=owner:{branch}" in fields and "base=develop" in fields, "draft lookup must scope head and base"
-            )
+        case ["api", "--paginate", "--slurp", "-X", "GET", "repos/owner/test/pulls", *fields]:
+            require("base=develop" in fields and "state=all" in fields, "draft lookup must scope the base")
             pulls = []
             if draft.exists():
-                head = run("git", "--git-dir=remote.git", "rev-parse", f"refs/heads/{branch}", cwd=cwd)
-                pulls = [
-                    {
-                        "number": 2,
-                        "draft": os.environ.get("DRAFT_STATE", "draft") == "draft",
-                        "user": {"login": os.environ.get("DRAFT_AUTHOR", "test[bot]")},
-                        "head": {"sha": head},
-                        "auto_merge": None if os.environ.get("DRAFT_DISARMED") else {},
-                    }
-                ]
-            print(json.dumps(pulls))
+                branch = (cwd / "draft-branch").read_text(encoding="utf-8")
+                number = int((cwd / "draft-number").read_text(encoding="utf-8"))
+                pulls.append(conflict_pr(branch, number, state="open"))
+            closed = cwd / "closed-drafts.json"
+            print(json.dumps([json.loads(closed.read_text(encoding="utf-8")) if closed.exists() else [], pulls]))
         case ["api", "--method", "POST", "repos/owner/test/pulls", *fields]:
-            branch = os.environ["CONFLICT_BRANCH"]
+            branch = next(field.removeprefix("head=") for field in fields if field.startswith("head="))
             require(not draft.exists(), "publication must not create a second open draft")
             require(
-                {f"head={branch}", "base=develop", "draft=true", "body=@-"}.issubset(fields),
-                "draft publication must use the reserved conflict branch and the develop base",
+                {"base=develop", "draft=true", "body=@-"}.issubset(fields) and branch.startswith(f"{CONFLICT_PREFIX}-"),
+                "draft publication must use an incident branch and the develop base",
             )
             if (cwd / "fail-create").exists():
                 (cwd / "fail-create").unlink()
@@ -310,17 +302,68 @@ def mock_conflict(args: list[str]) -> None:
                 )
                 run("git", "push", "-q", "./remote.git", f"{head}:{ref}", cwd=cwd)
                 (cwd / "created-race-head").write_text(head, encoding="utf-8")
+            number = int(os.environ["GITHUB_RUN_ID"]) - 8
             draft.write_text(sys.stdin.read(), encoding="utf-8")
-            print(json.dumps({"number": 2, "head": {"sha": head}}))
-        case ["pr", "merge", "2", *options] if "--disable-auto" in options:
+            (cwd / "draft-branch").write_text(branch, encoding="utf-8")
+            (cwd / "draft-number").write_text(str(number), encoding="utf-8")
+            print(json.dumps(conflict_pr(branch, number, state="open")))
+        case ["pr", "merge", _, *options] if "--disable-auto" in options:
             (cwd / "draft-disarmed").touch()
             with draft.open("a", encoding="utf-8") as body:
                 body.write("\nMaintainer notes\n")
             race = cwd / "race-push"
             if race.exists():
                 run("git", "push", "-q", "./remote.git", f"{race.read_text(encoding='utf-8')}:{CONFLICT_REF}", cwd=cwd)
-        case ["pr", "close", "2", *options] if "--delete-branch" not in options:
+        case ["pr", "close", number, "--repo", "owner/test", "--comment", reason]:
+            branch = (cwd / "draft-branch").read_text(encoding="utf-8")
+            closed = cwd / "closed-drafts.json"
+            pulls = json.loads(closed.read_text(encoding="utf-8"))
+            pulls.append(conflict_pr(branch, int(number), state="closed"))
+            closed.write_text(json.dumps(pulls), encoding="utf-8")
+            (cwd / f"withdrawal-{number}").write_text(reason, encoding="utf-8")
             draft.rename(cwd / "withdrawn-draft.md")
+        case _:
+            mock_conflict_links(args)
+
+
+def conflict_pr(branch: str, number: int, *, state: str) -> dict[str, object]:
+    """Read a fixture pull request using the bare remote's current branch tip."""
+    cwd = Path.cwd()
+    head = run("git", "--git-dir=remote.git", "rev-parse", f"refs/heads/{branch}", cwd=cwd)
+    return {
+        "number": number,
+        "draft": os.environ.get("DRAFT_STATE", "draft") == "draft",
+        "user": {"login": os.environ.get("DRAFT_AUTHOR", "test[bot]")},
+        "head": {"sha": head, "ref": branch, "repo": {"full_name": "owner/test"}},
+        "auto_merge": None if os.environ.get("DRAFT_DISARMED") else {},
+        "state": state,
+        "merged_at": None,
+        "body": (cwd / "draft.md").read_text(encoding="utf-8"),
+    }
+
+
+def mock_conflict_links(args: list[str]) -> None:
+    """Serve the old draft's comments and allow a failed first attempt."""
+    comments = Path("superseded-comments.json")
+    match args:
+        case ["api", "--paginate", "--slurp", endpoint] if endpoint.startswith("repos/owner/test/issues/"):
+            number = endpoint.split("/")[4]
+            withdrawal = Path(f"withdrawal-{number}")
+            if withdrawal.exists():
+                print(json.dumps([[{"user": {"login": "test[bot]"}, "body": withdrawal.read_text(encoding="utf-8")}]]))
+            else:
+                require(number == "2", "only the prior incident or a withdrawn attempt may be read")
+                print(json.dumps([json.loads(comments.read_text(encoding="utf-8")) if comments.exists() else []]))
+        case ["api", "--method", "POST", "repos/owner/test/issues/2/comments", "-f", body]:
+            require(body == "body=Superseded by #9.", "the former draft must link to its replacement")
+            failure = Path("fail-link")
+            if failure.exists():
+                failure.unlink()
+                sys.exit(1)
+            require(not comments.exists(), "refresh must not duplicate a supersession link")
+            comments.write_text(
+                json.dumps([{"user": {"login": "test[bot]"}, "body": body.removeprefix("body=")}]), encoding="utf-8"
+            )
         case _:
             mock_publish(args)
 
@@ -491,7 +534,8 @@ def check_conflict_publication(repo: Repo) -> None:
     repo.git("add", "scripts")
     repo.commit("fixture workflow tools")
     repo.env.update(
-        CONFLICT_BRANCH=CONFLICT_BRANCH,
+        CONFLICT_BRANCH_PREFIX=CONFLICT_PREFIX,
+        GITHUB_RUN_ATTEMPT="1",
         GITHUB_SERVER_URL="https://example.org",
         GITHUB_RUN_ID="10",
         GITHUB_STEP_SUMMARY=str(repo.path / "summary"),
@@ -559,24 +603,32 @@ def check_conflict_ownership(repo: Repo, publish: str, tracking: str, report: st
 def check_legacy_migration(repo: Repo, publish: str, tracking: str) -> None:
     """Replace empty legacy reports while preserving commits that change files."""
     draft = repo.path / "draft.md"
+    draft_branch = repo.path / "draft-branch"
+    draft_branch.write_text(CONFLICT_PREFIX, encoding="utf-8")
+    original_head = repo.rev(tracking)
+    legacy_ref = f"refs/heads/{CONFLICT_PREFIX}"
+    legacy_tracking = f"origin/{CONFLICT_PREFIX}"
     repo.git("switch", "--detach", "origin/develop")
     subject = "Track conflicts merging stable into develop"
     path = repo.path / "Cargo.toml"
     path.write_text('version = "0.2.1"\n', encoding="utf-8")
     repo.git("add", path.name)
     repo.commit(subject)
-    repo.push(CONFLICT_REF)
+    repo.push(legacy_ref)
     nonempty = repo.rev()
     repo.bash(publish, GITHUB_RUN_ID="11", DRAFT_DISARMED="true")
-    require(repo.rev(tracking) == nonempty, "legacy report metadata must not authorize rewriting file changes")
+    require(repo.rev(legacy_tracking) == nonempty, "legacy report metadata must not authorize rewriting file changes")
 
     repo.git("switch", "--detach", "origin/develop")
     repo.commit(subject)
-    repo.push(CONFLICT_REF)
+    repo.push(legacy_ref)
     repo.bash(publish, GITHUB_RUN_ID="11")
-    require(repo.rev(tracking) == repo.rev("origin/stable"), "the old empty draft branch must migrate")
+    require(repo.rev(legacy_tracking) == repo.rev("origin/stable"), "the fixed-name draft must migrate in place")
     require(repo.exists("draft-disarmed"), "publication must disable auto-merge")
     require("Maintainer notes" in draft.read_text(encoding="utf-8"), "migration must preserve the edited description")
+
+    require(repo.rev(tracking) == original_head, "refresh must not move the separate incident branch")
+    draft_branch.write_text(CONFLICT_BRANCH, encoding="utf-8")
 
 
 def check_conflict_refresh(repo: Repo, publish: str, tracking: str) -> None:
@@ -617,18 +669,52 @@ def check_conflict_refresh(repo: Repo, publish: str, tracking: str) -> None:
     repo.push("develop", concurrent)
     repo.bash(publish, GITHUB_RUN_ID="15", DRAFT_DISARMED="true")
     require(repo.rev(tracking) == concurrent, "migration must preserve a resolution that already reached develop")
+    check_conflict_replacement(repo, publish, tracking, concurrent)
+
+
+def check_conflict_replacement(repo: Repo, publish: str, tracking: str, resolution: str) -> None:
+    """Keep closed branches and link a replacement draft in both directions."""
+    draft = repo.path / "draft.md"
+    list_drafts = "gh api --paginate --slurp -X GET repos/owner/test/pulls -f base=develop -f state=all"
+    pages = json.loads(repo.bash(list_drafts))
+    old = pages[1][0]
+    old["state"] = "closed"
+    fork = {**old, "number": 3, "head": {**old["head"], "repo": {"full_name": "fork/test"}}}
+    merged = {**old, "number": 4, "merged_at": "2026-01-01T00:00:00Z"}
+    repo.write("closed-drafts.json", [fork, merged, old])
     draft.rename(repo.path / "closed-draft.md")
-    repo.bash(publish, GITHUB_RUN_ID="16")
-    require(
-        not draft.exists() and repo.rev(tracking) == concurrent, "closed draft with maintainer work must stay closed"
-    )
 
     repo.touch("race-create")
-    branch = "merge/conflict-create-race"
-    repo.bash(publish, CONFLICT_BRANCH=branch, GITHUB_RUN_ID="17")
+    repo.bash(publish, GITHUB_RUN_ID="16")
+    branch = f"{CONFLICT_PREFIX}-16-1"
     require(not draft.exists() and repo.exists("withdrawn-draft.md"), "draft with a raced head must be withdrawn")
     created = (repo.path / "created-race-head").read_text(encoding="utf-8")
     require(repo.git("--git-dir=remote.git", "rev-parse", f"refs/heads/{branch}") == created, "preserve the raced head")
+    (repo.path / "race-create").unlink()
+
+    repo.touch("fail-link")
+    repo.bash(publish, GITHUB_RUN_ID="17", success=False)
+    replacement = f"origin/{CONFLICT_PREFIX}-17-1"
+    require(repo.rev(replacement) == repo.rev("origin/stable"), "replacement must get a fresh source-based branch")
+    require(repo.rev(tracking) == resolution, "replacement must preserve the retired branch")
+    require("Supersedes #2." in draft.read_text(encoding="utf-8"), "replacement must reference the former draft")
+    body = "Maintainer notes above the link.\n\n" + draft.read_text(encoding="utf-8")
+    draft.write_text(body, encoding="utf-8")
+    repo.git("switch", "--detach", replacement)
+    repo.email(PERSON_EMAIL)
+    repo.commit("maintainer work on the replacement")
+    maintainer = repo.rev()
+    repo.push(f"refs/heads/{CONFLICT_PREFIX}-17-1")
+    (repo.path / "draft-disarmed").unlink()
+    repo.touch("fail-link")
+    repo.bash(publish, success=False, GITHUB_RUN_ID="18")
+    require(repo.exists("draft-disarmed"), "auto-merge must be disabled even if the backlink request fails")
+    body += "\nMaintainer notes\n"
+    repo.bash(publish, GITHUB_RUN_ID="18", DRAFT_DISARMED="true")
+    require(repo.rev(replacement) == maintainer, "backlink repair must preserve commits")
+    require(draft.read_text(encoding="utf-8") == body, "backlink repair must preserve notes above the link")
+    require(repo.exists("superseded-comments.json"), "retry must backfill the link from the former draft")
+    repo.bash(publish, GITHUB_RUN_ID="19", DRAFT_DISARMED="true")
 
 
 def event(repo: Repo, head: str, base: str, branch: str, *, bot: bool = False, fork: bool = False) -> None:  # noqa: PLR0913 - event varies both actor and source repository

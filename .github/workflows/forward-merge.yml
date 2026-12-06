@@ -25,7 +25,7 @@ env:
   SOURCE: stable
   TARGET: develop
   BRANCH: merge/stable-into-develop
-  CONFLICT_BRANCH: merge/conflict-stable-into-develop
+  CONFLICT_BRANCH_PREFIX: merge/conflict-stable-into-develop
   BOT_NAME: missionis[bot]
   BOT_EMAIL: 234988995+missionis[bot]@users.noreply.github.com
 
