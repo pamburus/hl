@@ -19,17 +19,20 @@ permissions:
   actions: read
   pull-requests: write
 
-# Keeps two runs for one pull request from both creating the comment.
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event.workflow_run.head_repository.full_name }}-${{ github.event.workflow_run.head_branch }}
-
 defaults:
   run:
     shell: bash -euo pipefail {0}
 
 jobs:
   report:
-    if: github.event.workflow_run.event == 'pull_request'
+    # Only the performance workflow produces reports among the workflows named CI.
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.path == '.github/workflows/ci-perf-gate.yml'
+    # Only report-producing workflows enter the queue for a pull request.
+    concurrency:
+      group: >-
+        ${{ github.workflow }}-${{ github.event.workflow_run.head_repository.full_name }}-${{ github.event.workflow_run.head_branch }}
     runs-on: ubuntu-latest
 
     steps:

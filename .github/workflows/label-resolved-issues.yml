@@ -1,5 +1,5 @@
 ---
-name: Label resolved issues
+name: Issue / Resolution
 
 # Commits close issues with a `Closes: #N` footer, but GitHub acts on it only when the commit reaches master, which
 # happens with the next release. Until then, issues fixed on a release line stay open and look the same as unresolved
@@ -44,7 +44,7 @@ defaults:
 
 jobs:
   label:
-    name: Label resolved issues
+    name: Apply Resolved Labels
     # Events of a merged pull request leave the statuses as they are, and so do an edit that keeps the description and
     # the removal of another label.
     if: >-
@@ -57,10 +57,10 @@ jobs:
     # for a reopened issue, a closed pull request or an edited description carries a change that no later run knows.
     # The group is set on the job, so that a run skipped by the condition above takes no place in the queue.
     concurrency:
-      group: ${{ github.workflow }}
+      group: Label resolved issues
       queue: max
       cancel-in-progress: false
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

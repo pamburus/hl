@@ -1,5 +1,5 @@
 ---
-name: Regenerate Cap'n Proto bindings
+name: Code Generation
 
 # The generated Cap'n Proto bindings are checked in, and the code they contain is tied to both the
 # `capnpc` crate and the Cap'n Proto compiler that produced them — each records its version in the
@@ -23,8 +23,8 @@ permissions:
 
 jobs:
   regenerate:
-    name: Regenerate Cap'n Proto bindings
-    runs-on: ubuntu-latest
+    name: Cap'n Proto
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

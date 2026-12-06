@@ -1,4 +1,4 @@
-name: Update flake.lock
+name: Updates / Nix
 
 on:
   schedule:
@@ -6,9 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
-  pull-requests: write
-  actions: write
+  contents: read
 
 defaults:
   run:
@@ -16,8 +14,8 @@ defaults:
 
 jobs:
   update-lock:
-    name: Update flake.lock
-    runs-on: ubuntu-latest
+    name: Lock File
+    runs-on: ubuntu-24.04
     env:
       # Scheduled runs and manual runs on master update stable, which owns shared flake changes.
       # Manual runs on any other branch, such as release/*, update that branch.

@@ -1,5 +1,5 @@
 ---
-name: Forward Merge
+name: Merge / Forward
 
 # Changes on stable, the patch line of the latest release, reach develop through forward merges. This job makes the
 # merge with scripts/forward-merge.py on the branch merge/stable-into-develop, made from develop each time either line
@@ -7,7 +7,7 @@ name: Forward Merge
 # must.
 #
 # When Git reports conflicts that need a person, the job opens a tracking draft from the source commit.
-# A maintainer resolves conflicts on their own branch and opens a pull request for review.
+# A maintainer pushes the signed resolution to that draft and lands it after review.
 
 "on":
   push:
@@ -31,7 +31,7 @@ env:
 
 jobs:
   forward-merge:
-    name: Publish / Stable into Develop
+    name: "Stable → Develop"
     # A push of the job's own merge to the branch has nothing new for it.
     if: github.ref_name != 'merge/stable-into-develop' || github.actor != 'missionis[bot]'
     # A newer run replaces a pending one, which would make the same merge from older branches, but a running one
@@ -40,7 +40,7 @@ jobs:
     concurrency:
       group: Forward-merge stable into develop
       cancel-in-progress: false
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Generate GitHub App Token
         id: generate-token
@@ -176,7 +176,7 @@ jobs:
               cat "${tools}/errors"
               echo '```'
               echo
-              echo "Resolve the merge on a separate branch as [the guidelines](${GITHUB_SERVER_URL:?}/${GITHUB_REPOSITORY:?}/blob/${GITHUB_WORKFLOW_SHA:?}/docs/guidelines/branches-and-versioning.md#fixes-for-released-lines) describe, and open a maintainer-authored pull request."
+              echo "Resolve the merge on a separate branch as [the guidelines](${GITHUB_SERVER_URL:?}/${GITHUB_REPOSITORY:?}/blob/${GITHUB_WORKFLOW_SHA:?}/docs/guidelines/branches-and-versioning.md#fixes-for-released-lines) describe, and push the signed resolution to the conflict draft."
             } >> "${GITHUB_STEP_SUMMARY}"
             cp "${tools}/errors" "${RUNNER_TEMP:?}/forward-merge-conflicts"
             echo "conflict=true" >> "${GITHUB_OUTPUT}"
