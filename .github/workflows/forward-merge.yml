@@ -70,14 +70,19 @@ jobs:
             if [[ -n "${number}" ]]; then
               echo "cleanup=true" >> "${GITHUB_OUTPUT}"
             fi
-          # The work of a person on the branch, a merge or a fix on top of one, is kept while it has the current target,
-          # and made again once the target moves, as the job's own merge would be. Newer changes of the source wait
-          # until it lands, as the guidelines say.
-          elif git rev-parse --verify --quiet "origin/${BRANCH:?}" > /dev/null &&
-            [[ "$(git log -1 --format=%ce "origin/${BRANCH:?}")" != "${BOT_EMAIL:?}" ]] &&
-            git merge-base --is-ancestor "origin/${TARGET:?}" "origin/${BRANCH:?}"; then
-            echo "::notice::${BRANCH:?} has work of a person on the current ${TARGET:?}, so the pull request takes it as it is"
-            echo "pr=true" >> "${GITHUB_OUTPUT}"
+          elif head="$(git rev-parse --verify --quiet "origin/${BRANCH:?}^{commit}")"; then
+            # Commits already on either line survive a rebuild. Inspect the rest, including work below a bot tip.
+            committers="$(git log --format='<%ce>' "${head}" --not "origin/${SOURCE}" "origin/${TARGET}")"
+            if [[ -n "${committers}" ]] && grep -Fvxq -- "<${BOT_EMAIL:?}>" <<< "${committers}"; then
+              if ! git merge-base --is-ancestor "origin/${TARGET}" "${head}"; then
+                echo "::error::${BRANCH} has work of a person and ${TARGET} has moved. Rebuild the merge on the current ${TARGET}, preserve the manual changes, and push with --force-with-lease."
+                exit 1
+              fi
+              echo "::notice::${BRANCH} has work of a person on the current ${TARGET}, so the pull request takes it as it is"
+              echo "pr=true" >> "${GITHUB_OUTPUT}"
+            else
+              echo "merge=true" >> "${GITHUB_OUTPUT}"
+            fi
           else
             echo "merge=true" >> "${GITHUB_OUTPUT}"
           fi
@@ -99,8 +104,8 @@ jobs:
 
           if head="$(git rev-parse --verify --quiet "refs/remotes/origin/${BRANCH}^{commit}")"; then
             # A bot merge at the tip can have a person's commit below it.
-            committers="$(git log --format=%ce "origin/${TARGET:?}..${head}")"
-            if [[ -n "$committers" ]] && grep -Fvxq -- "${BOT_EMAIL:?}" <<< "$committers"; then
+            committers="$(git log --format='<%ce>' "origin/${TARGET:?}..${head}")"
+            if [[ -n "$committers" ]] && grep -Fvxq -- "<${BOT_EMAIL:?}>" <<< "$committers"; then
               echo "::warning::${BRANCH} has work of a person missing from ${TARGET}. Leaving pull request #${number} for a maintainer."
               exit 0
             fi
