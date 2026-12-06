@@ -83,19 +83,20 @@ Closes: #N
 
 This is a valid Conventional Commits footer and a GitHub closing keyword. Pull requests target the branches described in [Branches](branches-and-versioning.md#branches), so a closing keyword in a pull request description has no effect on GitHub's issue closure. The footer closes the issue when the release workflow fast-forwards `master` to a release that contains the commit, which is when the change becomes available to users.
 
-Use `Refs: #N` in a commit footer when the pull request advances issue N and leaves work to do. List multiple issues on separate footer lines or separate them with commas in a `Refs:` footer.
+Use `Closes: #N` when the pull request delivers the complete change that resolves issue N, even if verification has to wait until after merge or deployment. Keep that verification in the pull request checklist. For example, a pull request that completes a workflow migration can use `Closes: #N` and leave a checkbox for verifying the first run after merge.
+
+Use `Refs: #N` in a commit footer when the pull request advances issue N and resolving it requires a separate change tracked in a follow-up issue. List multiple issues on separate footer lines or separate them with commas in a `Refs:` footer.
 
 The following pull request requirements apply to human authors. CI skips issue-reference and follow-up validation for pull requests authored by GitHub bot accounts.
 
 In the pull request description, add a standalone `Closes: #N` line for each issue resolved by a commit and an `Issue: #N` line for each issue left open. Each declared issue needs a corresponding footer in at least one commit. For standalone work, add `Issue: none`.
 
-For every issue with a `Refs:` footer and no `Closes:` footer in the pull request, describe the remaining work in an unchecked Markdown checklist. Prefix each action with the issue number so CI can match it to the right issue.
+For every issue with a `Refs:` footer and no `Closes:` footer in the pull request, describe the remaining work in an unchecked Markdown checklist and link the follow-up issue that tracks each action. Prefix each action with the issue number so CI can match it to the right issue.
 
 ```markdown
 Issue: #123
 
-- [ ] #123: Verify the revised behavior on Windows
-- [ ] #123: Update the migration guide
+- [ ] #123: Add support for Windows (#456)
 ```
 
 For human-authored pull requests, CI checks the description and commit footers when either changes. Reviewers check that the listed actions cover the work that remains. When squash merging, preserve the issue footers in the final commit message.
