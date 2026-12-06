@@ -172,6 +172,23 @@ def crate_versions(root: Path, name: str) -> Versions:
     return members(metadata(root, name, deps=False))
 
 
+def display_path(path: str) -> str:
+    """Keep each path on one line and distinguish escaped names from literal ones."""
+    return path if path.isprintable() and not path.startswith(("'", '"')) else repr(path)
+
+
+def restore_command(tree: str, paths: list[str]) -> str:
+    """Build a shell command that restores exactly these paths in the index."""
+    args = ["git", "restore", "--staged", f"--source={tree}"]
+    specs = [f":(top,literal){path}" for path in paths]
+    if all(path.isprintable() for path in paths):
+        return shlex.join([*args, "--", *specs])
+    # Pass NUL-delimited pathspecs via printf's octal escapes so no control characters reach the terminal.
+    encoded = ["".join(f"\\0{byte:03o}" for byte in spec.encode(**UTF8)) for spec in specs]
+    feed = shlex.join(["printf", r"%b\0", *encoded])
+    return f"{feed} | {shlex.join([*args, '--pathspec-from-file=-', '--pathspec-file-nul'])}"
+
+
 def require_none(message: str, paths: list[str], after: str = "") -> None:
     """Fail with a message that asks for the files to be dealt with, one on each line, and then the text after them."""
     if paths:
@@ -348,20 +365,20 @@ def merge_trees(base: str, ours: str, theirs: str, label: str) -> tuple[str, lis
         # Such a conflict is of a kind that git only reports, or is about no file that has entries.
         conflicted = {entry.split("\t", 1)[1] for entry in entries}
         hidden = [
-            message.text
+            message.display_text()
             for message in messages
             if message.kind in REPORTED
             or (message.kind.startswith("CONFLICT") and not conflicted.intersection(message.paths))
         ]
         # Git found conflicts with no entries and no message about them, which it is not known to do.
         if hidden or (proc.returncode == 1 and not entries):
-            text = "".join(hidden or (message.text for message in messages)).rstrip()
+            text = "".join(hidden or (message.display_text() for message in messages)).rstrip()
             msg = f"git found conflicts that the script cannot leave in the index for a person:\n{text}"
             raise MergeConflictError(msg)
     finally:
         for ref in made:
             succeeds("git", "update-ref", "--no-deref", "-d", ref, refs[ref])
-    return tree, entries, "".join(message.text for message in messages)
+    return tree, entries, "".join(message.display_text() for message in messages)
 
 
 @dataclass(frozen=True)
@@ -371,6 +388,17 @@ class Message:
     paths: tuple[str, ...]
     kind: str
     text: str
+
+    def display_text(self) -> str:
+        """Show Git's message and list any ambiguous paths separately."""
+        if all(display_path(path) == path for path in self.paths):
+            return self.text
+        # Git gives the path names separately but does not give their positions in the message. Escape individual
+        # control characters in the prose and quote the structured paths without guessing where they appear.
+        body = self.text.removesuffix("\n")
+        safe = "".join(char if char.isprintable() else repr(char)[1:-1] for char in body)
+        paths = ", ".join(map(repr, self.paths))
+        return f"{safe}\n  paths: {paths}\n"
 
 
 def merge_output(text: str) -> tuple[str, list[str], list[Message]]:
@@ -462,7 +490,7 @@ def start(source: str, label: str) -> str:
     # was made meanwhile.
     tree, entries, messages = merge_trees(base, ours, theirs, label)
     message = "these ignored files are in the way of the merge, so it is not started; move them away:"
-    require_none(message, ignored_in_way(tree))
+    require_none(message, [display_path(path) for path in ignored_in_way(tree)])
     try:
         git("read-tree", "-m", "-u", head, tree)
     except MergeError as error:
@@ -549,11 +577,14 @@ def own_changes(tree: str) -> None:
     """
     other = fields(git("diff-index", "--cached", "--name-only", "-z", tree, "--", *OTHER))
     # A file that the merge added or changed is restored to the merge, not to the target, and the work tree keeps it.
-    # The paths are of the top of the work tree, and taken as they are, wherever the command runs.
-    specs = (f":(top,literal){path}" for path in other)
-    command = shlex.join(["git", "restore", "--staged", f"--source={tree}", "--", *specs])
-    message = "these files were staged while the merge ran, which the merge would take:"
-    require_none(message, other, f"restore them in the index, which keeps the work tree, with:\n  {command}")
+    if other:
+        command = restore_command(tree, other)
+        message = "these files were staged while the merge ran, which the merge would take:"
+        require_none(
+            message,
+            [display_path(path) for path in other],
+            f"restore them in the index, which keeps the work tree, with:\n  {command}",
+        )
 
 
 def replayable(package: Package) -> bool:
@@ -717,11 +748,11 @@ def moved(head: str) -> None:
 def resolve(started: str | None) -> Resolution:
     """Resolve the merge in progress, given the tree of the merge if this run started it."""
     if unresolved := [path for path in conflicts() if path != LOCK]:
-        msg = "resolve and add these files:" + "".join(f"\n  {path}" for path in unresolved)
+        msg = "resolve and add these files:" + "".join(f"\n  {display_path(path)}" for path in unresolved)
         raise MergeConflictError(msg)
     # The script adds its own changes of the manifests, which would add the changes of a person that are not added with
     # them. The lock file is replaced.
-    unstaged = fields(git("diff", "--name-only", "-z", "--", MANIFESTS))
+    unstaged = [display_path(path) for path in fields(git("diff", "--name-only", "-z", "--", MANIFESTS))]
     require_none("add or undo the changes of these files that are not added:", unstaged)
     # A merge of several commits at once, as `git merge` makes of several branches, would commit all of them, and only
     # the first is checked.

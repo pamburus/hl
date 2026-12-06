@@ -48,7 +48,7 @@ lines do over several forward merges.
 * a merge of a crate that the source removed: the merge removes it, with no version to check
 * a merge with a conflict in the code, in a file whose name has a carriage return, and a real one in `Cargo.toml`, run
   from a subdirectory: one that git refuses to apply shows no conflicts, one whose messages cannot be shown stays in
-  progress, and the script stops with the files to resolve, the carriage return kept, and the ways to go on, rerere
+  progress, and the script stops with the files to resolve, the carriage return escaped, and the ways to go on, rerere
   records the conflicts and applies a recorded resolution without adding it, the markers name the two sides,
   `--continue` refuses a change of a manifest that is not added, a target that moved, two sources, two merge bases and
   a target that moved right before the commit, which gives the ways to go on, a failed commit gives the same ways, and
@@ -75,7 +75,6 @@ It needs the crates.io index, as `cargo update --precise` does.
 import importlib.util
 import json
 import re
-import shlex
 import shutil
 import subprocess
 import sys
@@ -594,17 +593,36 @@ def check_message_conflict(repo: Repo, failures: list[str]) -> None:
     """Check a conflict that only git's messages tell, as of a directory one side renamed and the other added to."""
     case = "conflict in no file"
     head = repo.git("rev-parse", "HEAD").strip()
+    source = "backport-stable'"
+    repo.git("branch", source, "backport-stable")
     script = """if [ "$1" = merge-tree ]; then
     printf '%s\\0\\0' "$(real rev-parse HEAD^{tree})"
-    printf '1\\0a\\0CONFLICT (file location)\\0CONFLICT (file location): moved\\n\\0'
+    printf '1\\0\\n\\0CONFLICT (file location)\\0CONFLICT (file location): moved \\n\\n\\0'
+    quoted="'\\n'"
+    printf '1\\0%s\\0CONFLICT (file location)\\0' "$quoted"
+    printf 'CONFLICT (file location): moved %s\\n\\0' "$quoted"
+    printf '2\\0%s\\0%s\\0CONFLICT (rename/delete)\\0' "'a renamed" "'a"
+    printf "CONFLICT (rename/delete): 'a renamed to 'a renamed in %s.\\n\\0" "$6"
     exit 1
 fi
 real "$@"
 """
     with stand_in(repo, "git", script) as env:
-        proc = repo.merge("backport-stable", "--into", "develop", env=env)
+        proc = repo.merge(source, "--into", "develop", env=env)
+    repo.git("branch", "-D", source)
     check(failures, case, "the exit status", proc.returncode, 3)
-    check_error(failures, case, "in the index for a person:\nCONFLICT (file location): moved\n", proc)
+    check_error(
+        failures,
+        case,
+        "in the index for a person:\n"
+        "CONFLICT (file location): moved \\n\n"
+        "  paths: '\\n'\n"
+        "CONFLICT (file location): moved '\\n'\n"
+        "  paths: \"'\\\\n'\"\n"
+        f"CONFLICT (rename/delete): 'a renamed to 'a renamed in {MERGE_REFS.removeprefix('refs/')}{source}.\n"
+        '  paths: "\'a renamed", "\'a"\n',
+        proc,
+    )
     check_merging(repo, failures, case, expected=False)
     left = repo.git("for-each-ref", MERGE_REFS).strip()
     check(failures, case, "the refs left", left, "")
@@ -645,20 +663,20 @@ def check_late_staging(repo: Repo, failures: list[str]) -> None:
     # A source that adds a file, which is staged with a change as well, so that only the merge has it.
     source = "late-stable"
     repo.git("switch", "--quiet", "--create", source, "backport-stable")
-    repo.write("notes.txt", "source\n")
+    repo.write(ODD, "source\n")
     repo.commit("docs: add notes (#13)")
     repo.git("switch", "--quiet", "-")
     # Also one whose name only ends as that of a manifest.
-    script = """case " $* " in *" update --workspace "*)
-    echo "# staged" >> .gitignore; : > notes-Cargo.toml; echo "# staged" >> notes.txt
-    git add .gitignore notes-Cargo.toml notes.txt;;
+    script = f"""case " $* " in *" update --workspace "*)
+    echo "# staged" >> .gitignore; : > notes-Cargo.toml; echo "# staged" >> "{ODD}"
+    git add .gitignore notes-Cargo.toml "{ODD}";;
 esac
 real "$@"
 """
     with stand_in(repo, "cargo", script) as env:
         proc = repo.merge(source, "--into", "develop", env=env)
     check(failures, case, "the exit status", proc.returncode, 1)
-    files = ".gitignore\n  notes-Cargo.toml\n  notes.txt\n"
+    files = f".gitignore\n  {ODD!r}\n  notes-Cargo.toml\n"
     check_error(
         failures, case, f"these files were staged while the merge ran, which the merge would take:\n  {files}", proc
     )
@@ -666,29 +684,28 @@ real "$@"
     # The command that the error gives restores the files in the index to the merge, and the work tree keeps them, so
     # that --continue then commits the merge without them. It is run from a subdirectory, which has a file of the same
     # name as one of them.
-    found = re.search(r"with:\n  (git restore .*--source=([0-9a-f]+) .*)$", proc.stderr, re.MULTILINE)
-    if found is None:
-        failures.append(f"{case}: the error gives no command that restores the files to the merge")
+    found = re.search(r"with:\n  (.*git restore .*--source=([0-9a-f]+) .*)$", proc.stderr, re.MULTILINE)
+    if found is None or not found[1].isprintable():
+        failures.append(f"{case}: the error gives no printable command that restores the files to the merge")
     else:
         repo.write("src/.gitignore", "target\n")
         repo.git("add", "src/.gitignore")
-        # A command that fails leaves the files staged, which the check after it reports.
-        repo.run(*shlex.split(found[1]), cwd="src")
-        paths = (".gitignore", "notes-Cargo.toml", "notes.txt")
+        check(failures, case, "the restore exit status", repo.run("sh", "-c", found[1], cwd="src").returncode, 0)
+        paths = (".gitignore", "notes-Cargo.toml", ODD)
         staged = repo.git("diff", "--cached", "--name-only", found[2], "--", *paths)
         check(failures, case, "the files staged after the restore", staged, "")
-        kept = ["kept" if repo.read(path).endswith("# staged\n") else "lost" for path in (".gitignore", "notes.txt")]
+        kept = ["kept" if repo.read(path).endswith("# staged\n") else "lost" for path in (".gitignore", ODD)]
         check(failures, case, "the changes in the work tree after the restore", kept, ["kept", "kept"])
         proc = repo.merge(source, "--into", "develop", "--continue")
         check(failures, case, "the exit status after the restore", proc.returncode, 0)
-        committed = repo.git("show", "HEAD:.gitignore", "HEAD:notes.txt")
+        committed = repo.git("show", "HEAD:.gitignore", f"HEAD:{ODD}")
         check(failures, case, "the change in the merge", "taken" if "# staged" in committed else "left", "left")
-        check(failures, case, "the file that the source added", repo.git("show", "HEAD:notes.txt"), "source\n")
+        check(failures, case, "the file that the source added", repo.git("show", f"HEAD:{ODD}"), "source\n")
     if merging(repo):
         repo.git("merge", "--abort")
     repo.git("reset", "--quiet", "--hard", head)
     (repo.path / "notes-Cargo.toml").unlink(missing_ok=True)
-    (repo.path / "notes.txt").unlink(missing_ok=True)
+    (repo.path / ODD).unlink(missing_ok=True)
     repo.git("branch", "--quiet", "-D", source)
     # One staged while resolving makes its worktrees, before cargo runs, in a run that starts the merge and with
     # --continue, which a person's own changes staged before it do not stop: at the first worktree after resolving
@@ -1349,14 +1366,14 @@ def merge_conflict(repo: Repo, failures: list[str]) -> None:
     repo.git("config", "rerere.enabled", "true")
     proc = repo.merge("stable", "--into", "develop", cwd="src")
     check(failures, case, "the exit status", proc.returncode, 3)
-    # Git's own messages, as `git merge` shows them.
-    check_error(failures, case, "CONFLICT (content): Merge conflict in Cargo.toml", proc)
+    # Git's own messages also escape paths that would move the cursor.
+    check_error(failures, case, f"CONFLICT (add/add): Merge conflict in notes\\r.txt\n  paths: {ODD!r}\n", proc)
     check(
         failures,
         case,
         "the files to resolve",
         re.findall(r"^  ([^ \n]+)$", proc.stderr, re.MULTILINE),
-        ["Cargo.toml", ODD, "src/main.rs"],
+        ["Cargo.toml", repr(ODD), "src/main.rs"],
     )
     check_ways(failures, case, "the ways to go on", proc)
     check_odd_conflict(repo, failures, case)
