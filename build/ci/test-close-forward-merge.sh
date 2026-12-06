@@ -4,13 +4,16 @@ set -euo pipefail
 workflow="$(dirname "$0")/../../.github/workflows/forward-merge.yml"
 repo="$(mktemp -d)"
 trap 'rm -rf "$repo"' EXIT
-# Run the workflow's cleanup step with the same shell options as the runner.
+# Run the workflow steps with the same shell options as the runner.
 uv run --no-project --with pyyaml==6.0.3 python -c '
 import sys, yaml
 with open(sys.argv[1]) as workflow:
     steps = yaml.safe_load(workflow)["jobs"]["forward-merge"]["steps"]
-print(next(step["run"] for step in steps if step.get("id") == "cleanup"))
-' "$workflow" > "$repo/cleanup.sh"
+for step in steps:
+    if step.get("id") in ("check", "cleanup"):
+        with open(sys.argv[2] + "/" + step["id"] + ".sh", "w") as script:
+            print(step["run"], file=script)
+' "$workflow" "$repo"
 cd "$repo"
 git init -q
 git config user.name Bot
@@ -28,6 +31,7 @@ git commit -qm fix --allow-empty
 
 gh() {
   case "$2" in
+    list) echo 1 ;;
     view)
       if [[ "$*" == *'--json state '* ]]; then
         if [[ -f recreate ]]; then
@@ -45,7 +49,7 @@ gh() {
     merge) [[ "$*" == *' --disable-auto' ]] && touch disarmed ;;
     # Push directly to the remote, without refreshing the workflow's tracking ref.
     comment)
-      if [[ ! -f recreate ]]; then
+      if [[ ! -f recreate && ! -f no-race ]]; then
         [[ -f disarmed ]] || return 1
         git push -q ./remote.git "HEAD:$BRANCH"
       fi
@@ -78,3 +82,66 @@ rm disarmed recreate
 number=1 bash -euo pipefail cleanup.sh
 [[ -f disarmed && ! -e closed ]]
 [[ "$(git --git-dir=remote.git rev-parse "refs/heads/$BRANCH")" == "$(git rev-parse HEAD)" ]]
+
+# A human source commit belongs to the normal bot merge. Only work unique to the merge branch needs protection.
+git switch -qc source "origin/$TARGET"
+git config user.email 'person@example.org'
+git commit -qm source --allow-empty
+git push -q origin "HEAD:$SOURCE"
+git switch -qc candidate "origin/$TARGET"
+git config user.email "$BOT_EMAIL"
+git merge -q --no-ff -m merge source
+git push -qf origin "HEAD:$BRANCH"
+export BOT_NAME='test[bot]' GITHUB_OUTPUT="$repo/output"
+bash -euo pipefail check.sh
+grep -Fx 'merge=true' "$GITHUB_OUTPUT"
+
+git config user.email 'person@example.org'
+git commit -qm fix --allow-empty
+git push -q origin "HEAD:$BRANCH"
+: > "$GITHUB_OUTPUT"
+bash -euo pipefail check.sh
+grep -Fx 'pr=true' "$GITHUB_OUTPUT"
+
+git switch -qc target "origin/$TARGET"
+git commit -qm advance --allow-empty
+git push -q origin "HEAD:$TARGET"
+git switch -q candidate
+expect_manual_merge() {
+  : > "$GITHUB_OUTPUT"
+  if bash -euo pipefail check.sh > check.log; then
+    echo 'Expected the workflow to stop for a maintainer' >&2
+    exit 1
+  fi
+  grep -F "::error::" check.log
+  ! grep -Eq '^(pr|merge|cleanup)=true$' "$GITHUB_OUTPUT"
+}
+expect_manual_merge
+git config user.email "$BOT_EMAIL"
+git commit -qm follow-up --allow-empty
+git push -q origin "HEAD:$BRANCH"
+expect_manual_merge
+
+# Rebuilding the original bot merge is safe even after the target advances.
+git push -qf origin "HEAD~2:refs/heads/$BRANCH"
+: > "$GITHUB_OUTPUT"
+bash -euo pipefail check.sh
+grep -Fx 'merge=true' "$GITHUB_OUTPUT"
+
+# Git accepts an empty committer email on a manually amended merge.
+git switch -q --detach "origin/$BRANCH"
+git -c user.email='' commit -q --amend --no-edit
+git push -qf origin "HEAD:$BRANCH"
+expect_manual_merge
+
+# Cleanup must also keep the manual merge once the source lands independently.
+git switch -q target
+git merge -q --no-ff -m 'land source' source
+git push -q origin "HEAD:$TARGET"
+: > "$GITHUB_OUTPUT"
+bash -euo pipefail check.sh
+grep -Fx 'cleanup=true' "$GITHUB_OUTPUT"
+head="$(git rev-parse "origin/$BRANCH")"
+touch no-race
+number=1 bash -euo pipefail cleanup.sh
+[[ "$(git --git-dir=remote.git rev-parse "refs/heads/$BRANCH")" == "$head" ]]
