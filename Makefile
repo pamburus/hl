@@ -1,130 +1,22 @@
-# Common makefile helpers
-include build/make/common.mk
+# The recipes are in the justfile. Each target runs a just recipe, the one of its name unless a comment says otherwise,
+# so that make and just do the same, with the same tools.
 
 .DEFAULT_GOAL := build
-SHELL = /bin/bash
 
-# Local variables
-SCREENSHOT_SAMPLE = cafe.log
+RECIPES := build build-release ci check-schema install install-man-pages install-versioned test bench usage clean \
+	screenshots coverage skip-ignored no-skip-ignored platform
 
-# Exported variables
-export RUST_BACKTRACE=1
+.PHONY: $(RECIPES) fmt check-fmt help
 
-# The list of files that are intentionally ignored while being tracked
-ignored-tracked-files = .vscode/settings.json
+$(RECIPES):
+	@just $@
 
-## Build debug target
-.PHONY: build
-build: contrib-build
-	@cargo build --benches
+# Formats only the Rust code, as the other formatters need Nix or Docker.
+fmt:
+	@just fmt-rust
 
-## Run continuous integration tests
-.PHONY: ci
-ci: check-fmt check-schema test build
-	@cargo run -- --version
+check-fmt:
+	@just fmt-check
 
-## Run code formatting tests
-.PHONY: check-fmt
-check-fmt: contrib-build-nightly
-	@cargo +nightly fmt --all -- --check
-
-## Run schema validation tests
-.PHONY: check-schema
-check-schema: contrib-schema
-	@contrib/bin/setup.py run tombi lint
-	@taplo check
-	@taplo check --no-auto-config --schema "file://${PWD}/schema/json/theme.schema.json" src/testing/assets/themes/test.toml
-
-## Automatically format code
-.PHONY: fmt
-fmt: contrib-build-nightly
-	@cargo +nightly fmt --all
-
-## Build release target
-.PHONY: build-release
-build-release: contrib-build
-	@cargo build --release --locked
-
-## Install binary and man pages
-.PHONY: install
-install: contrib-build install-man-pages
-	@cargo install --path . --locked
-
-## Install man pages
-.PHONY: install-man-pages
-install-man-pages: ~/share/man/man1/hl.1
-	@echo $$(tput setaf 3)NOTE:$$(tput sgr0) ensure $$(tput setaf 2)~/share/man$$(tput sgr0) is added to $$(tput setaf 2)MANPATH$$(tput sgr0) environment variable
-
-~/share/man/man1/hl.1: contrib-build | ~/share/man/man1
-	cargo run --release --locked -- --config - --man-page >"$@"
-
-~/share/man/man1:
-	@mkdir -p "$@"
-
-## Install versioned binary
-.PHONY: install-versioned
-install-versioned: contrib-build
-	@cargo install --path . --locked
-	@cp ${HOME}/.cargo/bin/hl ${HOME}/.cargo/bin/$$(${HOME}/.cargo/bin/hl --version | tr ' ' '-')
-
-## Run tests
-.PHONY: test
-test: contrib-build
-	@cargo test --workspace
-
-## Run benchmarks
-.PHONY: bench
-bench: contrib-build
-	@cargo bench --workspace --locked
-
-## Show usage of the binary
-.PHONY: usage
-usage: build
-	@./target/debug/hl --config - --help
-
-## Clean build artifacts
-.PHONY: clean
-clean: contrib-build
-	@cargo clean
-
-## Create screenshots
-.PHONY: screenshots
-screenshots: build
-	@contrib/bin/screenshot.py light $(SCREENSHOT_SAMPLE)
-	@contrib/bin/screenshot.py dark $(SCREENSHOT_SAMPLE)
-
-## Collect coverage
-.PHONY: coverage
-coverage: contrib-coverage
-	@contrib/bin/setup.py coverage
-	@build/ci/coverage.py
-
-## Skip ignored tracked files
-.PHONY: skip-ignored
-skip-ignored:
-	@git update-index --skip-worktree $(ignored-tracked-files)
-
-## Undo skip-ignored
-.PHONY: no-skip-ignored
-no-skip-ignored:
-	@git update-index --no-skip-worktree $(ignored-tracked-files)
-
-.PHONY: contrib-build
-contrib-build:
-	@contrib/bin/setup.py build
-
-.PHONY: contrib-build-nightly
-contrib-build-nightly:
-	@contrib/bin/setup.py build-nightly
-
-.PHONY: contrib-coverage
-contrib-coverage:
-	@contrib/bin/setup.py coverage
-
-.PHONY: contrib-schema
-contrib-schema:
-	@contrib/bin/setup.py schema
-
-.PHONY: contrib-screenshots
-contrib-screenshots:
-	@contrib/bin/setup.py screenshots
+help:
+	@just --list

@@ -27,7 +27,7 @@ just fix
 
 [`test-lint-files.py`](test-lint-files.py) lists the files of a test repository, as the linters do, with `GIT_INDEX_FILE` set to the index of another repository, as a git hook can have it, and checks that the list leaves out the files that only the other index tracks. It also checks that the list leaves out the vendored files of `.specify/`, but not those of `.specify/memory/`, which the repository maintains. It is part of `just ci` (`just test-lint-files`), and the repository checks workflow runs it.
 
-[`test-setup-run.py`](test-setup-run.py) checks how [`contrib/bin/setup.py`](../contrib/bin/setup.py) runs a tool without installing it, how the just recipes install uv, and that the recipes that need Docker or Nix exit with status 69 without them, with fake commands in a temporary directory for PATH. It is part of `just ci` (`just test-setup-run`), and the repository checks workflow runs it.
+[`test-setup-run.py`](test-setup-run.py) checks how [`contrib/bin/setup.py`](../contrib/bin/setup.py) runs a tool without installing it, how the just recipes install uv, and that the recipes that need Docker or Nix exit with status 69 without them, with fake commands in a temporary directory for PATH. It is part of `just ci` (`just test-setup-run`), and the repository checks workflow runs it. With `--worktree`, it checks instead that setup in a linked worktree of a new git repository stores the tools in the main worktree, with git isolated from the configuration and the variables of the caller. That case runs with `just test-setup-worktree`, which `just ci` leaves out, since it makes a new git repository, and the repository checks workflow runs it.
 
 ## stress-test.py
 
@@ -190,7 +190,7 @@ git add <files>
 
 The script reads the versions and the locked packages of each line with `cargo metadata`, with all the features on, in temporary worktrees, and never parses `Cargo.toml` or `Cargo.lock` itself. Requires uv, cargo, cargo-edit, which `just bump` uses too, and git 2.40 or newer, for `git merge-tree --merge-base`.
 
-[`test-forward-merge.py`](test-forward-merge.py) runs the script on a repository with two release lines, in each of the cases above, and checks the result. It is part of `just ci` (`just test-forward-merge`), and the repository checks workflow runs it. It needs crates.io.
+[`test-forward-merge.py`](test-forward-merge.py) runs the script on a repository with two release lines, in each of the cases above, and checks the result. It runs with `just test-forward-merge`, which `just ci` leaves out because it takes minutes, and the repository checks workflow runs it. It needs crates.io.
 
 ## coverage-diff-analysis.py
 
@@ -308,7 +308,7 @@ just changes v0.36.3 v0.36.4
 
 git-cliff reads the authors from GitHub, starting at the end of the range. For an unpushed HEAD, `just changes` warns and renders the notes without GitHub author metadata. For another unpushed commit, it stops with an error.
 
-Requires uv, git-cliff, and git 2.34 or later with ssh-keygen, to sign a test merge. `just changes` also needs cargo and gh with a login. `just` installs the version of git-cliff that CI uses, from [`.github/tool-versions.json`](../.github/tool-versions.json), unless it is installed, and stops when another version comes first on PATH.
+Requires uv, git-cliff, and git 2.34 or later with ssh-keygen, to sign a test merge. `just changes` also needs cargo and gh with a login. `just` installs the version of git-cliff that CI uses, from [`.github/tool-versions.json`](../.github/tool-versions.json), and runs it ahead of any other version on PATH, as described in [Development Tools](../docs/guidelines/tooling.md#pinned-tools-in-the-recipes).
 
 ## label-resolved-issues.py and test-label-resolved-issues.py
 
