@@ -154,7 +154,7 @@ jobs:
 
       - name: Cache cargo set-version
         id: cargo-edit-cache
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cargo/bin/cargo-set-version
           # The versions file holds the version of cargo-edit, which the key needs before the tool is set up.
@@ -167,7 +167,7 @@ jobs:
           tool: cargo-edit
 
       - name: Cache the generated Git repository and Cargo dependencies
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ${{ runner.temp }}/forward-merge-fixture
@@ -278,7 +278,7 @@ jobs:
         uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
 
       - name: Cache Nix store
-        uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+        uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: hl
           authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
