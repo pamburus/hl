@@ -1,5 +1,6 @@
 """Running commands from the scripts."""
 
+import errno
 import io
 import shutil
 import subprocess
@@ -21,6 +22,8 @@ UTF8: Final = Text(encoding="utf-8", errors="surrogateescape")
 # UTF-8 for text shown to people, such as error messages, with the bytes that are not UTF-8 shown as escapes, which a
 # strict stdout can print, unlike surrogates.
 SHOWN: Final = Text(encoding="utf-8", errors="backslashreplace")
+# CreateProcess reports WinError 206 if the command line exceeds its length limit.
+WINERROR_COMMAND_LINE_TOO_LONG = 206
 
 
 def executable(name: str) -> Path:
@@ -87,6 +90,21 @@ def passes(*args: str | Path, cwd: Path, stdin: str | None = None, env: dict[str
     return (
         subprocess.run([str(arg) for arg in args], check=False, cwd=cwd, input=stdin, env=env, **UTF8).returncode == 0
     )
+
+
+def passes_file_batches(*args: str | Path, files: list[str], cwd: Path) -> bool:
+    """Run a command on every file, splitting the invocation if the OS rejects its argument list."""
+    try:
+        return passes(*args, *files, cwd=cwd)
+    except OSError as error:
+        too_long = error.errno == errno.E2BIG or getattr(error, "winerror", None) == WINERROR_COMMAND_LINE_TOO_LONG
+        if len(files) <= 1 or not too_long:
+            raise
+
+    middle = len(files) // 2
+    first = passes_file_batches(*args, files=files[:middle], cwd=cwd)
+    second = passes_file_batches(*args, files=files[middle:], cwd=cwd)
+    return first and second
 
 
 def succeeds(*args: str) -> bool:

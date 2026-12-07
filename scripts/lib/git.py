@@ -7,7 +7,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from lib.cmd import UTF8, output
+from lib.cmd import UTF8
 
 # Variables that a git hook sets, such as GIT_DIR or GIT_INDEX_FILE, which would point git at another repository, and
 # CLIFF_TIP, GITHUB_REPO, GITHUB_TOKEN or GIT_CLIFF__*, which change what git-cliff renders.
@@ -45,8 +45,15 @@ def own_files(root: Path, *pathspec: str) -> list[Path]:
     could point it at the index of another repository.
     """
     args = ("ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", *pathspec)
-    out = output("git", "-C", str(root), *args, env=env())
-    names = (name for name in fields(out) if not name.startswith(".specify/") or name.startswith(".specify/memory/"))
+    proc = subprocess.run(["git", "-C", str(root), *args], check=False, stdout=subprocess.PIPE, env=env())
+    if proc.returncode != 0:
+        sys.exit(proc.returncode)
+    # Text-mode capture translates carriage returns, which can be part of Git paths.
+    names = (
+        name
+        for name in fields(proc.stdout.decode(**UTF8))
+        if not name.startswith(".specify/") or name.startswith(".specify/memory/")
+    )
     return sorted(Path(name) for name in names if (root / name).is_file())
 
 

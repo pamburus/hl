@@ -55,7 +55,6 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
-          # The scripts have no dependencies, so there is nothing to cache.
           enable-cache: false
 
       - name: Install just
@@ -65,7 +64,7 @@ jobs:
 
       # The same recipe as `just ci`, which also checks the test theme against the schema of the checkout.
       - name: Validate TOML configs and themes with taplo and tombi
-        run: just check-schema
+        run: just check-schema test-check-toml
 
       - name: Install latest nightly
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
