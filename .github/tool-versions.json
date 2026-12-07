@@ -14,6 +14,11 @@
     "package": "git-cliff",
     "version": "2.12.0"
   },
+  "just": {
+    "datasource": "crate",
+    "package": "just",
+    "version": "1.59.0"
+  },
   "markdownlint-cli2": {
     "datasource": "npm",
     "package": "markdownlint-cli2",
