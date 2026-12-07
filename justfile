@@ -29,6 +29,21 @@ repository-state := shell('git rev-parse HEAD') / if shell('git status --porcela
 # Export repository state for the cargo build script
 export HL_BUILD_SRC_STATE := repository-state
 
+# The pinned tools that setup links into .tools/<os>/<arch>/bin come first for every recipe, before any other version
+# on PATH. The system and the machine have the names that just gives them, which setup gets from here too.
+export HL_TOOLS_PLATFORM := os() / arch()
+export PATH := justfile_directory() / ".tools" / HL_TOOLS_PLATFORM / "bin" + PATH_VAR_SEP + env("PATH")
+
+# The sample log that the screenshots show, `cafe.log` unless `SCREENSHOT_SAMPLE` names another
+screenshot-sample := env("SCREENSHOT_SAMPLE", "cafe.log")
+
+# The URI of the theme schema of the checkout, which taplo takes only as a URI, with each character of the path that a
+# URI or the shell reads escaped, so that a checkout path such as `hl #2` names the file
+theme-schema-uri := "file://" + (if os_family() == "windows" { "/" + replace(replace(replace(encode_uri_component(justfile_directory()), "%2F", "/"), "%5C", "/"), "%3A", ":") } else { replace(encode_uri_component(justfile_directory()), "%2F", "/") }) + "/schema/json/theme.schema.json"
+
+# The tracked files that are meant to be changed locally, which skip-ignored makes git skip
+ignored-tracked-files := ".vscode/settings.json"
+
 # Recipes
 
 # Default recipe, executed on `just` without arguments
@@ -38,11 +53,11 @@ default:
 
 [doc('Build the project in debug mode')]
 build: (setup "build")
-    cargo build
+    cargo build --benches
 
 [doc('Build the project in release mode')]
 build-release: (setup "build")
-    cargo build --release
+    cargo build --release --locked
 
 [doc('Run the application, example: `just run --help`')]
 run *args: build
@@ -146,8 +161,20 @@ clean:
     cargo clean
     @rm -f result*
 
+[doc('Make git skip the local changes of the tracked files that are meant to be changed locally')]
+skip-ignored:
+    @git update-index --skip-worktree {{ ignored-tracked-files }}
+
+[doc('Undo skip-ignored')]
+no-skip-ignored:
+    @git update-index --no-skip-worktree {{ ignored-tracked-files }}
+
+[doc('Print the system and the machine whose pinned tools the recipes run, such as macos/aarch64')]
+platform:
+    @echo {{ HL_TOOLS_PLATFORM }}
+
 [doc('Run the standard local CI checks')]
-ci: check test lint audit fmt-check check-schema check-tool-versions test-release-notes test-forward-merge test-label-resolved-issues test-check-pr-issues test-cargo-audit-fix test-lint-files test-retarget-prs test-setup-nightly test-setup-run
+ci: check test lint audit fmt-check check-schema check-tool-versions test-release-notes test-label-resolved-issues test-check-pr-issues test-cargo-audit-fix test-lint-files test-retarget-prs test-setup-nightly test-setup-run
     @echo "✅ All local CI checks passed"
 
 [doc('Dry-run Renovate against GitHub using the local config')]
@@ -166,7 +193,7 @@ test-release-notes: (setup "git-cliff")
     @scripts/test-release-notes.py
 
 [doc('Check the forward merges of release lines that scripts/forward-merge.py makes')]
-test-forward-merge: (setup "cargo-edit") (setup "jq")
+test-forward-merge: (setup "cargo-edit")
     @scripts/test-forward-merge-ci.py
 
 [doc('Check which issues scripts/label-resolved-issues.py takes the resolved label from')]
@@ -182,7 +209,7 @@ test-lint-files: check-uv
     @scripts/test-lint-files.py
 
 [doc('Check which pull requests the retargeting job closes or moves')]
-test-retarget-prs: (setup "jq")
+test-retarget-prs:
     @bash build/ci/test-retarget-prs.sh
 
 [doc('Check that formatting setup requires the plain nightly toolchain')]
@@ -192,6 +219,10 @@ test-setup-nightly: check-uv
 [doc('Check how setup runs tools without installing them, and its exit status when it cannot')]
 test-setup-run: check-uv
     @scripts/test-setup-run.py
+
+[doc('Check that setup in a linked worktree shares the tools of the main worktree, in a new git repository')]
+test-setup-worktree: check-uv
+    @scripts/test-setup-run.py --worktree
 
 [doc('Generate code coverage')]
 coverage: (setup "coverage")
@@ -212,6 +243,7 @@ check-tool-versions: check-uv
 [doc('Validate files against their schemas')]
 check-schema: (run-tool "tombi" ["lint"]) (setup "schema")
     taplo check
+    taplo check --no-auto-config --schema "{{ theme-schema-uri }}" src/testing/assets/themes/test.toml
 
 # Regenerates the checked-in Cap'n Proto bindings with the compiler pinned in `flake.lock`.
 #
@@ -236,7 +268,6 @@ install-versioned: install
 [doc('Install man pages')]
 [script]
 install-man-pages:
-    set -euo pipefail
     mkdir -p ~/share/man/man1
     cargo run --release --locked -- --config - --man-page >~/share/man/man1/hl.1.tmp
     mv -f ~/share/man/man1/hl.1.tmp ~/share/man/man1/hl.1
@@ -247,7 +278,7 @@ release type="patch": (setup "cargo-edit")
     gh workflow run -R pamburus/hl release.yml --ref $(git branch --show-current) --field release-type={{ type }}
 
 [doc('Show current version')]
-version: (setup "jq")
+version:
     @cargo read-manifest | jq -r .version
 
 [doc('Bump version')]
@@ -256,7 +287,7 @@ bump type="alpha": (setup "cargo-edit")
 
 [doc('List changes since the previous release, or in a range, example: `just changes v0.36.3 v0.36.4`')]
 [script]
-changes since="auto" until="HEAD": (setup ["git-cliff", "bat", "gh"])
+changes since="auto" until="HEAD": (setup ["git-cliff", "bat"])
     set -euo pipefail
     scripts/cliff-changes.py "{{ since }}" "{{ until }}" | bat -l md --paging=never
 
@@ -266,8 +297,8 @@ previous-tag:
 
 [doc('Create screenshots')]
 screenshots: (setup "screenshots") build
-    @contrib/bin/screenshot.py light cafe.log
-    @contrib/bin/screenshot.py dark cafe.log
+    @contrib/bin/screenshot.py light {{ quote(screenshot-sample) }}
+    @contrib/bin/screenshot.py dark {{ quote(screenshot-sample) }}
 
 [doc('Nix-specific commands (require Nix to be installed)')]
 nix-dev: (need "nix" "https://nixos.org/download")
