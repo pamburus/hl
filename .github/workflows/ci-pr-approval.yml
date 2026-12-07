@@ -28,6 +28,27 @@ jobs:
       group: ${{ github.workflow_ref }}-pr-${{ github.event.pull_request.number }}-${{ github.sha }}
 
     steps:
+      - name: Confirm approval still applies
+        if: github.run_attempt != '1'
+        run: |
+          current=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER")
+          if jq -e --arg head "$PR_HEAD" --arg base "$PR_BASE" '
+            .state == "open" and .head.sha == $head and .base.ref == "develop" and .base.sha == $base
+          ' <<< "$current" >/dev/null; then
+            exit 0
+          fi
+
+          # Give the retarget workflow time to cancel this attempt. A rerun of
+          # an obsolete event must never reach the approval policy.
+          sleep 30
+          echo '::error::Update the PR branch or submit a new review to run approval on the current develop base and head.'
+          exit 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
