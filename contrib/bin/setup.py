@@ -9,17 +9,28 @@ It exits with EX_UNAVAILABLE when it finds no way to install or run a tool, so t
 failure of the tool itself.
 """
 
+import contextlib
+import functools
 import json
+import os
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
+import time
+import uuid
 from collections.abc import Callable
 from pathlib import Path
 from typing import NoReturn
 
+ROOT = Path(__file__).absolute().parent.parent.parent
+
 # The versions of the tools, which CI sets up too.
-TOOL_VERSIONS = Path(__file__).absolute().parent.parent.parent / ".github" / "tool-versions.json"
+TOOL_VERSIONS = ROOT / ".github" / "tool-versions.json"
+
+# How long a temporary directory of an install may stay in the store before setup takes it for one left by a crash.
+STALE_SECONDS = 24 * 60 * 60
 
 
 def tool_version(tool: str) -> str:
@@ -88,47 +99,21 @@ def please_install(tool: str, see: str | None = None) -> NoReturn:
     sys.exit(EX_UNAVAILABLE)
 
 
-def install(tool: str) -> bool:
-    """Install a tool with the first of brew, apt-get, yum, pacman and scoop found, and return whether there was one."""
-    managers = [
-        ("brew", ["brew", "install"]),
-        ("apt-get", ["sudo", "apt-get", "install"]),
-        ("yum", ["sudo", "yum", "install"]),
-        ("pacman", ["sudo", "pacman", "-S"]),
-        ("scoop", ["scoop", "install"]),
-    ]
-    for manager, command in managers:
-        if found(manager):
-            run(*command, tool)
-            return True
-    return False
-
-
-def setup_jq() -> None:
-    """Install jq."""
-    if not found("jq") and not install("jq"):
-        please_install("jq", "https://jqlang.org/download/")
-
-
 def setup_termframe() -> None:
-    """Install termframe."""
-    if found("termframe"):
-        return
-    if found("brew"):
-        run("brew", "tap", "pamburus/homebrew-tap")
-        run("brew", "install", "termframe")
-    else:
-        binstall_github("pamburus/termframe", "termframe", tool_version("termframe"))
+    """Install the version of termframe that the versions file pins, from its repository on GitHub.
 
-
-def binstall_github(repo: str, crate: str, version: str) -> None:
-    """Install the binary of a version of a crate that is not on crates.io from its repository on GitHub.
-
-    cargo-binstall takes the version from the manifest of the default branch, which may not be released yet, unless
-    the version is given, so it always is.
+    It is not on crates.io. cargo-binstall takes the version from the manifest of the default branch, which may not be
+    released yet, unless the version is given, so it always is.
     """
-    binstall(
-        "--git", f"https://github.com/{repo}", f"{crate}@{version}", "--no-confirm", "--disable-strategies", "compile"
+    pinned = tool_version("termframe")
+    stored(
+        "termframe",
+        pinned,
+        "--git",
+        "https://github.com/pamburus/termframe",
+        f"termframe@{pinned}",
+        "--disable-strategies",
+        "compile",
     )
 
 
@@ -153,35 +138,30 @@ def setup_cargo_nightly() -> None:
 
 
 def setup_cargo_binstall() -> None:
-    """Install cargo-binstall."""
+    """Install cargo-binstall with cargo, unless it is found."""
     if found("cargo-binstall"):
-        pass
-    elif found("scoop"):
-        run("scoop", "install", "cargo-binstall")
-    elif found("cargo"):
-        run("cargo", "install", "cargo-binstall", "--locked")
-    else:
+        return
+    if not found("cargo"):
         please_install("cargo-binstall")
+    run("cargo", "install", "cargo-binstall", "--locked")
 
 
 def binstall(*args: str) -> None:
-    """Install a crate with cargo-binstall."""
+    """Install a crate with cargo-binstall, without asking."""
     setup_cargo_binstall()
-    run("cargo", "binstall", *args)
+    run("cargo", "binstall", *args, "--no-confirm")
 
 
 def setup_cargo_edit() -> None:
     """Install the version of cargo-edit that CI uses, unless it is installed."""
     pinned = tool_version("cargo-edit")
-    binstall_pinned(
-        "cargo-set-version", pinned, f"cargo-edit@{pinned}", "--locked", "--no-confirm", probe=("cargo", "set-version")
-    )
+    stored("cargo-set-version", pinned, f"cargo-edit@{pinned}", "--locked", subcommand="set-version")
 
 
 def setup_rustfilt() -> None:
-    """Install the version of rustfilt that CI uses, unless it is installed."""
+    """Install the version of rustfilt that CI uses."""
     pinned = tool_version("rustfilt")
-    binstall_pinned("rustfilt", pinned, f"rustfilt@{pinned}", "--locked", "--no-confirm")
+    stored("rustfilt", pinned, f"rustfilt@{pinned}", "--locked")
 
 
 def setup_rustup() -> None:
@@ -216,9 +196,7 @@ def setup_clippy() -> None:
 def setup_cargo_audit() -> None:
     """Install the version of cargo-audit that the security update workflow uses, unless it is installed."""
     pinned = tool_version("cargo-audit")
-    binstall_pinned(
-        "cargo-audit", pinned, f"cargo-audit@{pinned}", "--locked", "--no-confirm", probe=("cargo", "audit")
-    )
+    stored("cargo-audit", pinned, f"cargo-audit@{pinned}", "--locked", subcommand="audit")
 
 
 def setup_cargo_outdated() -> None:
@@ -230,7 +208,6 @@ def setup_cargo_outdated() -> None:
 def setup_coverage_tools() -> None:
     """Install the tools of build/ci/coverage.sh."""
     setup_rustfilt()
-    setup_jq()
     setup_llvm_profdata()
 
 
@@ -247,44 +224,158 @@ def has_version(probe: tuple[str, ...], version: str) -> bool:
             return False
 
 
-def binstall_pinned(command: str, version: str, *args: str, probe: tuple[str, ...] = ()) -> None:
-    """Install a command at a version with cargo-binstall, unless the command found on PATH has that version.
+@functools.cache
+def platform_dir() -> Path:
+    """Return the directory of the tools of this system and machine, relative to a worktree.
 
-    The probe is how the recipes run the command, such as `cargo audit` for cargo-audit, and the command itself if it
-    is not given. If another version still comes first after that, which cargo-binstall cannot change, it exits with
-    EX_UNAVAILABLE, so that a recipe does not run a version other than the one CI uses.
+    The justfile names them, as `<system>/<machine>`, so that checkouts on several systems, such as Windows and WSL, may
+    share a worktree, each with its own binaries. Its recipes give the name in HL_TOOLS_PLATFORM, since they put the
+    tools directory of that name first on PATH, and setup asks `just platform` for it when it runs on its own.
     """
-    probe = probe or (command,)
+    name = os.environ.get("HL_TOOLS_PLATFORM")
+    if name is None:
+        if not found("just"):
+            binstall(f"just@{tool_version('just')}", "--locked")
+        # The state of the repository, which the justfile exports for builds, needs git, which the platform does not.
+        justfile = str(ROOT / "justfile")
+        name = output("just", "--justfile", justfile, "--set", "repository-state", "none", "platform").strip()
+    return Path(".tools", *name.split("/"))
+
+
+@functools.cache
+def tools_bin() -> Path:
+    """Return the directory of the pinned tools that the justfile puts first on PATH for its recipes.
+
+    HL_TOOLS_BIN and HL_TOOLS_STORE move it and the store, so that a test does not touch those of the repository.
+    """
+    if (tools := os.environ.get("HL_TOOLS_BIN")) is not None:
+        return Path(tools)
+    return ROOT / platform_dir() / "bin"
+
+
+def store_dir() -> Path:
+    """Return the store of the pinned tools: HL_TOOLS_STORE, or `share` in the platform's tools of the main worktree.
+
+    All worktrees share the main worktree, which `git worktree list` names first. A bare repository has none, and a
+    checkout without git is on its own, so each of them keeps the store in its own tools directory. A checkout without
+    git is told by the missing `.git` at its top, since git would find a repository that holds the checkout.
+    """
+    if (store := os.environ.get("HL_TOOLS_STORE")) is not None:
+        return Path(store)
+    first: list[str] = []
+    if (ROOT / ".git").exists() and (git := shutil.which("git")) is not None:
+        # The variables that select a repository, which a hook of another repository may set, are left out, so that git
+        # looks at this checkout.
+        local = subprocess.run([git, "rev-parse", "--local-env-vars"], check=False, capture_output=True, text=True)
+        env = {name: value for name, value in os.environ.items() if name not in local.stdout.split()}
+        # The output is decoded after it is read, since reading text would turn a carriage return in a path into a
+        # newline.
+        proc = subprocess.run(
+            [git, "-C", str(ROOT), "worktree", "list", "--porcelain", "-z"],
+            check=False,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+        )
+        # With -z, the fields end with NUL, which no path holds, and an empty field ends a worktree.
+        if proc.returncode == 0:
+            first = proc.stdout.decode("utf-8", "surrogateescape").split("\0\0", 1)[0].split("\0")
+    shared = bool(first) and first[0].startswith("worktree ") and "bare" not in first[1:]
+    return (Path(first[0].removeprefix("worktree ")) if shared else ROOT) / platform_dir() / "share"
+
+
+def stored(command: str, version: str, *args: str, subcommand: str | None = None) -> None:
+    """Install a tool at a version into the store, unless it is there, and link it into the tools directory.
+
+    Nothing is done when the command that comes first on PATH, which is the tools directory in the recipes, already has
+    that version, such as one that CI installs. A cargo subcommand is run as cargo runs it, which looks it up on PATH,
+    or in the bin directory of cargo first when that is not on PATH.
+
+    The store holds a directory for each version in a directory for each tool, which never changes once it exists, so
+    that each version is downloaded once for all worktrees and reading it needs no lock. cargo-binstall installs into a
+    temporary directory next to it, which is renamed to the version directory once the tool prints that version, so
+    that another process sees either no version directory or a complete one. When another process renamed its own
+    first, that one is used.
+    """
+    probe = ("cargo", subcommand) if subcommand else (command,)
     if has_version(probe, version):
         return
-    binstall(*args)
+    store = store_dir()
+    target = store / command / version
+    if not target.is_dir():
+        target.parent.mkdir(parents=True, exist_ok=True)
+        ignore_all(store)
+        remove_stale(target.parent)
+        tmp = Path(tempfile.mkdtemp(prefix=".tmp-", dir=target.parent))
+        binstall("--root", str(tmp), "--no-track", *args)
+        installed = shutil.which(command, path=tmp / "bin")
+        if installed is None or not has_version((installed, *probe[1:]), version):
+            shutil.rmtree(tmp, ignore_errors=True)
+            print(f"The {command} that cargo-binstall installed does not print version {version}, which CI uses")
+            sys.exit(EX_UNAVAILABLE)
+        try:
+            tmp.rename(target)
+        except OSError:
+            if not target.is_dir():
+                raise
+            shutil.rmtree(tmp, ignore_errors=True)
+    link_tools(target / "bin")
     if not has_version(probe, version):
-        print(f"{shutil.which(command) or command} comes first on PATH and is not {command} {version}, which CI uses")
-        print("Please remove it, or put the bin directory of cargo first on PATH")
+        print(f"{command} {version}, which CI uses, is in {tools_bin()}, but `{' '.join(probe)}` does not run it")
+        print(f"Please put {tools_bin()} first on PATH, as the recipes do")
         sys.exit(EX_UNAVAILABLE)
 
 
+def remove_stale(tool: Path) -> None:
+    """Remove the temporary directories of installs that a crash left in the store of a tool, never a version."""
+    for tmp in tool.glob(".tmp-*"):
+        with contextlib.suppress(FileNotFoundError):
+            if time.time() - tmp.stat().st_mtime > STALE_SECONDS:
+                shutil.rmtree(tmp, ignore_errors=True)
+
+
+def ignore_all(directory: Path) -> None:
+    """Make git ignore a directory of tools, even when the worktree is on a branch whose .gitignore does not name it."""
+    if not (ignore := directory / ".gitignore").exists():
+        ignore.write_text("*\n", encoding="utf-8")
+
+
+def link_tools(bin_dir: Path) -> None:
+    """Link each file of a bin directory of the store into the tools directory, replacing a link to another version.
+
+    A hard link works on Windows too; a copy is made when the store is on another volume. The new link is made under a
+    temporary name and renamed over the old one, so that a recipe never finds the tool missing.
+    """
+    tools = tools_bin()
+    tools.mkdir(parents=True, exist_ok=True)
+    ignore_all(tools)
+    for source in bin_dir.iterdir():
+        link = tools / source.name
+        if link.exists() and link.samefile(source):
+            continue
+        tmp = tools / f".{source.name}.{uuid.uuid4().hex}.tmp"
+        try:
+            tmp.hardlink_to(source)
+        except OSError:
+            shutil.copy2(source, tmp)
+        tmp.replace(link)
+
+
 def setup_taplo() -> None:
-    """Install the version of taplo that CI uses, unless it is installed."""
+    """Install the version of taplo that CI uses."""
     pinned = tool_version("taplo")
-    binstall_pinned("taplo", pinned, f"taplo-cli@{pinned}", "--locked", "--features=lsp", "--no-confirm")
-
-
-def setup_gh() -> None:
-    """Install gh."""
-    if not found("gh") and not install("gh"):
-        please_install("gh")
+    stored("taplo", pinned, f"taplo-cli@{pinned}", "--locked", "--features=lsp")
 
 
 def setup_git_cliff() -> None:
-    """Install the version of git-cliff that CI and the release workflow use, unless it is installed."""
+    """Install the version of git-cliff that CI and the release workflow use."""
     pinned = tool_version("git-cliff")
-    binstall_pinned("git-cliff", pinned, f"git-cliff@{pinned}", "--locked", "--no-confirm")
+    stored("git-cliff", pinned, f"git-cliff@{pinned}", "--locked")
 
 
 def setup_bat() -> None:
-    """Install bat."""
-    if not found("bat") and not install("bat"):
+    """Install bat with cargo-binstall, unless it is found."""
+    if not found("bat"):
         binstall("bat", "--locked")
 
 
@@ -296,9 +387,7 @@ SETUPS: dict[str, Callable[[], None]] = {
     "cargo-edit": setup_cargo_edit,
     "clippy": setup_clippy,
     "coverage": setup_coverage_tools,
-    "gh": setup_gh,
     "git-cliff": setup_git_cliff,
-    "jq": setup_jq,
     "outdated": setup_cargo_outdated,
     "schema": setup_taplo,
     "screenshots": setup_termframe,
