@@ -1,0 +1,6 @@
+name: Forward merge composite pin fixture
+description: A composite action used by the forward merge fixture
+runs:
+  using: composite
+  steps:
+    - uses: "example/composite@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" # v1

@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.12"
-# dependencies = []
+# dependencies = ["packaging==26.4", "pyyaml==6.0.3", "semver==3.1.0", "types-pyyaml==6.0.12.20250915"]
 # ///
 """Checks scripts/forward-merge.py on a repository with two release lines, `stable` and `develop`.
 
@@ -15,6 +15,8 @@ lines do over several forward merges.
   dependency that `stable` updated, but not a crate of the workspace that `stable` bumped, whose version becomes the
   next pre-release of the higher of its versions on the two lines, nor one that inherits the version of the release,
   which is bumped with it once; the merge runs with the variables that git sets for a hook
+* competing dependency updates in the manifest, lock file, workflow, composite action, Python script and tool
+  registry: each supported pin is resolved independently, and a mix of resolved and ambiguous pins still needs review
 * the same merge into a line of the same minor: the script refuses it, and changes nothing; `--continue` refuses such
   a merge that `git merge` started too, and keeps the lock file that a person resolved
 * the same merge into a line of a newer minor at a release, which has the versions of all the crates at least as high:
@@ -113,6 +115,13 @@ DIFFERENT = (
 )
 # The manifest of a crate that the release depends on through git.
 DEPENDENCY = (HERE / "test-forward-merge-dep.toml").read_text(**UTF8)
+PIN_WORKFLOW = ".github/workflows/pins.yml"
+PIN_TOOLS = ".github/tool-versions.json"
+PIN_COMPOSITE = ".github/actions/fixture/action.yml"
+PIN_SCRIPT = "scripts/pin-fixture.py"
+PIN_REPLACEMENT_JOB = ".github/workflows/replacement.yml"
+PIN_REPLACEMENT_MATRIX = ".github/workflows/matrix-replacement.yml"
+PIN_LOOKALIKE = "unrelated/Cargo.toml"
 
 
 class StopError(Exception):
@@ -972,6 +981,9 @@ def merge_update(repo: Repo, failures: list[str]) -> None:
     hook = {"GIT_DIR": str(repo.path / ".git"), "GIT_INDEX_FILE": str(repo.path / ".git" / "index")}
     proc = repo.merged(case, "stable", "--into", "develop", env=hook)
     check(failures, case, "the version", repo.version(), "0.37.0-alpha.44")
+    requirements = repo.read("Cargo.toml")
+    for name, version in (("itoa", "1.0.11"), ("hex", "0.4"), ("fnv", "=1.0.6")):
+        check(failures, case, f"the {name} requirement", f'{name} = "{version}"' in requirements, expected=True)
     locked = repo.locked()
     for name, version in {
         "itoa": "1.0.11",
@@ -1359,6 +1371,249 @@ def merge_ci(repo: Repo, failures: list[str]) -> None:
     repo.git("merge", "--quiet", "--ff-only", "merge-2")
 
 
+def write_context_fixtures(repo: Repo, workflow: str) -> None:
+    """Prepare identical paths which later change outside a pin's identity."""
+    repo.write(PIN_REPLACEMENT_JOB, workflow)
+    repo.write(PIN_REPLACEMENT_MATRIX, workflow)
+    (repo.path / PIN_LOOKALIKE).parent.mkdir()
+    repo.write(PIN_LOOKALIKE, (HERE / "fixtures" / "forward-merge-lookalike.toml").read_text(**UTF8))
+
+
+def merge_pins(repo: Repo, failures: list[str]) -> None:
+    """Resolve adjacent pins with winners on both branches and retain a mixed merge for review."""
+    base = repo.git("merge-base", "stable", "develop").strip()
+    repo.git("switch", "--quiet", "--create", "pins-base", base)
+    (repo.path / PIN_WORKFLOW).parent.mkdir(parents=True, exist_ok=True)
+    original = (HERE / "fixtures" / "forward-merge-pins.yml").read_text(**UTF8)
+    repo.write(PIN_WORKFLOW, original)
+    write_context_fixtures(repo, original)
+    tool_versions = (HERE / "fixtures" / "forward-merge-tool-versions.json").read_text(**UTF8)
+    repo.write(PIN_TOOLS, tool_versions)
+    (repo.path / PIN_COMPOSITE).parent.mkdir(parents=True)
+    composite = (HERE / "fixtures" / "forward-merge-action.yml").read_text(**UTF8)
+    repo.write(PIN_COMPOSITE, composite)
+    (repo.path / PIN_SCRIPT).parent.mkdir(exist_ok=True)
+    python = (HERE / "fixtures" / "forward-merge-script.py.txt").read_text(**UTF8)
+    (repo.path / PIN_SCRIPT).write_bytes(python.replace("\n", "\r\n").encode(**UTF8))
+    (repo.path / PIN_SCRIPT).chmod(0o755)
+    repo.commit("add base action pins")
+
+    for branch, start_at, sha, versions in (
+        ("pins-stable", "stable", "b", ("1.10.0", "1.2.0", "2.0.0-rc.2")),
+        ("pins-develop", "develop", "c", ("1.2.0", "1.10.0", "2.0.0-rc.10")),
+    ):
+        repo.git("switch", "--quiet", "--create", branch, start_at)
+        repo.git("merge", "--quiet", "--no-ff", "--no-edit", "pins-base")
+        text = original
+        for name, before, after in zip(
+            ("source", "target", "prerelease"), ("1.1.0", "1.1.0", "2.0.0-rc.1"), versions, strict=True
+        ):
+            text = text.replace(f"{name}@{'a' * 40} # v{before}", f"{name}@{sha * 40} # v{after}")
+        text = text.replace('EXAMPLE_VERSION: "1.1.0"', f'EXAMPLE_VERSION: "{versions[0]}"')
+        if branch == "pins-stable":
+            text = text.replace("echo base", "echo source")
+        ubuntu, windows = ("24.10", "2025") if sha == "b" else ("24.09", "2028")
+        text = text.replace("ubuntu-24.04", f"ubuntu-{ubuntu}").replace("windows-2022", f"windows-{windows}")
+        repo.write(PIN_WORKFLOW, text)
+        repo.write(PIN_TOOLS, tool_versions.replace("1.1.0", versions[1]))
+        action_version = "v2" if sha == "b" else "v3"
+        repo.write(PIN_COMPOSITE, composite.replace("a" * 40, sha * 40).replace("# v1", f"# {action_version}"))
+        build = "9" if sha == "b" else "10"
+        updated = (
+            python.replace("left==1.1.0", f"left=={versions[0]}")
+            .replace("right==1.1.0", f"right=={versions[1]}")
+            .replace("types-example==1.0.0.1", f"types-example==1.0.0.{build}")
+        )
+        one_sided = "source-only" if sha == "b" else "target-only"
+        updated = updated.replace(f"{one_sided}==1.1.0", f"{one_sided}==1.2.0")
+        (repo.path / PIN_SCRIPT).write_bytes(updated.replace("\n", "\r\n").encode(**UTF8))
+        if start_at == "stable":
+            itoa, memchr = "1.0.13", "2.7.2"
+        else:
+            itoa, memchr = "1.0.12", "2.7.4"
+        repo.edit("Cargo.toml", 'memchr = "2"', f'memchr = "{memchr}"')
+        repo.lock(f"memchr={memchr}")
+        repo.edit("Cargo.toml", 'itoa = "1.0.11"', f'itoa = "{itoa}"')
+        repo.lock(f"itoa={itoa}")
+        repo.commit("update adjacent action pins")
+
+    check_automatic_pins(repo, failures)
+    check_mixed_pins(repo, failures)
+    repo.git("switch", "--quiet", "develop")
+
+
+def check_automatic_pins(repo: Repo, failures: list[str]) -> None:
+    """Check that each supported format merges and reports comparable competing pins."""
+    case = "automatic dependency pins"
+    repo.git("switch", "--quiet", "--create", "pins-auto", "pins-develop")
+    proc = repo.merge("pins-stable", "--into", "develop")
+    check(failures, case, "automatic merge status", proc.returncode, 0)
+    if proc.returncode:
+        raise StopError(case, proc)
+    merged = repo.read(PIN_WORKFLOW)
+    for name, sha, version in (
+        ("source", "b", "1.10.0"),
+        ("target", "c", "1.10.0"),
+        ("prerelease", "c", "2.0.0-rc.10"),
+    ):
+        check(
+            failures,
+            case,
+            f"{name} keeps its SHA and annotation",
+            f"{name}@{sha * 40} # v{version}" in merged,
+            expected=True,
+        )
+        check(
+            failures,
+            case,
+            f"{name} selection is reported",
+            f"Selected example/{name}: v{version}" in proc.stderr,
+            expected=True,
+        )
+    check(failures, case, "shared tool version", json.loads(repo.read(PIN_TOOLS))["fixture-tool"]["version"], "1.10.0")
+    check(failures, case, "annotated tool version", 'EXAMPLE_VERSION: "1.10.0"' in merged, expected=True)
+    check(failures, case, "direct runner version", "runs-on: windows-2028" in merged, expected=True)
+    check(
+        failures, case, "matrix runner version and comment", "os: ubuntu-24.10  # Runner image" in merged, expected=True
+    )
+    check(failures, case, "composite pin", f'composite@{"c" * 40}" # v3' in repo.read(PIN_COMPOSITE), expected=True)
+    expected_python = (
+        (HERE / "fixtures" / "forward-merge-script.py.txt")
+        .read_text(**UTF8)
+        .replace("left==1.1.0", "left==1.10.0")
+        .replace("right==1.1.0", "right==1.10.0")
+        .replace("types-example==1.0.0.1", "types-example==1.0.0.10")
+        .replace("source-only==1.1.0", "source-only==1.2.0")
+        .replace("target-only==1.1.0", "target-only==1.2.0")
+        .replace("\n", "\r\n")
+    )
+    check(
+        failures,
+        case,
+        "the Python pins and CRLF bytes",
+        (repo.path / PIN_SCRIPT).read_bytes(),
+        expected_python.encode(**UTF8),
+    )
+    for name, version in (("itoa", "1.0.13"), ("memchr", "2.7.4")):
+        check(
+            failures, case, f"{name} in Cargo.toml", f'{name} = "{version}"' in repo.read("Cargo.toml"), expected=True
+        )
+    # Cargo metadata --locked verifies the resulting lock also satisfies the new itoa lower bound.
+    check(failures, case, "memchr in Cargo.lock", repo.locked().get("memchr"), "2.7.4")
+    check(failures, case, "script mode", repo.git("ls-files", "-s", PIN_SCRIPT).split()[0], "100755")
+    check(failures, case, "nonconflicting source edit", "echo source" in merged, expected=True)
+
+
+def check_mixed_pins(repo: Repo, failures: list[str]) -> None:
+    """Leave ambiguous and replaced pins in conflict alongside the automatic selections."""
+    case = "mixed dependency pins"
+    for branch, sha in (("pins-stable", "d"), ("pins-develop", "e")):
+        repo.git("switch", "--quiet", branch)
+        repo.edit(PIN_WORKFLOW, f"ambiguous@{'a' * 40} # v1.1.0", f"ambiguous@{sha * 40} # v1.2.0")
+        ambiguous = (
+            (f"fixture-uncomparable@{'a' * 40} # v1.1.0", f"fixture-uncomparable@{sha * 40} # v{sha}"),
+            (
+                f"original-action@{'a' * 40} # v1.1.0",
+                f"{'replacement-action' if sha == 'd' else 'original-action'}@{sha * 40} # v1.2.0",
+            ),
+        )
+        for before, after in ambiguous:
+            repo.edit(PIN_WORKFLOW, before, after)
+        script_path = repo.path / PIN_SCRIPT
+        replacement = b"replaceable==1.2.0" if sha == "e" else b"replacement==1.2.0"
+        script_path.write_bytes(script_path.read_bytes().replace(b"replaceable==1.1.0", replacement))
+        change_pin_context(repo, sha)
+        repo.commit("change ambiguous and replaced dependency pins")
+    proc = repo.merge("pins-stable", "--into", "develop")
+    check(failures, case, "manual merge status", proc.returncode, 3)
+    check(
+        failures,
+        case,
+        "the unmerged files",
+        repo.git("diff", "--name-only", "--diff-filter=U").splitlines(),
+        [PIN_REPLACEMENT_MATRIX, PIN_WORKFLOW, PIN_REPLACEMENT_JOB, PIN_SCRIPT, PIN_LOOKALIKE],
+    )
+    mixed = repo.read(PIN_WORKFLOW)
+    check(
+        failures, case, "selected pin survives the mixed merge", f"source@{'b' * 40} # v1.10.0" in mixed, expected=True
+    )
+    for sha in ("d", "e"):
+        check(
+            failures,
+            case,
+            f"ambiguous SHA {sha} remains visible",
+            f"ambiguous@{sha * 40} # v1.2.0" in mixed,
+            expected=True,
+        )
+    check(
+        failures, case, "uncomparable versions remain conflicted", " # vd" in mixed and " # ve" in mixed, expected=True
+    )
+    check(
+        failures, case, "package replacement remains conflicted", "example/replacement-action@" in mixed, expected=True
+    )
+    python = repo.read(PIN_SCRIPT)
+    check(failures, case, "the adjacent Python pin was selected", "Selected left: 1.10.0" in proc.stderr, expected=True)
+    for requirement in ("replaceable==1.2.0", "replacement==1.2.0", "left==1.10.0"):
+        check(failures, case, requirement, requirement in python, expected=True)
+    check(
+        failures,
+        case,
+        "the replacement job is visible",
+        "replacement:" in repo.read(PIN_REPLACEMENT_JOB),
+        expected=True,
+    )
+    matrix = repo.read(PIN_REPLACEMENT_MATRIX)
+    check(failures, case, "replacement matrix row", "target: replacement" in matrix, expected=True)
+    for version in ("24.09", "24.10"):
+        check(failures, case, f"matrix alternative {version}", f"ubuntu-{version}" in matrix, expected=True)
+    check(failures, case, "the Cargo description stays conflicted", "Selected example:" in proc.stderr, expected=False)
+    repo.git("merge", "--abort")
+
+
+def change_pin_context(repo: Repo, sha: str) -> None:
+    """Add conflicts whose version-like text lives in different semantic locations."""
+    version = "1.2.0" if sha == "d" else "1.3.0"
+    repo.edit(PIN_REPLACEMENT_JOB, f"source@{'a' * 40} # v1.1.0", f"source@{sha * 40} # v{version}")
+    matrix_version = "24.09" if sha == "d" else "24.10"
+    repo.edit(PIN_REPLACEMENT_MATRIX, "ubuntu-24.04", f"ubuntu-{matrix_version}")
+    if sha == "d":
+        repo.edit(PIN_REPLACEMENT_JOB, "  pins:", "  replacement:")
+        repo.edit(PIN_REPLACEMENT_MATRIX, "target: original", "target: replacement")
+    repo.edit(PIN_LOOKALIKE, 'example = "1.0.0"', f'example = "{version}"')
+
+
+def merge_cargo_constraints(repo: Repo, failures: list[str]) -> None:
+    """Exercise exact and minor-series choices against the actual Cargo lock resolver."""
+    repo.git("init", "--quiet", "--initial-branch", "stable")
+    manifest = (HERE / "fixtures" / "forward-merge-constraints.toml").read_text(**UTF8)
+    repo.write("Cargo.toml", manifest)
+    (repo.path / "src").mkdir()
+    repo.write("src/lib.rs", "")
+    repo.must("cargo", "generate-lockfile", "--quiet")
+    repo.commit("initial Cargo constraints")
+    for branch, release, minor, exact in (
+        ("develop", "0.2.0", "1.4", "0.9.4"),
+        ("stable", "0.1.0", "1.5", "0.9.5"),
+    ):
+        if branch == "develop":
+            repo.git("switch", "--quiet", "--create", branch)
+        else:
+            repo.git("switch", "--quiet", branch)
+        text = manifest.replace("0.1.0", release).replace("~1.3", f"~{minor}").replace("=0.9.3", f"={exact}")
+        repo.write("Cargo.toml", text)
+        repo.must("cargo", "update", "--workspace", "--quiet")
+        repo.commit(f"update Cargo constraints on {branch}")
+    repo.git("switch", "--quiet", "develop")
+    case = "competing Cargo constraints"
+    repo.merged(case, "stable", "--into", "develop")
+    requirements = repo.read("Cargo.toml")
+    for requirement in ('autocfg = "~1.4"', 'version_check = "=0.9.4"'):
+        check(failures, case, requirement, requirement in requirements, expected=True)
+    locked = repo.locked()
+    check(failures, case, "retained minor series in Cargo.lock", locked["autocfg"].rsplit(".", 1)[0], "1.4")
+    check(failures, case, "retained exact pin in Cargo.lock", locked["version_check"], "0.9.4")
+
+
 def merge_conflict(repo: Repo, failures: list[str]) -> None:
     """Merge a fix that conflicts with develop in the code and in Cargo.toml, from a subdirectory."""
     case = "conflict"
@@ -1590,6 +1845,11 @@ def main() -> int:
     """Run the test, and return the exit status."""
     failures: list[str] = []
     check_sources(failures)
+    with tempfile.TemporaryDirectory() as constraints:
+        try:
+            merge_cargo_constraints(Repo(Path(constraints).resolve()), failures)
+        except StopError as stop:
+            failures.append(str(stop))
     with tempfile.TemporaryDirectory() as work:
         repo = Repo(Path(work).resolve())
         prepare_fixture(repo)
@@ -1600,6 +1860,7 @@ def main() -> int:
                 merge_refused,
                 merge_release,
                 merge_ci,
+                merge_pins,
                 merge_backport,
                 merge_inherit,
                 merge_resolved,
