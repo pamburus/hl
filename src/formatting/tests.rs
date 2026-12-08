@@ -9,7 +9,7 @@ use crate::{
     datefmt::LinuxDateFormat,
     model::{
         Caller, Level, Parser, ParserSettings, RawArray, RawObject, RawRecord, Record, RecordFields,
-        RecordWithSourceConstructor,
+        RecordWithSourceConstructor, json,
     },
     settings::{AsciiMode, MessageFormat, MessageFormatting},
     testing::Sample,
@@ -87,7 +87,7 @@ fn format_no_color_expand(rec: &Record) -> String {
         .format_to_string(rec)
 }
 
-fn json_raw_value(s: &str) -> &model::json::raw::RawValue {
+fn json_raw_value(s: &str) -> &json::raw::RawValue {
     json::from_str(s).unwrap()
 }
 

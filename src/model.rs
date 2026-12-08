@@ -12,7 +12,6 @@ use std::{
 };
 
 // third-party imports
-use ::json as serde_json;
 use chrono::{DateTime, Utc};
 use enumset::{EnumSet, EnumSetType, enum_set};
 use regex::Regex;
@@ -135,7 +134,7 @@ impl<'a> RawValue<'a> {
         };
 
         if is_json {
-            serde_json::from_str(s).map_err(Error::JsonParseError)
+            json::from_str(s).map_err(Error::JsonParseError)
         } else {
             logfmt::from_str(s).map_err(Error::LogfmtParseError)
         }
@@ -1010,7 +1009,7 @@ impl RawRecordParser {
                 prefix,
                 xn,
                 delegate: StreamDeserializerWithOffsets {
-                    inner: serde_json::Deserializer::from_slice(data).into_iter::<RawRecord>(),
+                    inner: json::Deserializer::from_slice(data).into_iter::<RawRecord>(),
                     source: data,
                 },
             }),
@@ -1080,7 +1079,7 @@ struct RawRecordJsonStream<'a, R> {
 
 impl<'a, R> RawRecordIterator<'a> for RawRecordJsonStream<'a, R>
 where
-    R: serde_json::de::Read<'a>,
+    R: json::de::Read<'a>,
 {
     #[inline]
     fn next(&mut self) -> Option<Result<AnnotatedRawRecord<'a>>> {
@@ -1546,9 +1545,9 @@ impl FieldFilter {
             }
         };
         if escaped {
-            if let Ok(value) = serde_json::from_str::<&str>(value) {
+            if let Ok(value) = json::from_str::<&str>(value) {
                 return apply(value);
-            } else if let Ok(value) = serde_json::from_str::<String>(value) {
+            } else if let Ok(value) = json::from_str::<String>(value) {
                 return apply(&value);
             }
         }
@@ -1770,7 +1769,7 @@ impl<'a, const N: usize> Object<'a, N> {
     #[inline]
     pub fn set_from_json(&mut self, s: &'a str) -> Result<()> {
         let visitor = ObjectKeyVisitor::<N>::new(&mut self.fields);
-        let mut deserializer = serde_json::Deserializer::from_str(s);
+        let mut deserializer = json::Deserializer::from_str(s);
         deserializer.deserialize_map(visitor).map_err(Error::JsonParseError)
     }
 }
@@ -1899,7 +1898,7 @@ impl<'a, const N: usize> Array<'a, N> {
     #[inline]
     pub fn set_from_json(&mut self, s: &'a str) -> Result<()> {
         let visitor = ArrayVisitor::<json::raw::RawValue, N>::new(&mut self.items);
-        let mut deserializer = serde_json::Deserializer::from_str(s);
+        let mut deserializer = json::Deserializer::from_str(s);
         deserializer.deserialize_seq(visitor).map_err(Error::JsonParseError)
     }
 }
