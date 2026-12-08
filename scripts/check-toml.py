@@ -10,6 +10,7 @@ import sys
 import tempfile
 import tomllib
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import tomli_w
 from lib.cmd import passes_file_batches
@@ -21,6 +22,20 @@ DEFAULT_THEMES = "etc/defaults/themes"
 GLOB_ESCAPE = str.maketrans({char: f"[{char}]" for char in "*?[]"})
 # Taplo matches the configuration with globset, which also recognizes alternation and backslash escapes.
 CONFIG_GLOB_ESCAPE = GLOB_ESCAPE | str.maketrans({char: f"[{char}]" for char in "{}"} | {"\\": r"\\"})
+
+
+def schema_glob_prefix(prefix: str) -> str:
+    """Match Taplo 0.10's file URL path when backslashes introduce URL separators."""
+    segments: list[str] = []
+    # Keep empty segments because file URLs preserve repeated separators.
+    for segment in prefix[1:].replace("\\", "/").split("/"):
+        dot_segment = segment.lower().replace("%2e", ".")
+        if dot_segment == "..":
+            if segments:
+                segments.pop()
+        elif dot_segment != ".":
+            segments.append(segment)
+    return ("/" + "/".join(segments) if segments else "").translate(CONFIG_GLOB_ESCAPE)
 
 
 def check(files: list[str], themes: list[str]) -> bool:
@@ -45,12 +60,20 @@ def check(files: list[str], themes: list[str]) -> bool:
         and "keys" not in rule
         and not rule.get("exclude")
     ]
+    # Taplo 0.10 parses raw paths as file URLs. Schema associations see backslashes
+    # as slashes. Top-level file selection still needs the literal filesystem prefix.
+    schema_prefix = schema_glob_prefix(prefix) if "\\" in prefix else escaped
     for rule in [config, *config.get("rule", [])]:
+        base = escaped
+        schema = rule.get("schema") if rule is not config else None
+        if schema and schema_prefix != escaped:
+            base = schema_prefix
+            schema_path = schema.get("path")
+            if schema_path and not urlsplit(schema_path).scheme:
+                schema["url"] = (ROOT / schema.pop("path")).as_uri()
         for key in ("include", "exclude"):
             if key in rule:
-                rule[key] = [
-                    pattern if Path(pattern).is_absolute() else f"{escaped}/{pattern}" for pattern in rule[key]
-                ]
+                rule[key] = [pattern if Path(pattern).is_absolute() else f"{base}/{pattern}" for pattern in rule[key]]
     with tempfile.TemporaryDirectory() as tmp:
         prepared = Path(tmp) / ".taplo.toml"
         with prepared.open("wb") as target:

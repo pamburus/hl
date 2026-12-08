@@ -132,6 +132,21 @@ class TaploFiles(unittest.TestCase):
                         (path / TEST_THEME).write_text("unknown = true\n", encoding="utf-8")
                         self._check_schema(path, "unknown")
 
+    @unittest.skipIf(os.name == "nt", "Unix paths with literal backslashes only")
+    def test_theme_rule_in_checkout_with_backslashes(self) -> None:
+        """Apply the configured theme schema when the checkout path contains backslashes."""
+        with tempfile.TemporaryDirectory() as tmp:
+            names = (r"check\out", r"check\out [lint]", r"check\.\out", r"check\..\out", r"check\\out")
+            for name in names:
+                with self.subTest(checkout=name):
+                    path = Path(tmp) / name
+                    checkout(path)
+                    probe = path / SCHEMA_PROBE
+                    shutil.copy2(path / TEST_THEME, probe)
+                    self._check_schema(path)
+                    probe.write_text("unknown = true\n", encoding="utf-8")
+                    self._check_schema(path, "'unknown' was unexpected")
+
 
 class WindowsCommandLineTooLongError(OSError):
     """Simulate the CreateProcess error on any host."""
