@@ -41,6 +41,9 @@ use crate::testing::Sample;
 // ---
 
 pub use level::Level;
+pub use raw_json::RawValue as JsonRawValue;
+
+mod raw_json;
 
 pub const MAX_NUMBER_LEN: usize = 39;
 
@@ -169,14 +172,14 @@ impl<'a> From<EncodedString<'a>> for RawValue<'a> {
     }
 }
 
-impl<'a> From<&'a json::value::RawValue> for RawValue<'a> {
+impl<'a> From<&'a JsonRawValue> for RawValue<'a> {
     #[inline]
-    fn from(value: &'a json::value::RawValue) -> Self {
+    fn from(value: &'a JsonRawValue) -> Self {
         match value.get().as_bytes() {
             [b'"', ..] => Self::from(EncodedString::Json(value.get().into())),
             [b'0'..=b'9' | b'-' | b'+' | b'.', ..] => Self::Number(value.get()),
-            [b'{', ..] => Self::from(RawObject::Json(value)),
-            [b'[', ..] => Self::from(RawArray::Json(value)),
+            [b'{', ..] => Self::from(RawObject::from(value)),
+            [b'[', ..] => Self::from(RawArray::from(value)),
             [b't', ..] => Self::Boolean(true),
             [b'f', ..] => Self::Boolean(false),
             [b'n', ..] => Self::Null,
@@ -214,7 +217,7 @@ impl<'a> From<RawArray<'a>> for RawValue<'a> {
 
 #[derive(Clone, Copy, Debug)]
 pub enum RawObject<'a> {
-    Json(&'a json::value::RawValue),
+    Json(&'a JsonRawValue),
 }
 
 impl<'a> RawObject<'a> {
@@ -247,9 +250,9 @@ impl<'a> RawObject<'a> {
     }
 }
 
-impl<'a> From<&'a json::value::RawValue> for RawObject<'a> {
+impl<'a> From<&'a JsonRawValue> for RawObject<'a> {
     #[inline]
-    fn from(value: &'a json::value::RawValue) -> Self {
+    fn from(value: &'a JsonRawValue) -> Self {
         Self::Json(value)
     }
 }
@@ -267,7 +270,7 @@ impl Eq for RawObject<'_> {}
 
 #[derive(Clone, Copy, Debug)]
 pub enum RawArray<'a> {
-    Json(&'a json::value::RawValue),
+    Json(&'a JsonRawValue),
 }
 
 impl<'a> RawArray<'a> {
@@ -296,9 +299,9 @@ impl<'a> RawArray<'a> {
     }
 }
 
-impl<'a> From<&'a json::value::RawValue> for RawArray<'a> {
+impl<'a> From<&'a JsonRawValue> for RawArray<'a> {
     #[inline]
-    fn from(value: &'a json::value::RawValue) -> Self {
+    fn from(value: &'a JsonRawValue) -> Self {
         Self::Json(value)
     }
 }
@@ -932,7 +935,7 @@ impl<'a> Deserialize<'a> for RawRecord<'a> {
         D: Deserializer<'a>,
     {
         const N: usize = RAW_RECORD_FIELDS_CAPACITY;
-        deserializer.deserialize_map(ObjectVisitor::<json::value::RawValue, N>::new(&mut target.fields))
+        deserializer.deserialize_map(ObjectVisitor::<JsonRawValue, N>::new(&mut target.fields))
     }
 }
 
@@ -1867,7 +1870,7 @@ impl<'a, 'r, const N: usize> Visitor<'a> for ObjectKeyVisitor<'a, 'r, N> {
         self.target.clear();
         self.target.reserve(access.size_hint().unwrap_or(0));
 
-        while let Some((key, value)) = access.next_entry::<ObjectKey<'a>, &'a json::value::RawValue>()? {
+        while let Some((key, value)) = access.next_entry::<ObjectKey<'a>, &'a JsonRawValue>()? {
             self.target.push((key, value.into()));
         }
 
@@ -1895,7 +1898,7 @@ impl<'a, const N: usize> Array<'a, N> {
 
     #[inline]
     pub fn set_from_json(&mut self, s: &'a str) -> Result<()> {
-        let visitor = ArrayVisitor::<json::value::RawValue, N>::new(&mut self.items);
+        let visitor = ArrayVisitor::<JsonRawValue, N>::new(&mut self.items);
         let mut deserializer = json::Deserializer::from_str(s);
         deserializer.deserialize_seq(visitor).map_err(Error::JsonParseError)
     }
@@ -1951,7 +1954,7 @@ fn is_json_ws(c: u8) -> bool {
 }
 
 #[inline]
-fn json_match(value: &json::value::RawValue, s: &str) -> bool {
+fn json_match(value: &JsonRawValue, s: &str) -> bool {
     value
         .get()
         .as_bytes()
