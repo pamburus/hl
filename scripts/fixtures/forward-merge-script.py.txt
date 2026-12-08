@@ -1,0 +1,5 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.12"
+# dependencies = ["left==1.1.0", "right==1.1.0", "types-example==1.0.0.1", "source-only==1.1.0", "target-only==1.1.0", "replaceable==1.1.0"]
+# ///

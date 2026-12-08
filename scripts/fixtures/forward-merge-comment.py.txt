@@ -1,0 +1,7 @@
+# /// script
+# dependencies = [
+#   # docs mention """
+#   "demo\u003d\u003d1.1.0",
+#   # "demo==1.1.0"
+# ]
+# ///
