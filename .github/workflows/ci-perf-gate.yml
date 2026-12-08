@@ -46,11 +46,13 @@ jobs:
       contents: read
       pull-requests: read
     runs-on: ubuntu-latest
+    env:
+      RUN_PERFORMANCE: ${{ !contains(fromJSON(needs.changes.outputs.skipped || '[]'), 'performance') }}
 
     steps:
       # For pull requests, the merge commit and its first parent, the base it is compared with.
       - name: Checkout repository
-        if: &run_performance ${{ !contains(fromJSON(needs.changes.outputs.skipped || '[]'), 'performance') }}
+        if: &run_performance env.RUN_PERFORMANCE == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
@@ -94,14 +96,14 @@ jobs:
       # upgrades libc, which takes most of the time, and cachegrind counts without them. The package lists of the runner
       # image are usually recent enough, they are updated only when downloading from them fails.
       - name: Install valgrind
-        if: ${{ github.event_name == 'pull_request' && !contains(fromJSON(needs.changes.outputs.skipped || '[]'), 'performance') }}
+        if: &run_pr_performance github.event_name == 'pull_request' && env.RUN_PERFORMANCE == 'true'
         working-directory: ${{ runner.temp }}
         run: |
           apt-get download -q valgrind || { sudo apt-get update -q && apt-get download -q valgrind; }
           sudo dpkg -i --ignore-depends=libc6-dbg valgrind_*.deb
 
       - name: Install uv
-        if: ${{ github.event_name == 'pull_request' && !contains(fromJSON(needs.changes.outputs.skipped || '[]'), 'performance') }}
+        if: *run_pr_performance
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           # The scripts have no dependencies, so there is nothing to cache.
@@ -109,7 +111,7 @@ jobs:
 
       - name: Compare instruction counts with the base
         id: compare
-        if: ${{ github.event_name == 'pull_request' && !contains(fromJSON(needs.changes.outputs.skipped || '[]'), 'performance') }}
+        if: *run_pr_performance
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
@@ -128,7 +130,9 @@ jobs:
       # Also when the check fails. The token of pull requests from forks cannot comment, so the comment is posted by the
       # perf-gate-report workflow from the uploaded report.
       - name: Report instruction counts
-        if: ${{ !cancelled() && github.event_name == 'pull_request' && hashFiles('perf-gate.md') != '' && !contains(fromJSON(needs.changes.outputs.skipped || '[]'), 'performance') }}
+        if: >-
+          !cancelled() && env.RUN_PERFORMANCE == 'true' &&
+          github.event_name == 'pull_request' && hashFiles('perf-gate.md') != ''
         env:
           PR: ${{ github.event.pull_request.number }}
           MODE: ${{ steps.compare.outputs.mode }}
@@ -140,7 +144,8 @@ jobs:
           echo "$MODE" > perf-gate-report/mode
 
       - name: Upload instruction count report
-        if: ${{ !cancelled() && hashFiles('perf-gate-report/pr') != '' && !contains(fromJSON(needs.changes.outputs.skipped || '[]'), 'performance') }}
+        if: >-
+          !cancelled() && env.RUN_PERFORMANCE == 'true' && hashFiles('perf-gate-report/pr') != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: perf-gate-report
