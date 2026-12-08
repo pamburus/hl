@@ -1,31 +1,77 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.12"
-# dependencies = []
+# dependencies = ["packaging==26.4", "pyyaml==6.0.3", "semver==3.1.0", "types-pyyaml==6.0.12.20250915"]
 # ///
 """Merges an older release line, such as `release/X.Y`, into a newer one, resolving the conflicts such merges have.
 
-Run it on a branch made from the target. It resolves the versions of the crates of the workspace and Cargo.lock, and
-stops for any other conflict; once those are resolved and added, run it again with the same arguments and `--continue`.
+Run it on a branch made from the target. It resolves workspace versions, Cargo.lock and comparable dependency
+pin updates. For other conflicts, resolve and add the files, then run it again with the same arguments and `--continue`.
 See scripts/README.md for the rules it follows.
 """
 
 import argparse
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
 import tempfile
+import tomllib
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
+import yaml
 from lib.cmd import SHOWN, UTF8, passes, succeeds, try_output, warn
 from lib.git import env, fields
+from lib.merge.pin import Pin, PinLine, resolve_pin_conflicts, whole_line
+from packaging.version import Version as PythonVersion
+from semver import Version as SemVer
+from yaml.nodes import MappingNode, Node, ScalarNode, SequenceNode
 
+TOOL_VERSIONS = ".github/tool-versions.json"
+WORKFLOW = re.compile(r"\.github/workflows/[^/]+\.ya?ml")
+COMPOSITE = re.compile(r"\.github/actions/(?:[^/]+/)+action\.ya?ml")
+UV_SCRIPT = re.compile(r"(?:build|contrib|scripts)/.+\.py")
+RUNNER = re.compile(
+    r"""(?P<prefix>[ \t]*(?:- )?(?:runs-on|os):[ \t]+(?P<quote>["']?)(?P<name>ubuntu|macos|windows)-)"""
+    r"(?P<version>[0-9]+(?:\.[0-9]+)*)(?P<suffix>(?P=quote)[ \t]*(?:\#[^\r\n]*)?(?:\r?\n)?)"
+)
+SCRIPT_METADATA = re.compile(r"(?m)^# /// script\r?\n((?:^#(?: .*|)\r?\n)*?)^# ///\r?$")
+DEPENDENCIES = re.compile(r"""^[ \t]*(?:dependencies|"dependencies"|'dependencies')[ \t]*=[ \t]*\[""")
+TOML_ARRAY_TOKEN = re.compile(
+    r"\#[^\r\n]*|(?P<multiline>\x22{3}|\x27{3})|"
+    r""""(?:\\[^\r\n]|[^"\\\r\n])*"|'[^'\r\n]*'|\]"""
+)
+PYTHON_REQUIREMENT = re.compile(
+    r"""(?P<quote>["'])(?P<name>[a-zA-Z0-9_.-]+(?:\[[a-zA-Z0-9_,.-]+\])?)[ \t]*==[ \t]*"""
+    r"""(?P<version>[^"'\s;]+)(?:[ \t]*;[^"']*)?(?P=quote)"""
+)
+ACTION = re.compile(
+    r"""(?P<prefix>[ \t]*(?:- )?uses:[ \t]+(?P<quote>["']?)(?P<name>[\w.-]+/[\w./-]+)@)"""
+    r"""(?P<ref>[^\s#'"]+)(?P=quote)"""
+    r"(?:(?P<comment>[ \t]+\#[ \t]+)(?P<annotation>[^\s#]+))?(?P<suffix>[ \t]*(?:\r?\n)?)"
+)
+ACTION_DIGEST = re.compile(r"[a-fA-F0-9]{40}")
+ANNOTATED_TOOL = re.compile(
+    r"[ \t]*# renovate: datasource=(?P<datasource>[a-z-]+) depName=(?P<name>[^\s]+)"
+    r"(?: (?:packageName|package)=[^\s]+)?(?: extractVersion=[^\s]+)?[ \t]*\r?\n"
+)
+QUOTED_VERSION = re.compile(
+    r"""(?P<prefix>[ \t]*(?:"version"|[A-Z][A-Z0-9_]*)[ \t]*[:=][ \t]*(?P<quote>["']))"""
+    r"""(?P<version>[^\s"']+)(?P<suffix>(?P=quote),?[ \t]*(?:\#[^\r\n]*)?(?:\r?\n)?)"""
+)
+CARGO_TABLE = re.compile(r"^[ \t]*\[([^\[\]]+)\][ \t]*(?:#.*)?$")
+CARGO_KEYS = frozenset(("dependencies", "dev-dependencies", "build-dependencies"))
+CARGO_ASSIGNMENT = re.compile(r"^[ \t]*(?P<name>[A-Za-z0-9_-]+)[ \t]*=[ \t]*(?P<value>.*)$")
+CARGO_BOUND = re.compile(r"(0|[1-9][0-9]*)(?:\.(0|[1-9][0-9]*))?(?:\.(0|[1-9][0-9]*))?(-[0-9A-Za-z.-]+)?")
+CARGO_REQUIREMENT = re.compile(r"""(?P<quote>["'])(?P<operator>[~^=]?)[ \t]*(?P<version>[0-9A-Za-z.-]+)(?P=quote)""")
+SHORT_ACTION_TAG = re.compile(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*))?")
 MANIFEST = "Cargo.toml"
 LOCK = "Cargo.lock"
 # The files that the script changes, the manifests and the lock file, as the magic and the pattern of a pathspec, from
@@ -351,10 +397,10 @@ def merge_trees(base: str, ours: str, theirs: str, label: str) -> tuple[str, lis
                 )
                 raise MergeError(msg)
             made.append(ref)
-        args = ["git", "merge-tree", "--write-tree", f"--merge-base={base}"]
+        args = ["merge-tree", "--write-tree", f"--merge-base={base}"]
         names = [ref.removeprefix("refs/") for ref in refs]
         # The output is read as bytes, so that a path keeps a carriage return, which text would make a newline.
-        proc = subprocess.run([*args, "-z", *names], check=False, capture_output=True)
+        proc = subprocess.run(["git", *args, "-z", *names], check=False, capture_output=True)
         # It exits with 1 when files conflict.
         if proc.returncode not in (0, 1):
             msg = f"`git merge-tree` failed:\n{proc.stderr.decode(**SHOWN).strip()}"
@@ -375,10 +421,25 @@ def merge_trees(base: str, ours: str, theirs: str, label: str) -> tuple[str, lis
             text = "".join(hidden or (message.display_text() for message in messages)).rstrip()
             msg = f"git found conflicts that the script cannot leave in the index for a person:\n{text}"
             raise MergeConflictError(msg)
+        other_conflicts = {
+            path
+            for message in messages
+            if message.kind.startswith("CONFLICT") and message.kind != "CONFLICT (contents)"
+            for path in message.paths
+        }
+        candidates = {
+            path
+            for message in messages
+            if message.kind == "CONFLICT (contents)"
+            for path in message.paths
+            if path not in other_conflicts and dependency_file(path)
+        }
+        tree, entries, selected = resolve_pins(tree, entries, candidates, (names[0], names[1]))
     finally:
         for ref in made:
             succeeds("git", "update-ref", "--no-deref", "-d", ref, refs[ref])
-    return tree, entries, "".join(message.display_text() for message in messages)
+    diagnostics = "".join(message.display_text() for message in messages if not resolved_content(message, entries))
+    return tree, entries, diagnostics + selected
 
 
 @dataclass(frozen=True)
@@ -399,6 +460,378 @@ class Message:
         safe = "".join(char if char.isprintable() else repr(char)[1:-1] for char in body)
         paths = ", ".join(map(repr, self.paths))
         return f"{safe}\n  paths: {paths}\n"
+
+
+def resolved_content(message: Message, entries: list[str]) -> bool:
+    """Identify Git's content conflict messages for paths we resolved."""
+    return message.kind == "CONFLICT (contents)" and not any(
+        entry.split("\t", 1)[1] in message.paths for entry in entries
+    )
+
+
+def mapping(node: Node | None) -> dict[str, Node]:
+    """Read the scalar keys of a YAML mapping."""
+    if not isinstance(node, MappingNode):
+        return {}
+    return {key.value: value for key, value in node.value if isinstance(key, ScalarNode)}
+
+
+def action_pin(node: Node, lines: list[str], location: tuple[str, ...]) -> tuple[int, PinLine] | None:
+    """Read an action reference at a stable job or step location."""
+    uses = mapping(node).get("uses")
+    if isinstance(uses, ScalarNode):
+        index = uses.start_mark.line
+        line = lines[index]
+        if (match := ACTION.fullmatch(line)) and uses.value == f"{match['name']}@{match['ref']}":
+            digest = ACTION_DIGEST.fullmatch(match["ref"]) is not None
+            version = match["annotation"] if digest else match["ref"]
+            if version is not None:
+                comment = match["comment"] or ""
+                literal_annotation = "" if digest else match["annotation"] or ""
+                layout = (*location, match["prefix"], str(digest), comment, literal_annotation, match["suffix"])
+                return index, whole_line(match["name"], layout, version, line, "action")
+    return None
+
+
+def sequence(node: Node | None) -> list[Node]:
+    """Read the items of a YAML sequence."""
+    return node.value if isinstance(node, SequenceNode) else []
+
+
+def mapping_identity(node: Node, *excluded: str) -> str:
+    """Represent a YAML item's non-pin configuration without its row position."""
+    values = [
+        (ScalarNode("tag:yaml.org,2002:str", key), value)
+        for key, value in sorted(mapping(node).items())
+        if key not in excluded
+    ]
+    return yaml.serialize(MappingNode("tag:yaml.org,2002:map", values), Dumper=yaml.SafeDumper)
+
+
+def step_pins(container: Node | None, lines: list[str], location: str) -> dict[int, PinLine]:
+    """Read action references inside a workflow job or composite action."""
+    pins: dict[int, PinLine] = {}
+    for node in sequence(mapping(container).get("steps")):
+        identity = ("step", location, mapping_identity(node, "uses"))
+        if pin := action_pin(node, lines, identity):
+            pins[pin[0]] = pin[1]
+    return pins
+
+
+def annotated_pins(lines: list[str], jobs: dict[str, Node]) -> dict[int, PinLine]:
+    """Read assignments explicitly annotated for Renovate, in YAML or a shell block."""
+    pins: dict[int, PinLine] = {}
+    steps = [
+        (job, node, mapping_identity(node, "env", "run"))
+        for job, definition in jobs.items()
+        for node in sequence(mapping(definition).get("steps"))
+    ]
+    for index, (annotation, line) in enumerate(pairwise(lines), start=1):
+        if (tool := ANNOTATED_TOOL.fullmatch(annotation)) and (match := QUOTED_VERSION.fullmatch(line)):
+            job = next((name for name, node in jobs.items() if node.start_mark.line <= index < node.end_mark.line), "")
+            step = next(
+                (
+                    identity
+                    for name, node, identity in steps
+                    if name == job and node.start_mark.line <= index < node.end_mark.line
+                ),
+                "",
+            )
+            layout = (job, step, annotation, match["prefix"], match["suffix"])
+            pins[index] = whole_line(tool["name"], layout, match["version"], line, tool["datasource"])
+    return pins
+
+
+def runner_pins(job: Node, name: str, lines: list[str]) -> dict[int, PinLine]:
+    """Read a job's direct and matrix runner labels."""
+    settings = mapping(job)
+    matrix = mapping(mapping(settings.get("strategy")).get("matrix"))
+    labels = [("direct", settings.get("runs-on"))]
+    for group in ("include", "exclude"):
+        labels.extend(
+            (f"{group}/{mapping_identity(item, 'os')}", mapping(item).get("os")) for item in sequence(matrix.get(group))
+        )
+    pins: dict[int, PinLine] = {}
+    for location, runner in labels:
+        if isinstance(runner, ScalarNode):
+            index = runner.start_mark.line
+            if (match := RUNNER.fullmatch(lines[index])) and runner.value == f"{match['name']}-{match['version']}":
+                layout = (name, location, match["prefix"], match["suffix"])
+                pins[index] = whole_line(match["name"], layout, match["version"], lines[index], "runner")
+    return pins
+
+
+def workflow_pins(document: dict[str, Node], lines: list[str]) -> dict[int, PinLine]:
+    """Find each supported workflow pin and its stable location."""
+    jobs = mapping(document.get("jobs"))
+    pins = annotated_pins(lines, jobs)
+    for name, job in jobs.items():
+        pins.update(step_pins(job, lines, name))
+        pins.update(runner_pins(job, name, lines))
+        if pin := action_pin(job, lines, ("reusable workflow", name)):
+            pins[pin[0]] = pin[1]
+    return pins
+
+
+def tool_pins(tools: dict[str, Node], lines: list[str]) -> dict[int, PinLine]:
+    """Find independent tool versions and include their update configuration in the identity."""
+    pins: dict[int, PinLine] = {}
+    for name, node in tools.items():
+        settings = mapping(node)
+        version = settings.pop("version", None)
+        if (
+            {"package", "datasource"} <= settings.keys()
+            and "bundled-by" not in settings
+            and isinstance(version, ScalarNode)
+        ):
+            index = version.start_mark.line
+            if match := QUOTED_VERSION.fullmatch(lines[index]):
+                tool_settings = tuple(
+                    f"{key}={scalar.value}"
+                    for key, scalar in sorted(settings.items())
+                    if isinstance(scalar, ScalarNode)
+                )
+                if len(tool_settings) == len(settings):
+                    identity = (name, *tool_settings, match["prefix"], match["suffix"])
+                    datasource = settings["datasource"]
+                    if isinstance(datasource, ScalarNode):
+                        pins[index] = whole_line(name, identity, match["version"], lines[index], datasource.value)
+    return pins
+
+
+def python_pins(text: str, lines: list[str]) -> dict[int, PinLine]:
+    """Read exact Python requirements from the PEP 723 dependencies array."""
+    blocks = list(SCRIPT_METADATA.finditer(text))
+    if len(blocks) != 1:
+        return {}
+    block = blocks[0]
+    first = text.count("\n", 0, block.start(1))
+    last = first + len(block[1].splitlines())
+    body = [line[2:] if line.startswith("# ") else line[1:] for line in lines[first:last]]
+    try:
+        requirements = tomllib.loads("".join(body)).get("dependencies")
+    except tomllib.TOMLDecodeError:
+        return {}
+    if not isinstance(requirements, list):
+        return {}
+    if any(token.lastgroup == "multiline" for row in body for token in TOML_ARRAY_TOKEN.finditer(row)):
+        return {}
+    for index, row in enumerate(body):
+        if row.lstrip().startswith("["):
+            break
+        if array := DEPENDENCIES.match(row):
+            body[index] = row[array.end() :]
+            return python_array_pins(lines, body[index:], first + index, requirements)
+    return {}
+
+
+def python_array_pins(lines: list[str], body: list[str], first: int, requirements: list[object]) -> dict[int, PinLine]:
+    """Reconcile literal dependency tokens with the array parsed by TOML."""
+    found: list[str] = []
+    pins: dict[int, PinLine] = {}
+    for index, row in enumerate(body, first):
+        line = lines[index]
+        tokens = list(TOML_ARRAY_TOKEN.finditer(line, len(line) - len(row)))
+        matches = [
+            match for token in tokens if (match := PYTHON_REQUIREMENT.fullmatch(line, token.start(), token.end()))
+        ]
+        if matches:
+            parts: list[str] = []
+            versions: list[Pin] = []
+            end = 0
+            for match in matches:
+                parts.append(line[end : match.start("version")])
+                end = match.end("version")
+                identity = (line[match.start() : match.start("version")], line[match.end("version") : match.end()])
+                versions.append(Pin(match["name"], match["version"], match["version"], identity))
+                found.append(match[0][1:-1])
+            parts.append(line[end:])
+            pins[index] = PinLine((), "pypi", tuple(parts), tuple(versions))
+        if any(token[0] == "]" for token in tokens):
+            break
+    return pins if found == requirements else {}
+
+
+def cargo_pin(line: str, table: str) -> PinLine | None:
+    """Extract a registry dependency's simple requirement from a Cargo manifest line."""
+    assignment = CARGO_ASSIGNMENT.fullmatch(line.rstrip("\r\n"))
+    if assignment is None:
+        return None
+    name = assignment["name"]
+    try:
+        value = tomllib.loads(line)[name]
+    except tomllib.TOMLDecodeError:
+        return None
+    offset = assignment.start("value")
+    if isinstance(value, dict):
+        if any(key in value for key in ("git", "path", "workspace")):
+            return None
+        version_field = re.search(r"\bversion[ \t]*=[ \t]*", assignment["value"])
+        if version_field is None:
+            return None
+        offset += version_field.end()
+        requirement = value.get("version")
+    else:
+        requirement = value
+    match = CARGO_REQUIREMENT.match(line, offset)
+    if match is None or match[0][1:-1] != requirement or not CARGO_BOUND.fullmatch(match["version"]):
+        return None
+    parts = (line[: match.start("version")], line[match.end("version") :])
+    scheme = {"=": "cargo-exact", "~": "cargo-tilde"}.get(match["operator"], "cargo-caret")
+    version = match["version"]
+    return PinLine((table,), scheme, parts, (Pin(name, version, version),))
+
+
+def cargo_pins(lines: list[str]) -> dict[int, PinLine]:
+    """Identify requirements in Cargo's dependency tables, apart from workspace crate versions."""
+    table = ""
+    pins: dict[int, PinLine] = {}
+    for index, line in enumerate(lines):
+        if line.lstrip().startswith("["):
+            match = CARGO_TABLE.fullmatch(line.rstrip("\r\n"))
+            table = match[1] if match else ""
+        elif (table in CARGO_KEYS or table.startswith(("workspace.", "target."))) and (
+            table.rsplit(".", 1)[-1] in CARGO_KEYS and (pin := cargo_pin(line, table)) is not None
+        ):
+            pins[index] = pin
+    return pins
+
+
+def dependency_lines(path: str, text: str) -> dict[int, PinLine]:
+    """Find dependency pins at their source locations."""
+    lines = text.splitlines(keepends=True)
+    if Path(path).name == MANIFEST:
+        # A multiline TOML literal can contain a dependency table lookalike.
+        return cargo_pins(lines) if not any(delimiter in text for delimiter in ('"""', "'''")) else {}
+    if UV_SCRIPT.fullmatch(path):
+        return python_pins(text, lines)
+    try:
+        document = mapping(yaml.compose(text, Loader=yaml.BaseLoader))
+    except yaml.YAMLError:
+        return {}
+    if path == TOOL_VERSIONS:
+        return tool_pins(document, lines)
+    if COMPOSITE.fullmatch(path):
+        return step_pins(document.get("runs"), lines, "composite")
+    return workflow_pins(document, lines)
+
+
+def numeric_order(left: tuple[int, ...], right: tuple[int, ...]) -> int:
+    """Compare version components numerically."""
+    return (left > right) - (left < right)
+
+
+def cargo_version(version: str) -> SemVer:
+    """Parse a Cargo lower bound, padding the omitted minor or patch."""
+    if not (match := CARGO_BOUND.fullmatch(version)):
+        raise ValueError(version)
+    return SemVer.parse(".".join(part or "0" for part in match.groups()[:3]) + (match[4] or ""))
+
+
+def cargo_order(scheme: str, target: str, source: str) -> int:
+    """Keep the target's Cargo constraint and its specified minor series."""
+    ours, theirs = cargo_version(target), cargo_version(source)
+    precision = target.partition("-")[0].count(".") + 1
+    # Padding is only for comparison. A shorter requirement can admit a wider range.
+    if source.partition("-")[0].count(".") + 1 < precision:
+        return 1
+    width = min(precision, 2)
+    # With a specified patch, a caret requirement below 0.1 permits only that patch.
+    if scheme == "cargo-caret" and precision > width and (ours.major, ours.minor) == (0, 0):
+        width = precision
+    if scheme == "cargo-exact" or ours.to_tuple()[:width] != theirs.to_tuple()[:width]:
+        return 1
+    # Cargo admits prereleases only when the requirement names one on the same core version.
+    if theirs.prerelease and (not ours.prerelease or ours.to_tuple()[:3] != theirs.to_tuple()[:3]):
+        return 1
+    return ours.compare(theirs)
+
+
+def action_prefix(tag: str) -> tuple[int, ...]:
+    """Read a complete action version core or a numeric major/minor tag."""
+    if SHORT_ACTION_TAG.fullmatch(tag):
+        return tuple(map(int, tag.split(".")))
+    major, minor, patch = SemVer.parse(tag).to_tuple()[:3]
+    return major, minor, patch
+
+
+def action_order(left: str, right: str) -> int:
+    """Compare release tags, allowing shorthand with a provably different prefix."""
+    if SHORT_ACTION_TAG.fullmatch(left) or SHORT_ACTION_TAG.fullmatch(right):
+        a, b = action_prefix(left), action_prefix(right)
+        width = min(len(a), len(b))
+        return numeric_order(a[:width], b[:width])
+    return SemVer.parse(left).compare(SemVer.parse(right))
+
+
+def version_order(scheme: str, target: str, source: str) -> int:
+    """Compare versions using the updater's version format and the target Cargo policy."""
+    left, right = target.removeprefix("v"), source.removeprefix("v")
+    if scheme == "runner":
+        return numeric_order(tuple(map(int, left.split("."))), tuple(map(int, right.split("."))))
+    if scheme == "pypi":
+        ours, theirs = PythonVersion(left), PythonVersion(right)
+        return (ours > theirs) - (ours < theirs)
+    if scheme == "action":
+        return action_order(left, right)
+    if scheme.startswith("cargo"):
+        return cargo_order(scheme, left, right)
+    return SemVer.parse(left).compare(SemVer.parse(right))
+
+
+def read_blob(oid: str) -> str:
+    """Read a blob without stripping its final newline."""
+    return subprocess.run(["git", "cat-file", "blob", oid], check=True, capture_output=True).stdout.decode(**UTF8)
+
+
+def dependency_file(path: str) -> bool:
+    """Identify files with dependency formats handled by the forward merge."""
+    return (
+        path == TOOL_VERSIONS
+        or Path(path).name == MANIFEST
+        or any(kind.fullmatch(path) for kind in (WORKFLOW, COMPOSITE, UV_SCRIPT))
+    )
+
+
+def resolve_pins(tree: str, entries: list[str], paths: set[str], labels: tuple[str, str]) -> tuple[str, list[str], str]:
+    """Update merge-tree's result in a private index before the real checkout is touched."""
+    updates: list[str] = []
+    resolved: set[str] = set()
+    report: list[str] = []
+    for path in sorted(paths):
+        stages = [entry.split("\t", 1)[0].split() for entry in entries if entry.split("\t", 1)[1] == path]
+        modes = {mode for mode, _, _ in stages}
+        if len(modes) != 1 or not modes <= {"100644", "100755"} or [stage for _, _, stage in stages] != ["1", "2", "3"]:
+            continue
+        mode = modes.pop()
+        base, ours, theirs = (read_blob(oid) for _, oid, _ in stages)
+        indexes = (dependency_lines(path, base), dependency_lines(path, ours), dependency_lines(path, theirs))
+        revised, selected = resolve_pin_conflicts((base, ours, theirs), indexes, version_order, labels)
+        if revised is None:
+            continue
+        blob = (
+            subprocess.run(
+                ["git", "hash-object", "-w", "--stdin"],
+                input=revised.text.encode(**UTF8),
+                check=True,
+                capture_output=True,
+            )
+            .stdout.decode("ascii")
+            .strip()
+        )
+        updates.append(f"{mode} {blob}\t{path}\0")
+        report.extend(f"Selected {pin} in {display_path(path)}\n" for pin in selected)
+        if not revised.conflicted:
+            resolved.add(path)
+    if updates:
+        with tempfile.TemporaryDirectory() as tmp:
+            index = {**os.environ, "GIT_INDEX_FILE": str(Path(tmp, "index"))}
+            subprocess.run(["git", "read-tree", tree], env=index, check=True)
+            index_info("".join(updates).encode(**UTF8), "record resolved dependency pins", index)
+            tree = subprocess.run(
+                ["git", "write-tree"], env=index, check=True, capture_output=True, **UTF8
+            ).stdout.strip()
+    return tree, [entry for entry in entries if entry.split("\t", 1)[1] not in resolved], "".join(report)
 
 
 def merge_output(text: str) -> tuple[str, list[str], list[Message]]:

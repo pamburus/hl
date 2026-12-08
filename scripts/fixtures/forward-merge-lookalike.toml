@@ -1,0 +1,7 @@
+[package]
+name = "lookalike"
+version = "1.0.0"
+description = '''
+[dependencies]
+example = "1.0.0"
+'''
