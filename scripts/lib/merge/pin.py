@@ -6,7 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from .cmd import UTF8
+from lib.cmd import UTF8
 
 type VersionOrder = Callable[[str, str, str], int]
 

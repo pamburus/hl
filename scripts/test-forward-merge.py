@@ -529,6 +529,7 @@ def check_sources(failures: list[str]) -> None:
     # Its functions, which are not typed for mypy here, and two of which the check replaces.
     script: Any = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(script)
+    check_pin_parsing(script, failures)
     index = "registry+https://github.com/rust-lang/crates.io-index"
     other = "registry+file:///other-index"
     locked = frozenset({("demo", "1.2.0", index), ("demo", "1.1.0", other)})
@@ -555,6 +556,46 @@ def check_sources(failures: list[str]) -> None:
     script.stage = lambda: None
     _, skipped = script.replay_lock(found, frozenset(), found | {("demo", "1.2.0", index)})
     check(failures, case, "the version not taken", skipped, [f"`demo` ({index}) 1.2.0: the lock has 1.0.0"])
+
+
+def check_pin_parsing(script: Any, failures: list[str]) -> None:  # noqa: ANN401 - loaded executable module
+    """Check TOML token boundaries and compatibility of competing Cargo bounds."""
+    case = "pin parsing"
+    original = (HERE / "fixtures" / "forward-merge-comment.py.txt").read_text(**UTF8)
+    check(failures, case, "escaped dependency stays manual", script.dependency_lines(PIN_SCRIPT, original), {})
+    literal = original.replace(r"\u003d\u003d", "==")
+    pins = script.dependency_lines(PIN_SCRIPT, literal)
+    check(failures, case, "only the literal dependency is indexed", list(pins), [3])
+    nested = (HERE / "fixtures" / "forward-merge-nested.py.txt").read_text(**UTF8)
+    check(failures, case, "only the quoted root key is indexed", list(script.dependency_lines(PIN_SCRIPT, nested)), [1])
+    base, target, source = (nested.replace("1.1.0", version) for version in ("1.0.0", "1.1.0", "1.2.0"))
+    indexes = tuple(script.dependency_lines(PIN_SCRIPT, side) for side in (base, target, source))
+    merged, _ = script.resolve_pin_conflicts(
+        (base, target, source), indexes, script.version_order, ("target", "source")
+    )
+    check(failures, case, "the tool table stays conflicted", merged.conflicted, expected=True)
+    for version in ("1.1.0", "1.2.0"):
+        check(
+            failures,
+            case,
+            f"the tool alternative {version}",
+            f'\n# dependencies = ["demo=={version}"]' in merged.text,
+            expected=True,
+        )
+    for left, right, expected in (
+        ("0.0.2", "0.0.3", 1),
+        ("^0.0.2", "^0.0.3", 1),
+        ("~0.0.2", "~0.0.3", -1),
+        ("0.1.2", "0.1.3", -1),
+        ("0.0", "0.0.3", -1),
+        ("^1.2.2", "^1.2.3-alpha.1", 1),
+        ("^1.2.2-alpha.1", "^1.2.3-alpha.1", 1),
+        ("^1.2.2-alpha.1", "^1.2.2-alpha.2", -1),
+    ):
+        target = script.cargo_pin(f'foo = "{left}"', "dependencies")
+        source = script.cargo_pin(f'foo = "{right}"', "dependencies")
+        actual = script.version_order(target.scheme, target.pins[0].version, source.pins[0].version)
+        check(failures, case, f"{left} compared with {right}", actual, expected)
 
 
 def check_staged_change(repo: Repo, failures: list[str], case: str, path: str, expected: str) -> None:

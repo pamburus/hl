@@ -29,7 +29,7 @@ from typing import Any
 import yaml
 from lib.cmd import SHOWN, UTF8, passes, succeeds, try_output, warn
 from lib.git import env, fields
-from lib.pin_merge import Pin, PinLine, resolve_pin_conflicts, whole_line
+from lib.merge.pin import Pin, PinLine, resolve_pin_conflicts, whole_line
 from packaging.version import Version as PythonVersion
 from semver import Version as SemVer
 from yaml.nodes import MappingNode, Node, ScalarNode, SequenceNode
@@ -43,7 +43,11 @@ RUNNER = re.compile(
     r"(?P<version>[0-9]+(?:\.[0-9]+)*)(?P<suffix>(?P=quote)[ \t]*(?:\#[^\r\n]*)?(?:\r?\n)?)"
 )
 SCRIPT_METADATA = re.compile(r"(?m)^# /// script\r?\n((?:^#(?: .*|)\r?\n)*?)^# ///\r?$")
-DEPENDENCIES = re.compile(r"^[ \t]*dependencies[ \t]*=[ \t]*\[")
+DEPENDENCIES = re.compile(r"""^[ \t]*(?:dependencies|"dependencies"|'dependencies')[ \t]*=[ \t]*\[""")
+TOML_ARRAY_TOKEN = re.compile(
+    r"\#[^\r\n]*|(?P<multiline>\x22{3}|\x27{3})|"
+    r""""(?:\\[^\r\n]|[^"\\\r\n])*"|'[^'\r\n]*'|\]"""
+)
 PYTHON_REQUIREMENT = re.compile(
     r"""(?P<quote>["'])(?P<name>[a-zA-Z0-9_.-]+(?:\[[a-zA-Z0-9_,.-]+\])?)[ \t]*==[ \t]*"""
     r"""(?P<version>[^"'\s;]+)(?:[ \t]*;[^"']*)?(?P=quote)"""
@@ -610,16 +614,27 @@ def python_pins(text: str, lines: list[str]) -> dict[int, PinLine]:
         return {}
     if not isinstance(requirements, list):
         return {}
-    start_at = next((index for index, line in enumerate(body) if DEPENDENCIES.match(line)), None)
-    if start_at is None:
+    if any(token.lastgroup == "multiline" for row in body for token in TOML_ARRAY_TOKEN.finditer(row)):
         return {}
-    # Reconcile the source tokens with TOML's parsed array. Quoted lookalikes elsewhere
-    # in the metadata cannot become pins, and unsupported requirement syntax stays manual.
+    for index, row in enumerate(body):
+        if row.lstrip().startswith("["):
+            break
+        if array := DEPENDENCIES.match(row):
+            body[index] = row[array.end() :]
+            return python_array_pins(lines, body[index:], first + index, requirements)
+    return {}
+
+
+def python_array_pins(lines: list[str], body: list[str], first: int, requirements: list[object]) -> dict[int, PinLine]:
+    """Reconcile literal dependency tokens with the array parsed by TOML."""
     found: list[str] = []
     pins: dict[int, PinLine] = {}
-    for index in range(first + start_at, last):
+    for index, row in enumerate(body, first):
         line = lines[index]
-        matches = list(PYTHON_REQUIREMENT.finditer(line))
+        tokens = list(TOML_ARRAY_TOKEN.finditer(line, len(line) - len(row)))
+        matches = [
+            match for token in tokens if (match := PYTHON_REQUIREMENT.fullmatch(line, token.start(), token.end()))
+        ]
         if matches:
             parts: list[str] = []
             versions: list[Pin] = []
@@ -632,8 +647,7 @@ def python_pins(text: str, lines: list[str]) -> dict[int, PinLine]:
                 found.append(match[0][1:-1])
             parts.append(line[end:])
             pins[index] = PinLine((), "pypi", tuple(parts), tuple(versions))
-        # Ignore closing brackets inside a quoted requirement, such as its extras.
-        if "]" in PYTHON_REQUIREMENT.sub("", line):
+        if any(token[0] == "]" for token in tokens):
             break
     return pins if found == requirements else {}
 
@@ -663,7 +677,7 @@ def cargo_pin(line: str, table: str) -> PinLine | None:
     if match is None or match[0][1:-1] != requirement or not CARGO_BOUND.fullmatch(match["version"]):
         return None
     parts = (line[: match.start("version")], line[match.end("version") :])
-    scheme = "cargo-exact" if match["operator"] == "=" else "cargo"
+    scheme = {"=": "cargo-exact", "~": "cargo-tilde"}.get(match["operator"], "cargo-caret")
     version = match["version"]
     return PinLine((table,), scheme, parts, (Pin(name, version, version),))
 
@@ -714,6 +728,21 @@ def cargo_version(version: str) -> SemVer:
     return SemVer.parse(".".join(part or "0" for part in match.groups()[:3]) + (match[4] or ""))
 
 
+def cargo_order(scheme: str, requirement: str, ours: SemVer, theirs: SemVer) -> int:
+    """Keep the target's Cargo constraint and its specified minor series."""
+    precision = requirement.partition("-")[0].count(".") + 1
+    width = min(precision, 2)
+    # With a specified patch, a caret requirement below 0.1 permits only that patch.
+    if scheme == "cargo-caret" and precision > width and (ours.major, ours.minor) == (0, 0):
+        width = precision
+    if scheme == "cargo-exact" or ours.to_tuple()[:width] != theirs.to_tuple()[:width]:
+        return 1
+    # Cargo admits prereleases only when the requirement names one on the same core version.
+    if theirs.prerelease and (not ours.prerelease or ours.to_tuple()[:3] != theirs.to_tuple()[:3]):
+        return 1
+    return ours.compare(theirs)
+
+
 def action_prefix(tag: str) -> tuple[int, ...]:
     """Read a complete action version core or a numeric major/minor tag."""
     if SHORT_ACTION_TAG.fullmatch(tag):
@@ -743,10 +772,7 @@ def version_order(scheme: str, target: str, source: str) -> int:
         return action_order(left, right)
     if scheme.startswith("cargo"):
         ours_bound, theirs_bound = cargo_version(left), cargo_version(right)
-        # A forward merge carries compatible updates into the target's minor series.
-        if scheme == "cargo-exact" or ours_bound.to_tuple()[:2] != theirs_bound.to_tuple()[:2]:
-            return 1
-        return ours_bound.compare(theirs_bound)
+        return cargo_order(scheme, left, ours_bound, theirs_bound)
     return SemVer.parse(left).compare(SemVer.parse(right))
 
 
