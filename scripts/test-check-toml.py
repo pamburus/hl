@@ -12,7 +12,6 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
-from typing import override
 from unittest.mock import call, patch
 
 from lib.cmd import UTF8, passes_file_batches
@@ -23,6 +22,7 @@ MALFORMED = "src/testing/assets/fixtures/themes/malformed.toml"
 UNKNOWN_ELEMENTS = "src/testing/assets/fixtures/themes/test-unknown-elements.toml"
 THEME_SCHEMA = "schema/json/theme.schema.json"
 SCHEMA_PROBE = "etc/defaults/themes/schema-probe.toml"
+NESTED_SCHEMA_PROBE = "etc/defaults/themes/nested/schema-probe.toml"
 TEST_THEME = "src/testing/assets/themes/test.toml"
 
 
@@ -84,6 +84,8 @@ class TaploFiles(unittest.TestCase):
                 with self.subTest(checkout=name):
                     path = Path(tmp) / name
                     checkout(path)
+                    probe = path / SCHEMA_PROBE
+                    shutil.copy2(path / TEST_THEME, probe)
                     self._check_schema(path)
 
                     visible = path / ("new [file].toml" if os.name == "nt" else "new [file]\rname.toml")
@@ -93,42 +95,42 @@ class TaploFiles(unittest.TestCase):
                     self._check_schema(path, "invalid TOML")
                     visible.unlink()
 
-                    # Taplo 0.10 builds Windows document URLs with a leading slash before the drive letter,
-                    # which its configured schema globs do not match. The explicit schema check still works.
-                    if os.name != "nt":
-                        probe = path / SCHEMA_PROBE
-                        probe.write_text("unknown = true\n", encoding="utf-8")
-                        self._check_schema(path, "unknown")
-                        probe.unlink()
+                    probe.write_text("unknown = true\n", encoding="utf-8")
+                    self._check_schema(path, "'unknown' was unexpected")
+                    probe.unlink()
+
+                    nested_probe = path / NESTED_SCHEMA_PROBE
+                    nested_probe.parent.mkdir()
+                    nested_probe.write_text("unknown = true\n", encoding="utf-8")
+                    run_git(path, "add", "--", NESTED_SCHEMA_PROBE)
+                    self._check_schema(path, "'unknown' was unexpected")
+                    alternate = path / "alternate.taplo.toml"
+                    alternate.write_text(
+                        (path / ".taplo.toml").read_text(encoding="utf-8").split("[[rule]]", 1)[0],
+                        encoding="utf-8",
+                    )
+                    with patch.dict(os.environ, TAPLO_CONFIG=alternate.name):
+                        self._check_schema(path)
+                    nested_probe.unlink()
+
+                    permissive = path / "schema/json/permissive.json"
+                    permissive.write_text("{}", encoding="utf-8")
+                    probe.write_text(
+                        "#:schema ../../../schema/json/permissive.json\nunknown = true\n", encoding="utf-8"
+                    )
+                    self._check_schema(path)
+                    probe.unlink()
+
+                    # Rename through a distinct path so the case change also works on case-insensitive filesystems.
+                    (path / "etc").rename(path / "renamed-etc")
+                    (path / "renamed-etc").rename(path / "ETC")
+                    uppercase_probe = path / SCHEMA_PROBE.replace("etc/", "ETC/", 1)
+                    uppercase_probe.write_text("unknown = true\n", encoding="utf-8")
+                    self._check_schema(path)
 
                     if name == "checkout":
                         (path / TEST_THEME).write_text("unknown = true\n", encoding="utf-8")
                         self._check_schema(path, "unknown")
-
-
-@unittest.skipUnless(os.name == "nt", "Windows drive-letter paths only")
-class WindowsConfiguredTheme(unittest.TestCase):
-    """Exercise the known failure on Windows without masking setup or unrelated recipe errors."""
-
-    @override
-    def setUp(self) -> None:
-        """Run Taplo and distinguish the known result from unrelated failures."""
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "checkout"
-            checkout(path)
-            (path / SCHEMA_PROBE).write_text("unknown = true\n", encoding="utf-8")
-            self.result = check_schema(path)
-        output = self.result.stdout
-        schema_rejected = self.result.returncode == 1 and "'unknown' was unexpected" in output
-        if SCHEMA_PROBE not in output or (self.result.returncode != 0 and not schema_rejected):
-            self.fail(output)
-
-    # https://github.com/pamburus/hl/issues/2133
-    @unittest.expectedFailure
-    def test_configured_theme_rule_on_windows(self) -> None:
-        """Check that Windows also rejects theme properties outside the configured schema."""
-        if self.result.returncode == 0:
-            self.fail("Taplo accepted an unknown default-theme property")
 
 
 class WindowsCommandLineTooLongError(OSError):
