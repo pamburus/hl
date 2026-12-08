@@ -9,7 +9,7 @@ use crate::{
     datefmt::LinuxDateFormat,
     model::{
         Caller, Level, Parser, ParserSettings, RawArray, RawObject, RawRecord, Record, RecordFields,
-        RecordWithSourceConstructor,
+        RecordWithSourceConstructor, json,
     },
     settings::{AsciiMode, MessageFormat, MessageFormatting},
     testing::Sample,
@@ -87,8 +87,8 @@ fn format_no_color_expand(rec: &Record) -> String {
         .format_to_string(rec)
 }
 
-fn json_raw_value(s: &str) -> Box<json::value::RawValue> {
-    json::value::RawValue::from_string(s.into()).unwrap()
+fn json_raw_value(s: &str) -> &json::raw::RawValue {
+    json::from_str(s).unwrap()
 }
 
 trait RecordExt<'a> {
@@ -113,7 +113,7 @@ fn test_nested_objects() {
         level: Some(Level::Debug),
         logger: Some("tl"),
         caller: Caller::with_name("tc"),
-        fields: RecordFields::from_slice(&[("k_a", RawValue::from(RawObject::Json(&ka)))]),
+        fields: RecordFields::from_slice(&[("k_a", RawValue::from(RawObject::Json(ka)))]),
         ..Default::default()
     };
 
@@ -524,7 +524,7 @@ fn test_message_spaces_only() {
 #[test]
 fn test_nested_hidden_fields_flatten() {
     let val = json_raw_value(r#"{"b":{"c":{"d":1,"e":2},"f":3}}"#);
-    let rec = Record::from_fields(&[("a", RawObject::Json(&val).into())]);
+    let rec = Record::from_fields(&[("a", RawObject::Json(val).into())]);
     let mut fields = IncludeExcludeKeyFilter::default();
     let b = fields.entry("a").entry("b");
     b.exclude();
@@ -543,7 +543,7 @@ fn test_nested_hidden_fields_flatten() {
 #[test]
 fn test_nested_hidden_fields_group_unhide() {
     let val = json_raw_value(r#"{"b":{"c":{"d":1,"e":2},"f":3}}"#);
-    let rec = Record::from_fields(&[("a", RawObject::Json(&val).into())]);
+    let rec = Record::from_fields(&[("a", RawObject::Json(val).into())]);
     let mut fields = IncludeExcludeKeyFilter::default();
     fields.entry("a.b.c").exclude();
     fields.entry("a.b.c.e").include();
@@ -562,7 +562,7 @@ fn test_nested_hidden_fields_group_unhide() {
 #[test]
 fn test_nested_hidden_fields_no_flatten() {
     let val = json_raw_value(r#"{"b":{"c":{"d":1,"e":2},"f":3}}"#);
-    let rec = Record::from_fields(&[("a", RawObject::Json(&val).into())]);
+    let rec = Record::from_fields(&[("a", RawObject::Json(val).into())]);
     let mut fields = IncludeExcludeKeyFilter::default();
     let b = fields.entry("a").entry("b");
     b.exclude();
@@ -899,7 +899,7 @@ fn test_string_value_json_extended_space() {
 #[test]
 fn test_hide_empty_fields_nested_flatten() {
     let val = json_raw_value(r#"{"nested":{"empty":"","nonempty":"value"},"top_empty":""}"#);
-    let rec = Record::from_fields(&[("data", RawObject::Json(&val).into())]);
+    let rec = Record::from_fields(&[("data", RawObject::Json(val).into())]);
 
     // With hide_empty_fields enabled
     let formatter_hide = RecordFormatterBuilder {
@@ -937,7 +937,7 @@ fn test_hide_empty_fields_nested_flatten() {
 #[test]
 fn test_hide_empty_fields_nested_no_flatten() {
     let val = json_raw_value(r#"{"nested":{"empty":"","nonempty":"value"},"top_empty":""}"#);
-    let rec = Record::from_fields(&[("data", RawObject::Json(&val).into())]);
+    let rec = Record::from_fields(&[("data", RawObject::Json(val).into())]);
 
     // With hide_empty_fields enabled
     let formatter_hide = RecordFormatterBuilder {
@@ -975,7 +975,7 @@ fn test_hide_empty_fields_nested_no_flatten() {
 #[test]
 fn test_hide_empty_fields_no_ellipsis_when_no_empty_fields() {
     let val = json_raw_value(r#"{"nested":{"nonempty1":"value1","nonempty2":"value2"}}"#);
-    let rec = Record::from_fields(&[("data", RawObject::Json(&val).into())]);
+    let rec = Record::from_fields(&[("data", RawObject::Json(val).into())]);
 
     // With hide_empty_fields enabled
     let formatter_hide = RecordFormatterBuilder {
@@ -1031,7 +1031,7 @@ fn test_expand_with_hidden() {
         fields: RecordFields::from_slice(&[
             ("a", EncodedString::raw("1").into()),
             ("b", EncodedString::raw("2").into()),
-            ("c", RawObject::Json(&obj).into()),
+            ("c", RawObject::Json(obj).into()),
             ("d", EncodedString::raw("4").into()),
         ]),
         ..Default::default()
@@ -1064,7 +1064,7 @@ fn test_expand_with_hidden_and_flatten() {
         fields: RecordFields::from_slice(&[
             ("a", EncodedString::raw("1").into()),
             ("b", EncodedString::raw("2").into()),
-            ("c", RawObject::Json(&obj).into()),
+            ("c", RawObject::Json(obj).into()),
             ("d", EncodedString::raw("4").into()),
         ]),
         ..Default::default()
@@ -1090,7 +1090,7 @@ fn test_expand_object() {
         fields: RecordFields::from_slice(&[
             ("a", EncodedString::raw("1").into()),
             ("b", EncodedString::raw("2").into()),
-            ("c", RawObject::Json(&obj).into()),
+            ("c", RawObject::Json(obj).into()),
             ("d", EncodedString::raw("4").into()),
         ]),
         ..Default::default()
@@ -1145,7 +1145,7 @@ fn test_expand_no_filter() {
 #[test]
 fn test_hide_empty_objects_flatten() {
     let val = json_raw_value(r#"{"empty_obj":{},"all_empty":{"a":"","b":""},"has_value":{"a":"","b":"value"}}"#);
-    let rec = Record::from_fields(&[("data", RawObject::Json(&val).into())]);
+    let rec = Record::from_fields(&[("data", RawObject::Json(val).into())]);
 
     // With hide_empty_fields enabled
     let formatter_hide = RecordFormatterBuilder {
@@ -1183,7 +1183,7 @@ fn test_hide_empty_objects_flatten() {
 #[test]
 fn test_hide_empty_objects_no_flatten() {
     let val = json_raw_value(r#"{"empty_obj":{},"all_empty":{"a":"","b":""},"has_value":{"a":"","b":"value"}}"#);
-    let rec = Record::from_fields(&[("data", RawObject::Json(&val).into())]);
+    let rec = Record::from_fields(&[("data", RawObject::Json(val).into())]);
 
     // With hide_empty_fields enabled
     let formatter_hide = RecordFormatterBuilder {
@@ -1221,7 +1221,7 @@ fn test_hide_empty_objects_no_flatten() {
 #[test]
 fn test_hide_deeply_nested_empty_objects() {
     let val = json_raw_value(r#"{"deep":{"level1":{"level2":{"empty":""}}}}"#);
-    let rec = Record::from_fields(&[("data", RawObject::Json(&val).into())]);
+    let rec = Record::from_fields(&[("data", RawObject::Json(val).into())]);
 
     let formatter_hide = RecordFormatterBuilder {
         flatten: true,
@@ -2412,7 +2412,7 @@ fn test_array_of_objects() {
         ts: Some(Timestamp::new("2000-01-02T03:04:05.123Z")),
         message: Some(RawValue::String(EncodedString::json(r#""test message""#))),
         level: Some(Level::Info),
-        fields: RecordFields::from_slice(&[("items", RawValue::from(RawArray::Json(&ka)))]),
+        fields: RecordFields::from_slice(&[("items", RawValue::from(RawArray::Json(ka)))]),
         ..Default::default()
     };
 
@@ -2699,7 +2699,7 @@ fn test_expansion_mode_auto_with_objects() {
         message: Some(RawValue::String(EncodedString::json(r#""test message""#))),
         level: Some(Level::Info),
         fields: RecordFields::from_slice(&[
-            ("nested", RawValue::Object(RawObject::Json(&nested_obj))),
+            ("nested", RawValue::Object(RawObject::Json(nested_obj))),
             ("simple", RawValue::String(EncodedString::json(r#""text""#))),
         ]),
         ..Default::default()
@@ -2858,7 +2858,7 @@ fn test_expand_nested_object_with_multiline_string() {
     let obj = json_raw_value(r#"{"nested":"line1\nline2"}"#);
     let rec = Record {
         message: Some(EncodedString::raw("msg").into()),
-        fields: RecordFields::from_slice(&[("obj", RawObject::Json(&obj).into())]),
+        fields: RecordFields::from_slice(&[("obj", RawObject::Json(obj).into())]),
         ..Default::default()
     };
 
@@ -2882,7 +2882,7 @@ fn test_array_with_multiline_string_in_object_auto_mode() {
     let arr = json_raw_value(r#"[{"multiline":"a\nb\nc"}]"#);
     let rec = Record {
         message: Some(EncodedString::raw("msg").into()),
-        fields: RecordFields::from_slice(&[("arr", RawArray::Json(&arr).into())]),
+        fields: RecordFields::from_slice(&[("arr", RawArray::Json(arr).into())]),
         ..Default::default()
     };
 
@@ -2903,7 +2903,7 @@ fn test_array_with_multiline_string_in_object_inline_mode() {
     let arr = json_raw_value(r#"[{"multiline":"a\nb\nc"}]"#);
     let rec = Record {
         message: Some(EncodedString::raw("msg").into()),
-        fields: RecordFields::from_slice(&[("arr", RawArray::Json(&arr).into())]),
+        fields: RecordFields::from_slice(&[("arr", RawArray::Json(arr).into())]),
         ..Default::default()
     };
 
@@ -3026,7 +3026,7 @@ fn test_prettify_field_keys_flattened() {
     let rec = Record {
         message: Some(RawValue::String(EncodedString::json(r#""test message""#))),
         level: Some(Level::Info),
-        fields: RecordFields::from_slice(&[("k_a", RawValue::from(RawObject::Json(&ka)))]),
+        fields: RecordFields::from_slice(&[("k_a", RawValue::from(RawObject::Json(ka)))]),
         ..Default::default()
     };
 
@@ -3089,7 +3089,7 @@ fn test_nested_object_key_with_escaped_quotes() {
     let rec = Record {
         message: Some(RawValue::String(EncodedString::json(r#""m""#))),
         level: Some(Level::Info),
-        fields: RecordFields::from_slice(&[("a", RawValue::from(RawObject::Json(&value)))]),
+        fields: RecordFields::from_slice(&[("a", RawValue::from(RawObject::Json(value)))]),
         ..Default::default()
     };
 
