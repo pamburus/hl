@@ -1,0 +1,104 @@
+name: CI
+
+# GitHub loads pull_request_target workflows from master. This job activates
+# after the release that carries it there and requires an Actions event policy
+# that permits pull_request_target for this file.
+on:
+  pull_request_target:
+    branches: [stable]
+    types: [edited]
+
+permissions: {}
+
+jobs:
+  retire-approval:
+    name: PR / Retire stale approval check
+    if: github.event.changes.base.ref.from == 'develop'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      pull-requests: read
+    concurrency: approval-retarget-${{ github.event.pull_request.number }}
+    steps:
+      # This job runs trusted workflow code with a write token. Keep it checkout-free.
+      - name: Retire the approval check from develop
+        shell: bash -euo pipefail {0}
+        run: |
+          repo="repos/$GITHUB_REPOSITORY"
+          require_stable_head() {
+            local matches
+            matches=$(gh api "$repo/pulls/$PR_NUMBER" |
+              jq --arg head "$PR_HEAD" '.state == "open" and .base.ref == "stable" and .head.sha == $head')
+            [[ "$matches" == true ]] || exit 0
+          }
+
+          require_stable_head
+          runs=$(gh api --paginate --slurp "$repo/actions/workflows/ci-pr-approval.yml/runs?head_sha=$PR_HEAD" |
+            jq -r --argjson pr "$PR_NUMBER" '
+              map(.workflow_runs[]) | sort_by(.status != "completed") | .[] |
+              select(.pull_requests | length == 1 and .[0].number == $pr) |
+              select(.event == "pull_request" or .event == "pull_request_review") |
+              select(.status != "completed" or .conclusion == "failure") |
+              .id
+            ')
+          pending=false
+          for id in $runs; do
+            endpoint="$repo/actions/runs/$id"
+            run=$(gh api "$endpoint")
+            deadline=$((SECONDS + 45))
+            until jq -e '.status == "completed"' <<< "$run" >/dev/null; do
+              if (( SECONDS >= deadline )); then
+                echo "::error::Re-run this retarget check after approval run $id completes."
+                pending=true
+                continue 2
+              fi
+              require_stable_head
+              sleep 1
+              run=$(gh api "$endpoint")
+            done
+            [[ "$(jq -r '.conclusion' <<< "$run")" == failure ]] || continue
+            attempt=$(jq -r '.run_attempt' <<< "$run")
+            # Older revisions can rerun against the original event and pass.
+            jobs=$(gh api "$endpoint/attempts/$attempt/jobs")
+            if ! jq -e 'any(.jobs[]; .name == "PR / Approve" and
+              any(.steps[]; .name == "Confirm approval still applies"))' <<< "$jobs" >/dev/null; then
+              continue
+            fi
+            require_stable_head
+            # GitHub permits 50 reruns within 30 days of the original run.
+            if (( attempt >= 51 )); then
+              echo "::warning::Approval run $id has reached GitHub's 50-rerun limit and remains unchanged."
+              continue
+            fi
+            expired=$(jq 'now - (.created_at | fromdateiso8601) > 30 * 86400' <<< "$run")
+            if [[ "$expired" == true ]]; then
+              echo "::warning::Approval run $id is outside GitHub's 30-day rerun window and remains unchanged."
+              continue
+            fi
+
+            # A new attempt stays in the original check suite and preserves the
+            # previous attempt's logs. Cancellation never grants approval.
+            gh api --method POST "$endpoint/rerun" --silent
+            until jq -e --argjson attempt "$attempt" '.run_attempt > $attempt' <<< "$run" >/dev/null; do
+              sleep 1
+              run=$(gh api "$endpoint")
+            done
+            require_stable_head
+            if ! jq -e '.status == "completed"' <<< "$run" >/dev/null; then
+              gh api --method POST "$endpoint/cancel" --silent
+              until jq -e '.status == "completed"' <<< "$run" >/dev/null; do
+                sleep 1
+                run=$(gh api "$endpoint")
+              done
+            fi
+            if jq -e '.conclusion == "failure"' <<< "$run" >/dev/null; then
+              echo "::error::The obsolete approval run $id finished before it could be cancelled."
+              exit 1
+            fi
+          done
+          [[ "$pending" == false ]]
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
