@@ -174,7 +174,7 @@ platform:
     @echo {{ HL_TOOLS_PLATFORM }}
 
 [doc('Run the standard local CI checks')]
-ci: check test lint audit fmt-check check-schema check-tool-versions test-release-notes test-label-resolved-issues test-check-pr-issues test-cargo-audit-fix test-lint-files test-retarget-prs test-setup-nightly test-setup-run
+ci: check test lint audit fmt-check check-schema test-check-toml check-tool-versions test-release-notes test-label-resolved-issues test-check-pr-issues test-cargo-audit-fix test-lint-files test-retarget-prs test-setup-nightly test-setup-run
     @echo "✅ All local CI checks passed"
 
 [doc('Dry-run Renovate against GitHub using the local config')]
@@ -242,8 +242,12 @@ check-tool-versions: check-uv
 
 [doc('Validate files against their schemas')]
 check-schema: (run-tool "tombi" ["lint"]) (setup "schema")
-    taplo check
+    @scripts/check-toml.py
     taplo check --no-auto-config --schema "{{ theme-schema-uri }}" src/testing/assets/themes/test.toml
+
+[doc('Test which TOML files Taplo validates')]
+test-check-toml: (setup "schema")
+    @scripts/test-check-toml.py
 
 # Regenerates the checked-in Cap'n Proto bindings with the compiler pinned in `flake.lock`.
 #
