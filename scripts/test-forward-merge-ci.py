@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from datetime import UTC, datetime
 from pathlib import Path
 
 import yaml
@@ -80,6 +81,11 @@ def check_review_triggers() -> None:
     require(
         job["name"] == "${{ 'PR / Approve' }}",
         "a skipped check must have a different label from PR / Approve",
+    )
+    guard = job["steps"][0]
+    require(
+        guard["name"] == "Confirm approval still applies" and guard["if"] == "github.run_attempt != '1'",
+        "the first approval step must validate every rerun before checkout",
     )
     concurrency = job["concurrency"]
     require(
@@ -442,10 +448,81 @@ def mock_conflict_links(args: list[str]) -> None:
             mock_publish(args)
 
 
+def mock_retarget_approval(args: list[str]) -> None:
+    """Return the live PR and model the original workflow run and its new attempt."""
+    match args:
+        case ["api", "repos/owner/test/pulls/9"]:
+            print(Path("current-pr.json").read_text(encoding="utf-8"))
+        case ["api", "--paginate", "--slurp", endpoint] if endpoint == (
+            f"repos/owner/test/actions/workflows/ci-pr-approval.yml/runs?head_sha={'a' * 40}"
+        ):
+            print(Path("approval-runs.json").read_text(encoding="utf-8"))
+        case [
+            "api",
+            "repos/owner/test/actions/runs/101/attempts/1/jobs"
+            | "repos/owner/test/actions/runs/107/attempts/1/jobs"
+            | "repos/owner/test/actions/runs/108/attempts/51/jobs",
+        ]:
+            print(
+                json.dumps({"jobs": [{"name": "PR / Approve", "steps": [{"name": "Confirm approval still applies"}]}]})
+            )
+        case ["api", "repos/owner/test/actions/runs/106"]:
+            require(Path("cancel").exists(), "retire the known failure before polling an unfinished run")
+            print(json.dumps({"status": "completed", "conclusion": "success", "run_attempt": 1}))
+        case [
+            "api",
+            (
+                "repos/owner/test/actions/runs/105"
+                | "repos/owner/test/actions/runs/107"
+                | "repos/owner/test/actions/runs/108"
+            ) as endpoint,
+        ]:
+            recent = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+            attempt, created_at = {
+                "105": (1, recent),
+                "107": (1, "2000-01-01T00:00:00Z"),
+                "108": (51, recent),
+            }[endpoint.rsplit("/", 1)[-1]]
+            print(
+                json.dumps(
+                    {
+                        "status": "completed",
+                        "conclusion": "failure",
+                        "run_attempt": attempt,
+                        "created_at": created_at,
+                    }
+                )
+            )
+        case ["api", "repos/owner/test/actions/runs/105/attempts/1/jobs"]:
+            print(json.dumps({"jobs": [{"name": "PR / Approve", "steps": []}]}))
+        case ["api", "repos/owner/test/actions/runs/101"]:
+            rerun = Path("rerun").exists()
+            cancelled = Path("cancel").exists()
+            print(
+                json.dumps(
+                    {
+                        "status": "queued" if rerun and not cancelled else "completed",
+                        "conclusion": "cancelled" if cancelled else "failure",
+                        "run_attempt": 2 if rerun else 1,
+                        "created_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    }
+                )
+            )
+        case ["api", "--method", "POST", "repos/owner/test/actions/runs/101/rerun", "--silent"]:
+            Path("rerun").touch()
+        case ["api", "--method", "POST", "repos/owner/test/actions/runs/101/cancel", "--silent"]:
+            require(Path("rerun").exists(), "the workflow must cancel the new attempt")
+            Path("cancel").touch()
+        case _:
+            raise AssertionError(args)
+
+
 def mock_gh() -> None:
     """Dispatch the fake GitHub CLI installed in the fixture's PATH."""
     if os.environ["MOCK_MODE"] == "review":
         mock_review(sys.argv[1:])
+    elif os.environ["MOCK_MODE"] == "retarget-approval":
+        mock_retarget_approval(sys.argv[1:])
     elif os.environ["MOCK_MODE"] == "conflict":
         mock_conflict(sys.argv[1:])
     elif sys.argv[1] == "api":
@@ -1091,6 +1168,74 @@ def check_conflict_merge_heads(repo: Repo, approval_step: str, base: str, stable
         require("joins stable and develop" in failure, "only the resolution merge can satisfy the conflict policy")
 
 
+def check_retargeted_approval(repo: Repo) -> None:
+    """Check the request sent to GitHub while the same head still targets stable."""
+    workflow = "ci-pr-approval-retarget"
+    path = ROOT / ".github/workflows" / f"{workflow}.yml"
+    config = yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    require(
+        config["on"] == {"pull_request_target": {"branches": ["stable"], "types": ["edited"]}},
+        "only edits of PRs targeting stable can retire an approval check",
+    )
+    job = config["jobs"]["retire-approval"]
+    require(
+        job["if"] == "github.event.changes.base.ref.from == 'develop'", "only retire approval after leaving develop"
+    )
+    step = workflow_step(workflow, "retire-approval", "name", "Retire the approval check from develop")
+    head = "a" * 40
+    failed_run = {"id": 101, "event": "pull_request", "status": "completed", "conclusion": "failure"}
+    repo.write(
+        "approval-runs.json",
+        [
+            {
+                "workflow_runs": [
+                    failed_run | {"id": 106, "status": "queued", "conclusion": None, "pull_requests": [{"number": 9}]},
+                    failed_run | {"id": 107, "pull_requests": [{"number": 9}]},
+                    failed_run | {"id": 108, "pull_requests": [{"number": 9}]},
+                    failed_run | {"pull_requests": [{"number": 9}]},
+                    failed_run | {"id": 102, "pull_requests": [{"number": 10}]},
+                    failed_run | {"id": 103, "pull_requests": [{"number": 9}, {"number": 10}]},
+                    failed_run | {"id": 104, "conclusion": "success", "pull_requests": [{"number": 9}]},
+                    failed_run | {"id": 105, "pull_requests": [{"number": 9}]},
+                ]
+            }
+        ],
+    )
+    for state, base, live_head in (
+        ("open", "develop", head),
+        ("open", "stable", "b" * 40),
+        ("closed", "stable", head),
+        ("open", "stable", head),
+    ):
+        repo.write("current-pr.json", {"state": state, "base": {"ref": base}, "head": {"sha": live_head}})
+        output = repo.bash(step, PR_NUMBER="9", PR_HEAD=head)
+        if (state, base, live_head) != ("open", "stable", head):
+            require(not repo.exists("rerun"), "a stale event must leave the current checks alone")
+        else:
+            require("Approval run 107 is outside GitHub's 30-day rerun window" in output, "report the expired run")
+            require("Approval run 108 has reached GitHub's 50-rerun limit" in output, "report the capped run")
+    require(repo.exists("cancel"), "retargeting must cancel a new attempt of the original approval run")
+
+    guard = workflow_step("ci-pr-approval", "approval", "name", "Confirm approval still applies")
+    sleep = repo.path / "sleep"
+    sleep.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
+    sleep.chmod(0o755)
+    base_sha = "b" * 40
+    for ref, live_base, live_head in (
+        ("stable", base_sha, head),
+        ("develop", "c" * 40, head),
+        ("develop", base_sha, "d" * 40),
+        ("develop", base_sha, head),
+    ):
+        repo.write(
+            "current-pr.json", {"state": "open", "base": {"ref": ref, "sha": live_base}, "head": {"sha": live_head}}
+        )
+        valid = (ref, live_base, live_head) == ("develop", base_sha, head)
+        output = repo.bash(guard, success=valid, PR_NUMBER="9", PR_HEAD=head, PR_BASE=base_sha)
+        if not valid:
+            require("Update the PR branch or submit a new review" in output, "explain the obsolete rerun")
+
+
 def main() -> None:
     """Run the generator scenarios and the tests of the live workflow steps."""
     check_review_triggers()
@@ -1114,6 +1259,8 @@ def main() -> None:
     with tempfile.TemporaryDirectory() as scratch:
         approval = workflow_step("ci-pr-approval", "approval", "name", "Check forward-merge review requirements")
         check_review_policy(Repo(Path(scratch).resolve(), "review"), approval)
+    with tempfile.TemporaryDirectory() as scratch:
+        check_retargeted_approval(Repo(Path(scratch).resolve(), "retarget-approval"))
     print("Passed forward-merge cleanup and approval policy checks")
     print("Running forward-merge conflict publication checks", flush=True)
     with tempfile.TemporaryDirectory() as scratch:
