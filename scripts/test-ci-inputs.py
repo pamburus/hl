@@ -119,7 +119,7 @@ def main() -> None:
         for name, expected in (
             (None, set()),
             ("README.md", {"markdown", "spelling"}),
-            ("src/new\nline.rs", RUST),
+            ("src/new-line.rs" if sys.platform == "win32" else "src/new\nline.rs", RUST),
             ("benches/go/main.go", {"go", "spelling"}),
             ("scripts/example.py", {"python", "python-scan", "spelling", "uv"}),
             ("build/ci/coverage.sh", {"coverage", "forward", "shell", "spelling", "uv"}),
