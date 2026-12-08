@@ -5,8 +5,8 @@
 # ///
 """Checks how the setup script runs a tool without installing it, installs a pinned tool, and how the recipes get uv.
 
-The tools, their runners, uv and cargo are fakes in a temporary directory, which is all the PATH they run with, so that
-the tools installed on the machine take no part. A fake records how it is called, and a call that ends with `--version`
+The tools, their runners, uv and cargo are fakes in a temporary directory, which comes first on PATH.
+A fake records how it is called, and a call that ends with `--version`
 checks whether it can run the tool. The cases are:
 
 * a tool runs at its pinned version with the arguments, rather than a copy that is installed, and its own status is
@@ -109,36 +109,45 @@ sys.exit(int(os.environ.get("FAKE_STATUS", "0")))
 
 
 class Fakes:
-    """A directory of fake commands, which is the PATH of the commands under test."""
+    """A directory of fake commands, which comes first on PATH for the commands under test."""
 
     def __init__(self, tmp: Path) -> None:
         """Make the directory in a temporary directory."""
         self.dir = tmp / "fakes"
         self.dir.mkdir()
         self.calls = tmp / "calls"
+        self.shell_dir: Path | None = None
 
     def add(self, name: str) -> None:
-        """Add a fake command, which the shell of the recipes runs by its shebang.
-
-        On Windows, Python does not, so a batch file by the same name runs it there.
-        """
+        """Add a fake command that runs under the Python running this test."""
         path = self.dir / name
-        python = Path(sys.executable).as_posix()
-        path.write_text(f"#!{python}\n{FAKE}", encoding="utf-8")
+        # The shell quotes the interpreter path. Python reads the launcher as a string literal.
+        launcher = """#!/bin/sh
+''':'
+exec "$FAKE_PYTHON" "$0" "$@"
+':'''
+"""
+        path.write_text(launcher + FAKE, encoding="utf-8", newline="\n")
         path.chmod(0o755)
         if WINDOWS:
-            path.with_suffix(".cmd").write_text(f'@"{python}" "%~dpn0" %*\r\n', encoding="utf-8")
+            path.with_suffix(".cmd").write_text(f'@"{sys.executable}" "%~dpn0" %*\n', encoding="utf-8")
 
     def link(self, name: str) -> None:
-        """Make a real command available under the fakes, with the scoop shim file it may need on Windows."""
+        """Make a real command available, keeping sh alongside its runtime on Windows."""
         real = shutil.which(name)
         if real is None:
             sys.exit(f"{name} is not found")
         path = Path(real)
         if WINDOWS:
-            shutil.copy2(path, self.dir / path.name)
-            if (shim := path.with_suffix(".shim")).exists():
-                shutil.copy2(shim, self.dir / shim.name)
+            shim = path.with_suffix(".shim")
+            if name == "sh" and not shim.is_file():
+                # Git for Windows needs the runtime DLL alongside sh.exe.
+                self.shell_dir = path.parent
+            else:
+                # Scoop shims can move with their sidecars, keeping unrelated shims off PATH.
+                shutil.copy2(path, self.dir / path.name)
+                if shim.is_file():
+                    shutil.copy2(shim, self.dir / shim.name)
         else:
             (self.dir / name).symlink_to(path)
 
@@ -147,6 +156,7 @@ class Fakes:
         shutil.rmtree(self.dir)
         self.dir.mkdir()
         self.calls.unlink(missing_ok=True)
+        self.shell_dir = None
 
     def recorded(self) -> list[str]:
         """Return the calls of the fakes, other than `--version`."""
@@ -160,7 +170,13 @@ class Fakes:
         """Run a command as `run` does, in an environment that it inherits other than the one of this test."""
         # The tools directory and the store of the caller, such as the ones that the justfile gives, are left out.
         variables = {name: value for name, value in inherited.items() if not name.startswith("HL_TOOLS_")}
-        variables |= {"PATH": str(self.dir), "CALLS": str(self.calls)} | env
+        variables |= {
+            "PATH": str(self.dir),
+            "CALLS": str(self.calls),
+            "FAKE_PYTHON": Path(sys.executable).as_posix(),
+        } | env
+        if self.shell_dir is not None:
+            variables["PATH"] += os.pathsep + str(self.shell_dir)
         return subprocess.run(
             [str(arg) for arg in args],
             check=False,
