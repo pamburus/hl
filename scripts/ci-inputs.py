@@ -1,0 +1,200 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.12"
+# dependencies = []
+# ///
+"""Identify which CI checks can skip work on a pull request."""
+
+import json
+import os
+import subprocess
+from fnmatch import fnmatchcase
+from pathlib import Path
+
+from lib.shell import has_shell_shebang
+
+# Here '*' can match across directories. Paths are relative to the checkout root.
+SHARED = (
+    ".github/actions/*",
+    ".github/workflows/*",
+    ".github/tool-versions.json",
+    ".gitattributes",
+    "*/.gitattributes",
+    "scripts/ci-inputs.py",
+    "scripts/lib/shell.py",
+)
+CARGO = ("*.rs", "*/Cargo.toml", "Cargo.toml", "*/Cargo.lock", "Cargo.lock", ".cargo/*", "rust-toolchain*")
+RUST = (*CARGO, "src/*", "crates/*", "tests/*", "etc/*", "schema/*", ".build/capnp/*", "sample/*")
+RUST_SCAN = (*CARGO, "schema/*", ".build/capnp/*", ".github/codeql/*")
+PYTHON = ("*.py", "*.pyi", "pyproject.toml", "*requirements*.txt", "uv.lock")
+PYTHON_LINT = (*PYTHON, "ruff.toml", ".ruff.toml", "mypy.ini")
+LINT_HELPERS = ("scripts/lib/cmd.py", "scripts/lib/git.py")
+YAML = ("*.yaml", "*.yml", ".yamllint", "scripts/lint-yaml.py", *LINT_HELPERS)
+SHELL = ("*.sh", ".shellcheckrc", ".github/actionlint.yaml", "scripts/lint-shell.py", *LINT_HELPERS)
+CHECK_TESTS = {
+    "audit-test": ("scripts/*audit-fix.py", "scripts/lib/*", "scripts/fixtures/*"),
+    "inputs-test": ("scripts/*ci-inputs.py", "scripts/lib/cmd.py", "scripts/lib/git.py"),
+    "issues-test": ("scripts/*check-pr-issues.py", "scripts/lib/*", "scripts/fixtures/*"),
+    "labels-test": ("scripts/*label-resolved-issues.py", "scripts/lib/*", "scripts/fixtures/*"),
+    "lint-files-test": (
+        "scripts/test-lint-files.py",
+        "scripts/lib/cmd.py",
+        "scripts/lib/git.py",
+        ".markdownlint*",
+        ".gitignore",
+    ),
+    "nightly-test": ("build/ci/test-setup-nightly.sh", "contrib/bin/setup.py"),
+    "release-notes-test": ("scripts/test-release-notes*", "scripts/cliff-*.py", "scripts/lib/*", "cliff.toml"),
+    "retarget-test": ("build/ci/*retarget-prs.sh",),
+    "setup-test": ("scripts/test-setup-run.py", "scripts/lib/*", "contrib/bin/setup.py", "justfile", "Makefile"),
+    "versions-test": ("scripts/check-tool-versions.py", "scripts/lib/versions.py"),
+}
+INPUTS = {
+    "actions": (".github/workflows/*", ".github/actions/*", ".github/codeql/*"),
+    "coverage": (*RUST, "benches/bench/*", "codecov.yml", "build/ci/coverage.*", "contrib/bin/setup.py", "justfile"),
+    "forward": (
+        "scripts/forward-merge.py",
+        "scripts/test-forward-merge*",
+        "scripts/publish-forward-merge-conflict.py",
+        "scripts/lib/*",
+        "scripts/fixtures/forward-merge-*",
+        "build/ci/*",
+        "rust-toolchain*",
+    ),
+    "go": (
+        "*.go",
+        "*/go.mod",
+        "*/go.sum",
+        "*/go.work",
+        "*/go.work.sum",
+        "go.mod",
+        "go.sum",
+        "go.work",
+        "go.work.sum",
+        ".github/codeql/*",
+    ),
+    "markdown": ("*.md", ".markdownlint*"),
+    "msrv": (*RUST, "benches/bench/*"),
+    "nix": (*RUST, "benches/bench/*", "*.nix", "flake.lock", ".gitmodules", "extra"),
+    "performance": (
+        *RUST,
+        "scripts/perf-gate.py",
+        "scripts/lib/cmd.py",
+        "scripts/lib/git.py",
+        "scripts/lib/worktree.py",
+    ),
+    "python": PYTHON_LINT,
+    "python-scan": (*PYTHON, ".github/codeql/*"),
+    "rust": (
+        *RUST,
+        "benches/bench/*",
+        "*.toml",
+        "justfile",
+        "contrib/bin/setup.py",
+        "scripts/*check-toml.py",
+        *LINT_HELPERS,
+    ),
+    "rust-scan": RUST_SCAN,
+    "shell": SHELL,
+    "spelling": ("*",),
+    "stress": (*RUST, "scripts/stress-test.*", "scripts/lib/cmd.py", "scripts/lib/size.py"),
+    **CHECK_TESTS,
+    "uv": (*PYTHON_LINT, *SHELL, *YAML, *(pattern for paths in CHECK_TESTS.values() for pattern in paths)),
+    "yaml": YAML,
+}
+
+
+def git(*args: str) -> bytes:
+    """Read Git output without translating newlines in file names."""
+    return subprocess.run(["git", *args], check=True, stdout=subprocess.PIPE).stdout
+
+
+def changed_paths(base: str, head: str) -> tuple[list[str], bool] | None:
+    """Compare the tested merge tree with its first parent after checking the event's revisions."""
+    parents = git("rev-list", "--parents", "-n", "1", "HEAD").decode("ascii").split()[1:]
+    if parents != [base, head]:
+        return None
+    # Raw diff records include both file modes. Disabling rename detection gives both paths as separate records.
+    raw = git("diff", "--no-renames", "--no-ext-diff", "--ignore-submodules=none", "--raw", "-z", base, "HEAD", "--")
+    fields = raw.split(b"\0")[:-1]
+    paths = [os.fsdecode(path) for path in fields[1::2]]
+    symlinks_changed = any(b"120000" in entry[1:].split(b" ", 2)[:2] for entry in fields[::2])
+    return paths, symlinks_changed
+
+
+def matches(paths: list[str], patterns: tuple[str, ...]) -> bool:
+    """Check whether any changed path matches an input pattern."""
+    return any(fnmatchcase(path, pattern) for path in paths for pattern in patterns)
+
+
+def shell_shebang_changed(base: str, paths: list[str]) -> bool:
+    """Check candidates in both snapshots with the same predicate as the linter."""
+    # Fixed-string search only locates blobs that might have a shebang. Python owns decoding and classification.
+    grep = subprocess.run(
+        [
+            "git",
+            "--literal-pathspecs",
+            "grep",
+            "-l",
+            "-z",
+            "-a",
+            "-F",
+            "--no-textconv",
+            "-e",
+            "#!",
+            base,
+            "HEAD",
+            "--",
+            *paths,
+        ],
+        check=False,
+        stdout=subprocess.PIPE,
+    )
+    if grep.returncode != 0:
+        return grep.returncode != 1
+
+    for name in grep.stdout.split(b"\0")[:-1]:
+        # Closing the pipe on exit leaves large blobs unread beyond the predicate's prefix.
+        with subprocess.Popen(
+            ["git", "cat-file", "blob", os.fsdecode(name)], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
+        ) as blob:
+            if blob.stdout is None or has_shell_shebang(blob.stdout) is not False:
+                return True
+    return False
+
+
+def has_shell_alias() -> bool:
+    """An unchanged .sh symlink can cause the linter to read a changed file under a different name."""
+    tree = git("ls-tree", "-r", "-z", "HEAD")
+    return any(entry.startswith(b"120000 ") and entry.endswith(b".sh") for entry in tree.split(b"\0"))
+
+
+def skipped_checks(base: str, head: str) -> list[str]:
+    """Select only groups known to have unchanged inputs."""
+    changes = changed_paths(base, head)
+    if changes is None:
+        print("::warning::Could not determine pull request changes. Running all checks.")
+        return []
+    paths, symlinks_changed = changes
+    if matches(paths, SHARED):
+        return []
+    skipped = [group for group, patterns in INPUTS.items() if not matches(paths, patterns)]
+    # The linter follows checkout symlinks, whereas Git searches each symlink's literal target path.
+    if paths and "shell" in skipped and (symlinks_changed or has_shell_alias() or shell_shebang_changed(base, paths)):
+        return [group for group in skipped if group not in {"shell", "uv"}]
+    return skipped
+
+
+def main() -> None:
+    """Only emit skips after successfully reading the repository changes."""
+    try:
+        skipped = skipped_checks(os.environ["PR_BASE"], os.environ["PR_HEAD"])
+    except (KeyError, OSError, ValueError, subprocess.CalledProcessError):
+        print("::warning::Could not determine pull request changes. Running all checks.")
+        skipped = []
+    with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
+        print(f"skipped={json.dumps(skipped)}", file=output)
+
+
+if __name__ == "__main__":
+    main()

@@ -368,6 +368,11 @@ jobs:
         timeout-minutes: 2
         run: scripts/test-cargo-audit-fix.py
 
+      - name: Test CI input selection
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' }}
+        timeout-minutes: 2
+        run: scripts/test-ci-inputs.py
+
       - name: Check pull request retargeting
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         timeout-minutes: 2
