@@ -41,21 +41,27 @@ src/cli.rs                                   review=high
 # Release and branch automation: workflows that publish releases, push to branches or run on privileged triggers
 # (pull_request_target, workflow_run), and the actions and scripts they run
 .github/actions/setup-tool/**                review=high
+.github/tool-versions.json                   review=high
 .github/workflows/auto-merge-dependabot.yml  review=high
 .github/workflows/build.yml                  review=high
+.github/workflows/forward-merge.yml          review=high
 .github/workflows/label-resolved-issues.yml  review=high
 .github/workflows/nix-update.yml             review=high
 .github/workflows/perf-gate-report.yml       review=high
 .github/workflows/regenerate-capnp.yml       review=high
 .github/workflows/release.yml                review=high
 .github/workflows/retarget-pr.yml            review=high
+.github/workflows/security-update.yml        review=high
 .github/workflows/update.yml                 review=high
 cliff.toml                                   review=high
 contrib/bin/regenerate-capnp.sh              review=high
+scripts/cargo-audit-fix.py                   review=high
 scripts/cargo-update-filter.py               review=high
 scripts/cargo-update-to-table.py             review=high
 scripts/cliff-merged-pr.py                   review=high
+scripts/forward-merge.py                     review=high
 scripts/label-resolved-issues.py             review=high
+scripts/publish-forward-merge-conflict.py    review=high
 scripts/sync-issue-statuses.py               review=high
 scripts/lib/**                               review=high
 
