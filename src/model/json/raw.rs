@@ -1,5 +1,6 @@
 use std::fmt;
 
+use ::json as serde_json;
 use serde::de::{self, Deserialize, Deserializer, MapAccess, Visitor};
 
 const TOKEN: &str = "$serde_json::private::RawValue";
@@ -46,7 +47,7 @@ impl<'de> Visitor<'de> for RawValueVisitor {
         if matches!(bytes, [b'{' | b'[', ..])
             && memchr::memchr2_iter(b'$', b'\\', bytes).any(|i| bytes[i] == b'$' || bytes[i..].starts_with(br"\u0024"))
         {
-            json::from_str::<&json::value::RawValue>(value).map_err(de::Error::custom)?;
+            serde_json::from_str::<&serde_json::value::RawValue>(value).map_err(de::Error::custom)?;
         }
 
         // SAFETY: RawValue is transparent over str and has the same layout and metadata.

@@ -113,16 +113,16 @@ fn test_raw_value_is_empty() {
     let value = RawValue::Null;
     assert!(value.is_empty());
 
-    let value = RawValue::Object(RawObject::Json(json::from_str("{}").unwrap()));
+    let value = RawValue::Object(RawObject::Json(serde_json::from_str("{}").unwrap()));
     assert!(value.is_empty());
 
-    let value = RawValue::Object(RawObject::Json(json::from_str(r#"{"a":1}"#).unwrap()));
+    let value = RawValue::Object(RawObject::Json(serde_json::from_str(r#"{"a":1}"#).unwrap()));
     assert!(!value.is_empty());
 
-    let value = RawValue::Array(RawArray::Json(json::from_str("[]").unwrap()));
+    let value = RawValue::Array(RawArray::Json(serde_json::from_str("[]").unwrap()));
     assert!(value.is_empty());
 
-    let value = RawValue::Array(RawArray::Json(json::from_str(r#"[1]"#).unwrap()));
+    let value = RawValue::Array(RawArray::Json(serde_json::from_str(r#"[1]"#).unwrap()));
     assert!(!value.is_empty());
 }
 
@@ -143,10 +143,10 @@ fn test_raw_value_raw_str() {
     let value = RawValue::Null;
     assert_eq!(value.raw_str(), "null");
 
-    let value = RawValue::Object(RawObject::Json(json::from_str("{}").unwrap()));
+    let value = RawValue::Object(RawObject::Json(serde_json::from_str("{}").unwrap()));
     assert_eq!(value.raw_str(), "{}");
 
-    let value = RawValue::Array(RawArray::Json(json::from_str("[]").unwrap()));
+    let value = RawValue::Array(RawArray::Json(serde_json::from_str("[]").unwrap()));
     assert_eq!(value.raw_str(), "[]");
 }
 
@@ -174,17 +174,17 @@ fn test_raw_value_parse() {
     let value = RawValue::Null;
     assert!(value.parse::<()>().is_ok());
 
-    let value = RawValue::Object(RawObject::Json(json::from_str(r#"{"a":123}"#).unwrap()));
+    let value = RawValue::Object(RawObject::Json(serde_json::from_str(r#"{"a":123}"#).unwrap()));
     assert_eq!(value.parse::<HashMap<_, _>>().unwrap(), hashmap! {"a" => 123});
 
-    let value = RawValue::Array(RawArray::Json(json::from_str("[1,42]").unwrap()));
+    let value = RawValue::Array(RawArray::Json(serde_json::from_str("[1,42]").unwrap()));
     assert_eq!(value.parse::<Vec<i64>>().unwrap(), vec![1, 42]);
 }
 
 #[test]
 fn test_raw_value_object() {
-    let v1 = RawObject::Json(json::from_str(r#"{"a":123}"#).unwrap());
-    let v2 = RawObject::Json(json::from_str(r#"{"a":42}"#).unwrap());
+    let v1 = RawObject::Json(serde_json::from_str(r#"{"a":123}"#).unwrap());
+    let v2 = RawObject::Json(serde_json::from_str(r#"{"a":42}"#).unwrap());
     assert_eq!(RawValue::Object(v1), RawValue::Object(v1));
     assert_ne!(RawValue::Object(v1), RawValue::Object(v2));
     assert_ne!(RawValue::Object(v1), RawValue::Number("42"));
@@ -192,8 +192,8 @@ fn test_raw_value_object() {
 
 #[test]
 fn test_raw_value_array() {
-    let v1 = RawArray::Json(json::from_str(r#"[42]"#).unwrap());
-    let v2 = RawArray::Json(json::from_str(r#"[43]"#).unwrap());
+    let v1 = RawArray::Json(serde_json::from_str(r#"[42]"#).unwrap());
+    let v2 = RawArray::Json(serde_json::from_str(r#"[43]"#).unwrap());
     assert_eq!(RawValue::Array(v1), RawValue::Array(v1));
     assert_ne!(RawValue::Array(v1), RawValue::Array(v2));
     assert_ne!(RawValue::Array(v1), RawValue::Number("42"));
@@ -604,7 +604,7 @@ fn test_field_filter_array() {
 
 #[test]
 fn test_raw_object() {
-    let obj = RawObject::Json(json::from_str(r#"{"a":1,"b":2}"#).unwrap());
+    let obj = RawObject::Json(serde_json::from_str(r#"{"a":1,"b":2}"#).unwrap());
     let obj = obj.parse().unwrap();
     assert_eq!(obj.fields.len(), 2);
     assert_eq!(obj.fields[0].0, "a");
@@ -613,7 +613,7 @@ fn test_raw_object() {
 
 #[test]
 fn test_raw_array() {
-    let arr = RawArray::Json(json::from_str(r#"[1,2]"#).unwrap());
+    let arr = RawArray::Json(serde_json::from_str(r#"[1,2]"#).unwrap());
     let arr = arr.parse::<2>().unwrap();
     assert_eq!(arr.items.len(), 2);
     assert_eq!(arr.items[0].raw_str(), "1");
@@ -622,7 +622,7 @@ fn test_raw_array() {
 
 #[test]
 fn test_array_parser_invalid_type() {
-    let arr = RawArray::Json(json::from_str(r#"12"#).unwrap());
+    let arr = RawArray::Json(serde_json::from_str(r#"12"#).unwrap());
     let result = arr.parse::<2>();
     assert!(matches!(result, Err(Error::JsonParseError(_))));
 }
@@ -951,20 +951,20 @@ fn test_object_key_default() {
 
 #[test]
 fn test_object_key_deserialize_invalid_type() {
-    let result = json::from_str::<ObjectKey>(r#"42"#);
+    let result = serde_json::from_str::<ObjectKey>(r#"42"#);
     assert!(result.is_err());
 }
 
 #[test]
 fn test_object_parser_invalid_type() {
-    let obj = RawObject::Json(json::from_str(r#"12"#).unwrap());
+    let obj = RawObject::Json(serde_json::from_str(r#"12"#).unwrap());
     let result = obj.parse();
     assert!(matches!(result, Err(Error::JsonParseError(_))));
 }
 
 #[test]
 fn json_raw_fields_preserve_source() {
-    let record: RawRecord = json::from_str(r#"{"value":[1.00e+03, {"text":"é\\n"}, null]}"#).unwrap();
+    let record: RawRecord = serde_json::from_str(r#"{"value":[1.00e+03, {"text":"é\\n"}, null]}"#).unwrap();
     let (_, value) = record.fields().next().unwrap();
     assert_eq!(value.raw_str(), r#"[1.00e+03, {"text":"é\\n"}, null]"#);
 
@@ -983,7 +983,7 @@ fn json_raw_fields_preserve_validation() {
         br#"{"value":{"text":"\q"}}"#,
         b"{\"value\":[\"\xff\"]}",
     ] {
-        assert!(json::from_slice::<RawRecord>(input).is_err());
+        assert!(serde_json::from_slice::<RawRecord>(input).is_err());
     }
 }
 
@@ -993,11 +993,11 @@ fn json_raw_fields_preserve_reserved_marker_validation() {
         r#"{"value":[{"$serde_json::private::RawValue":"null"}]}"#,
         r#"{"value":[{"\u0024serde_json::private::RawValue":"null"}]}"#,
     ] {
-        assert!(json::from_str::<RawRecord>(rejected).is_err(), "{rejected}");
+        assert!(serde_json::from_str::<RawRecord>(rejected).is_err(), "{rejected}");
     }
 
     let accepted = r#"{"value":{"ordinary":"$serde_json::private::RawValue"}}"#;
-    let record: RawRecord = json::from_str(accepted).unwrap();
+    let record: RawRecord = serde_json::from_str(accepted).unwrap();
     assert_eq!(
         record.fields().next().unwrap().1.raw_str(),
         r#"{"ordinary":"$serde_json::private::RawValue"}"#

@@ -87,7 +87,7 @@ fn format_no_color_expand(rec: &Record) -> String {
         .format_to_string(rec)
 }
 
-fn json_raw_value(s: &str) -> &model::JsonRawValue {
+fn json_raw_value(s: &str) -> &model::json::raw::RawValue {
     json::from_str(s).unwrap()
 }
 
