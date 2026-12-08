@@ -290,11 +290,7 @@ def report(rows: list[Row], threshold: float, *, report_only: bool, base: str | 
         second = worktree.run("rev-parse", "--verify", "--quiet", "HEAD^2")
         head = second.stdout.strip() if second.returncode == 0 else worktree.git("rev-parse", "HEAD")
         title = f"Base {base}, head {head}." if base else ""
-        hint = (
-            "Add the `perf-regression-accepted` label and re-run the job if the cost is intended."
-            if failed and not report_only
-            else ""
-        )
+        hint = "Add the `perf-regression-accepted` label if the cost is intended." if failed and not report_only else ""
         icon = ("⚠️" if report_only else "❌") if failed else "✅"
         exceeded = [f"- {name} {mode}: **{change(ratio)}** ({a} → {b})" for name, mode, a, b, ratio in failed]
         # Only the verdict and the inputs and modes over the threshold are shown, the table is collapsed. GitHub renders

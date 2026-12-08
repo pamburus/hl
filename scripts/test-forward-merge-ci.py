@@ -115,15 +115,48 @@ def check_release_ci_dispatch() -> None:
             f"{workflow} must run only on PRs targeting release lines or master",
         )
     reporter = yaml.load((workflows / "perf-gate-report.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    performance = yaml.load((workflows / "ci-perf-gate.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    performance_events = set(performance["on"]["pull_request"]["types"])
+    require(
+        performance_events == {"opened", "reopened", "synchronize", "labeled", "unlabeled"},
+        "the performance gate must observe the default PR events and both label changes",
+    )
+    gate = performance["jobs"]["perf-gate"]
+    run_gate = (
+        "(github.event.action != 'labeled' && github.event.action != 'unlabeled') || "
+        "(github.event.pull_request.state == 'open' && github.event.label.name == 'perf-regression-accepted')"
+    )
+    require(gate["if"] == run_gate, "only acceptance-label updates on an open PR can rerun the gate")
+    require(
+        gate["name"] == f"${{{{ ({run_gate}) && 'Performance / Gate' || 'Performance / Label change ignored' }}}}",
+        "a skipped label event must have a different check name from Performance / Gate",
+    )
+    require(
+        "concurrency" not in performance
+        and gate["concurrency"]
+        == {
+            "group": "${{ github.event_name == 'pull_request' "
+            "&& format('perf-gate-pr-{0}-{1}', github.event.pull_request.number, github.event.pull_request.head.sha) "
+            "|| format('perf-gate-push-{0}', github.run_id) }}",
+            "cancel-in-progress": "true",
+        },
+        "only a newer gate job for the same PR head can cancel its running gate",
+    )
     require(
         reporter["on"]["workflow_run"] == {"workflows": ["CI"], "types": ["completed"]},
         "the performance reporter must observe completed CI workflows",
     )
     require(
-        reporter["jobs"]["report"]["if"] == "github.event.workflow_run.event == 'pull_request' && "
+        reporter["jobs"]["find-report"]["if"] == "github.event.workflow_run.event == 'pull_request' && "
         "github.event.workflow_run.path == '.github/workflows/ci-perf-gate.yml'",
         "only PR runs of the performance workflow can publish reports",
     )
+    report = reporter["jobs"]["report"]
+    require(
+        report["needs"] == "find-report" and report["if"] == "needs.find-report.outputs.found == 'true'",
+        "a run without a report must stay out of the comment queue",
+    )
+    require(report["concurrency"].get("queue") == "max", "a late artifact must not evict a pending report")
 
 
 def workflow_step(workflow: str, job: str, selector: str, value: str) -> str:
@@ -230,6 +263,71 @@ class Repo:
             'outputs.isdisjoint({f"{route}=true" for route in ("merge", "cleanup", "manual") if route != expected})',
         )
         return outputs
+
+
+def check_performance_reports(repo: Repo) -> None:
+    """Keep a stale comparison from overwriting the PR comment."""
+    compare = workflow_step("ci-perf-gate", "perf-gate", "id", "compare")
+    stage = workflow_step("ci-perf-gate", "perf-gate", "name", "Report instruction counts")
+    post = workflow_step("perf-gate-report", "report", "name", "Post the report")
+    artifact = repo.path / "perf-gate-report"
+    summary = repo.path / "summary"
+    comment = repo.path / "report-posted"
+    head = "1" * 40
+
+    comparator = repo.path / "scripts/perf-gate.py"
+    comparator.parent.mkdir()
+    comparator.write_text(
+        '#!/usr/bin/env bash\nprintf "%s\\n" "$@" > compare-args\n: > perf-gate.md\n'
+        "grep -Fxq -- --report-only compare-args\n",
+        encoding="utf-8",
+    )
+    comparator.chmod(0o755)
+
+    for mode, labels, live_head, publishes in (
+        ("enforce", [], head, True),
+        ("report-only", ["Perf-Regression-Accepted"], head, True),
+        ("enforce", ["perf-regression-accepted"], head, False),
+        ("report-only", [], head, False),
+        ("enforce", [], "2" * 40, False),
+        (None, [], head, True),
+    ):
+        if mode is None:
+            artifact.mkdir()
+            (artifact / "pr").write_text("1\n", encoding="utf-8")
+        else:
+            repo.write("gate-labels.json", ["Perf-Regression-Accepted"] if mode == "report-only" else [])
+            repo.output.write_text("", encoding="utf-8")
+            repo.bash(compare, success=mode == "report-only", PR="1")
+            output = repo.output.read_text(encoding="utf-8").strip()
+            require(output == f"mode={mode}", "the comparison must publish the evaluated mode")
+            args = (repo.path / "compare-args").read_text(encoding="utf-8").splitlines()
+            require(
+                ("--report-only" in args) == (mode == "report-only"), "the mode must match the comparison arguments"
+            )
+            repo.bash(stage, PR="1", MODE=output.removeprefix("mode="), GITHUB_STEP_SUMMARY=str(summary))
+        comment.unlink(missing_ok=True)
+        repo.write("live-pr.json", {"head": {"sha": live_head}, "labels": [{"name": label} for label in labels]})
+        repo.bash(post, RUN_ID="1", HEAD_SHA=head, DIR=str(artifact))
+        require(comment.exists() == publishes, f"unexpected comment update for {mode=}, {labels=}, {live_head=}")
+        shutil.rmtree(artifact)
+
+
+def mock_performance_report(args: list[str]) -> None:
+    """Simulate a downloaded report and record updates to an existing comment."""
+    match args:
+        case ["pr", "view", "1", "--json", "labels", "-q", ".labels[].name"]:
+            print("\n".join(json.loads(Path("gate-labels.json").read_text(encoding="utf-8"))))
+        case ["run", "download", "1", "--repo", "owner/test", "--name", "perf-gate-report", "--dir", _]:
+            pass
+        case ["api", "repos/owner/test/pulls/1"]:
+            print(Path("live-pr.json").read_text(encoding="utf-8"))
+        case ["api", "--paginate", "repos/owner/test/issues/1/comments", "-q", _]:
+            print(12)
+        case ["api", "-X", "PATCH", "repos/owner/test/issues/comments/12", "-F", _]:
+            Path("report-posted").touch()
+        case _:
+            sys.exit(f"unexpected performance report command: {args}")
 
 
 def mock_review(args: list[str]) -> None:
@@ -525,6 +623,8 @@ def mock_gh() -> None:
         mock_retarget_approval(sys.argv[1:])
     elif os.environ["MOCK_MODE"] == "conflict":
         mock_conflict(sys.argv[1:])
+    elif os.environ["MOCK_MODE"] == "performance-report":
+        mock_performance_report(sys.argv[1:])
     elif sys.argv[1] == "api":
         mock_attestation(sys.argv[1:])
     else:
@@ -1240,6 +1340,8 @@ def main() -> None:
     """Run the generator scenarios and the tests of the live workflow steps."""
     check_review_triggers()
     check_release_ci_dispatch()
+    with tempfile.TemporaryDirectory() as scratch:
+        check_performance_reports(Repo(Path(scratch).resolve(), "performance-report"))
     print("Running forward-merge repository scenarios", flush=True)
     result = subprocess.run(
         [str(ROOT / "scripts/test-forward-merge.py")], cwd=ROOT, capture_output=True, text=True, check=False
