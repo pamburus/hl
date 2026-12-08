@@ -22,7 +22,7 @@ def main() -> None:
     """Run typos, at the version that CI sets up, on the files of the repository, and fail if it finds a misspelling.
 
     It gives typos the files of the repository on stdin, as there are too many for a command line on Windows, so that
-    the ignore files of the developer, which typos follows when it finds the files itself, cannot leave out a tracked
+    the developer's Git ignore rules, which typos follows when it finds the files itself, cannot leave out a tracked
     file. A new file that one of them matches is left out, as it is from a clean checkout in CI.
     `--force-exclude` applies the excludes of `.typos.toml` to them, so that it checks the same files as CI, which runs
     it with its action in a clean checkout. `--sort` keeps the order of the reports.
