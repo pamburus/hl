@@ -66,6 +66,16 @@ jobs:
               continue
             fi
             require_stable_head
+            # GitHub permits 50 reruns within 30 days of the original run.
+            if (( attempt >= 51 )); then
+              echo "::warning::Approval run $id has reached GitHub's 50-rerun limit and remains unchanged."
+              continue
+            fi
+            expired=$(jq 'now - (.created_at | fromdateiso8601) > 30 * 86400' <<< "$run")
+            if [[ "$expired" == true ]]; then
+              echo "::warning::Approval run $id is outside GitHub's 30-day rerun window and remains unchanged."
+              continue
+            fi
 
             # A new attempt stays in the original check suite and preserves the
             # previous attempt's logs. Cancellation never grants approval.

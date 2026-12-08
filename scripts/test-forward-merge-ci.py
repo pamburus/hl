@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from datetime import UTC, datetime
 from pathlib import Path
 
 import yaml
@@ -434,15 +435,42 @@ def mock_retarget_approval(args: list[str]) -> None:
             f"repos/owner/test/actions/workflows/ci-pr-approval.yml/runs?head_sha={'a' * 40}"
         ):
             print(Path("approval-runs.json").read_text(encoding="utf-8"))
-        case ["api", "repos/owner/test/actions/runs/101/attempts/1/jobs"]:
+        case [
+            "api",
+            "repos/owner/test/actions/runs/101/attempts/1/jobs"
+            | "repos/owner/test/actions/runs/107/attempts/1/jobs"
+            | "repos/owner/test/actions/runs/108/attempts/51/jobs",
+        ]:
             print(
                 json.dumps({"jobs": [{"name": "PR / Approve", "steps": [{"name": "Confirm approval still applies"}]}]})
             )
         case ["api", "repos/owner/test/actions/runs/106"]:
             require(Path("cancel").exists(), "retire the known failure before polling an unfinished run")
             print(json.dumps({"status": "completed", "conclusion": "success", "run_attempt": 1}))
-        case ["api", "repos/owner/test/actions/runs/105"]:
-            print(json.dumps({"status": "completed", "conclusion": "failure", "run_attempt": 1}))
+        case [
+            "api",
+            (
+                "repos/owner/test/actions/runs/105"
+                | "repos/owner/test/actions/runs/107"
+                | "repos/owner/test/actions/runs/108"
+            ) as endpoint,
+        ]:
+            recent = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+            attempt, created_at = {
+                "105": (1, recent),
+                "107": (1, "2000-01-01T00:00:00Z"),
+                "108": (51, recent),
+            }[endpoint.rsplit("/", 1)[-1]]
+            print(
+                json.dumps(
+                    {
+                        "status": "completed",
+                        "conclusion": "failure",
+                        "run_attempt": attempt,
+                        "created_at": created_at,
+                    }
+                )
+            )
         case ["api", "repos/owner/test/actions/runs/105/attempts/1/jobs"]:
             print(json.dumps({"jobs": [{"name": "PR / Approve", "steps": []}]}))
         case ["api", "repos/owner/test/actions/runs/101"]:
@@ -454,6 +482,7 @@ def mock_retarget_approval(args: list[str]) -> None:
                         "status": "queued" if rerun and not cancelled else "completed",
                         "conclusion": "cancelled" if cancelled else "failure",
                         "run_attempt": 2 if rerun else 1,
+                        "created_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
                     }
                 )
             )
@@ -1136,6 +1165,8 @@ def check_retargeted_approval(repo: Repo) -> None:
             {
                 "workflow_runs": [
                     failed_run | {"id": 106, "status": "queued", "conclusion": None, "pull_requests": [{"number": 9}]},
+                    failed_run | {"id": 107, "pull_requests": [{"number": 9}]},
+                    failed_run | {"id": 108, "pull_requests": [{"number": 9}]},
                     failed_run | {"pull_requests": [{"number": 9}]},
                     failed_run | {"id": 102, "pull_requests": [{"number": 10}]},
                     failed_run | {"id": 103, "pull_requests": [{"number": 9}, {"number": 10}]},
@@ -1152,9 +1183,12 @@ def check_retargeted_approval(repo: Repo) -> None:
         ("open", "stable", head),
     ):
         repo.write("current-pr.json", {"state": state, "base": {"ref": base}, "head": {"sha": live_head}})
-        repo.bash(step, PR_NUMBER="9", PR_HEAD=head)
+        output = repo.bash(step, PR_NUMBER="9", PR_HEAD=head)
         if (state, base, live_head) != ("open", "stable", head):
             require(not repo.exists("rerun"), "a stale event must leave the current checks alone")
+        else:
+            require("Approval run 107 is outside GitHub's 30-day rerun window" in output, "report the expired run")
+            require("Approval run 108 has reached GitHub's 50-rerun limit" in output, "report the capped run")
     require(repo.exists("cancel"), "retargeting must cancel a new attempt of the original approval run")
 
     guard = workflow_step("ci-pr-approval", "approval", "name", "Confirm approval still applies")
