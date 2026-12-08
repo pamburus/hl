@@ -53,9 +53,8 @@ jobs:
           tool: tombi
 
       - name: Install uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          # The scripts have no dependencies, so there is nothing to cache.
           enable-cache: false
 
       - name: Install just
@@ -65,7 +64,7 @@ jobs:
 
       # The same recipe as `just ci`, which also checks the test theme against the schema of the checkout.
       - name: Validate TOML configs and themes with taplo and tombi
-        run: just check-schema
+        run: just check-schema test-check-toml
 
       - name: Install latest nightly
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
@@ -146,7 +145,7 @@ jobs:
           persist-credentials: false
 
       - name: Install uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
           cache-dependency-glob: scripts/test-forward-merge-ci.py
@@ -154,7 +153,7 @@ jobs:
 
       - name: Cache cargo set-version
         id: cargo-edit-cache
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cargo/bin/cargo-set-version
           # The versions file holds the version of cargo-edit, which the key needs before the tool is set up.
@@ -167,7 +166,7 @@ jobs:
           tool: cargo-edit
 
       - name: Cache the generated Git repository and Cargo dependencies
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ${{ runner.temp }}/forward-merge-fixture
@@ -234,7 +233,7 @@ jobs:
         uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
 
       - name: Cache Nix store
-        uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+        uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: hl
           authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
@@ -270,7 +269,7 @@ jobs:
       - name: Install uv
         id: uv
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           # The tools are pinned in the scripts that run them, or in .github/tool-versions.json.
           enable-cache: true
