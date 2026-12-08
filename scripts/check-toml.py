@@ -25,17 +25,27 @@ CONFIG_GLOB_ESCAPE = GLOB_ESCAPE | str.maketrans({char: f"[{char}]" for char in 
 
 
 def schema_glob_prefix(prefix: str) -> str:
-    """Match Taplo 0.10's file URL path when backslashes introduce URL separators."""
+    """Match Taplo 0.10's serialized file URL without its scheme."""
+    # The URL parser discards ASCII tabs and newlines in every component.
+    prefix = prefix.translate(str.maketrans("", "", "\t\r\n"))
+    # Only the path treats backslashes as separators. Taplo matches the query and fragment too.
+    path = prefix.split("#", 1)[0].split("?", 1)[0]
+    suffix = prefix[len(path) :]
+    parts = path[1:].replace("\\", "/").split("/")
+    if suffix and parts[-1].lower().replace("%2e", ".") in {".", ".."}:
+        # A dot segment at the end of the URL path leaves a trailing slash.
+        parts.append("")
     segments: list[str] = []
     # Keep empty segments because file URLs preserve repeated separators.
-    for segment in prefix[1:].replace("\\", "/").split("/"):
+    for segment in parts:
         dot_segment = segment.lower().replace("%2e", ".")
         if dot_segment == "..":
             if segments:
                 segments.pop()
         elif dot_segment != ".":
             segments.append(segment)
-    return ("/" + "/".join(segments) if segments else "").translate(CONFIG_GLOB_ESCAPE)
+    normalized = "/" + "/".join(segments) if segments else ""
+    return (normalized + suffix).translate(CONFIG_GLOB_ESCAPE)
 
 
 def check(files: list[str], themes: list[str]) -> bool:
@@ -62,11 +72,12 @@ def check(files: list[str], themes: list[str]) -> bool:
     ]
     # Taplo 0.10 parses raw paths as file URLs. Schema associations see backslashes
     # as slashes. Top-level file selection still needs the literal filesystem prefix.
-    schema_prefix = schema_glob_prefix(prefix) if "\\" in prefix else escaped
+    has_backslash = "\\" in prefix
+    schema_prefix = schema_glob_prefix(prefix) if has_backslash else escaped
     for rule in [config, *config.get("rule", [])]:
         base = escaped
         schema = rule.get("schema") if rule is not config else None
-        if schema and schema_prefix != escaped:
+        if schema and has_backslash:
             base = schema_prefix
             schema_path = schema.get("path")
             if schema_path and not urlsplit(schema_path).scheme:

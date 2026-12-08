@@ -136,7 +136,20 @@ class TaploFiles(unittest.TestCase):
     def test_theme_rule_in_checkout_with_backslashes(self) -> None:
         """Apply the configured theme schema when the checkout path contains backslashes."""
         with tempfile.TemporaryDirectory() as tmp:
-            names = (r"check\out", r"check\out [lint]", r"check\.\out", r"check\..\out", r"check\\out")
+            names = (
+                r"check\out",
+                r"check\out [lint]",
+                r"check\.\out",
+                r"check\..\out",
+                r"check\\out",
+                r"check#tag\out",
+                r"check\out?tag\more#end\fragment",
+                r"check\.?tag\out",
+                r"check\..#tag\out",
+                "check\\out\tname",
+                "check\\out\nname",
+                "check#tag\\out\rname",
+            )
             for name in names:
                 with self.subTest(checkout=name):
                     path = Path(tmp) / name
