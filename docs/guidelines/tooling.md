@@ -8,6 +8,14 @@ A new script of the repository MUST be a [uv script](../../scripts/README.md#pyt
 
 The exception is a script that runs where uv is not available, such as [`contrib/bin/regenerate-capnp.sh`](../../contrib/bin/regenerate-capnp.sh), which runs inside `nix shell` with only the tools it needs.
 
+### Python file names
+
+Executable Python entry points MUST use lowercase kebab-case file names, such as `forward-merge.py`.
+
+Importable Python library modules and packages MUST use short, lowercase names made of letters and, where meaningful, digits. Do not use underscores or hyphens in these names. Python's reserved file names, such as `__init__.py`, keep their standard spelling.
+
+Group related library modules into packages by responsibility. Keep module names short within their package, as in `scripts/lib/merge/pin.py`, so related helpers can be added alongside them.
+
 ## Tools in CI and Locally
 
 These rules apply to the tools that check or format the files of the repository, such as the linters, to git-cliff, which renders the release notes, and to every other tool that both a just recipe and a CI workflow install, such as cargo-edit, rustfilt and cargo-audit. The Rust toolchain and its components, such as Clippy and rustfmt, come from `rust-toolchain.toml`, or from the latest nightly toolchain for rustfmt, both locally and in CI, and the Nix tools come from `flake.lock`.

@@ -1,0 +1,5 @@
+# /// script
+# "dependencies" = ["demo==1.1.0"]
+# [tool.example]
+# dependencies = ["demo==1.1.0"]
+# ///

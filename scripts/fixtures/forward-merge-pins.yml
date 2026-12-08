@@ -1,0 +1,22 @@
+name: Forward merge pin fixture
+on: push
+jobs:
+  pins:
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-24.04  # Runner image
+            target: original
+    runs-on: windows-2022
+    steps:
+      - uses: example/source@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa # v1.1.0
+      - uses: example/target@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa # v1.1.0
+      - uses: example/prerelease@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa # v2.0.0-rc.1
+      - uses: example/ambiguous@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa # v1.1.0
+      - uses: example/fixture-uncomparable@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa # v1.1.0
+      - uses: example/original-action@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa # v1.1.0
+      - name: Keep a separate change
+        env:
+          # renovate: datasource=crate depName=example-tool
+          EXAMPLE_VERSION: "1.1.0"  # Used by the test command
+        run: echo base
