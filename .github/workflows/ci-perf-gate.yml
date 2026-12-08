@@ -6,6 +6,7 @@ on:
   # Include PRs to master that will be retargeted to develop.
   pull_request:
     branches: [master, develop, stable, release/*]
+    types: [opened, reopened, synchronize, labeled, unlabeled]
 
 permissions:
   contents: read
@@ -22,7 +23,21 @@ jobs:
   # Compares the instruction counts of the release build with those of its base, see scripts/README.md. On pushes, it
   # keeps the release build, so that pull requests based on that commit do not have to build their base.
   perf-gate:
-    name: Performance / Gate
+    if: >-
+      (github.event.action != 'labeled' && github.event.action != 'unlabeled') ||
+      (github.event.pull_request.state == 'open' && github.event.label.name == 'perf-regression-accepted')
+    # A skipped job still reports a check. Keep it separate from the gate verdict.
+    name: >-
+      ${{ ((github.event.action != 'labeled' && github.event.action != 'unlabeled') ||
+      (github.event.pull_request.state == 'open' && github.event.label.name == 'perf-regression-accepted'))
+      && 'Performance / Gate' || 'Performance / Label change ignored' }}
+    # Group checks for the same PR head so rerunning an old revision cannot cancel the current check.
+    concurrency:
+      group: >-
+        ${{ github.event_name == 'pull_request'
+        && format('perf-gate-pr-{0}-{1}', github.event.pull_request.number, github.event.pull_request.head.sha)
+        || format('perf-gate-push-{0}', github.run_id) }}
+      cancel-in-progress: true
     permissions:
       contents: read
       pull-requests: read
@@ -83,6 +98,7 @@ jobs:
           enable-cache: false
 
       - name: Compare instruction counts with the base
+        id: compare
         if: github.event_name == 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -91,8 +107,11 @@ jobs:
           # The label is read here rather than from the event, so that re-running the job after adding it takes effect.
           args=()
           labels=$(gh pr view "$PR" --json labels -q '.labels[].name')
-          if grep -Fxq perf-regression-accepted <<< "$labels"; then
+          if grep -Fixq perf-regression-accepted <<< "$labels"; then
             args+=(--report-only)
+            echo 'mode=report-only' >> "$GITHUB_OUTPUT"
+          else
+            echo 'mode=enforce' >> "$GITHUB_OUTPUT"
           fi
           scripts/perf-gate.py --base HEAD^1 --hl target/release/hl --markdown perf-gate.md "${args[@]}"
 
@@ -102,11 +121,13 @@ jobs:
         if: ${{ !cancelled() && github.event_name == 'pull_request' && hashFiles('perf-gate.md') != '' }}
         env:
           PR: ${{ github.event.pull_request.number }}
+          MODE: ${{ steps.compare.outputs.mode }}
         run: |
           cat perf-gate.md >> "$GITHUB_STEP_SUMMARY"
           mkdir perf-gate-report
           cp perf-gate.md perf-gate-report/
           echo "$PR" > perf-gate-report/pr
+          echo "$MODE" > perf-gate-report/mode
 
       - name: Upload instruction count report
         if: ${{ !cancelled() && hashFiles('perf-gate-report/pr') != '' }}
