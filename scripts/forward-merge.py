@@ -728,9 +728,13 @@ def cargo_version(version: str) -> SemVer:
     return SemVer.parse(".".join(part or "0" for part in match.groups()[:3]) + (match[4] or ""))
 
 
-def cargo_order(scheme: str, requirement: str, ours: SemVer, theirs: SemVer) -> int:
+def cargo_order(scheme: str, target: str, source: str) -> int:
     """Keep the target's Cargo constraint and its specified minor series."""
-    precision = requirement.partition("-")[0].count(".") + 1
+    ours, theirs = cargo_version(target), cargo_version(source)
+    precision = target.partition("-")[0].count(".") + 1
+    # Padding is only for comparison. A shorter requirement can admit a wider range.
+    if source.partition("-")[0].count(".") + 1 < precision:
+        return 1
     width = min(precision, 2)
     # With a specified patch, a caret requirement below 0.1 permits only that patch.
     if scheme == "cargo-caret" and precision > width and (ours.major, ours.minor) == (0, 0):
@@ -771,8 +775,7 @@ def version_order(scheme: str, target: str, source: str) -> int:
     if scheme == "action":
         return action_order(left, right)
     if scheme.startswith("cargo"):
-        ours_bound, theirs_bound = cargo_version(left), cargo_version(right)
-        return cargo_order(scheme, left, ours_bound, theirs_bound)
+        return cargo_order(scheme, left, right)
     return SemVer.parse(left).compare(SemVer.parse(right))
 
 
