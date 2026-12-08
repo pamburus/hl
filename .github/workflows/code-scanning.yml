@@ -24,6 +24,8 @@ on:
 jobs:
   changes:
     uses: ./.github/workflows/ci-inputs.yml
+    permissions:
+      contents: read
 
   analyze:
     needs: changes
