@@ -999,3 +999,45 @@ fn test_parse_key_filter(#[case] key: &str, #[case] level: Option<Level>, #[case
     assert_eq!(rec.level, level);
     assert_eq!(rec.fields().count(), fields);
 }
+
+#[test]
+fn json_raw_fields_preserve_source() {
+    let record: RawRecord = json::from_str(r#"{"value":[1.00e+03, {"text":"é\\n"}, null]}"#).unwrap();
+    let (_, value) = record.fields().next().unwrap();
+    assert_eq!(value.raw_str(), r#"[1.00e+03, {"text":"é\\n"}, null]"#);
+
+    let array = Array::<4>::from_json(value.raw_str()).unwrap();
+    let mut items = array.iter();
+    assert_eq!(items.next().unwrap().raw_str(), "1.00e+03");
+    let object = Object::<4>::from_json(items.next().unwrap().raw_str()).unwrap();
+    assert_eq!(object.fields[0].1.raw_str(), r#""é\\n""#);
+    assert_eq!(items.next().unwrap().raw_str(), "null");
+}
+
+#[test]
+fn json_raw_fields_preserve_validation() {
+    for input in [
+        &br#"{"value":[1,]}"#[..],
+        br#"{"value":{"text":"\q"}}"#,
+        b"{\"value\":[\"\xff\"]}",
+    ] {
+        assert!(json::from_slice::<RawRecord>(input).is_err());
+    }
+}
+
+#[test]
+fn json_raw_fields_preserve_reserved_marker_validation() {
+    for rejected in [
+        r#"{"value":[{"$serde_json::private::RawValue":"null"}]}"#,
+        r#"{"value":[{"\u0024serde_json::private::RawValue":"null"}]}"#,
+    ] {
+        assert!(json::from_str::<RawRecord>(rejected).is_err(), "{rejected}");
+    }
+
+    let accepted = r#"{"value":{"ordinary":"$serde_json::private::RawValue"}}"#;
+    let record: RawRecord = json::from_str(accepted).unwrap();
+    assert_eq!(
+        record.fields().next().unwrap().1.raw_str(),
+        r#"{"ordinary":"$serde_json::private::RawValue"}"#
+    );
+}
