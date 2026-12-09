@@ -1,0 +1,23 @@
+name: Detect changed inputs
+description: Identify unchanged check groups using the job's checkout of the pull request merge
+
+outputs:
+  skipped:
+    description: JSON array of check groups whose inputs did not change
+    value: ${{ steps.detect.outcome == 'success' && steps.detect.outputs.skipped || '[]' }}
+
+runs:
+  using: composite
+  steps:
+    - name: Install uv
+      uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      with:
+        enable-cache: false
+
+    - name: Determine unchanged check groups
+      id: detect
+      shell: bash
+      run: uv run --script scripts/ci-inputs.py
+      env:
+        PR_BASE: ${{ github.event.pull_request.base.sha }}
+        PR_HEAD: ${{ github.event.pull_request.head.sha }}
