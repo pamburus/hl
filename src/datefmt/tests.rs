@@ -3,6 +3,11 @@ use super::*;
 use chrono_tz::UTC;
 use rstest::rstest;
 
+use crate::timestamp::Timestamp;
+
+const FRACTION_FORMAT: &str = "%F %T.%1N/%2N/%3N/%4N/%5N/%6N/%7N/%8N/%9N | %j | %G-W%V-%u | %z/%:z | %p";
+const CALENDAR_FORMAT: &str = "%A %B %e | %D | %x | %X | %h | %% | %C | %r";
+
 fn format(s: &str) -> DateTimeFormat {
     LinuxDateFormat::new(s).compile()
 }
@@ -32,6 +37,13 @@ fn test_default_formatter() {
 
     // The default format is "%Y-%m-%d %H:%M:%S"
     assert_eq!(formatted, "2023-05-15 14:30:45");
+}
+
+#[test]
+fn test_formatter_max_length_counts_utf8_bytes() {
+    let formatter = DateTimeFormatter::new(format("é %Y-%m-%d"), Tz::IANA(UTC));
+    assert_eq!(formatter.max_length(), "é 2022-06-01".len());
+    assert_eq!(formatter.max_width().chars, "é 2022-06-01".chars().count());
 }
 
 #[test]
@@ -65,8 +77,6 @@ fn test_linux_date_format() {
 
 #[test]
 fn test_reformat_rfc3339() {
-    use crate::timestamp::Timestamp;
-
     let tz = |secs| Tz::FixedOffset(FixedOffset::east_opt(secs).unwrap());
     let tsr = Timestamp::new("2020-06-27T00:48:30.466249792+00:00");
     let tsr = tsr.as_rfc3339().unwrap();
@@ -94,8 +104,6 @@ fn test_reformat_rfc3339() {
 #[test]
 fn test_century_format_rfc3339() {
     // Test century format %C in reformat_rfc3339 to cover lines 575-576
-    use crate::timestamp::Timestamp;
-
     let tz = |secs| Tz::FixedOffset(FixedOffset::east_opt(secs).unwrap());
     let tsr = Timestamp::new("2023-05-15T14:30:45+00:00");
     let tsr = tsr.as_rfc3339().unwrap();
@@ -133,8 +141,6 @@ fn test_weekday_numeric_formats() {
 #[test]
 fn test_year_padding_flags_rfc3339() {
     // Test year formatting with padding flags in reformat_rfc3339 to cover lines 953-954, 956, 960-961
-    use crate::timestamp::Timestamp;
-
     let tz = |secs| Tz::FixedOffset(FixedOffset::east_opt(secs).unwrap());
     let tsr = Timestamp::new("2023-05-15T14:30:45+00:00");
     let tsr = tsr.as_rfc3339().unwrap();
@@ -161,8 +167,6 @@ fn test_year_padding_flags_rfc3339() {
 #[case("%:z", "+00:00")]
 #[case("%::z", "+00:00:00")]
 fn test_timezone_offset_formats_rfc3339(#[case] format_str: &str, #[case] expected: &str) {
-    use crate::timestamp::Timestamp;
-
     let tz = Tz::FixedOffset(FixedOffset::east_opt(0).unwrap());
     let tsr = Timestamp::new("2020-06-27T00:48:30.466249792+00:00");
     let tsr = tsr.as_rfc3339().unwrap();
@@ -173,4 +177,47 @@ fn test_timezone_offset_formats_rfc3339(#[case] format_str: &str, #[case] expect
     formatter.reformat_rfc3339(&mut buf, tsr);
     let result = String::from_utf8(buf).unwrap();
     assert_eq!(result, expected, "{} should format as {}", format_str, expected);
+}
+
+#[rstest]
+#[case::utc(
+    "UTC",
+    FRACTION_FORMAT,
+    "2024-02-29 00:15:06.1/12/123/1234/12345/123456/1234567/12345678/123456789 | 060 | 2024-W09-4 | +0000/+00:00 | AM"
+)]
+#[case::previous_day(
+    "America/New_York",
+    FRACTION_FORMAT,
+    "2024-02-28 19:15:06.1/12/123/1234/12345/123456/1234567/12345678/123456789 | 059 | 2024-W09-3 | -0500/-05:00 | PM"
+)]
+#[case::fractional_offset(
+    "Asia/Kathmandu",
+    FRACTION_FORMAT,
+    "2024-02-29 06:00:06.1/12/123/1234/12345/123456/1234567/12345678/123456789 | 060 | 2024-W09-4 | +0545/+05:45 | AM"
+)]
+#[case::calendar_fields(
+    "America/New_York",
+    CALENDAR_FORMAT,
+    "Wednesday  February 28 | 02/28/24 | 02/28/24 | 19:15:06 | Feb | % | 20 | 07:15:06 PM"
+)]
+#[case::utc_calendar(
+    "UTC",
+    CALENDAR_FORMAT,
+    "Thursday  February 29 | 02/29/24 | 02/29/24 | 00:15:06 | Feb | % | 20 | 12:15:06 AM"
+)]
+#[case::utc_zone_name("UTC", "%Z/%#Z/%^Z/%:z/%::z | %s", "UTC/utc/UTC/+00:00/+00:00:00 | 1709165706")]
+fn test_formats_timestamp_in_requested_time_zone(#[case] zone: &str, #[case] format_str: &str, #[case] expected: &str) {
+    let value = "2024-02-29T00:15:06.123456789Z";
+    let timestamp = Timestamp::new(value);
+    let formatter = DateTimeFormatter::new(format(format_str), Tz::IANA(zone.parse().unwrap()));
+    let mut output = Vec::new();
+
+    if zone == "UTC" {
+        formatter
+            .reformat_rfc3339(&mut output, timestamp.as_rfc3339().unwrap())
+            .unwrap();
+    } else {
+        formatter.format(&mut output, DateTime::parse_from_rfc3339(value).unwrap());
+    }
+    assert_eq!(String::from_utf8(output).unwrap().trim(), expected);
 }
