@@ -230,7 +230,7 @@ test-setup-worktree: check-uv
 
 [doc('Generate code coverage')]
 coverage: (setup "coverage")
-    @bash build/ci/coverage.sh
+    @uv run build/ci/coverage.py
 
 [doc('Show uncovered changed lines comparing to {{base}}')]
 uncovered base="origin/develop": (setup "coverage")

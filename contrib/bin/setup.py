@@ -206,7 +206,7 @@ def setup_cargo_outdated() -> None:
 
 
 def setup_coverage_tools() -> None:
-    """Install the tools of build/ci/coverage.sh."""
+    """Install the tools of build/ci/coverage.py."""
     setup_rustfilt()
     setup_llvm_profdata()
 
