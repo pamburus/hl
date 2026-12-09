@@ -70,6 +70,7 @@ where
             .unwrap_or(0);
 
         let columns = (width / (max_len + 4)).max(1);
+        let cell_width = if columns == 1 { 0 } else { max_len + 2 };
 
         for (group, items) in groups.iter_mut() {
             writeln!(out, "{}:", group.bold())?;
@@ -79,7 +80,7 @@ where
             for row in 0..rows {
                 for col in 0..columns {
                     if let Some(val) = items.get(row + col * rows) {
-                        write!(out, "• {:width$}", val.as_ref(), width = max_len + 2)?;
+                        write!(out, "• {:cell_width$}", val.as_ref())?;
                     }
                 }
                 writeln!(out)?;
