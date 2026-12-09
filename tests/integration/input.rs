@@ -201,3 +201,58 @@ fn test_indexed_input_of_file(#[case] sequential: bool) {
         }
     }
 }
+
+#[rstest::rstest]
+#[case::empty(&[], b"", "")]
+#[case::concurrency(&["--concurrency=4"], b"\n", "\n")]
+#[case::explicit_stdin(&["-"], b"{\"level\":\"info\",\"msg\":\"ready\"}\n", "####-##-## ##:##:##.### [INF] ready\n")]
+#[case::follow(&["--follow"], b"{\"level\":\"info\",\"msg\":\"ready\"}\n", "####-##-## ##:##:##.### [INF] ready\n")]
+#[case::crlf(
+    &["--delimiter=crlf"],
+    b"{\"level\":\"info\",\"msg\":\"a\"}\n{\"level\":\"info\",\"msg\":\"b\"}\r\n",
+    "####-##-## ##:##:##.### [INF] a\n####-##-## ##:##:##.### [INF] b\n",
+)]
+fn test_cli_reads_stdin(#[case] args: &[&str], #[case] input: &[u8], #[case] expected: &str) {
+    use std::io::Write;
+
+    let (reader, mut writer) = io::pipe().unwrap();
+    writer.write_all(input).unwrap();
+    drop(writer);
+    let output = Hl::command().args(args).stdin(reader).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), expected);
+}
+
+#[test]
+fn test_cli_writes_to_explicit_output() {
+    let dir = TempDir::new().unwrap();
+    let destination = dir.path().join("output.log");
+    let output = Hl::command()
+        .env("HL_DEBUG_LOG", "info")
+        .arg(repo_file("sample/prometheus.log"))
+        .arg("--output")
+        .arg(&destination)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(output.stdout.is_empty(), "{:?}", output.stdout);
+    assert!(
+        fs::read_to_string(destination)
+            .unwrap()
+            .contains("Starting Prometheus Server")
+    );
+}
+
+#[rstest::rstest]
+#[cfg_attr(unix, case::unix("/dev/null"))]
+#[cfg_attr(windows, case::windows("NUL"))]
+fn test_cli_writes_to_null_device(#[case] device: &str) {
+    let output = Hl::command()
+        .env("HL_DEBUG_LOG", "info")
+        .arg(repo_file("sample/prometheus.log"))
+        .args(["--output", device])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(output.stdout.is_empty(), "{:?}", output.stdout);
+}

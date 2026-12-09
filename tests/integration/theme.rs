@@ -7,7 +7,7 @@ use hl::{
     themecfg::{Color, Element, Error, Mode, PlainColor, RGB, Theme},
 };
 
-use crate::support::{assets, repo::repo_file};
+use crate::support::{assets, hl::Hl, repo::repo_file};
 
 /// The configuration directories with the custom theme fixtures in their `themes` directory.
 fn dirs() -> AppDirs {
@@ -247,4 +247,38 @@ fn test_theme_name_suggestions() {
         }
         other => panic!("Expected ThemeNotFound error, got: {:?}", other),
     }
+}
+
+#[rstest::rstest]
+#[case::all("--list-themes", true)]
+#[case::dark_16color("--list-themes=dark,16color", false)]
+fn test_cli_lists_themes(#[case] arg: &str, #[case] unfiltered: bool) {
+    let output = Hl::command().arg(arg).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.lines().any(|line| line == "frostline"), "{stdout}");
+    for excluded in ["classic-light", "ayu-dark-24"] {
+        assert_eq!(stdout.lines().any(|line| line == excluded), unfiltered, "{stdout}");
+    }
+}
+
+#[test]
+fn test_cli_applies_frostline_with_forced_color() {
+    let render = |theme: &str| {
+        let output = Hl::command()
+            .args(["--theme", theme, "--color=always"])
+            .arg(repo_file("sample/prometheus.log"))
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let record = stdout.lines().find(|line| line.contains("Starting Prometheus Server"));
+        record
+            .unwrap_or_else(|| panic!("missing record in {stdout}"))
+            .to_owned()
+    };
+
+    let frostline = render("frostline");
+    assert!(frostline.contains("\x1b["), "{frostline}");
+    assert_ne!(frostline, render("classic"));
 }
