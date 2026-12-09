@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use hl::{
     appdirs::AppDirs,
-    themecfg::{Color, Element, Error, PlainColor, RGB, Theme},
+    themecfg::{Color, Element, Error, Mode, PlainColor, RGB, Theme},
 };
 
 use crate::support::{assets, repo::repo_file};
@@ -67,17 +67,13 @@ fn test_load_theme_path_that_is_not_a_file() {
 fn test_load_with_overlays() {
     let dirs = dirs();
 
-    // Test loading with valid overlay
-    let theme = Theme::load_with_overlays(&dirs, "test", &["@accent-italic"]).unwrap();
-    assert_ne!(theme.elements.len(), 0);
+    let base = Theme::load_with_overlays(&dirs, "frostline", &[] as &[&str]).unwrap();
+    let single = Theme::load_with_overlays(&dirs, "frostline", &["@accent-italic"]).unwrap();
+    let repeated = Theme::load_with_overlays(&dirs, "frostline", &["@accent-italic", "@accent-italic"]).unwrap();
 
-    // Test loading with empty overlays
-    let theme = Theme::load_with_overlays(&dirs, "test", &[] as &[&str]).unwrap();
-    assert_ne!(theme.elements.len(), 0);
-
-    // Test loading with multiple overlays (including duplicates)
-    let theme = Theme::load_with_overlays(&dirs, "test", &["@accent-italic", "@accent-italic"]).unwrap();
-    assert_ne!(theme.elements.len(), 0);
+    assert!(!base.elements[&Element::Key].modes.adds.contains(Mode::Italic));
+    assert!(single.elements[&Element::Key].modes.adds.contains(Mode::Italic));
+    assert_eq!(repeated.elements[&Element::Key], single.elements[&Element::Key]);
 
     // Test loading with non-existent overlay
     let result = Theme::load_with_overlays(&dirs, "test", &["@nonexistent"]);
