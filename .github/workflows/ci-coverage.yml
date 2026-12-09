@@ -55,7 +55,7 @@ jobs:
         uses: ./.github/actions/ci-inputs
 
       - name: Install latest toolchain
-        if: &run_coverage ${{ !contains(fromJSON(steps.inputs.outputs.skipped || '[]'), 'coverage') }}
+        if: &run_coverage ${{ steps.inputs.outputs.changed-coverage != 'false' }}
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
         with:
           toolchain: stable
@@ -86,7 +86,7 @@ jobs:
 
       - name: Record unchanged coverage inputs
         id: unchanged
-        if: ${{ contains(fromJSON(steps.inputs.outputs.skipped || '[]'), 'coverage') }}
+        if: ${{ steps.inputs.outputs.changed-coverage == 'false' }}
         run: |
           mkdir -p target
           echo "Coverage inputs are unchanged" > target/coverage-unchanged

@@ -88,7 +88,7 @@ jobs:
       - name: Check for a verified automatic forward merge
         id: forward-merge
         if: >-
-          !contains(fromJSON(steps.inputs.outputs.skipped || '[]'), matrix.inputs) &&
+          steps.inputs.outputs[format('changed-{0}', matrix.inputs)] != 'false' &&
           github.event.pull_request.base.ref == 'develop' &&
           github.event.pull_request.head.ref == 'merge/stable-into-develop'
         shell: bash
@@ -111,7 +111,7 @@ jobs:
       # Initializes the CodeQL tools for scanning.
       - name: Initialize CodeQL
         if: &run_scan >-
-          !contains(fromJSON(steps.inputs.outputs.skipped || '[]'), matrix.inputs) &&
+          steps.inputs.outputs[format('changed-{0}', matrix.inputs)] != 'false' &&
           steps.forward-merge.outputs.verified != 'true'
         uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
@@ -132,7 +132,7 @@ jobs:
       # 📚 See https://docs.github.com/en/actions/using-workflows/workflow-syntax-for-github-actions#jobsjob_idstepsrun
       - name: Run manual build steps
         if: >-
-          !contains(fromJSON(steps.inputs.outputs.skipped || '[]'), matrix.inputs) &&
+          steps.inputs.outputs[format('changed-{0}', matrix.inputs)] != 'false' &&
           steps.forward-merge.outputs.verified != 'true' && matrix.build-mode == 'manual'
         shell: bash
         run: |
