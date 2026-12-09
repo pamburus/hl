@@ -76,6 +76,13 @@ INPUTS = {
     "markdown": ("*.md", ".markdownlint*"),
     "msrv": (*RUST, "benches/bench/*"),
     "nix": (*RUST, "benches/bench/*", "*.nix", "flake.lock", ".gitmodules", "extra"),
+    "performance": (
+        *RUST,
+        "scripts/perf-gate.py",
+        "scripts/lib/cmd.py",
+        "scripts/lib/git.py",
+        "scripts/lib/worktree.py",
+    ),
     "python": PYTHON_LINT,
     "python-scan": (*PYTHON, ".github/codeql/*"),
     "rust": (
@@ -90,6 +97,7 @@ INPUTS = {
     "rust-scan": RUST_SCAN,
     "shell": SHELL,
     "spelling": ("*",),
+    "stress": (*RUST, "scripts/stress-test.*", "scripts/lib/cmd.py", "scripts/lib/size.py"),
     **CHECK_TESTS,
     "uv": (*PYTHON_LINT, *SHELL, *YAML, *(pattern for paths in CHECK_TESTS.values() for pattern in paths)),
     "yaml": YAML,

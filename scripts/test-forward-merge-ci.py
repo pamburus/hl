@@ -126,7 +126,10 @@ def check_release_ci_dispatch() -> None:
         "(github.event.action != 'labeled' && github.event.action != 'unlabeled') || "
         "(github.event.pull_request.state == 'open' && github.event.label.name == 'perf-regression-accepted')"
     )
-    require(gate["if"] == run_gate, "only acceptance-label updates on an open PR can rerun the gate")
+    require(
+        gate["if"] == f"!cancelled() && ({run_gate})",
+        "only acceptance-label updates on an open PR can rerun the gate",
+    )
     require(
         gate["name"] == f"${{{{ ({run_gate}) && 'Performance / Gate' || 'Performance / Label change ignored' }}}}",
         "a skipped label event must have a different check name from Performance / Gate",
@@ -157,6 +160,50 @@ def check_release_ci_dispatch() -> None:
         "a run without a report must stay out of the comment queue",
     )
     require(report["concurrency"].get("queue") == "max", "a late artifact must not evict a pending report")
+
+
+def check_coverage_routing() -> None:
+    """Preserve the fork fallback and fail the aggregate when a required report is missing."""
+    workflow = ROOT / ".github/workflows/ci-coverage.yml"
+    jobs = yaml.load(workflow.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)["jobs"]
+    platform = jobs["coverage-platform"]
+    aggregate = jobs["coverage"]
+    steps = {step["name"]: step for step in aggregate["steps"]}
+    skipped = "contains(fromJSON(needs.changes.outputs.skipped || '[]'), 'coverage')"
+    same_repo = "github.event.pull_request.head.repo.full_name == github.repository"
+    fork = same_repo.replace(" == ", " != ")
+    run_coverage = f"!{skipped} || {fork}"
+    empty_upload = steps["Notify Codecov that coverage inputs are unchanged"]
+    require(
+        all(step.get("if") == run_coverage for step in platform["steps"]),
+        "each platform must generate coverage for affected inputs or fork pull requests",
+    )
+    for name in (
+        "Check coverage of all platforms",
+        "Download coverage reports",
+        "Check coverage reports",
+        "Upload coverage to codecov.io",
+    ):
+        require(steps[name].get("if") == run_coverage, f"{name} must run whenever platform coverage runs")
+    require(
+        empty_upload.get("if") == f"{skipped} && {same_repo}" and empty_upload["with"]["run_command"] == "empty-upload",
+        "only a same-repository PR with unchanged coverage inputs can take the empty upload path",
+    )
+
+    with tempfile.TemporaryDirectory() as work:
+        root = Path(work)
+        reports = root / "target/coverage-reports"
+        check = steps["Check coverage reports"]["run"]
+        for name in ("Linux", "macOS"):
+            report = reports / f"coverage-{name}/lcov.info"
+            report.parent.mkdir(parents=True)
+            report.write_text("TN:\n", encoding="utf-8")
+        error = run("bash", "-euo", "pipefail", cwd=root, stdin=check, success=False)
+        require("coverage report of Windows is missing" in error, "the aggregate must reject missing Windows coverage")
+        windows = reports / "coverage-Windows/lcov.info"
+        windows.parent.mkdir()
+        windows.write_text("TN:\n", encoding="utf-8")
+        run("bash", "-euo", "pipefail", cwd=root, stdin=check)
 
 
 def workflow_step(workflow: str, job: str, selector: str, value: str) -> str:
@@ -1340,6 +1387,7 @@ def main() -> None:
     """Run the generator scenarios and the tests of the live workflow steps."""
     check_review_triggers()
     check_release_ci_dispatch()
+    check_coverage_routing()
     with tempfile.TemporaryDirectory() as scratch:
         check_performance_reports(Repo(Path(scratch).resolve(), "performance-report"))
     print("Running forward-merge repository scenarios", flush=True)

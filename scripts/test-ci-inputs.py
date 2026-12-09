@@ -49,6 +49,7 @@ GROUPS = {
     "msrv",
     "nightly-test",
     "nix",
+    "performance",
     "python",
     "python-scan",
     "release-notes-test",
@@ -58,11 +59,12 @@ GROUPS = {
     "setup-test",
     "shell",
     "spelling",
+    "stress",
     "uv",
     "versions-test",
     "yaml",
 }
-RUST = {"coverage", "msrv", "nix", "rust", "rust-scan", "spelling"}
+RUST = {"coverage", "msrv", "nix", "performance", "rust", "rust-scan", "spelling", "stress"}
 
 
 def stage_symlink(repo: Path, name: str, target: str) -> None:
@@ -132,6 +134,9 @@ def main() -> None:
             ("tools/shebang-control-space", {"shell", "spelling", "uv"}),
             ("tools/extensionless-symlink", {"shell", "spelling", "uv"}),
             ("scripts/ci-inputs.py", GROUPS),
+            ("scripts/perf-gate.py", {"performance", "python", "python-scan", "spelling", "uv"}),
+            ("scripts/stress-test.py", {"python", "python-scan", "spelling", "stress", "uv"}),
+            ("scripts/stress-test.toml", {"rust", "spelling", "stress"}),
             (".github/tool-versions.json", GROUPS),
         ):
             run_git(repo, "checkout", "-qB", "topic", base)
