@@ -40,6 +40,16 @@ fn test_parse() {
     test("-1.7", Some(UnixTimestampUnit::Nanoseconds), -1, 999999998, 0);
     test("-.7", Some(UnixTimestampUnit::Nanoseconds), -1, 999999999, 0);
     test("1.5", Some(UnixTimestampUnit::Nanoseconds), 0, 2, 0);
+    test("0.49999999999999999", Some(UnixTimestampUnit::Nanoseconds), 0, 0, 0);
+    test("0.5", Some(UnixTimestampUnit::Nanoseconds), 0, 1, 0);
+    test(
+        "0.00000000049999999999999999",
+        Some(UnixTimestampUnit::Seconds),
+        0,
+        0,
+        0,
+    );
+    test("0.0000000005", Some(UnixTimestampUnit::Seconds), 0, 1, 0);
     test(
         "1597994448123.456789",
         Some(UnixTimestampUnit::Milliseconds),

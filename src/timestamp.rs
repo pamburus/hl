@@ -72,19 +72,22 @@ impl<'a> Timestamp<'a> {
                         "" | "-" | "+" => 0,
                         _ => whole.parse::<i64>().ok()?,
                     };
-                    let fraction = match fraction {
-                        "." => 0.0,
-                        _ => fraction.parse::<f64>().ok()?,
-                    };
                     let unit = unit.unwrap_or_else(|| UnixTimestampUnit::guess(whole));
-                    let (ts, scale) = match unit {
-                        UnixTimestampUnit::Seconds => (DateTime::from_timestamp(whole, 0), 1e9),
-                        UnixTimestampUnit::Milliseconds => (DateTime::from_timestamp_millis(whole), 1e6),
-                        UnixTimestampUnit::Microseconds => (DateTime::from_timestamp_micros(whole), 1e3),
-                        UnixTimestampUnit::Nanoseconds => (Some(DateTime::from_timestamp_nanos(whole)), 1.0),
+                    let (ts, precision) = match unit {
+                        UnixTimestampUnit::Seconds => (DateTime::from_timestamp(whole, 0), 9),
+                        UnixTimestampUnit::Milliseconds => (DateTime::from_timestamp_millis(whole), 6),
+                        UnixTimestampUnit::Microseconds => (DateTime::from_timestamp_micros(whole), 3),
+                        UnixTimestampUnit::Nanoseconds => (Some(DateTime::from_timestamp_nanos(whole)), 0),
                     };
-                    let ns = (fraction * scale).round() as i64;
-                    ts?.checked_add_signed(Duration::nanoseconds(if negative { -ns } else { ns }))
+                    let ts = ts?;
+                    // Read one extra decimal digit for rounding without losing precision at the boundary.
+                    let tenths = fraction[1..]
+                        .bytes()
+                        .chain(std::iter::repeat(b'0'))
+                        .take(precision + 1)
+                        .fold(0, |value, digit| value * 10 + i64::from(digit - b'0'));
+                    let ns = (tenths + 5) / 10;
+                    ts.checked_add_signed(Duration::nanoseconds(if negative { -ns } else { ns }))
                 }),
             };
             ts.map(|ts| ts.into())
