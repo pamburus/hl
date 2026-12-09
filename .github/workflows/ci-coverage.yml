@@ -75,8 +75,7 @@ jobs:
           # The scripts have no dependencies, so there is nothing to cache.
           enable-cache: false
 
-      # Runs what `make coverage` runs, so that it does not depend on make. Windows does not run the scripts by their
-      # shebang, so uv runs them.
+      # Run the same scripts as `just coverage`. Windows needs uv to run them explicitly.
       - name: Generate code coverage
         if: *run_coverage
         run: |
@@ -147,6 +146,7 @@ jobs:
         with:
           use_oidc: true
           directory: target/coverage-reports
+          fail_ci_if_error: true
 
       # Codecov is the source of the required codecov/project and codecov/patch statuses.
       - name: Notify Codecov that coverage inputs are unchanged

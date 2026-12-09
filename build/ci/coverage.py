@@ -174,17 +174,16 @@ def executables() -> list[str]:
     """Return the executables whose coverage is reported, building the tests."""
     proc = subprocess.run(
         ["cargo", "test", "--workspace", "--tests", "--no-run", "--message-format=json"],
-        check=False,
+        check=True,
         stdout=subprocess.PIPE,
         **UTF8,
     )
     tests = [
-        filename
+        message["executable"]
         # Only LF ends a record: splitlines() would also split at U+2028, which JSON strings may hold unescaped.
         for message in map(json.loads, filter(None, proc.stdout.split("\n")))
         if (message.get("profile") or {}).get("test") is True
-        for filename in message["filenames"]
-        if "dSYM" not in filename and not filename.endswith(".pdb")
+        if message.get("executable")
     ]
     return [MAIN_EXECUTABLE, *tests]
 
@@ -378,9 +377,8 @@ def test() -> None:
         test_signals()
 
     # Test delimiter options with combined fixture containing all log formats
-    # The status of hl is not checked, as in a shell pipeline, only its output.
     for args, expected in DELIMITERS:
-        check_hash(hl("-P", "--color=never", FIXTURE, *args, check=False), expected)
+        check_hash(hl("-P", "--color=never", FIXTURE, *args), expected)
 
 
 def merge(bin_dir: Path) -> None:
