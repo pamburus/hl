@@ -41,8 +41,7 @@ fn test_format_grouped_list_on_narrow_terminal() {
 
         let output = String::from_utf8(buf).unwrap();
         assert_eq!(
-            output.lines().map(str::trim_end).collect::<Vec<_>>(),
-            ["\u{1b}[1mStock\u{1b}[0m:", "• fourteen-chars", "• short"],
+            output, "\u{1b}[1mStock\u{1b}[0m:\n• fourteen-chars\n• short\n",
             "terminal width {width}"
         );
     }
