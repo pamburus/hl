@@ -64,8 +64,13 @@ jobs:
       - name: Check what to merge
         id: check
         run: |
-          # Only a pull request of the app counts, since one from a fork can have a head branch of the same name.
-          number="$(gh pr list --repo "${REPO:?}" --app "${BOT_NAME%'[bot]'}" --head "${BRANCH:?}" --base "${TARGET:?}" --state open --json number --jq '.[0].number // empty')"
+          # List pull requests directly so a rerun can see the app's newly opened PR immediately.
+          pulls="$(gh api --paginate --slurp -X GET "repos/${REPO:?}/pulls" \
+            -f "head=${REPO%%/*}:${BRANCH:?}" -f "base=${TARGET:?}" -f state=open)"
+          number="$(jq -r --arg repo "$REPO" --arg head "$BRANCH" --arg base "$TARGET" --arg bot "${BOT_NAME:?}" '
+            first(.[][] | select(.head.repo.full_name == $repo and .head.ref == $head and
+              .base.ref == $base and .user.login == $bot) | .number) // empty
+          ' <<< "$pulls")"
           echo "number=${number}" >> "${GITHUB_OUTPUT}"
           head="$(git rev-parse --verify --quiet "origin/${BRANCH:?}^{commit}" || true)"
           if [[ -n "$head" ]]; then
