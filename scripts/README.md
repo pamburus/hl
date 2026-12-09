@@ -64,7 +64,7 @@ Requires [uv](https://docs.astral.sh/uv/), which runs the script, and a Unix-lik
 
 ## perf-gate.py
 
-Compares the number of instructions two builds of `hl` execute on the same inputs, to catch changes that make it slower by a constant factor, which the stress test does not see. By default it compares the working tree with the commit where it forked from `origin/develop`.
+Compares the number of instructions two builds of `hl` execute on the same inputs, to catch changes that make it slower by a constant factor, which the stress test does not see. By default it compares the working tree with the commit where it forked from `origin/stable`.
 
 - **Inputs**: the records from [`sample`](../sample), repeated with new timestamps, as JSON and as logfmt
 - **Modes**:
@@ -80,12 +80,14 @@ Compares the number of instructions two builds of `hl` execute on the same input
 
 Following a file is left out, because how much `hl` reads per wakeup depends on timing.
 
-In pull requests, the `perf-gate` job of the CI workflow runs it on the release build of the stress-test job, against the tip of the base branch, and shows the counts in the job summary. It also uploads them as an artifact, which the `perf-gate-report` workflow posts as a comment on the pull request, updated on each run, because the token of pull requests from forks cannot comment. The release build of each push to a release line is cached for the pull requests based on it, so usually nothing else is built. For a change that adds cost on purpose, add the `perf-regression-accepted` label and re-run the job: it then reports the counts without failing.
+In pull requests to `stable` and `develop`, the `Performance / Gate` job builds the tested merge commit and compares it with its first parent. Both builds use the same Rust toolchain and generated inputs. The job skips builds and measurements when the performance inputs are unchanged, while still reporting the check. Pushes cache the release build for pull requests with the same base and build environment.
+
+The job shows the counts in its summary and uploads a report for the `perf-gate-report` workflow to post on the pull request. The comment workflow takes effect when it reaches `master`. Adding or removing `perf-regression-accepted` reruns the gate. With the label, the gate reports regressions without failing the check.
 
 ### Comparing builds
 
 ```bash
-# Compare with where the branch forked from origin/develop
+# Compare with where the branch forked from origin/stable
 just perf-gate
 
 # Compare with another revision, in some modes only
@@ -97,7 +99,7 @@ just perf-gate v0.36.5 --mode sort
 
 The base is checked out by [`lib/worktree.py`](lib/worktree.py), in the `.worktrees/base-<sha>` worktree of the main worktree of the clone, or of the git common directory where no worktree can find the main one, as in a bare clone, which every worktree of the clone comparing with the same commit shares. Local changes in it are discarded, and base worktrees unused for 14 days are removed. The `.worktrees/perf-gate-base` worktree of earlier versions is removed when found.
 
-All bases build in turns in `target/base` in the same directory, so that dependencies are built once, and the binary of each base is kept in `target/perf-gate`. Before a build of another base, the files that differ from the base built last are touched, so that cargo rebuilds only what they affect. The version of a base build may lack the `.dirty` mark and other git information, which the comparison does not depend on.
+All bases build in turns in `target/base` in the same directory, so that dependencies are built once, and each comparison keeps its own copy of its base binary while it runs. Local comparisons use the candidate's active Rust toolchain for both builds and let Cargo decide which build artifacts to reuse. Before a build of another base, the files that differ from the base built last are touched, so that cargo rebuilds only what they affect. The version of a base build may lack the `.dirty` mark and other git information, which the comparison does not depend on.
 
 Requires uv and valgrind, which runs on Linux only. Elsewhere, the script runs itself in a Docker container, keeping the Linux builds and toolchains in Docker volumes.
 

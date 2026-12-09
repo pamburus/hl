@@ -75,6 +75,14 @@ INPUTS = {
     "markdown": ("*.md", ".markdownlint*"),
     "msrv": (*RUST, "benches/bench/*"),
     "nix": (*RUST, "benches/bench/*", "*.nix", "flake.lock", ".gitmodules", "extra"),
+    "performance": (
+        *RUST,
+        ".build/*",
+        "scripts/perf-gate.py",
+        "scripts/lib/cmd.py",
+        "scripts/lib/git.py",
+        "scripts/lib/worktree.py",
+    ),
     "python": PYTHON_LINT,
     "python-scan": (*PYTHON, ".github/codeql/*"),
     "rust": (

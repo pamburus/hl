@@ -55,6 +55,7 @@ GROUPS = {
     "msrv",
     "nightly-test",
     "nix",
+    "performance",
     "python",
     "python-scan",
     "release-notes-test",
@@ -68,7 +69,7 @@ GROUPS = {
     "versions-test",
     "yaml",
 }
-RUST = {"coverage", "msrv", "nix", "rust", "rust-scan", "spelling"}
+RUST = {"coverage", "msrv", "nix", "performance", "rust", "rust-scan", "spelling"}
 
 
 def stage_symlink(repo: Path, name: str, target: str) -> None:
@@ -104,8 +105,8 @@ def check_symlinks(repo: Path, base: str) -> None:
     check(repo, link_base, head, {"shell", "spelling", "uv"})
 
 
-def check_workflow_outputs() -> None:
-    """Protect the detector output bindings and the Rust and coverage gates."""
+def check_workflow_outputs(root: Path) -> None:
+    """Protect the detector output bindings and the build gates."""
     action = yaml.load((GITHUB / "actions/ci-inputs/action.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
     expected = {
         name: f"${{{{ steps.detect.outcome == 'success' && steps.detect.outputs.{name} || '' }}}}"
@@ -116,8 +117,17 @@ def check_workflow_outputs() -> None:
         message = "The CI inputs action must forward each detector output by name on success"
         raise AssertionError(message)
 
+    run_performance = "github.event_name == 'pull_request' && steps.inputs.outputs.changed-performance != 'false'"
     for file, job, step, condition in (
         ("ci-basic.yml", "test", "Run tests", "steps.inputs.outputs.changed-rust != 'false'"),
+        (
+            "ci-perf-gate.yml",
+            "perf-gate",
+            "Build",
+            "steps.inputs.outputs.changed-performance != 'false'",
+        ),
+        ("ci-perf-gate.yml", "perf-gate", "Install valgrind", run_performance),
+        ("ci-perf-gate.yml", "perf-gate", "Compare instruction counts with the base", run_performance),
         (
             "ci-coverage.yml",
             "coverage-platform",
@@ -133,16 +143,53 @@ def check_workflow_outputs() -> None:
     ):
         workflow = yaml.load((GITHUB / "workflows" / file).read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
         steps = {item["name"]: item for item in workflow["jobs"][job]["steps"]}
-        if steps[step]["if"] != f"${{{{ {condition} }}}}":
+        actual_condition = steps[step]["if"].removeprefix("${{").removesuffix("}}").strip()
+        if actual_condition != condition:
             message = f"{file}: {step} must use the input group decision {condition}"
             raise AssertionError(message)
+
+    check_performance_acceptance(root)
+
+
+def check_performance_acceptance(root: Path) -> None:
+    """Execute the workflow's comparison step with a simulated regression."""
+    path = GITHUB / "workflows/ci-perf-gate.yml"
+    workflow = yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    compare = next(step for step in workflow["jobs"]["perf-gate"]["steps"] if step.get("id") == "compare")
+    # Simulate gh's label response and a comparator over the threshold. The workflow must pass the flag
+    # that allows the comparison to succeed and record the matching mode for the downstream reporter.
+    stubs = """
+function gh {
+    printf '%s\\n' "$TEST_LABEL"
+}
+function scripts/perf-gate.py {
+    for arg in "$@"; do
+        if [[ "$arg" == --report-only ]]; then
+            return 0
+        fi
+    done
+    return 1
+}
+"""
+    output = root / "performance-output"
+    for label, mode, status in (("", "enforce", 1), ("perf-regression-accepted", "report-only", 0)):
+        output.write_text("", encoding="utf-8")
+        env = isolated_env() | {"TEST_LABEL": label, "GITHUB_OUTPUT": str(output), "PR": "1", "BASE": "base"}
+        result = subprocess.run(
+            ["bash", "-euo", "pipefail", "-c", stubs + compare["run"]], cwd=root, env=env, check=False
+        )
+        actual = (result.returncode, output.read_text(encoding="utf-8").splitlines())
+        expected = (status, [f"mode={mode}"])
+        if actual != expected:
+            msg = f"Expected performance verdict {expected} for {label!r}, got {actual}"
+            raise AssertionError(msg)
 
 
 def main() -> None:
     """Exercise empty merges, independent groups, shared inputs and uncertain diffs."""
-    check_workflow_outputs()
     with tempfile.TemporaryDirectory() as work:
         root = Path(work)
+        check_workflow_outputs(root)
         repo = root / "repo"
         repo.mkdir()
         run_git(repo, "init", "-q", "--initial-branch=base")
@@ -158,6 +205,9 @@ def main() -> None:
         for name, expected in (
             (None, set()),
             ("README.md", {"markdown", "spelling"}),
+            ("Cargo.lock", RUST),
+            ("sample/cafe.log", RUST - {"rust-scan"}),
+            ("scripts/perf-gate.py", {"performance", "python", "python-scan", "spelling", "uv"}),
             ("src/new-line.rs" if sys.platform == "win32" else "src/new\nline.rs", RUST),
             ("benches/go/main.go", {"go", "spelling"}),
             ("scripts/example.py", {"python", "python-scan", "spelling", "uv"}),
