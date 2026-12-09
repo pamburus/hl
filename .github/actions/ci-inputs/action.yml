@@ -1,0 +1,95 @@
+name: Detect changed inputs
+description: Report changed inputs by check group using the job's checkout of the pull request merge
+
+outputs:
+  changed-actions:
+    description: Whether inputs in the actions group changed
+    value: ${{ steps.detect.outcome == 'success' && steps.detect.outputs.changed-actions || '' }}
+  changed-audit-test:
+    description: Whether inputs in the audit-test group changed
+    value: ${{ steps.detect.outcome == 'success' && steps.detect.outputs.changed-audit-test || '' }}
+  changed-coverage:
+    description: Whether inputs in the coverage group changed
+    value: ${{ steps.detect.outcome == 'success' && steps.detect.outputs.changed-coverage || '' }}
+  changed-forward:
+    description: Whether inputs in the forward group changed
+    value: ${{ steps.detect.outcome == 'success' && steps.detect.outputs.changed-forward || '' }}
+  changed-go:
+    description: Whether inputs in the go group changed
+    value: ${{ steps.detect.outcome == 'success' && steps.detect.outputs.changed-go || '' }}
+  changed-inputs-test:
+    description: Whether inputs in the inputs-test group changed
+    value: ${{ steps.detect.outcome == 'success' && steps.detect.outputs.changed-inputs-test || '' }}
+  changed-issues-test:
+    description: Whether inputs in the issues-test group changed
+    value: ${{ steps.detect.outcome == 'success' && steps.detect.outputs.changed-issues-test || '' }}
+  changed-labels-test:
+    description: Whether inputs in the labels-test group changed
+    value: ${{ steps.detect.outcome == 'success' && steps.detect.outputs.changed-labels-test || '' }}
+  changed-lint-files-test:
+    description: Whether inputs in the lint-files-test group changed
+    value: ${{ steps.detect.outcome == 'success' && steps.detect.outputs.changed-lint-files-test || '' }}
+  changed-markdown:
+    description: Whether inputs in the markdown group changed
+    value: ${{ steps.detect.outcome == 'success' && steps.detect.outputs.changed-markdown || '' }}
+  changed-msrv:
+    description: Whether inputs in the msrv group changed
+    value: ${{ steps.detect.outcome == 'success' && steps.detect.outputs.changed-msrv || '' }}
+  changed-nightly-test:
+    description: Whether inputs in the nightly-test group changed
+    value: ${{ steps.detect.outcome == 'success' && steps.detect.outputs.changed-nightly-test || '' }}
+  changed-nix:
+    description: Whether inputs in the nix group changed
+    value: ${{ steps.detect.outcome == 'success' && steps.detect.outputs.changed-nix || '' }}
+  changed-python:
+    description: Whether inputs in the python group changed
+    value: ${{ steps.detect.outcome == 'success' && steps.detect.outputs.changed-python || '' }}
+  changed-python-scan:
+    description: Whether inputs in the python-scan group changed
+    value: ${{ steps.detect.outcome == 'success' && steps.detect.outputs.changed-python-scan || '' }}
+  changed-release-notes-test:
+    description: Whether inputs in the release-notes-test group changed
+    value: ${{ steps.detect.outcome == 'success' && steps.detect.outputs.changed-release-notes-test || '' }}
+  changed-retarget-test:
+    description: Whether inputs in the retarget-test group changed
+    value: ${{ steps.detect.outcome == 'success' && steps.detect.outputs.changed-retarget-test || '' }}
+  changed-rust:
+    description: Whether inputs in the rust group changed
+    value: ${{ steps.detect.outcome == 'success' && steps.detect.outputs.changed-rust || '' }}
+  changed-rust-scan:
+    description: Whether inputs in the rust-scan group changed
+    value: ${{ steps.detect.outcome == 'success' && steps.detect.outputs.changed-rust-scan || '' }}
+  changed-setup-test:
+    description: Whether inputs in the setup-test group changed
+    value: ${{ steps.detect.outcome == 'success' && steps.detect.outputs.changed-setup-test || '' }}
+  changed-shell:
+    description: Whether inputs in the shell group changed
+    value: ${{ steps.detect.outcome == 'success' && steps.detect.outputs.changed-shell || '' }}
+  changed-spelling:
+    description: Whether inputs in the spelling group changed
+    value: ${{ steps.detect.outcome == 'success' && steps.detect.outputs.changed-spelling || '' }}
+  changed-uv:
+    description: Whether inputs in the uv group changed
+    value: ${{ steps.detect.outcome == 'success' && steps.detect.outputs.changed-uv || '' }}
+  changed-versions-test:
+    description: Whether inputs in the versions-test group changed
+    value: ${{ steps.detect.outcome == 'success' && steps.detect.outputs.changed-versions-test || '' }}
+  changed-yaml:
+    description: Whether inputs in the yaml group changed
+    value: ${{ steps.detect.outcome == 'success' && steps.detect.outputs.changed-yaml || '' }}
+
+runs:
+  using: composite
+  steps:
+    - name: Install uv
+      uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      with:
+        enable-cache: false
+
+    - name: Determine changed inputs
+      id: detect
+      shell: bash
+      run: uv run --script scripts/ci-inputs.py
+      env:
+        PR_BASE: ${{ github.event.pull_request.base.sha }}
+        PR_HEAD: ${{ github.event.pull_request.head.sha }}
