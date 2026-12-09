@@ -1226,9 +1226,6 @@ def resolve(started: str | None) -> Resolution:
     # --continue finds it done. A version that is higher, as one that a person set while resolving a conflict, or one
     # that a crate inherits from the workspace since the source switched it, is not lowered, and the run stops for a
     # person to set it.
-    # The lock file of the target, which cargo reads in all the steps below, replaces the merged one, once the merge is
-    # known to be one the script makes, so that a refused one keeps a lock file that a person resolved.
-    git("checkout", "HEAD", "--", LOCK)
     current = crate_versions(Path(), "the work tree")
     # A resolution that removed or renamed the release would commit the merge without it.
     release_version(current)
@@ -1242,6 +1239,9 @@ def resolve(started: str | None) -> Resolution:
         wanted = ", ".join(f"`{name}` {final[name]}" for name in higher)
         msg = f"the work tree has higher versions than the merge gives, {found}; set them to {wanted}"
         raise MergeError(msg)
+    # Version checks read only the manifests. Keep a person's lock file resolution until those checks pass, then
+    # start dependency resolution from the target's lock file.
+    git("checkout", "HEAD", "--", LOCK)
     # Before `cargo set-version`, which resolves the dependencies too, for the error that names the cause, and before
     # the replay of the lock file, which starts from it.
     try:
