@@ -13,6 +13,10 @@ fn test_theme_version_parsing() {
     assert_eq!(Version::from_str("1.10").unwrap(), Version::new(1, 10));
     assert_eq!(Version::from_str("2.123").unwrap(), Version::new(2, 123));
     assert_eq!(Version::from_str("0.0").unwrap(), Version::new(0, 0));
+    assert_eq!(
+        Version::from_str("4294967295.4294967295").unwrap(),
+        Version::new(u32::MAX, u32::MAX)
+    );
 
     // Invalid versions - leading zeros
     assert!(Version::from_str("1.01").is_err());
@@ -31,6 +35,10 @@ fn test_theme_version_parsing() {
 
     // Invalid versions - extra components
     assert!(Version::from_str("1.0.0").is_err());
+    assert!(Version::from_str("4294967296.0").is_err());
+    assert!(Version::from_str("1.4294967296").is_err());
+    assert!(Version::from_str("42949672959.0").is_err());
+    assert!(Version::from_str("1.42949672959").is_err());
 }
 
 #[test]
@@ -39,6 +47,13 @@ fn test_theme_version_display() {
     assert_eq!(Version::new(1, 10).to_string(), "1.10");
     assert_eq!(Version::new(2, 123).to_string(), "2.123");
     assert_eq!(Version::new(0, 0).to_string(), "0.0");
+}
+
+#[test]
+fn test_invalid_theme_version_error_describes_expected_format() {
+    let error = Version::from_str("1.4294967296").unwrap_err().to_string();
+    assert!(error.contains("1.4294967296"));
+    assert!(error.contains("Expected MAJOR.MINOR with unsigned 32-bit decimal components and no leading zeros"));
 }
 
 #[test]
