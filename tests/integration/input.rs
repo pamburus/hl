@@ -213,12 +213,17 @@ fn test_indexed_input_of_file(#[case] sequential: bool) {
     "####-##-## ##:##:##.### [INF] a\n####-##-## ##:##:##.### [INF] b\n",
 )]
 fn test_cli_reads_stdin(#[case] args: &[&str], #[case] input: &[u8], #[case] expected: &str) {
-    use std::io::Write;
+    use std::{io::Write, process::Stdio};
 
-    let (reader, mut writer) = io::pipe().unwrap();
-    writer.write_all(input).unwrap();
-    drop(writer);
-    let output = Hl::command().args(args).stdin(reader).output().unwrap();
+    let mut child = Hl::command()
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(input).unwrap();
+    let output = child.wait_with_output().unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     assert_eq!(String::from_utf8(output.stdout).unwrap(), expected);
 }
