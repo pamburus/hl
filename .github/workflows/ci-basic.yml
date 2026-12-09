@@ -17,12 +17,17 @@ defaults:
     shell: bash -euo pipefail {0}
 
 jobs:
+  # Keep content conditions on steps so required matrix and singleton check names still resolve.
+  changes:
+    uses: ./.github/workflows/ci-inputs.yml
+
   test:
+    needs: changes
     # Keep the release checks on release lines and on PRs to master that are retargeted to develop.
     if: &release_checks >-
-      github.event_name == 'push' ||
+      !cancelled() && (github.event_name == 'push' ||
       contains(fromJSON('["master", "develop", "stable"]'), github.base_ref) ||
-      startsWith(github.base_ref, 'release/')
+      startsWith(github.base_ref, 'release/'))
     name: Test / Rust / ${{ matrix.platform }}
     runs-on: ${{ matrix.os }}
     strategy:
@@ -37,58 +42,67 @@ jobs:
 
     steps:
       - name: Checkout repository
+        if: &run_rust ${{ !contains(fromJSON(needs.changes.outputs.skipped || '[]'), 'rust') }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Rust cache
+        if: *run_rust
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: Setup taplo
+        if: *run_rust
         uses: ./.github/actions/setup-tool
         with:
           tool: taplo
 
       - name: Setup tombi
+        if: *run_rust
         uses: ./.github/actions/setup-tool
         with:
           tool: tombi
 
       - name: Install uv
+        if: *run_rust
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: false
 
       - name: Install just
+        if: *run_rust
         uses: ./.github/actions/setup-tool
         with:
           tool: just
 
       # The same recipe as `just ci`, which also checks the test theme against the schema of the checkout.
       - name: Validate TOML configs and themes with taplo and tombi
+        if: *run_rust
         run: just check-schema test-check-toml
 
       - name: Install latest nightly
+        if: *run_rust
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
         with:
           toolchain: nightly
           components: rustfmt
 
       - name: Check formatting
+        if: *run_rust
         run: cargo +nightly fmt --check --verbose --all
 
-      # The action bundles the version of markdownlint-cli2 in .github/tool-versions.json, as scripts/check-tool-versions.py checks.
-      - name: markdownlint-cli2-action
-        uses: DavidAnson/markdownlint-cli2-action@3ce8f712b5d8f31acd8e201be6d97e3d2bb23eb7 # v25.1.0
-
       - name: Run cargo check
+        if: *run_rust
         run: cargo check --locked --workspace
 
       - name: Run Clippy
+        if: *run_rust
         run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
 
       - name: Build
+        if: *run_rust
         run: cargo build --locked --workspace --verbose --benches
 
       - name: Check for uncommitted changes after build
+        if: *run_rust
         run: |
           # Ensure that build.rs doesn't produce uncommitted changes
           # This catches cases where:
@@ -123,13 +137,16 @@ jobs:
           echo "✓ No uncommitted changes produced by build"
 
       - name: Run tests
+        if: *run_rust
         run: cargo test --locked --workspace --verbose
 
       - name: Run executable
+        if: *run_rust
         run: cargo run --locked
 
   # Use expression names for conditional singleton jobs so a skip does not report the required check name.
   forward-merge-tests:
+    needs: changes
     if: *release_checks
     name: ${{ 'Test / Python / Forward merge' }}
     runs-on: ubuntu-24.04
@@ -140,11 +157,13 @@ jobs:
 
     steps:
       - name: Checkout repository
+        if: &run_forward ${{ !contains(fromJSON(needs.changes.outputs.skipped || '[]'), 'forward') }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Install uv
+        if: *run_forward
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
@@ -152,6 +171,7 @@ jobs:
           cache-python: true
 
       - name: Cache cargo set-version
+        if: *run_forward
         id: cargo-edit-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -160,12 +180,13 @@ jobs:
           key: cargo-set-version-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/tool-versions.json') }}
 
       - name: Setup cargo-edit
-        if: steps.cargo-edit-cache.outputs.cache-hit != 'true'
+        if: ${{ !contains(fromJSON(needs.changes.outputs.skipped || '[]'), 'forward') && steps.cargo-edit-cache.outputs.cache-hit != 'true' }}
         uses: ./.github/actions/setup-tool
         with:
           tool: cargo-edit
 
       - name: Cache the generated Git repository and Cargo dependencies
+        if: *run_forward
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -180,6 +201,7 @@ jobs:
             'scripts/lib/cmd.py', 'scripts/lib/git.py', 'rust-toolchain.toml') }}
 
       - name: Check forward merges
+        if: *run_forward
         timeout-minutes: 5
         run: uv run --script scripts/test-forward-merge-ci.py
         env:
@@ -188,6 +210,7 @@ jobs:
   # Checks that the workspace builds with the minimum Rust version declared in Cargo.toml. The other jobs use the
   # toolchain from rust-toolchain.toml, which is newer.
   msrv:
+    needs: changes
     if: *release_checks
     name: MSRV / ${{ matrix.platform }}
     runs-on: ${{ matrix.os }}
@@ -203,48 +226,60 @@ jobs:
 
     steps:
       - name: Checkout repository
+        if: &run_msrv ${{ !contains(fromJSON(needs.changes.outputs.skipped || '[]'), 'msrv') }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Read minimum Rust version
+        if: *run_msrv
         id: msrv
         run: echo "version=$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)" >> "$GITHUB_OUTPUT"
 
       - name: Install minimum Rust version
+        if: *run_msrv
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
         with:
           toolchain: ${{ steps.msrv.outputs.version }}
 
       - name: Setup Rust cache
+        if: *run_msrv
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: Run cargo check
+        if: *run_msrv
         run: cargo +${{ steps.msrv.outputs.version }} check --locked --workspace --all-targets --all-features
 
   test-nix:
+    needs: changes
     if: *release_checks
     name: ${{ 'Test / Nix' }}
     runs-on: ubuntu-24.04
 
     steps:
       - name: Checkout repository
+        if: &run_nix ${{ !contains(fromJSON(needs.changes.outputs.skipped || '[]'), 'nix') }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install Nix
+        if: *run_nix
         uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
 
       - name: Cache Nix store
+        if: *run_nix
         uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: hl
           authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
 
       - name: Setup Rust cache
+        if: *run_nix
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: Run nix flake check
+        if: *run_nix
         run: nix flake check --print-build-logs --all-systems --no-update-lock-file
 
       - name: Check Nix formatting
+        if: *run_nix
         run: |
           nix fmt --no-update-lock-file
           if ! git diff --exit-code; then
@@ -253,14 +288,18 @@ jobs:
           fi
 
       - name: Run nix build
+        if: *run_nix
         run: nix build --print-build-logs --no-update-lock-file
 
   other:
+    needs: changes
+    if: ${{ !cancelled() }}
     name: Test / Other
     runs-on: ubuntu-24.04
 
     steps:
       - name: Checkout repository
+        if: ${{ !contains(fromJSON(needs.changes.outputs.skipped || '[]'), 'spelling') }}
         id: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -268,7 +307,7 @@ jobs:
 
       - name: Install uv
         id: uv
-        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && !contains(fromJSON(needs.changes.outputs.skipped || '[]'), 'uv') }}
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           # The tools are pinned in the scripts that run them, or in .github/tool-versions.json.
@@ -280,95 +319,105 @@ jobs:
             scripts/lint-shell.py
             scripts/lint-yaml.py
 
+      # The action bundles the version of markdownlint-cli2 in .github/tool-versions.json, as scripts/check-tool-versions.py checks.
+      - name: markdownlint-cli2-action
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && !contains(fromJSON(needs.changes.outputs.skipped || '[]'), 'markdown') }}
+        uses: DavidAnson/markdownlint-cli2-action@3ce8f712b5d8f31acd8e201be6d97e3d2bb23eb7 # v25.1.0
+
       # Check only the prerequisites so each check runs even if another check fails.
       - name: Test issue reference validation
-        if: ${{ !cancelled() && steps.uv.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' && !contains(fromJSON(needs.changes.outputs.skipped || '[]'), 'issues-test') }}
         timeout-minutes: 2
         run: uv run --with-requirements scripts/check-pr-issues.py --script scripts/test-check-pr-issues.py
 
       # Only sets ruff up, which the next step runs, as the recipe does.
       - name: Setup ruff
         id: ruff
-        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && !contains(fromJSON(needs.changes.outputs.skipped || '[]'), 'python') }}
         uses: ./.github/actions/setup-tool
         with:
           tool: ruff
 
       - name: Lint Python scripts
-        if: ${{ !cancelled() && steps.uv.outcome == 'success' && steps.ruff.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' && steps.ruff.outcome == 'success' && !contains(fromJSON(needs.changes.outputs.skipped || '[]'), 'python') }}
         timeout-minutes: 5
         run: scripts/lint-python.py
 
       - name: Lint workflows and shell scripts
-        if: ${{ !cancelled() && steps.uv.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' && !contains(fromJSON(needs.changes.outputs.skipped || '[]'), 'shell') }}
         timeout-minutes: 5
         run: scripts/lint-shell.py
 
       - name: Lint YAML files
-        if: ${{ !cancelled() && steps.uv.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' && !contains(fromJSON(needs.changes.outputs.skipped || '[]'), 'yaml') }}
         timeout-minutes: 5
         run: scripts/lint-yaml.py
 
       # The action bundles the version of typos in .github/tool-versions.json, as the next step checks.
       - name: Check spelling
-        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && !contains(fromJSON(needs.changes.outputs.skipped || '[]'), 'spelling') }}
         uses: crate-ci/typos@530a344fe896d73d3051f14d9985d10463c95fba # v1.53.0
 
       - name: Check the versions of the tools that actions bundle
-        if: ${{ !cancelled() && steps.uv.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' && !contains(fromJSON(needs.changes.outputs.skipped || '[]'), 'versions-test') }}
         timeout-minutes: 2
         run: scripts/check-tool-versions.py
 
       - name: Check the files that the linters check
-        if: ${{ !cancelled() && steps.uv.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' && !contains(fromJSON(needs.changes.outputs.skipped || '[]'), 'lint-files-test') }}
         timeout-minutes: 2
         run: scripts/test-lint-files.py
 
       - name: Test nightly toolchain setup
-        if: ${{ !cancelled() && steps.uv.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' && !contains(fromJSON(needs.changes.outputs.skipped || '[]'), 'nightly-test') }}
         timeout-minutes: 2
         run: bash build/ci/test-setup-nightly.sh
 
       - name: Install just
         id: just
-        if: ${{ !cancelled() && steps.uv.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' && !contains(fromJSON(needs.changes.outputs.skipped || '[]'), 'setup-test') }}
         uses: ./.github/actions/setup-tool
         with:
           tool: just
 
       - name: Test running tools without installing them
-        if: ${{ !cancelled() && steps.just.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.just.outcome == 'success' && !contains(fromJSON(needs.changes.outputs.skipped || '[]'), 'setup-test') }}
         timeout-minutes: 5
         run: scripts/test-setup-run.py
 
       - name: Test the store of the tools of a linked worktree
-        if: ${{ !cancelled() && steps.uv.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' && !contains(fromJSON(needs.changes.outputs.skipped || '[]'), 'setup-test') }}
         timeout-minutes: 5
         run: scripts/test-setup-run.py --worktree
 
       - name: Setup git-cliff
         id: git-cliff
-        if: ${{ !cancelled() && steps.uv.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' && !contains(fromJSON(needs.changes.outputs.skipped || '[]'), 'release-notes-test') }}
         uses: ./.github/actions/setup-tool
         with:
           tool: git-cliff
 
       - name: Check release notes
-        if: ${{ !cancelled() && steps.git-cliff.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.git-cliff.outcome == 'success' && !contains(fromJSON(needs.changes.outputs.skipped || '[]'), 'release-notes-test') }}
         timeout-minutes: 2
         run: scripts/test-release-notes.py
 
       - name: Check the resolved label
-        if: ${{ !cancelled() && steps.uv.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' && !contains(fromJSON(needs.changes.outputs.skipped || '[]'), 'labels-test') }}
         timeout-minutes: 2
         run: scripts/test-label-resolved-issues.py
 
       - name: Test the Cargo security updater
-        if: ${{ !cancelled() && steps.uv.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' && !contains(fromJSON(needs.changes.outputs.skipped || '[]'), 'audit-test') }}
         timeout-minutes: 2
         run: scripts/test-cargo-audit-fix.py
 
+      - name: Test CI input selection
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' && !contains(fromJSON(needs.changes.outputs.skipped || '[]'), 'inputs-test') }}
+        timeout-minutes: 2
+        run: scripts/test-ci-inputs.py
+
       - name: Check pull request retargeting
-        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && !contains(fromJSON(needs.changes.outputs.skipped || '[]'), 'retarget-test') }}
         timeout-minutes: 2
         run: bash build/ci/test-retarget-prs.sh

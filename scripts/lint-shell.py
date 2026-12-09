@@ -9,24 +9,14 @@ actionlint also checks the shell code of the `run` steps of the workflows with t
 scripts of `.specify/` are left out, as they are kept the same as upstream.
 """
 
-import re
 import sys
 from pathlib import Path
 
 from lib.cmd import installed, passes
 from lib.git import own_files
+from lib.shell import is_script
 
 ROOT = Path(__file__).absolute().parent.parent
-# The first line of a script that a shell checked by shellcheck runs, directly or through `env` with its options.
-SHEBANG = re.compile(r"#!\s*(\S*/env\s+(-\S*\s+)*|\S*/)(sh|bash|dash|ksh)(\s|$)")
-
-
-def is_script(path: Path) -> bool:
-    """Return whether a file is a `.sh` file or starts with the shebang of a shell that shellcheck checks."""
-    if path.suffix == ".sh":
-        return True
-    with path.open("rb") as file:
-        return SHEBANG.match(file.readline(256).decode("utf-8", errors="replace")) is not None
 
 
 def scripts() -> list[Path]:
