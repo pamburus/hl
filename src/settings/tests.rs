@@ -27,6 +27,13 @@ fn test_load_settings_ecs() {
     let settings = Settings::load([Source::string(ECS_CONFIG, FileFormat::Toml)]).unwrap();
     assert_eq!(settings.fields.predefined.time.0.names, &["@timestamp"]);
     assert_eq!(settings.fields.hide, &["log", "ecs.version"]);
+    let variants = &settings.fields.predefined.level.variants;
+    assert_eq!(variants.len(), 1);
+    assert_eq!(variants[0].names, &["log.level"]);
+    assert!(
+        variants[0].values[&InfallibleLevel::new(Level::Info)].contains(&"notice".to_owned()),
+        "ECS preset should map `notice` to info"
+    );
 }
 
 #[test]
