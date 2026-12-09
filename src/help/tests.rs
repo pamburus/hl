@@ -29,10 +29,28 @@ fn test_format_grouped_list_on_narrow_terminal() {
 
         let output = String::from_utf8(buf).unwrap();
         assert_eq!(
-            output.lines().map(str::trim_end).collect::<Vec<_>>(),
-            ["\u{1b}[1mStock\u{1b}[0m:", "• fourteen-chars", "• short"],
+            output, "\u{1b}[1mStock\u{1b}[0m:\n• fourteen-chars\n• short\n",
             "terminal width {width}"
         );
+    }
+}
+
+#[test]
+fn test_format_grouped_list_at_two_column_threshold() {
+    // FR-030a uses the longest name across groups, measured in UTF-8 bytes.
+    for (width, expected) in [
+        (35, "• short\n• tiny\n"),
+        (36, "• short           • tiny            \n"),
+    ] {
+        let mut buf = Vec::new();
+        let mut f = Formatter::with_width(&mut buf, Some(width));
+
+        f.format_grouped_list([("Stock", &["ééééééé"][..]), ("Custom", &["short", "tiny"][..])])
+            .unwrap();
+
+        let output = String::from_utf8(buf).unwrap();
+        let (_, custom) = output.split_once("\u{1b}[1mCustom\u{1b}[0m:\n").unwrap();
+        assert_eq!(custom, expected, "terminal width {width}");
     }
 }
 
