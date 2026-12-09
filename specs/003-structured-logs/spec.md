@@ -267,6 +267,8 @@ When a numeric timestamp is detected, the unit (seconds, milliseconds, microseco
 - Level variants are configured in `fields.predefined.level.variants` with field names and mapped values
 - A dotted name such as `log.level` may identify a nested JSON field or a literal dotted key in JSON or logfmt, in any configured level variant.
 - The dotted field that supplied the extracted level is omitted from custom fields when the formatter renders individual fields. Neighboring fields and dotted aliases that did not supply the level remain subject to normal custom-field visibility. With `--raw-fields`, an object value is emitted intact, including any nested level field inside it.
+- In delimited message format, omitting an object that contained only the extracted level preserves the separator before the first displayed custom field.
+- In expanded output, an object that contained only the extracted level does not produce an empty continuation line.
 
 **Unknown Level Handling:**
 - Behavior depends on the `fields.predefined.level.show` configuration setting:
