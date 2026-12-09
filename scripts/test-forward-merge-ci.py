@@ -102,6 +102,10 @@ def check_review_triggers() -> None:
     steps = {step["id"]: step for step in publisher["jobs"]["forward-merge"]["steps"] if "id" in step}
     require(steps["conflict"]["if"] == "steps.merge.outputs.conflict == 'true'", "only conflicts open a tracking draft")
     require(steps["publish"]["if"] == "steps.merge.outputs.merged == 'true'", "only a clean merge is attested")
+    require(
+        steps["pr"]["env"]["NUMBER"] == "${{ steps.check.outputs.number }}",
+        "the publish step must receive the pull request number found by the check step",
+    )
 
 
 def check_release_ci_dispatch() -> None:
@@ -434,9 +438,11 @@ def mock_publish(args: list[str]) -> None:
         case ["pr", "create", *options]:
             require(options[options.index("--head") + 1] == BRANCH, "clean publication must use the automatic branch")
             require("--draft" not in options, "automatic merges must not be drafts")
+            require(not Path("automatic-pr").exists(), "a rerun must reuse the open automatic PR")
+            Path("automatic-pr").touch()
             print("https://example.org/pull/3")
-        case ["pr", "list", *_]:
-            print(1)
+        case ["pr", "edit", "3", *_]:
+            Path("automatic-pr-edited").touch()
         case ["pr", "view", *options]:
             if "state" not in options:
                 print("true")
@@ -455,6 +461,21 @@ def mock_publish(args: list[str]) -> None:
             Path("closed").touch()
         case _:
             sys.exit(1)
+
+
+def mock_automatic_prs(fields: list[str]) -> None:
+    """Serve distractors followed by the new app PR on the next page."""
+    require(
+        {f"head=owner:{BRANCH}", "base=develop", "state=open"}.issubset(fields),
+        "automatic PR lookup must specify the exact open branch pair",
+    )
+    head = {"ref": BRANCH, "repo": {"full_name": "owner/test"}}
+    base = {"ref": "develop"}
+    automatic = {"number": 3, "head": head, "base": base, "user": {"login": "test[bot]"}}
+    human = {**automatic, "number": 1, "user": {"login": "maintainer"}}
+    fork = {**automatic, "number": 2, "head": {**head, "repo": {"full_name": "fork/test"}}}
+    pages = [[human, fork], [automatic] if Path("automatic-pr").exists() else []]
+    print(json.dumps(pages))
 
 
 def mock_conflict(args: list[str]) -> None:
@@ -672,6 +693,8 @@ def mock_gh() -> None:
         mock_conflict(sys.argv[1:])
     elif os.environ["MOCK_MODE"] == "performance-report":
         mock_performance_report(sys.argv[1:])
+    elif sys.argv[1:7] == ["api", "--paginate", "--slurp", "-X", "GET", "repos/owner/test/pulls"]:
+        mock_automatic_prs(sys.argv[7:])
     elif sys.argv[1] == "api":
         mock_attestation(sys.argv[1:])
     else:
@@ -721,7 +744,7 @@ def check_branch_routing(repo: Repo, check: str) -> None:
     repo.push(BRANCH)
     approved = repo.rev()
     (repo.path / "approved").write_text(f"{approved}\n")
-    repo.routing(check, "merge")
+    check_automatic_pr_reuse(repo, check)
 
     repo.email(PERSON_EMAIL)
     repo.commit("fix")
@@ -765,6 +788,19 @@ def check_branch_routing(repo: Repo, check: str) -> None:
     require(
         f"head={approved}" in repo.routing(check, "cleanup"), 'f"head={approved}" in repo.routing(check, "cleanup")'
     )
+
+
+def check_automatic_pr_reuse(repo: Repo, check: str) -> None:
+    """Find the app's open PR on a rerun and update it by number."""
+    pr = workflow_step("forward-merge", "forward-merge", "id", "pr")
+    for expected in ("", "3"):
+        outputs = repo.routing(check, "merge")
+        number = next(output.removeprefix("number=") for output in outputs if output.startswith("number="))
+        require(number == expected, "only the same-repository app PR can be reused")
+        repo.output.write_text("", encoding="utf-8")
+        repo.bash(pr, NUMBER=number)
+        require(repo.output.read_text(encoding="utf-8").splitlines() == ["number=3"], "PR number must be stable")
+    require(repo.exists("automatic-pr-edited"), "the second run must update the existing PR")
 
 
 def check_publish(repo: Repo, publish: str) -> None:
