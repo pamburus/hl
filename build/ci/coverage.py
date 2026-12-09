@@ -136,6 +136,10 @@ def llvm_bin() -> Path:
 
 def ignored() -> list[str]:
     """Return the regular expressions of the files that the coverage leaves out."""
+    # The repository root without symbolic links, as in the paths of the coverage data, with forward slashes.
+    root = Path.cwd().resolve().as_posix()
+    # The repository root, with the characters that have a special meaning in a regular expression escaped.
+    root_regex = re.sub(r"[\]\[.*^$+?(){}|\\]", r"\\\g<0>", root)
     patterns = [
         "/.cargo/",
         "/.rustup/",
@@ -143,6 +147,8 @@ def ignored() -> list[str]:
         "rustc/.*/library/",
         r"_capnp\.rs$",
         r"/tests\.rs$",
+        # The integration tests of every crate.
+        f"^{root_regex}/(.*/)?tests/",
         "/crates/styled-help/src/",
     ]
     # The paths of the coverage data use backslashes on Windows, so each `/` matches either path separator.
@@ -221,8 +227,8 @@ def check_hash(data: bytes, expected: str) -> None:
 
 def test() -> None:
     """Run the tests and hl."""
+    # Cargo builds the standalone hl for the integration tests, with their dev-dependency features.
     subprocess.run(["cargo", "test", "--tests", "--workspace"], check=True)
-    subprocess.run(["cargo", "build"], check=True)
     hl()
     hl("--help")
     hl("--help=short", "--color=never")
@@ -251,8 +257,6 @@ def test() -> None:
     # Test multiple records in a single CRLF-delimited chunk (covers inter-record delimiter path)
     records = b'{"level":"info","msg":"a"}\n{"level":"info","msg":"b"}\r\n'
     hl("--delimiter=crlf", "--color=never", stdin=records)
-    # Test multi-file input to exercise the concurrent output path.
-    hl("sample/prometheus.log", "sample/prometheus.log", "--color=never")
 
     # Test delimiter options with combined fixture containing all log formats
     for args, expected in DELIMITERS:

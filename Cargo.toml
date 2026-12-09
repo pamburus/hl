@@ -111,6 +111,7 @@ strsim = "0.11"
 strum = { version = "0.28", features = ["derive"] }
 styled-help = { path = "./crates/styled-help" }
 syn = { version = "~3.0", features = ["extra-traits", "full"] }
+tempfile = "3"
 terminal_size = "0.4"
 thiserror = "~2.0"
 titlecase = "~3.6"
@@ -230,6 +231,7 @@ rand.workspace = true
 regex.workspace = true
 rstest.workspace = true
 stats_alloc.workspace = true
+tempfile.workspace = true
 wildmatch.workspace = true
 
 [build-dependencies]
