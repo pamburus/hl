@@ -464,14 +464,7 @@ impl RecordFormatter {
                         fs.first_line_used = true;
                     }
                     Err(MessageFormatError::ExpansionNeeded) => {
-                        self.add_field_to_expand(
-                            s,
-                            &mut fs,
-                            "msg",
-                            *value,
-                            Some(&self.fields),
-                            Some(&self.predefined_fields),
-                        );
+                        self.add_field_to_expand(s, &mut fs, "msg", *value);
                     }
                     Err(MessageFormatError::FormattingAsFieldNeeded) => {
                         fs.extra_fields.push(("msg", *value)).ok();
@@ -506,7 +499,7 @@ impl RecordFormatter {
                         }
                     });
                     if let Err(()) = result {
-                        self.add_field_to_expand(s, &mut fs, k, *v, Some(&self.fields), Some(&self.predefined_fields));
+                        self.add_field_to_expand(s, &mut fs, k, *v);
                     }
                 }
             }
@@ -514,7 +507,7 @@ impl RecordFormatter {
             //
             // expanded fields
             //
-            self.expand_enqueued(s, &mut fs);
+            self.expand_enqueued(s, &mut fs, None);
 
             if (some_fields_hidden || (fs.some_nested_fields_hidden && fs.flatten)) || fs.some_fields_hidden {
                 if fs.expanded {
@@ -607,9 +600,9 @@ impl RecordFormatter {
     }
 
     #[inline(always)]
-    fn format_field<'a, S: StylingPush<Buf>>(
+    fn format_field<'a>(
         &self,
-        s: &mut S,
+        s: &mut Styler<Buf>,
         key: &str,
         value: RawValue<'a>,
         fs: &mut FormattingStateWithRec,
@@ -677,25 +670,36 @@ impl RecordFormatter {
         });
     }
 
-    #[inline(always)]
-    fn expand<S: StylingPush<Buf>>(&self, s: &mut S, fs: &mut FormattingStateWithRec) {
-        self.expand_impl(s, fs, true);
-    }
+    fn expand_enqueued<'a>(
+        &self,
+        s: &mut Styler<Buf>,
+        fs: &mut FormattingStateWithRec<'a>,
+        overflow: Option<(&'a str, RawValue<'a>)>,
+    ) {
+        if fs.fields_to_expand.is_empty() && overflow.is_none() {
+            return;
+        }
 
-    #[inline(always)]
-    fn expand_enqueued<S: StylingPush<Buf>>(&self, s: &mut S, fs: &mut FormattingStateWithRec) {
-        if !fs.fields_to_expand.is_empty() {
-            self.expand_impl(s, fs, false);
+        let layout = fs.layout();
+        let result = s.transact(|s| {
+            self.expand(s, fs);
+            let framing_end = s.batch(|buf| buf.len());
+            fs.expanded = true;
+            let fields_to_expand = take(&mut fs.fields_to_expand);
+            for (k, v) in fields_to_expand.iter().copied().chain(overflow) {
+                _ = self.format_field(s, k, v, fs, Some(&self.fields), Some(&self.predefined_fields));
+            }
+            (s.batch(|buf| buf.len()) > framing_end).then_some(()).ok_or(())
+        });
+
+        // A batch with no rendered fields must not leave a continuation line.
+        if result.is_err() {
+            fs.restore_layout(layout);
         }
     }
 
     #[inline(never)]
-    fn expand_impl<S: StylingPush<Buf>>(
-        &self,
-        s: &mut S,
-        fs: &mut FormattingStateWithRec,
-        expand_after_enqueued: bool,
-    ) {
+    fn expand<S: StylingPush<Buf>>(&self, s: &mut S, fs: &mut FormattingStateWithRec) {
         if fs.last_expansion_point == Some(s.batch(|buf| buf.len())) {
             return;
         }
@@ -759,34 +763,20 @@ impl RecordFormatter {
                 fs.last_expansion_point = Some(buf.len());
             });
         });
-
-        if !fs.fields_to_expand.is_empty() {
-            fs.expanded = true;
-            let fields_to_expand = take(&mut fs.fields_to_expand);
-            for (k, v) in fields_to_expand.iter() {
-                _ = self.format_field(s, k, *v, fs, Some(&self.fields), Some(&self.predefined_fields));
-            }
-            if expand_after_enqueued {
-                self.expand(s, fs);
-            }
-        }
     }
 
     #[inline]
-    fn add_field_to_expand<'a, S: StylingPush<Buf>>(
+    fn add_field_to_expand<'a>(
         &self,
-        s: &mut S,
+        s: &mut Styler<Buf>,
         fs: &mut FormattingStateWithRec<'a>,
         key: &'a str,
         value: RawValue<'a>,
-        filter: Option<&IncludeExcludeKeyFilter>,
-        predefined_filter: Option<&ExactIncludeExcludeKeyFilter>,
     ) {
         debug_assert!(!fs.expanded);
 
-        if let Err((key, value)) = fs.fields_to_expand.push((key, value)) {
-            self.expand(s, fs);
-            _ = self.format_field(s, key, value, fs, filter, predefined_filter);
+        if let Err(field) = fs.fields_to_expand.push((key, value)) {
+            self.expand_enqueued(s, fs, Some(field));
         }
     }
 }
@@ -875,6 +865,40 @@ struct FormattingState<'a> {
     last_expansion_point: Option<usize>,
 }
 
+struct FormattingLayout {
+    dirty: bool,
+    has_fields: bool,
+    first_line_used: bool,
+    caller_formatted: bool,
+    expanded: bool,
+    expansion_prefix: Option<Range<usize>>,
+    last_expansion_point: Option<usize>,
+}
+
+impl FormattingState<'_> {
+    fn layout(&self) -> FormattingLayout {
+        FormattingLayout {
+            dirty: self.dirty,
+            has_fields: self.has_fields,
+            first_line_used: self.first_line_used,
+            caller_formatted: self.caller_formatted,
+            expanded: self.expanded,
+            expansion_prefix: self.expansion_prefix.clone(),
+            last_expansion_point: self.last_expansion_point,
+        }
+    }
+
+    fn restore_layout(&mut self, layout: FormattingLayout) {
+        self.dirty = layout.dirty;
+        self.has_fields = layout.has_fields;
+        self.first_line_used = layout.first_line_used;
+        self.caller_formatted = layout.caller_formatted;
+        self.expanded = layout.expanded;
+        self.expansion_prefix = layout.expansion_prefix;
+        self.last_expansion_point = layout.last_expansion_point;
+    }
+}
+
 const MAX_FIELDS_TO_EXPAND_ON_HOLD: usize = 32;
 
 // ---
@@ -933,9 +957,9 @@ impl<'a> FieldFormatter<'a> {
 
     #[inline(always)]
     #[allow(clippy::too_many_arguments)]
-    fn format<S: StylingPush<Buf>>(
+    fn format(
         &mut self,
-        s: &mut S,
+        s: &mut Styler<Buf>,
         key: &str,
         value: RawValue<'a>,
         fs: &mut FormattingStateWithRec,
@@ -972,42 +996,42 @@ impl<'a> FieldFormatter<'a> {
             return FieldFormatResult::Hidden;
         }
 
-        // If expand_all is enabled and we're not already expanded, trigger expansion for all fields
         if !fs.expanded && fs.expansion.expand_all {
             return FieldFormatResult::ExpansionNeeded;
         }
 
-        // For objects with hide_empty_fields or predefined_filter, track buffer position to rollback if empty
-        let has_predefined_filter = predefined_filter.is_some();
-        let rollback_pos =
-            if (self.rf.hide_empty_fields || has_predefined_filter) && matches!(value, RawValue::Object(_)) {
-                let mut pos = 0;
-                s.batch(|buf| pos = buf.len());
-                Some(pos)
+        let rollback_if_empty = matches!(value, RawValue::Object(object)
+            if self.rf.hide_empty_fields || predefined_filter.is_some() || fs.rec.contains_nested_level(object));
+        let mut render = |s: &mut Styler<Buf>, fs: &mut FormattingStateWithRec| {
+            let ffv = self.begin(s, key, value, fs);
+            let result = if self.rf.unescape_fields {
+                self.format_value(s, value, fs, filter, predefined_filter, setting, predefined_setting)
             } else {
-                None
+                s.element(Element::String, |s| {
+                    s.batch(|buf| buf.extend(value.raw_str().as_bytes()))
+                });
+                ValueFormatResult::Ok
             };
-
-        let ffv = self.begin(s, key, value, fs);
-
-        let result = if self.rf.unescape_fields {
-            self.format_value(s, value, fs, filter, predefined_filter, setting, predefined_setting)
-        } else {
-            s.element(Element::String, |s| {
-                s.batch(|buf| buf.extend(value.raw_str().as_bytes()))
-            });
-            ValueFormatResult::Ok
+            self.end(fs, ffv);
+            result
         };
 
-        self.end(fs, ffv);
-
-        // If object had no visible content, rollback buffer and state
-        if let Some(pos) = rollback_pos {
-            if result == ValueFormatResult::Empty {
-                s.batch(|buf| buf.truncate(pos));
-                return FieldFormatResult::HiddenByPredefined;
+        // An object with no visible content must leave both layout and style intact.
+        let result = if rollback_if_empty {
+            let layout = fs.layout();
+            match s.transact(|s| match render(s, fs) {
+                ValueFormatResult::Empty => Err(()),
+                result => Ok(result),
+            }) {
+                Ok(result) => result,
+                Err(()) => {
+                    fs.restore_layout(layout);
+                    return FieldFormatResult::HiddenByPredefined;
+                }
             }
-        }
+        } else {
+            render(s, fs)
+        };
 
         match result {
             ValueFormatResult::Ok | ValueFormatResult::Empty => FieldFormatResult::Ok,
@@ -1017,9 +1041,9 @@ impl<'a> FieldFormatter<'a> {
 
     #[inline(always)]
     #[allow(clippy::too_many_arguments)]
-    fn format_value<S: StylingPush<Buf>>(
+    fn format_value(
         &mut self,
-        s: &mut S,
+        s: &mut Styler<Buf>,
         value: RawValue<'a>,
         fs: &mut FormattingStateWithRec,
         filter: Option<&IncludeExcludeKeyFilter>,
@@ -1072,15 +1096,20 @@ impl<'a> FieldFormatter<'a> {
                         s.batch(|buf| buf.push(b'{'));
                     });
                 }
+                let mut some_fields_hidden_by_filter = false;
                 let mut some_fields_hidden_by_user = false;
                 let mut any_fields_formatted = false;
-                for (k, v) in item.fields.iter() {
+                for (index, (k, v)) in item.fields.iter().enumerate() {
+                    if fs.rec.is_nested_level(value, index) {
+                        continue;
+                    }
                     if !self.rf.hide_empty_fields || !v.is_empty() {
                         match self.format(s, k, *v, fs, filter, setting, predefined_filter, predefined_setting) {
                             FieldFormatResult::Ok => {
                                 any_fields_formatted = true;
                             }
                             FieldFormatResult::Hidden => {
+                                some_fields_hidden_by_filter = true;
                                 some_fields_hidden_by_user = true;
                             }
                             FieldFormatResult::HiddenByPredefined => {}
@@ -1116,8 +1145,8 @@ impl<'a> FieldFormatter<'a> {
                     });
                 }
                 fs.some_nested_fields_hidden |= some_fields_hidden_by_user;
-                if !any_fields_formatted {
-                    // Return Empty if no fields were actually formatted (for rollback support)
+                // Keep the marker for explicitly filtered siblings of the extracted level.
+                if !(any_fields_formatted || some_fields_hidden_by_filter && fs.rec.contains_nested_level(value)) {
                     return ValueFormatResult::Empty;
                 }
             }
