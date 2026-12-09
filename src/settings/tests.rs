@@ -4,6 +4,7 @@ use maplit::hashmap;
 
 use crate::testing::assets;
 
+const ECS_CONFIG: &str = include_str!("../../etc/defaults/config-ecs.toml");
 const K8S_CONFIG: &str = include_str!("../../etc/defaults/config-k8s.toml");
 const ISSUE_288_CONFIG: &str = assets::str!("configs/issue-288.yaml");
 
@@ -19,6 +20,13 @@ fn test_default_settings() {
     let settings: &'static Settings = Default::default();
     test(settings);
     test(&Settings::default());
+}
+
+#[test]
+fn test_load_settings_ecs() {
+    let settings = Settings::load([Source::string(ECS_CONFIG, FileFormat::Toml)]).unwrap();
+    assert_eq!(settings.fields.predefined.time.0.names, &["@timestamp"]);
+    assert_eq!(settings.fields.hide, &["log", "ecs.version"]);
 }
 
 #[test]

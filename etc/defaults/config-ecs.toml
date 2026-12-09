@@ -3,7 +3,7 @@
 # Settings for fields processing.
 [fields]
 ignore = ["_*"]
-hide = ["log"]
+hide = ["log", "ecs.version"]
 
 # Configuration of the predefined set of fields.
 [fields.predefined]
