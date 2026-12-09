@@ -5,6 +5,12 @@
 
 mod support;
 
+mod config;
+mod delimiter;
+mod exit;
 mod follow;
-
+mod help;
 mod input;
+mod pager;
+mod query;
+mod theme;

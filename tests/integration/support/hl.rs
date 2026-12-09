@@ -29,18 +29,8 @@ impl Hl {
         I: IntoIterator<Item = S>,
         S: AsRef<OsStr>,
     {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_hl"));
-        for (name, _) in std::env::vars_os() {
-            // Names of environment variables are not case-sensitive on Windows.
-            let upper = name.to_string_lossy().to_ascii_uppercase();
-            if upper.starts_with("HL_") && !upper.starts_with("HL_DEBUG_LOG") {
-                command.env_remove(name);
-            }
-        }
-        let mut child = command
-            .args(["--config", "-", "--paging", "never", "--color", "never"])
+        let mut child = Self::command()
             .args(args)
-            .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
@@ -68,6 +58,22 @@ impl Hl {
             output: Some(rx),
             errors: Some(errors),
         }
+    }
+
+    /// Constructs a CLI command with default configuration and isolated hl environment.
+    pub fn command() -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_hl"));
+        for (name, _) in std::env::vars_os() {
+            // Names of environment variables are not case-sensitive on Windows.
+            let upper = name.to_string_lossy().to_ascii_uppercase();
+            if upper.starts_with("HL_") && !upper.starts_with("HL_DEBUG_LOG") {
+                command.env_remove(name);
+            }
+        }
+        command
+            .args(["--config", "-", "--paging", "never", "--color", "never"])
+            .stdin(Stdio::null());
+        command
     }
 
     /// Returns whether a line containing `text` is printed within `timeout`.
