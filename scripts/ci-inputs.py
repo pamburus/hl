@@ -32,7 +32,13 @@ YAML = ("*.yaml", "*.yml", ".yamllint", "scripts/lint-yaml.py", *LINT_HELPERS)
 SHELL = ("*.sh", ".shellcheckrc", ".github/actionlint.yaml", "scripts/lint-shell.py", *LINT_HELPERS)
 CHECK_TESTS = {
     "audit-test": ("scripts/*audit-fix.py", "scripts/lib/*", "scripts/fixtures/*"),
-    "inputs-test": ("scripts/*ci-inputs.py", "scripts/lib/cmd.py", "scripts/lib/git.py"),
+    "inputs-test": (
+        "scripts/*ci-inputs.py",
+        "scripts/perf-gate.py",
+        "scripts/lib/cmd.py",
+        "scripts/lib/git.py",
+        "scripts/lib/worktree.py",
+    ),
     "issues-test": ("scripts/*check-pr-issues.py", "scripts/lib/*", "scripts/fixtures/*"),
     "labels-test": ("scripts/*label-resolved-issues.py", "scripts/lib/*", "scripts/fixtures/*"),
     "lint-files-test": (

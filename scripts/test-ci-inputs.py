@@ -5,6 +5,8 @@
 # ///
 """Verify CI input selection against real Git merge snapshots."""
 
+import argparse
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -117,14 +119,16 @@ def check_workflow_outputs(root: Path) -> None:
         message = "The CI inputs action must forward each detector output by name on success"
         raise AssertionError(message)
 
-    run_performance = "github.event_name == 'pull_request' && steps.inputs.outputs.changed-performance != 'false'"
+    run_performance = (
+        "matrix.gate && github.event_name == 'pull_request' && steps.inputs.outputs.changed-performance != 'false'"
+    )
     for file, job, step, condition in (
         ("ci-basic.yml", "test", "Run tests", "steps.inputs.outputs.changed-rust != 'false'"),
         (
             "ci-perf-gate.yml",
             "perf-gate",
             "Build",
-            "steps.inputs.outputs.changed-performance != 'false'",
+            "matrix.gate && steps.inputs.outputs.changed-performance != 'false'",
         ),
         ("ci-perf-gate.yml", "perf-gate", "Install valgrind", run_performance),
         ("ci-perf-gate.yml", "perf-gate", "Compare instruction counts with the base", run_performance),
@@ -149,13 +153,47 @@ def check_workflow_outputs(root: Path) -> None:
             raise AssertionError(message)
 
     check_performance_acceptance(root)
+    # The performance script imports the Unix worktree locking helper.
+    if sys.platform != "win32":
+        check_performance_report(root)
+
+
+def check_performance_report(root: Path) -> None:
+    """Exercise the actual comparator at and above the threshold, with and without acceptance."""
+    script = runpy.run_path(str(SCRIPT.with_name("perf-gate.py")))
+    counts = script["Counts"]
+    output = root / "perf-gate.md"
+    for head, accepted, fails in ((101, False, False), (102, False, True), (102, True, False)):
+        rows = [("json", "cat", counts([100]), counts([head]), head / 100)]
+        opts = argparse.Namespace(
+            threshold=1.01, report_only=accepted, markdown=str(output), base_hl=None, base="base", report_head="head"
+        )
+        output.unlink(missing_ok=True)
+        if script["report"](rows, opts) != fails or "Base base, head head." not in output.read_text(encoding="utf-8"):
+            msg = f"Unexpected verdict or missing Markdown for candidate count {head}, acceptance {accepted}"
+            raise AssertionError(msg)
 
 
 def check_performance_acceptance(root: Path) -> None:
     """Execute the workflow's comparison step with a simulated regression."""
     path = GITHUB / "workflows/ci-perf-gate.yml"
     workflow = yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
-    compare = next(step for step in workflow["jobs"]["perf-gate"]["steps"] if step.get("id") == "compare")
+    job = workflow["jobs"]["perf-gate"]
+    events = workflow["on"]["pull_request"]["types"]
+    gate = " ".join(job["strategy"]["matrix"]["gate"].split())
+    if (
+        "edited" not in events
+        or "if" in job
+        or "github.event.action == 'edited' && github.event.changes.base.ref.from != ''" not in gate
+        or "github.event.action != 'edited'" not in gate
+        or "github.event.label.name == 'perf-regression-accepted'" not in gate
+        or job["name"] != "${{ matrix.gate && 'Performance / Gate' || 'Performance / PR update ignored' }}"
+        or "matrix.gate && github.event_name == 'pull_request'" not in job["concurrency"]["group"]
+        or "github.event.pull_request.base.sha" not in job["concurrency"]["group"]
+    ):
+        msg = "Only base edits and changes to the acceptance label should qualify as performance gate updates"
+        raise AssertionError(msg)
+    compare = next(step for step in job["steps"] if step.get("id") == "compare")
     # Simulate gh's label response and a comparator over the threshold. The workflow must pass the flag
     # that allows the comparison to succeed and record the matching mode for the downstream reporter.
     stubs = """
@@ -174,7 +212,13 @@ function scripts/perf-gate.py {
     output = root / "performance-output"
     for label, mode, status in (("", "enforce", 1), ("perf-regression-accepted", "report-only", 0)):
         output.write_text("", encoding="utf-8")
-        env = isolated_env() | {"TEST_LABEL": label, "GITHUB_OUTPUT": str(output), "PR": "1", "BASE": "base"}
+        env = isolated_env() | {
+            "TEST_LABEL": label,
+            "GITHUB_OUTPUT": str(output),
+            "PR": "1",
+            "BASE": "base",
+            "PR_HEAD": "head",
+        }
         result = subprocess.run(
             ["bash", "-euo", "pipefail", "-c", stubs + compare["run"]], cwd=root, env=env, check=False
         )
@@ -207,7 +251,7 @@ def main() -> None:
             ("README.md", {"markdown", "spelling"}),
             ("Cargo.lock", RUST),
             ("sample/cafe.log", RUST - {"rust-scan"}),
-            ("scripts/perf-gate.py", {"performance", "python", "python-scan", "spelling", "uv"}),
+            ("scripts/perf-gate.py", {"inputs-test", "performance", "python", "python-scan", "spelling", "uv"}),
             ("src/new-line.rs" if sys.platform == "win32" else "src/new\nline.rs", RUST),
             ("benches/go/main.go", {"go", "spelling"}),
             ("scripts/example.py", {"python", "python-scan", "spelling", "uv"}),
@@ -223,6 +267,7 @@ def main() -> None:
             ("tools/shebang-control-space", {"shell", "spelling", "uv"}),
             ("tools/extensionless-symlink", {"shell", "spelling", "uv"}),
             ("scripts/ci-inputs.py", GROUPS),
+            (".github/workflows/ci-perf-gate.yml", GROUPS),
             (".github/tool-versions.json", GROUPS),
         ):
             run_git(repo, "checkout", "-qB", "topic", base)

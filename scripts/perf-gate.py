@@ -22,6 +22,7 @@ Valgrind runs on Linux only. Elsewhere, the script runs itself in a Docker conta
 
 import argparse
 import gzip
+import hashlib
 import json
 import os
 import re
@@ -208,7 +209,7 @@ def build_base(src: Path, sha: str, hl: Path, env: dict[str, str], git_dir: Path
 
     target, lock = None, None
     if git_dir:
-        top = worktree.head_target_dir()
+        top = Path("/target/linux")
         top.mkdir(parents=True, exist_ok=True)
         target, lock = top / "base", top / "base.lock"
 
@@ -222,7 +223,7 @@ def build_base(src: Path, sha: str, hl: Path, env: dict[str, str], git_dir: Path
     return hl
 
 
-def in_docker(opts: argparse.Namespace, base_src: Path) -> int:
+def in_docker(opts: argparse.Namespace, base_src: Path, workdir: Path) -> int:
     """Run the script in a Docker container, and return its exit status.
 
     Linux target directories and toolchains are kept in volumes so later runs build incrementally. The base worktree
@@ -232,8 +233,13 @@ def in_docker(opts: argparse.Namespace, base_src: Path) -> int:
     cmd = ["docker", "run", "--rm", "-v", f"{worktree.ROOT}:/src:ro", "-v", f"{base_src}:/base"]
     cmd += ["-v", f"{worktree.common_dir()}:/git:ro"]
     cmd += ["-v", "hl-cargo-registry:/usr/local/cargo/registry", "-v", "hl-cargo-git:/usr/local/cargo/git"]
-    cmd += ["-v", "hl-rustup:/usr/local/rustup"]
-    cmd += ["-v", "hl-perf-gate-target:/target", "-e", "CARGO_TARGET_DIR=/target/linux", "-w", "/src", IMAGE]
+    cmd += ["-v", "hl-rustup:/usr/local/rustup", "-v", "hl-perf-gate-target:/target"]
+    # Every source is mounted at /src, so Cargo needs a candidate target directory per host worktree.
+    candidate = hashlib.sha256(os.fsencode(worktree.ROOT)).hexdigest()
+    cmd += ["-v", f"hl-perf-gate-head-{candidate}:/candidate", "-e", "CARGO_TARGET_DIR=/candidate"]
+    if opts.markdown:
+        cmd += ["-v", f"{workdir.resolve()}:/report"]
+    cmd += ["-w", "/src", IMAGE]
     script = "apt-get update -qq >/dev/null && apt-get install -y -qq valgrind >/dev/null"
     script += " && exec python3 scripts/perf-gate.py"
     cmd += ["bash", "-c", script + ' "$@"', "perf-gate.py", "--base-src=/base", "--base-git=/git"]
@@ -241,7 +247,13 @@ def in_docker(opts: argparse.Namespace, base_src: Path) -> int:
     cmd += [f"--threshold={opts.threshold}", f"--repeat={opts.repeat}", f"--size={opts.size}"]
     cmd += [f"--input={opts.input}", f"--mode={opts.mode}"]
     cmd += ["--report-only"] if opts.report_only else []
-    return subprocess.run(cmd, check=False).returncode
+    if opts.markdown:
+        cmd += ["--markdown=/report/perf-gate.md", f"--report-head={worktree.git('rev-parse', 'HEAD')}"]
+    result = subprocess.run(cmd, check=False)
+    generated = workdir / "perf-gate.md"
+    if opts.markdown and generated.is_file():
+        shutil.copyfile(generated, opts.markdown)
+    return result.returncode
 
 
 # --- report
@@ -270,8 +282,10 @@ def change(ratio: float) -> str:
     return f"{ratio - 1:+.2%}"
 
 
-def report(rows: list[Row], threshold: float, *, report_only: bool, base: str | None, markdown: str | None) -> bool:
+def report(rows: list[Row], opts: argparse.Namespace) -> bool:
     """Print the verdict, write the markdown report if asked to, and return whether the check fails."""
+    threshold = opts.threshold
+    report_only = opts.report_only
     failed = [r for r in rows if r[4] > threshold]
     lines = [
         "| input | mode | base | head | change |",
@@ -287,11 +301,11 @@ def report(rows: list[Row], threshold: float, *, report_only: bool, base: str | 
         verdict = f"all {len(rows)} inputs and modes within {change(threshold)}"
     # The results are printed as they come, the table goes to the markdown report.
     print(f"\n{verdict}")
-    if markdown:
-        # In a pull request, HEAD is the merge commit, and the commit of the pull request is its second parent.
-        second = worktree.run("rev-parse", "--verify", "--quiet", "HEAD^2")
-        head = second.stdout.strip() if second.returncode == 0 else worktree.git("rev-parse", "HEAD")
-        title = f"Base {base}, head {head}." if base else ""
+    if opts.markdown:
+        title = ""
+        if not opts.base_hl:
+            head = opts.report_head or worktree.git("rev-parse", "HEAD")
+            title = f"Base {opts.base}, head {head}."
         hint = "Add the `perf-regression-accepted` label if the cost is intended." if failed and not report_only else ""
         icon = ("⚠️" if report_only else "❌") if failed else "✅"
         exceeded = [f"- {name} {mode}: **{change(ratio)}** ({a} → {b})" for name, mode, a, b, ratio in failed]
@@ -303,7 +317,7 @@ def report(rows: list[Row], threshold: float, *, report_only: bool, base: str | 
             *[title, "", hint, ""],
             *["<details>", "<summary>Counts by input and mode</summary>", "", *lines, "", "</details>"],
         ]
-        Path(markdown).write_text(re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip() + "\n", encoding="utf-8")
+        Path(opts.markdown).write_text(re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip() + "\n", encoding="utf-8")
     return bool(failed) and not report_only
 
 
@@ -323,7 +337,13 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--mode", default="", help="run only modes whose name matches this regex")
     ap.add_argument("--report-only", action="store_true", help="report runs over the threshold without failing")
     ap.add_argument("--markdown", help="write the results as a markdown report to this file")
-    return ap.parse_args()
+    ap.add_argument("--report-head", help=argparse.SUPPRESS)
+    opts = ap.parse_args()
+    opts.formats = [name for name in FORMATS if re.search(opts.input, name)]
+    opts.modes = [mode for mode in MODES if re.search(opts.mode, mode)]
+    if not opts.formats or not opts.modes:
+        ap.error("no benchmark cases match --input and --mode")
+    return opts
 
 
 def builds(opts: argparse.Namespace, workdir: Path) -> tuple[Path, Path]:
@@ -334,11 +354,15 @@ def builds(opts: argparse.Namespace, workdir: Path) -> tuple[Path, Path]:
         return opts.base_hl, opts.hl
     if not opts.base_src:
         opts.base = worktree.git("merge-base", "HEAD", opts.base)
-        base_src = worktree.checkout(opts.base)
-        if not shutil.which("valgrind"):
+        docker = not shutil.which("valgrind")
+        if docker:
             if sys.platform == "linux" or not shutil.which("docker"):
                 sys.exit("valgrind is not installed")
-            sys.exit(in_docker(opts, base_src))
+            if opts.hl or opts.base_hl:
+                sys.exit("Use --hl or --base-hl on Linux with Valgrind. Docker requires source builds.")
+        base_src = worktree.checkout(opts.base)
+        if docker:
+            sys.exit(in_docker(opts, base_src, workdir))
     else:
         base_src = Path(opts.base_src)
     print(f"base: {opts.base}", flush=True)
@@ -347,8 +371,16 @@ def builds(opts: argparse.Namespace, workdir: Path) -> tuple[Path, Path]:
     # CI supplies a cache entry keyed by base revision and build environment. Local runs let Cargo check what to reuse.
     base_cache = opts.base_cache or workdir / "base-hl"
     base_hl = opts.base_hl or build_base(base_src, opts.base, base_cache, env, base_git)
-    hl = opts.hl or build(worktree.ROOT, worktree.head_target_dir(), env)
-    return base_hl, hl
+    if opts.hl:
+        return base_hl, opts.hl
+    target = worktree.head_target_dir()
+    if base_git:
+        # Concurrent runs of this Docker worktree share the Cargo output. Keep a private executable for the counts.
+        hl = workdir / "head-hl"
+        with worktree.locked(target / "head.lock"):
+            shutil.copy2(build(worktree.ROOT, target, env), hl)
+        return base_hl, hl
+    return base_hl, build(worktree.ROOT, target, env)
 
 
 def measure(opts: argparse.Namespace, base_hl: Path, hl: Path, workdir: Path) -> list[Row]:
@@ -358,12 +390,10 @@ def measure(opts: argparse.Namespace, base_hl: Path, hl: Path, workdir: Path) ->
     what else runs on the machine. The runs are started in turns between the builds.
     """
     cases = []
-    for name in FORMATS:
-        if not re.search(opts.input, name):
-            continue
+    for name in opts.formats:
         src = workdir / f"{name}.log"
         write_input(src, name, opts.size)
-        cases += [(name, mode, src) for mode in MODES if re.search(opts.mode, mode)]
+        cases += [(name, mode, src) for mode in opts.modes]
 
     def run(hl: Path, name: str, mode: str, src: Path, i: str) -> int:
         rundir = workdir / f"{name}-{mode}-{i}"
@@ -396,8 +426,7 @@ def main() -> None:
         base_hl, hl = builds(opts, workdir)
         rows = measure(opts, base_hl, hl, workdir)
 
-    base = opts.base if not opts.base_hl else None
-    if report(rows, opts.threshold, report_only=opts.report_only, base=base, markdown=opts.markdown):
+    if report(rows, opts):
         sys.exit(1)
 
 

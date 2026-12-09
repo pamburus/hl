@@ -101,7 +101,7 @@ The base is checked out by [`lib/worktree.py`](lib/worktree.py), in the `.worktr
 
 All bases build in turns in `target/base` in the same directory, so that dependencies are built once, and each comparison keeps its own copy of its base binary while it runs. Local comparisons use the candidate's active Rust toolchain for both builds and let Cargo decide which build artifacts to reuse. Before a build of another base, the files that differ from the base built last are touched, so that cargo rebuilds only what they affect. The version of a base build may lack the `.dirty` mark and other git information, which the comparison does not depend on.
 
-Requires uv and valgrind, which runs on Linux only. Elsewhere, the script runs itself in a Docker container, keeping the Linux builds and toolchains in Docker volumes.
+Requires uv and valgrind, which runs on Linux only. Elsewhere, the script runs itself in a Docker container, keeping the Linux builds and toolchains in Docker volumes. The Docker fallback builds both binaries from source. To compare a supplied binary, run on Linux with Valgrind.
 
 ## bench-compare.py
 
