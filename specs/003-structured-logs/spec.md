@@ -234,6 +234,8 @@ names = ["caller", "CALLER", "Caller"]
 
 **Behavior:**
 - Timestamps are automatically detected and converted to a normalized representation
+- Decimal Unix timestamps may omit the digits on either side of the decimal point, as in `-.5` or `5.`. A timestamp must contain at least one digit.
+- Decimal Unix timestamps preserve their sign, including values between `-1` and `0` in the selected unit. Fractions round to the nearest nanosecond, with ties rounded away from zero. Values outside the supported timestamp range are treated as unrecognized timestamps.
 - Timezone information in RFC-3339 is preserved
 - Naive datetime (without timezone) assumes UTC
 
@@ -353,7 +355,7 @@ hide = ["exact field names to hide"]
 - Unix timestamps in nanoseconds: parsed correctly with `--unix-timestamp-unit ns`
 - ISO 8601 datetime (naive): parsed correctly (e.g., `2025-01-01 10:00:00`)
 - ISO 8601 datetime with fractional seconds: parsed correctly (e.g., `2025-01-01 10:00:00.123`)
-- Floating point Unix timestamps: fractional part preserved based on unit
+- Decimal Unix timestamps: the fractional part scales with the selected unit. In nanoseconds, `0.49999999999999999` rounds to zero and `0.5` rounds to one.
 - Level values in various formats: normalized according to configuration
 - Empty predefined field names list: no fields of that type extracted
 - Configuration with case-sensitive matching: field names matched exactly as configured
