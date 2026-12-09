@@ -56,7 +56,10 @@ pub enum Error {
     },
 
     /// Invalid theme version format.
-    #[error("invalid version format: {format}", format=.0.hlq())]
+    #[error(
+        "invalid version format: {format}. Expected MAJOR.MINOR with unsigned 32-bit decimal components and no leading zeros",
+        format=.0.hlq()
+    )]
     InvalidVersion(Arc<str>),
 }
 

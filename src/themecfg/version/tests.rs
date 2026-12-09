@@ -50,6 +50,13 @@ fn test_theme_version_display() {
 }
 
 #[test]
+fn test_invalid_theme_version_error_describes_expected_format() {
+    let error = Version::from_str("1.4294967296").unwrap_err().to_string();
+    assert!(error.contains("1.4294967296"));
+    assert!(error.contains("Expected MAJOR.MINOR with unsigned 32-bit decimal components and no leading zeros"));
+}
+
+#[test]
 fn test_theme_version_compatibility() {
     let v1_0 = Version::new(1, 0);
     let v1_1 = Version::new(1, 1);
