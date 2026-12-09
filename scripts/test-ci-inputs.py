@@ -120,7 +120,7 @@ def main() -> None:
             ("src/new-line.rs" if sys.platform == "win32" else "src/new\nline.rs", RUST),
             ("benches/go/main.go", {"go", "spelling"}),
             ("scripts/example.py", {"python", "python-scan", "spelling", "uv"}),
-            ("build/ci/coverage.sh", {"coverage", "forward", "shell", "spelling", "uv"}),
+            ("build/ci/coverage.py", {"coverage", "forward", "python", "python-scan", "spelling", "uv"}),
             (
                 "contrib/bin/setup.py",
                 {"coverage", "nightly-test", "python", "python-scan", "rust", "setup-test", "spelling", "uv"},

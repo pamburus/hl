@@ -1,0 +1,203 @@
+//! Input files.
+
+use std::{
+    fs::{self, File, Metadata},
+    io::{self, BufRead, Read, Seek, SeekFrom},
+    path::Path,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+use assert_matches::assert_matches;
+use hl::{
+    Delimiter,
+    index::{Indexer, IndexerSettings},
+    input::{IndexedInput, Input, InputHolder, InputPath, InputReference, Meta, Stream},
+};
+use itertools::Itertools;
+use nonzero_ext::nonzero;
+use tempfile::TempDir;
+
+use crate::support::{hl::Hl, log::append_record, repo::repo_file};
+
+/// The modification time the saved index is given, to tell whether it is written again.
+fn saved() -> SystemTime {
+    UNIX_EPOCH + Duration::from_secs(1_000_000_000)
+}
+
+/// A file that cannot be seeked, so that it is read as a sequential stream that still has the metadata of the file.
+struct UnseekableFile(File);
+
+impl Read for UnseekableFile {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.0.read(buf)
+    }
+}
+
+impl Seek for UnseekableFile {
+    fn seek(&mut self, _: SeekFrom) -> io::Result<u64> {
+        Err(io::Error::other("seek error"))
+    }
+}
+
+impl Meta for UnseekableFile {
+    fn metadata(&self) -> io::Result<Option<Metadata>> {
+        self.0.metadata().map(Some)
+    }
+}
+
+#[test]
+fn test_shows_records_of_all_files() {
+    // Created before the process, so it is removed after the process has stopped.
+    let dir = TempDir::new().unwrap();
+    let names = ["a", "b"];
+    let files = names.map(|name| {
+        let file = dir.path().join(format!("{name}.log"));
+        append_record(&file, &format!("record-of-{name}"));
+        file
+    });
+
+    let mut hl = Hl::spawn(&files);
+    for name in names {
+        assert!(
+            hl.wait_line(&format!("record-of-{name}"), Duration::from_secs(10)),
+            "the record of {name}.log was not shown"
+        );
+    }
+
+    let status = hl.stop(|| {}).expect("hl did not exit");
+    assert!(status.success(), "hl exited with {status}");
+}
+
+#[test]
+fn test_input_of_stdin_is_sequential() {
+    let input = InputReference::Stdin.open().unwrap();
+    assert_eq!(input.reference, InputReference::Stdin);
+
+    let input = Input::stdin().unwrap();
+    assert!(matches!(input.stream, Stream::Sequential(_)));
+    assert_eq!(input.reference.description(), "<stdin>");
+
+    let input = input.tail(1, Delimiter::Newline).unwrap();
+    assert!(matches!(input.stream, Stream::Sequential(_)));
+}
+
+#[test]
+fn test_input_of_file_supports_random_access() {
+    // A relative path is relative to the current directory, which cargo sets to the package root for tests.
+    let input = Input::open(Path::new("sample/prometheus.log")).unwrap();
+    assert!(matches!(input.stream, Stream::RandomAccess(_)));
+    // The input is described by its path as given, not by its canonical path.
+    assert_eq!(
+        input.reference.description(),
+        "file \u{1b}[33m\"sample/prometheus.log\"\u{1b}[0m"
+    );
+}
+
+#[rstest::rstest]
+#[case::one_of_two("sample/test.log", 1, 1)]
+#[case::two_of_two("sample/test.log", 2, 2)]
+#[case::more_than_available("sample/test.log", 3, 2)]
+#[case::two_of_many("sample/prometheus.log", 2, 2)]
+fn test_input_tail_of_file(#[case] file: &str, #[case] requested: u64, #[case] expected: usize) {
+    let input = Input::open(&repo_file(file))
+        .unwrap()
+        .tail(requested, Delimiter::Newline)
+        .unwrap();
+    let mut buf = Vec::new();
+    let n = input.stream.into_sequential().read_to_end(&mut buf).unwrap();
+    assert!(n > 0);
+    assert_eq!(buf.as_slice().lines().count(), expected);
+}
+
+#[test]
+fn test_input_holder_of_file_opens_it_for_random_access() {
+    let reference = InputReference::File(InputPath::ephemeral(repo_file("sample/test.log")));
+    let holder = InputHolder::new(reference, None);
+    let mut stream = holder.open().unwrap().stream;
+    let mut buf = Vec::new();
+    let n = stream.read_to_end(&mut buf).unwrap();
+    assert!(matches!(stream, Stream::RandomAccess(_)));
+    let stream = stream.as_sequential();
+    let meta = stream.metadata().unwrap();
+    assert!(meta.is_some());
+    assert_matches!(n, 147 | 149);
+    assert_eq!(buf.len(), n);
+}
+
+#[test]
+fn test_input_hold_error_is_dir() {
+    let dir = TempDir::new().unwrap();
+    let reference = InputReference::File(InputPath::ephemeral(dir.path().to_path_buf()));
+    let err = reference.hold().err().unwrap();
+    assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+    assert!(err.to_string().contains("is a directory"));
+}
+
+#[test]
+fn test_input_hold_error_not_found() {
+    let dir = TempDir::new().unwrap();
+    let filename = "AKBNIJGHERHBNMCKJABHSDJ";
+    let reference = InputReference::File(InputPath::ephemeral(dir.path().join(filename)));
+    let err = reference.hold().err().unwrap();
+    assert_eq!(err.kind(), io::ErrorKind::NotFound);
+    assert!(err.to_string().contains(filename));
+}
+
+/// A file is indexed from a random access stream and from a sequential one, the second time from the saved index.
+#[rstest::rstest]
+#[case::random_access(false)]
+#[case::sequential(true)]
+fn test_indexed_input_of_file(#[case] sequential: bool) {
+    let cache = TempDir::new().unwrap();
+    let path = repo_file("sample/test.log");
+
+    for pass in 0..2 {
+        let indexer: Indexer = Indexer::new(
+            1,
+            cache.path().to_path_buf(),
+            IndexerSettings {
+                buffer_size: nonzero!(64u32).into(),
+                ..IndexerSettings::default()
+            },
+        );
+        let input = if sequential {
+            let reference = InputReference::File(InputPath::resolve(path.clone()).unwrap());
+            let stream = Box::new(UnseekableFile(File::open(&path).unwrap()));
+            InputHolder::new(reference, Some(stream))
+                .index(&indexer, Delimiter::default())
+                .unwrap()
+        } else {
+            IndexedInput::open(&path, &indexer, Delimiter::Newline).unwrap()
+        };
+        let mut blocks = input.into_blocks().sorted().collect_vec();
+        assert_eq!(blocks.len(), 2);
+        assert_eq!(blocks[0].entries_valid(), 1);
+        assert_matches!(blocks[0].size(), 74 | 75);
+        assert_eq!(blocks[1].entries_valid(), 1);
+        assert_matches!(blocks[1].size(), 73 | 74);
+        let lines = blocks.pop().unwrap().into_entries().unwrap().collect_vec();
+        assert_eq!(lines.len(), 1);
+        assert_matches!(lines[0].len(), 73 | 74);
+        let lines = blocks.pop().unwrap().into_entries().unwrap().collect_vec();
+        assert_eq!(lines.len(), 1);
+        assert_matches!(lines[0].len(), 74 | 75);
+
+        // Building the index again would write the index file again and update its modification time.
+        let index = fs::read_dir(cache.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .exactly_one()
+            .unwrap();
+        if pass == 0 {
+            File::options()
+                .write(true)
+                .open(&index)
+                .unwrap()
+                .set_modified(saved())
+                .unwrap();
+        } else {
+            let modified = fs::metadata(&index).unwrap().modified().unwrap();
+            assert_eq!(modified, saved(), "the saved index was not used");
+        }
+    }
+}
