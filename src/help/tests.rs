@@ -31,6 +31,42 @@ fn test_format_grouped_list() {
 }
 
 #[test]
+fn test_format_grouped_list_on_narrow_terminal() {
+    // FR-030a in specs/007-theme-config-system/spec.md.
+    for width in [0, 15, 17, 18] {
+        let mut buf = Vec::new();
+        let mut f = Formatter::with_width(&mut buf, Some(width));
+
+        f.format_grouped_list([("Stock", ["fourteen-chars", "short"])]).unwrap();
+
+        let output = String::from_utf8(buf).unwrap();
+        assert_eq!(
+            output, "\u{1b}[1mStock\u{1b}[0m:\n• fourteen-chars\n• short\n",
+            "terminal width {width}"
+        );
+    }
+}
+
+#[test]
+fn test_format_grouped_list_at_two_column_threshold() {
+    // FR-030a uses the longest name across groups, measured in UTF-8 bytes.
+    for (width, expected) in [
+        (35, "• short\n• tiny\n"),
+        (36, "• short           • tiny            \n"),
+    ] {
+        let mut buf = Vec::new();
+        let mut f = Formatter::with_width(&mut buf, Some(width));
+
+        f.format_grouped_list([("Stock", &["ééééééé"][..]), ("Custom", &["short", "tiny"][..])])
+            .unwrap();
+
+        let output = String::from_utf8(buf).unwrap();
+        let (_, custom) = output.split_once("\u{1b}[1mCustom\u{1b}[0m:\n").unwrap();
+        assert_eq!(custom, expected, "terminal width {width}");
+    }
+}
+
+#[test]
 fn test_format_trait_grouped_list() {
     let mut buf = Vec::new();
     let mut f = Formatter::with_width(&mut buf, Some(80));
