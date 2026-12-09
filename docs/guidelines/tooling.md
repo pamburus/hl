@@ -38,3 +38,9 @@ The recipes run some pinned tools by name, such as taplo, git-cliff, rustfilt an
 ## Vendored Files
 
 The linters MUST leave out the files that an installer brings into the repository as they are, such as those of `.specify/`, which spec-kit replaces on upgrades, so that an upgrade does not need them reformatted. A file in such a directory that the repository maintains itself is included by its path.
+
+## Pull request check inputs
+
+The [CI input detector](../../scripts/ci-inputs.py) compares the merge commit tested by GitHub Actions with its base parent. Update its input groups when a check gains an input, such as a fixture, config file or build tool. Changes to shared workflow files, actions and tool versions run all groups. Pushes and scheduled scans also run all groups, as do pull requests when the detector cannot verify the diff.
+
+Gate the work inside required jobs so GitHub still reports the same check names. When coverage is gated by the detector, it uses Codecov's empty upload for pull requests that leave coverage inputs unchanged, so Codecov can report its own required statuses. Fork pull requests use the normal coverage report upload because the empty-upload command requires a token. The PR policy and approval workflows run on their existing events.
