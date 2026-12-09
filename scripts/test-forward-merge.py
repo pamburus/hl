@@ -1185,7 +1185,8 @@ def merge_inherit(repo: Repo, failures: list[str]) -> None:
 
     The copy of the source gets the target's version of the crate, which is between the version of the workspace on
     the two lines, and the higher version of the workspace, which raises the crate too, so the lower version is set
-    first. The merge is made, and stops for a person to set the versions.
+    first. The merge is made, and stops for a person to set the versions. Retrying with a resolved lock file must
+    preserve that resolution while the versions still prevent the merge.
     """
     case = "inherited version"
     repo.git("switch", "--quiet", "--create", "inherit-stable", "stable")
@@ -1202,6 +1203,20 @@ def merge_inherit(repo: Repo, failures: list[str]) -> None:
     check(failures, case, "the exit status", proc.returncode, 1)
     check_error(failures, case, "the work tree has higher versions than the merge gives, `sub`", proc)
     check_error(failures, case, "; set them to `sub` 0.36.10-alpha.1\n", proc)
+    check_merging(repo, failures, case, expected=True)
+
+    case = "inherited version with a resolved lock file"
+    repo.git("checkout", "HEAD", "--", "Cargo.lock")
+    repo.must("cargo", "update", "--workspace", "--quiet")
+    repo.git("add", "Cargo.lock")
+    lock = repo.path / "Cargo.lock"
+    resolved_lock = lock.read_bytes()
+    staged = repo.git("write-tree")
+    proc = repo.merge("inherit-stable", "--into", "develop", "--continue")
+    check(failures, case, "the exit status", proc.returncode, 1)
+    check_error(failures, case, "the work tree has higher versions than the merge gives, `sub`", proc)
+    check(failures, case, "the work tree lock file is preserved", lock.read_bytes() == resolved_lock, expected=True)
+    check(failures, case, "the staged resolution", repo.git("write-tree"), staged)
     check_merging(repo, failures, case, expected=True)
     repo.git("merge", "--abort")
     repo.git("switch", "--quiet", "develop")
