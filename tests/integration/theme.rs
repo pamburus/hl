@@ -2,9 +2,13 @@
 
 use std::path::PathBuf;
 
+use enumset::{EnumSet, enum_set};
 use hl::{
+    app::list_themes,
     appdirs::AppDirs,
-    themecfg::{Color, Element, Error, Mode, PlainColor, RGB, Theme},
+    config,
+    help::Formatter,
+    themecfg::{Color, Element, Error, Mode, PlainColor, RGB, Tag, Theme},
 };
 
 use crate::support::{assets, hl::Hl, repo::repo_file};
@@ -250,15 +254,41 @@ fn test_theme_name_suggestions() {
 }
 
 #[rstest::rstest]
-#[case::all("--list-themes", true)]
-#[case::dark_16color("--list-themes=dark,16color", false)]
-fn test_cli_lists_themes(#[case] arg: &str, #[case] unfiltered: bool) {
+#[case::all("--list-themes", None)]
+#[case::dark_16color("--list-themes=dark,16color", Some(enum_set!(Tag::Dark | Tag::Palette16)))]
+fn test_cli_lists_themes(#[case] arg: &str, #[case] tags: Option<EnumSet<Tag>>) {
+    // Compare the CLI with the listing for the same directories, which can contain user overrides.
+    let mut expected = Vec::new();
+    list_themes(
+        &config::app_dirs().unwrap(),
+        tags,
+        Formatter::with_width(&mut expected, None),
+    )
+    .unwrap();
     let output = Hl::command().arg(arg).output().unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    let stdout = String::from_utf8(output.stdout).unwrap();
-    assert!(stdout.lines().any(|line| line == "frostline"), "{stdout}");
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        String::from_utf8(expected).unwrap()
+    );
+}
+
+#[rstest::rstest]
+#[case::all(None, true)]
+#[case::dark_16color(Some(enum_set!(Tag::Dark | Tag::Palette16)), false)]
+fn test_lists_bundled_themes(#[case] tags: Option<EnumSet<Tag>>, #[case] unfiltered: bool) {
+    let config = tempfile::tempdir().unwrap();
+    let mut output = Vec::new();
+    list_themes(
+        &dirs_at(config.path().to_path_buf()),
+        tags,
+        Formatter::with_width(&mut output, None),
+    )
+    .unwrap();
+    let themes = String::from_utf8(output).unwrap();
+    assert!(themes.lines().any(|line| line == "frostline"), "{themes}");
     for excluded in ["classic-light", "ayu-dark-24"] {
-        assert_eq!(stdout.lines().any(|line| line == excluded), unfiltered, "{stdout}");
+        assert_eq!(themes.lines().any(|line| line == excluded), unfiltered, "{themes}");
     }
 }
 
@@ -266,7 +296,8 @@ fn test_cli_lists_themes(#[case] arg: &str, #[case] unfiltered: bool) {
 fn test_cli_applies_frostline_with_forced_color() {
     let render = |theme: &str| {
         let output = Hl::command()
-            .args(["--theme", theme, "--color=always"])
+            .args(["--color=always", "--theme"])
+            .arg(repo_file(&format!("etc/defaults/themes/{theme}.toml")))
             .arg(repo_file("sample/prometheus.log"))
             .output()
             .unwrap();

@@ -167,19 +167,10 @@ fn test_cli_exits_when_downstream_reader_closes() {
     let config = dir.path().join("config.json");
     let input = dir.path().join("app.log");
     append_record(&input, "first record");
-    let entry = json::json!({
-        "pager": {
-            "candidates": [{"profile": "test-pager"}],
-            "profiles": [{
-                "name": "test-pager",
-                "command": env::current_exe().unwrap(),
-                "args": PAGER_ARGS,
-                "env": {(FAIL_ON_CLOSED_STDOUT): "1"},
-                "modes": {"follow": {"enabled": true}}
-            }]
-        }
-    });
-    fs::write(&config, entry.to_string()).unwrap();
+    let mut settings: json::Value =
+        json::from_str(include_str!("../../src/testing/assets/pagers/close-downstream.json")).unwrap();
+    settings["pager"]["profiles"][0]["command"] = json::to_value(env::current_exe().unwrap()).unwrap();
+    fs::write(&config, settings.to_string()).unwrap();
     let (mut hl, stdout) = Hl::spawn_unread([
         "--config".as_ref(),
         config.as_os_str(),

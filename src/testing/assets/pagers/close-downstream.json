@@ -1,0 +1,14 @@
+{
+  "pager": {
+    "candidates": [{ "profile": "test-pager" }],
+    "profiles": [
+      {
+        "name": "test-pager",
+        "command": "",
+        "args": ["--exact", "pager::child_runs_test_pager", "--ignored", "--nocapture"],
+        "env": { "TEST_PAGER_FAIL_ON_CLOSED_STDOUT": "1" },
+        "modes": { "follow": { "enabled": true } }
+      }
+    ]
+  }
+}

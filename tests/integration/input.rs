@@ -255,7 +255,7 @@ fn test_cli_writes_to_null_device(#[case] device: &str) {
     let output = Hl::command()
         .env("HL_DEBUG_LOG", "info")
         .arg(repo_file("sample/prometheus.log"))
-        .args(["--output", device])
+        .args(["-P", "-o", device])
         .output()
         .unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
