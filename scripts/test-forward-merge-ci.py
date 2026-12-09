@@ -65,7 +65,7 @@ def check_review_triggers() -> None:
     require(ci["on"]["pull_request"] == {}, "basic CI must run on PRs to all branches with the default events")
     other = ci["jobs"]["other"]
     require(
-        other.get("if") == "${{ !cancelled() }}" and other.get("needs") == "changes",
+        other.get("if") == "${{ !cancelled() }}" and not other.get("needs"),
         "Test / Other must run independently of release-only jobs",
     )
     pull_request = approval["on"]["pull_request"]
@@ -118,6 +118,17 @@ def check_release_ci_dispatch() -> None:
             release_ci["on"]["pull_request"]["branches"] == ["master", "develop", "stable", "release/*"],
             f"{workflow} must run only on PRs targeting release lines or master",
         )
+    stress = yaml.load((workflows / "ci-stress-test.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    stress_steps = {step["name"]: step for step in stress["jobs"]["stress-test"]["steps"]}
+    require(
+        stress_steps["Checkout repository"]["with"]["fetch-depth"]
+        == "${{ github.event_name == 'pull_request' && 2 || 1 }}",
+        "stress input detection needs both PR merge parents",
+    )
+    require(
+        stress_steps["Run stress tests"]["if"] == "steps.inputs.outputs.changed-stress != 'false'",
+        "stress must run unless detection confirms its inputs are unchanged",
+    )
     reporter = yaml.load((workflows / "perf-gate-report.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
     performance = yaml.load((workflows / "ci-perf-gate.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
     performance_events = set(performance["on"]["pull_request"]["types"])
@@ -173,41 +184,56 @@ def check_coverage_routing() -> None:
     platform = jobs["coverage-platform"]
     aggregate = jobs["coverage"]
     steps = {step["name"]: step for step in aggregate["steps"]}
-    skipped = "contains(fromJSON(needs.changes.outputs.skipped || '[]'), 'coverage')"
-    same_repo = "github.event.pull_request.head.repo.full_name == github.repository"
-    fork = same_repo.replace(" == ", " != ")
-    run_coverage = f"!{skipped} || {fork}"
+    platform_steps = {step["name"]: step for step in platform["steps"]}
+    same_repo_pr = (
+        "github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository"
+    )
+    require(platform_steps["Detect changed inputs"]["if"] == same_repo_pr, "forks must generate coverage")
+    require(
+        platform_steps["Generate code coverage"]["if"] == "${{ steps.inputs.outputs.changed-coverage != 'false' }}",
+        "coverage must run unless detection confirms its inputs are unchanged",
+    )
+    require(
+        steps["Upload coverage to codecov.io"]["if"] == "steps.results.outputs.unchanged == 'false'",
+        "only complete coverage reports can take the regular upload path",
+    )
     empty_upload = steps["Notify Codecov that coverage inputs are unchanged"]
     require(
-        all(step.get("if") == run_coverage for step in platform["steps"]),
-        "each platform must generate coverage for affected inputs or fork pull requests",
+        empty_upload["if"] == "steps.results.outputs.unchanged == 'true'"
+        and empty_upload["with"]["run_command"] == "empty-upload",
+        "a confirmed unchanged result must use an empty upload",
     )
-    for name in (
-        "Check coverage of all platforms",
-        "Download coverage reports",
-        "Check coverage reports",
-        "Upload coverage to codecov.io",
-    ):
-        require(steps[name].get("if") == run_coverage, f"{name} must run whenever platform coverage runs")
-    require(
-        empty_upload.get("if") == f"{skipped} && {same_repo}" and empty_upload["with"]["run_command"] == "empty-upload",
-        "only a same-repository PR with unchanged coverage inputs can take the empty upload path",
-    )
+    result_check = steps["Check coverage results"]
+    require(result_check["env"]["ALLOW_EMPTY"] == f"${{{{ {same_repo_pr} }}}}", "forks must supply coverage reports")
 
     with tempfile.TemporaryDirectory() as work:
         root = Path(work)
-        reports = root / "target/coverage-reports"
-        check = steps["Check coverage reports"]["run"]
+        output = root / "output"
+        env = {**os.environ, "REPORTS": str(root), "ALLOW_EMPTY": "true", "GITHUB_OUTPUT": str(output)}
+        check = result_check["run"]
         for name in ("Linux", "macOS"):
-            report = reports / f"coverage-{name}/lcov.info"
-            report.parent.mkdir(parents=True)
+            report = root / f"coverage-{name}/lcov.info"
+            report.parent.mkdir()
             report.write_text("TN:\n", encoding="utf-8")
-        error = run("bash", "-euo", "pipefail", cwd=root, stdin=check, success=False)
-        require("coverage report of Windows is missing" in error, "the aggregate must reject missing Windows coverage")
-        windows = reports / "coverage-Windows/lcov.info"
+        error = run("bash", "-euo", "pipefail", cwd=root, env=env, stdin=check, success=False)
+        require("coverage result for Windows is missing" in error, "the aggregate must reject missing Windows coverage")
+        linux = root / "coverage-Linux/lcov.info"
+        linux.rename(linux.with_name("coverage-unchanged"))
+        error = run("bash", "-euo", "pipefail", cwd=root, env=env, stdin=check, success=False)
+        require("coverage result for Windows is missing" in error, "an unchanged marker cannot hide missing coverage")
+        linux.with_name("coverage-unchanged").rename(linux)
+        windows = root / "coverage-Windows/lcov.info"
         windows.parent.mkdir()
         windows.write_text("TN:\n", encoding="utf-8")
-        run("bash", "-euo", "pipefail", cwd=root, stdin=check)
+        run("bash", "-euo", "pipefail", cwd=root, env=env, stdin=check)
+        require(output.read_text(encoding="utf-8") == "unchanged=false\n", "report-only coverage must upload normally")
+        windows.unlink()
+        windows.with_name("coverage-unchanged").write_text("unchanged\n", encoding="utf-8")
+        output.unlink()
+        run("bash", "-euo", "pipefail", cwd=root, env=env, stdin=check)
+        require(output.read_text(encoding="utf-8") == "unchanged=true\n", "a marker must select an empty upload")
+        env["ALLOW_EMPTY"] = "false"
+        run("bash", "-euo", "pipefail", cwd=root, env=env, stdin=check, success=False)
 
 
 def workflow_step(workflow: str, job: str, selector: str, value: str) -> str:

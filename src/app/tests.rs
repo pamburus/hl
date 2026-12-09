@@ -1111,6 +1111,7 @@ fn test_nested_level_field_in_second_variant() {
                     variants: vec![
                         variant("level", Level::Info, "info"),
                         variant("log.level", Level::Warning, "warn"),
+                        variant("log.context.level", Level::Warning, "warn"),
                     ],
                     ..Default::default()
                 },
@@ -1126,12 +1127,169 @@ fn test_nested_level_field_in_second_variant() {
             "|WRN| test log={ x=1 }\n",
         ),
         (r#"message=test log.level=warn log.x=1"#, "|WRN| test log.x=1\n"),
+        (
+            r#"{"message":"test","log":{"level":"unmapped","x":1}}"#,
+            "test log={ level=unmapped x=1 }\n",
+        ),
+        (
+            r#"message=test log.level=unmapped log.x=1"#,
+            "test log.level=unmapped log.x=1\n",
+        ),
+        (
+            r#"{"message":"test","log":{"level":"warn","x":1},"level":"info"}"#,
+            "|INF| test log={ level=warn x=1 }\n",
+        ),
+        (
+            r#"message=test log.level=warn log.x=1 level=info"#,
+            "|INF| test log.level=warn log.x=1\n",
+        ),
+        (
+            r#"message=test level=info log.level=warn log.x=1"#,
+            "|INF| test log.level=warn log.x=1\n",
+        ),
+        (r#"{"message":"test","log":{"level":"warn"}}"#, "|WRN| test\n"),
+        (
+            r#"{"message":"test","log":{"level":"warn"},"other":{"level":"warn"}}"#,
+            "|WRN| test other={ level=warn }\n",
+        ),
+        (
+            r#"{"message":"test","log":{"level":"WARN","level":"warn"}}"#,
+            "|WRN| test log={ level=WARN }\n",
+        ),
+        (
+            r#"{"message":"test","log":{"context":{"level":"warn"}}}"#,
+            "|WRN| test\n",
+        ),
     ] {
         let mut output = Vec::new();
         let app = App::new(options().with_expansion(ExpansionMode::Never).with_fields(fields()));
         app.run(vec![input(format!("{data}\n"))], &mut output).unwrap();
         assert_eq!(std::str::from_utf8(&output).unwrap(), expected, "{data}");
     }
+
+    let mut ignored = fields();
+    ignored.settings.ignore.push("log.level".to_owned());
+    let app = App::new(options().with_expansion(ExpansionMode::Never).with_fields(ignored));
+    let mut output = Vec::new();
+    app.run(vec![input("message=test log.level=warn log.x=1\n")], &mut output)
+        .unwrap();
+    assert_eq!(std::str::from_utf8(&output).unwrap(), "|WRN| test log.x=1\n");
+
+    let app = App::new(
+        options()
+            .with_expansion(ExpansionMode::Never)
+            .with_fields(fields())
+            .with_raw_fields(true),
+    );
+    let mut output = Vec::new();
+    app.run(
+        vec![input(concat!(
+            r#"{"message":"test","log":{"level":"warn","x":1}}"#,
+            "\nmessage=test log.level=warn log.x=1\n",
+        ))],
+        &mut output,
+    )
+    .unwrap();
+    assert_eq!(
+        std::str::from_utf8(&output).unwrap(),
+        concat!(r#"|WRN| test log={"level":"warn","x":1}"#, "\n|WRN| test log.x=1\n"),
+    );
+
+    let mut delimited = options().with_expansion(ExpansionMode::Never).with_fields(fields());
+    delimited.formatting.message.format = MessageFormat::Delimited;
+    let app = App::new(delimited);
+    let mut output = Vec::new();
+    app.run(
+        vec![input(concat!(
+            r#"{"log":{"level":"warn"},"message":"test","x":1}"#,
+            "\n",
+            r#"{"message":"test","x":1,"log":{"level":"warn"},"y":2}"#,
+            "\n",
+        ))],
+        &mut output,
+    )
+    .unwrap();
+    assert_eq!(
+        std::str::from_utf8(&output).unwrap(),
+        "|WRN| test :: x=1\n|WRN| test :: x=1 y=2\n",
+    );
+
+    let app = App::new(options().with_expansion(ExpansionMode::Always).with_fields(fields()));
+    let mut output = Vec::new();
+    app.run(
+        vec![input(concat!(
+            r#"{"message":"test","log":{"level":"warn"}}"#,
+            "\n",
+            r#"{"message":"test","log":{"context":{"level":"warn"}}}"#,
+            "\n",
+            r#"{"message":"test","log":{"level":"warn"},"x":1}"#,
+            "\n",
+            r#"{"message":"test","log":{"level":"warn","x":1}}"#,
+            "\n",
+        ))],
+        &mut output,
+    )
+    .unwrap();
+    assert_eq!(
+        std::str::from_utf8(&output).unwrap(),
+        concat!(
+            "|WRN| test\n|WRN| test\n|WRN| test\n| ~ |   > x=1\n",
+            "|WRN| test\n| ~ |   > log:\n| ~ |     > x=1\n",
+        ),
+    );
+
+    let mut hiding_empty = options().with_expansion(ExpansionMode::Always).with_fields(fields());
+    hiding_empty.hide_empty_fields = true;
+    let app = App::new(hiding_empty);
+    let mut output = Vec::new();
+    app.run(
+        vec![input(concat!(
+            r#"{"message":"test","log":{"level":"warn","x":null}}"#,
+            "\n",
+            r#"{"message":"test","log":{"level":"warn","x":null},"y":1}"#,
+            "\n",
+        ))],
+        &mut output,
+    )
+    .unwrap();
+    assert_eq!(
+        std::str::from_utf8(&output).unwrap(),
+        "|WRN| test\n|WRN| test\n| ~ |   > y=1\n",
+    );
+
+    for empty_objects in [31, 32] {
+        let hidden_fields: String = (0..empty_objects).map(|i| format!(r#""k{i}":{{"x":null}},"#)).collect();
+        let data = format!(r#"{{"caller":"src",{hidden_fields}"log":{{"level":"warn"}}}}"#);
+        let mut output = Vec::new();
+        app.run(vec![input(data)], &mut output).unwrap();
+        assert_eq!(
+            std::str::from_utf8(&output).unwrap(),
+            "|WRN| @ src\n",
+            "{empty_objects}"
+        );
+    }
+
+    let app = App::new(
+        options()
+            .with_expansion(ExpansionMode::Never)
+            .with_fields(fields())
+            .with_filter(
+                Filter {
+                    fields: FieldFilterSet::new(["log.level=warn"]).unwrap(),
+                    ..Default::default()
+                }
+                .into(),
+            ),
+    );
+    let mut output = Vec::new();
+    app.run(
+        vec![input(
+            "message=test log.level=warn log.x=1\nmessage=other log.level=unmapped log.x=2\n",
+        )],
+        &mut output,
+    )
+    .unwrap();
+    assert_eq!(std::str::from_utf8(&output).unwrap(), "|WRN| test log.x=1\n");
 }
 
 #[test]

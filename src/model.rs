@@ -320,17 +320,42 @@ pub struct Record<'a> {
     pub caller: Caller<'a>,
     pub(crate) fields: RecordFields<'a>,
     pub(crate) predefined: heapless::Vec<(&'a str, RawValue<'a>), MAX_PREDEFINED_FIELDS>,
+    pub(crate) level_source: Option<LevelSource<'a>>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum LevelSource<'a> {
+    Root(&'a str),
+    Nested { object: RawObject<'a>, index: usize },
 }
 
 impl<'a> Record<'a> {
     #[inline]
     pub fn fields(&self) -> impl Iterator<Item = &(&'a str, RawValue<'a>)> {
-        self.fields.iter()
+        self.fields.iter().filter(|(key, _)| !self.is_root_level(key))
     }
 
     #[inline]
     pub fn fields_for_search(&self) -> impl Iterator<Item = &(&'a str, RawValue<'a>)> {
-        self.fields().chain(self.predefined.iter())
+        self.fields.iter().chain(self.predefined.iter())
+    }
+
+    #[inline]
+    fn is_root_level(&self, key: &str) -> bool {
+        matches!(self.level_source, Some(LevelSource::Root(source)) if std::ptr::eq(source, key))
+    }
+
+    pub(crate) fn is_nested_level(&self, object: RawObject<'_>, index: usize) -> bool {
+        matches!(self.level_source, Some(LevelSource::Nested { object: source, index: position })
+            if position == index && std::ptr::eq(source.get(), object.get()))
+    }
+
+    pub(crate) fn contains_nested_level(&self, object: RawObject<'_>) -> bool {
+        let Some(LevelSource::Nested { object: source, .. }) = self.level_source else {
+            return false;
+        };
+        // Ancestors borrow overlapping slices of the same input record.
+        object.get().as_bytes().as_ptr_range().contains(&source.get().as_ptr())
     }
 
     #[inline]
@@ -347,6 +372,7 @@ impl<'a> Record<'a> {
             caller: Default::default(),
             fields: RecordFields::with_capacity(capacity),
             predefined: heapless::Vec::new(),
+            level_source: None,
         }
     }
 }
@@ -656,7 +682,7 @@ impl ParserSettings {
 
     #[inline]
     fn apply<'a>(&self, key: &'a str, value: RawValue<'a>, to: &mut Record<'a>, pc: &mut PriorityController) {
-        self.blocks[0].apply(self, key, value, to, pc, true);
+        self.blocks[0].apply(self, key, value, to, pc);
     }
 
     #[inline]
@@ -709,23 +735,23 @@ impl ParserSettingsBlock {
         value: RawValue<'a>,
         to: &mut Record<'a>,
         pc: &mut PriorityController,
-        is_root: bool,
-    ) -> bool {
-        let done = self.apply_match(ps, key, value, to, pc);
-        if is_root && done {
+    ) {
+        let done = self.apply_match(ps, key, value, to, pc, LevelSource::Root(key));
+        // A dotted root key may still lose to a higher-priority level later in the record.
+        if done && !to.is_root_level(key) {
             to.predefined.push((key, value)).ok();
-        }
-        if done || !is_root {
-            return done;
+            return;
         }
 
         for pattern in &ps.ignore {
             if pattern.matches(key) {
-                return false;
+                if done {
+                    to.predefined.push((key, value)).ok();
+                }
+                return;
             }
         }
         to.fields.push((key, value));
-        false
     }
 
     fn apply_match<'a>(
@@ -735,6 +761,7 @@ impl ParserSettingsBlock {
         value: RawValue<'a>,
         to: &mut Record<'a>,
         pc: &mut PriorityController,
+        source: LevelSource<'a>,
     ) -> bool {
         if !self.filter.may_contain(key) {
             return false;
@@ -744,7 +771,17 @@ impl ParserSettingsBlock {
             Some((field, priority)) => {
                 let kind = field.kind();
                 if let Some(kind) = kind {
-                    pc.prioritize(kind, *priority, |pc| field.apply_ctx(ps, value, to, pc))
+                    pc.prioritize(kind, *priority, |pc| {
+                        let recognized = field.apply_ctx(ps, value, to, pc);
+                        if kind == FieldKind::Level {
+                            to.level_source = match source {
+                                LevelSource::Root(key) if !key.contains('.') => None,
+                                _ if recognized => Some(source),
+                                _ => None,
+                            };
+                        }
+                        recognized
+                    })
                 } else {
                     field.apply_ctx(ps, value, to, pc)
                 }
@@ -916,8 +953,9 @@ impl FieldSettings {
                 RawValue::Object(value) => {
                     let mut object = Object::default();
                     if value.parse_into(&mut object).is_ok() {
-                        for (key, value) in object.fields.iter() {
-                            ps.blocks[nested].apply_match(ps, key, *value, to, ctx);
+                        for (index, (key, field_value)) in object.fields.iter().enumerate() {
+                            let source = LevelSource::Nested { object: value, index };
+                            ps.blocks[nested].apply_match(ps, key, *field_value, to, ctx, source);
                         }
                     }
                     false
