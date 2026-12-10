@@ -10,7 +10,9 @@ import runpy
 import subprocess
 import sys
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
+from unittest.mock import patch
 
 import yaml
 from lib.git import isolated_env, run_git
@@ -161,6 +163,7 @@ def check_workflow_outputs(root: Path) -> None:
 def check_performance_report(root: Path) -> None:
     """Exercise the actual comparator at and above the threshold, with and without acceptance."""
     script = runpy.run_path(str(SCRIPT.with_name("perf-gate.py")))
+    check_performance_docker(script["builds"], root)
     counts = script["Counts"]
     output = root / "perf-gate.md"
     for head, accepted, fails in ((101, False, False), (102, False, True), (102, True, False)):
@@ -174,6 +177,29 @@ def check_performance_report(root: Path) -> None:
             raise AssertionError(msg)
 
 
+def check_performance_docker(builds: Callable[[argparse.Namespace, Path], tuple[Path, Path]], root: Path) -> None:
+    """Reject either supplied binary before preparing a Docker base checkout."""
+    for option in ("hl", "base_hl"):
+        opts = argparse.Namespace(hl=None, base_hl=None, base_src=None, base="HEAD")
+        setattr(opts, option, root / "hl")
+        with (
+            patch.object(sys, "platform", "darwin"),
+            patch("shutil.which", side_effect=lambda name: name if name == "docker" else None),
+            patch("lib.worktree.git", return_value="base"),
+            patch("lib.worktree.checkout") as checkout,
+        ):
+            try:
+                builds(opts, root)
+            except SystemExit as error:
+                diagnostic = str(error)
+            else:
+                diagnostic = ""
+            if "Docker requires source builds." not in diagnostic:
+                msg = f"Expected Docker to reject {option}, got {diagnostic!r}"
+                raise AssertionError(msg)
+            checkout.assert_not_called()
+
+
 def check_performance_acceptance(root: Path) -> None:
     """Execute the workflow's comparison step with a simulated regression."""
     path = GITHUB / "workflows/ci-perf-gate.yml"
@@ -182,7 +208,7 @@ def check_performance_acceptance(root: Path) -> None:
     events = workflow["on"]["pull_request"]["types"]
     gate = " ".join(job["strategy"]["matrix"]["gate"].split())
     if (
-        "edited" not in events
+        not {"edited", "labeled", "unlabeled"}.issubset(events)
         or "if" in job
         or "github.event.action == 'edited' && github.event.changes.base.ref.from != ''" not in gate
         or "github.event.action != 'edited'" not in gate

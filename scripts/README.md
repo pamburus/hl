@@ -103,6 +103,8 @@ All bases build in turns in `target/base` in the same directory, so that depende
 
 Requires uv and valgrind, which runs on Linux only. Elsewhere, the script runs itself in a Docker container, keeping the Linux builds and toolchains in Docker volumes. The Docker fallback builds both binaries from source. To compare a supplied binary, run on Linux with Valgrind.
 
+Docker mounts the candidate worktree read-only. Run `cargo build` before the Docker comparison after changing a schema so that the generated schema references and theme versions are current.
+
 ## bench-compare.py
 
 Compares the wall-clock time of the benchmarks of the working tree with those of the commit where it forked from `origin/develop`, to see effects of caches, memory access and threads that instruction counts do not show. Timings on shared CI runners vary too much, so it runs locally only, on an otherwise idle machine.

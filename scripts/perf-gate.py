@@ -223,13 +223,16 @@ def build_base(src: Path, sha: str, hl: Path, env: dict[str, str], git_dir: Path
     return hl
 
 
-def in_docker(opts: argparse.Namespace, base_src: Path, workdir: Path) -> int:
+def in_docker(opts: argparse.Namespace, workdir: Path) -> int:
     """Run the script in a Docker container, and return its exit status.
 
     Linux target directories and toolchains are kept in volumes so later runs build incrementally. The base worktree
     is writable, to touch the files that changed since the base built last, and the git directory gives the changes.
     The image has no uv, and the script needs only the standard library, so it runs with the Python of the image.
     """
+    if opts.hl or opts.base_hl:
+        sys.exit("Use --hl or --base-hl on Linux with Valgrind. Docker requires source builds.")
+    base_src = worktree.checkout(opts.base)
     cmd = ["docker", "run", "--rm", "-v", f"{worktree.ROOT}:/src:ro", "-v", f"{base_src}:/base"]
     cmd += ["-v", f"{worktree.common_dir()}:/git:ro"]
     cmd += ["-v", "hl-cargo-registry:/usr/local/cargo/registry", "-v", "hl-cargo-git:/usr/local/cargo/git"]
@@ -354,15 +357,11 @@ def builds(opts: argparse.Namespace, workdir: Path) -> tuple[Path, Path]:
         return opts.base_hl, opts.hl
     if not opts.base_src:
         opts.base = worktree.git("merge-base", "HEAD", opts.base)
-        docker = not shutil.which("valgrind")
-        if docker:
-            if sys.platform == "linux" or not shutil.which("docker"):
-                sys.exit("valgrind is not installed")
-            if opts.hl or opts.base_hl:
-                sys.exit("Use --hl or --base-hl on Linux with Valgrind. Docker requires source builds.")
+        if not shutil.which("valgrind"):
+            if sys.platform != "linux" and shutil.which("docker"):
+                sys.exit(in_docker(opts, workdir))
+            sys.exit("valgrind is not installed")
         base_src = worktree.checkout(opts.base)
-        if docker:
-            sys.exit(in_docker(opts, base_src, workdir))
     else:
         base_src = Path(opts.base_src)
     print(f"base: {opts.base}", flush=True)
