@@ -65,7 +65,7 @@ def check_review_triggers() -> None:
     require(ci["on"]["pull_request"] == {}, "basic CI must run on PRs to all branches with the default events")
     other = ci["jobs"]["other"]
     require(
-        other.get("if") == "${{ !cancelled() }}" and other.get("needs") == "changes",
+        other.get("if") == "${{ !cancelled() }}" and not other.get("needs"),
         "Test / Other must run independently of release-only jobs",
     )
     pull_request = approval["on"]["pull_request"]
@@ -173,41 +173,59 @@ def check_coverage_routing() -> None:
     platform = jobs["coverage-platform"]
     aggregate = jobs["coverage"]
     steps = {step["name"]: step for step in aggregate["steps"]}
-    skipped = "contains(fromJSON(needs.changes.outputs.skipped || '[]'), 'coverage')"
-    same_repo = "github.event.pull_request.head.repo.full_name == github.repository"
-    fork = same_repo.replace(" == ", " != ")
-    run_coverage = f"!{skipped} || {fork}"
+    platform_steps = {step["name"]: step for step in platform["steps"]}
+    same_repo_pr = (
+        "github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository"
+    )
+    require(platform_steps["Detect changed inputs"]["if"] == same_repo_pr, "forks must generate coverage")
+    require(
+        platform_steps["Generate code coverage"]["if"] == "${{ steps.inputs.outputs.changed-coverage != 'false' }}",
+        "coverage must run unless detection confirms its inputs are unchanged",
+    )
+    require(
+        steps["Upload coverage to codecov.io"]["if"] == "steps.results.outputs.unchanged == 'false'",
+        "only complete coverage reports can take the regular upload path",
+    )
     empty_upload = steps["Notify Codecov that coverage inputs are unchanged"]
     require(
-        all(step.get("if") == run_coverage for step in platform["steps"]),
-        "each platform must generate coverage for affected inputs or fork pull requests",
+        empty_upload["if"] == "steps.results.outputs.unchanged == 'true'"
+        and empty_upload["with"]["run_command"] == "empty-upload",
+        "a confirmed unchanged result must use an empty upload",
     )
-    for name in (
-        "Check coverage of all platforms",
-        "Download coverage reports",
-        "Check coverage reports",
-        "Upload coverage to codecov.io",
-    ):
-        require(steps[name].get("if") == run_coverage, f"{name} must run whenever platform coverage runs")
-    require(
-        empty_upload.get("if") == f"{skipped} && {same_repo}" and empty_upload["with"]["run_command"] == "empty-upload",
-        "only a same-repository PR with unchanged coverage inputs can take the empty upload path",
-    )
+    result_check = steps["Check coverage results"]
+    require(result_check["env"]["ALLOW_EMPTY"] == f"${{{{ {same_repo_pr} }}}}", "forks must supply coverage reports")
+    check_coverage_results(result_check["run"])
 
-    with tempfile.TemporaryDirectory() as work:
-        root = Path(work)
-        reports = root / "target/coverage-reports"
-        check = steps["Check coverage reports"]["run"]
-        for name in ("Linux", "macOS"):
-            report = reports / f"coverage-{name}/lcov.info"
-            report.parent.mkdir(parents=True)
-            report.write_text("TN:\n", encoding="utf-8")
-        error = run("bash", "-euo", "pipefail", cwd=root, stdin=check, success=False)
-        require("coverage report of Windows is missing" in error, "the aggregate must reject missing Windows coverage")
-        windows = reports / "coverage-Windows/lcov.info"
-        windows.parent.mkdir()
-        windows.write_text("TN:\n", encoding="utf-8")
-        run("bash", "-euo", "pipefail", cwd=root, stdin=check)
+
+def check_coverage_results(script: str) -> None:
+    """Exercise the aggregate step with the artifacts it downloads."""
+    report = "lcov.info"
+    marker = "coverage-unchanged"
+    contents = {report: "TN:\n", marker: "Coverage inputs are unchanged\n"}
+    cases = (
+        ("changed inputs", "true", (report, report, report), "false"),
+        ("unchanged inputs", "true", (marker, marker, marker), "true"),
+        ("mixed results", "true", (report, marker, report), "true"),
+        ("fork reports", "false", (report, report, report), "false"),
+        ("fork marker", "false", (report, report, marker), None),
+        ("missing Windows result", "true", (report, report, None), None),
+    )
+    for case, allow_empty, artifacts, unchanged in cases:
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            output = root / "output"
+            env = {**os.environ, "REPORTS": str(root), "ALLOW_EMPTY": allow_empty, "GITHUB_OUTPUT": str(output)}
+            for name, artifact in zip(("Linux", "macOS", "Windows"), artifacts, strict=True):
+                if artifact is not None:
+                    result = root / f"coverage-{name}" / artifact
+                    result.parent.mkdir()
+                    result.write_text(contents[artifact], encoding="utf-8")
+            message = run("bash", "-euo", "pipefail", cwd=root, env=env, stdin=script, success=unchanged is not None)
+            if unchanged is None:
+                require("coverage result for Windows is missing" in message, f"{case}: expected a missing result")
+                require(not output.exists(), f"{case}: rejected artifacts must not select an upload")
+            else:
+                require(output.read_text(encoding="utf-8") == f"unchanged={unchanged}\n", f"{case}: wrong upload")
 
 
 def workflow_step(workflow: str, job: str, selector: str, value: str) -> str:

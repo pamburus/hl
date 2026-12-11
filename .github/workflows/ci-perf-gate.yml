@@ -20,13 +20,9 @@ defaults:
     shell: bash -euo pipefail {0}
 
 jobs:
-  changes:
-    uses: ./.github/workflows/ci-inputs.yml
-
   # Compares the instruction counts of the release build with those of its base, see scripts/README.md. On pushes, it
   # keeps the release build, so that pull requests based on that commit do not have to build their base.
   perf-gate:
-    needs: changes
     if: >-
       !cancelled() && ((github.event.action != 'labeled' && github.event.action != 'unlabeled') ||
       (github.event.pull_request.state == 'open' && github.event.label.name == 'perf-regression-accepted'))
@@ -46,19 +42,23 @@ jobs:
       contents: read
       pull-requests: read
     runs-on: ubuntu-latest
-    env:
-      RUN_PERFORMANCE: ${{ !contains(fromJSON(needs.changes.outputs.skipped || '[]'), 'performance') }}
 
     steps:
       # For pull requests, the merge commit and its first parent, the base it is compared with.
       - name: Checkout repository
-        if: &run_performance env.RUN_PERFORMANCE == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
 
+      - name: Detect changed inputs
+        id: inputs
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: ./.github/actions/ci-inputs
+
       - name: Install latest toolchain
-        if: *run_performance
+        if: &run_performance steps.inputs.outputs.changed-performance != 'false'
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
         with:
           toolchain: stable
@@ -96,7 +96,7 @@ jobs:
       # upgrades libc, which takes most of the time, and cachegrind counts without them. The package lists of the runner
       # image are usually recent enough, they are updated only when downloading from them fails.
       - name: Install valgrind
-        if: &run_pr_performance github.event_name == 'pull_request' && env.RUN_PERFORMANCE == 'true'
+        if: &run_pr_performance github.event_name == 'pull_request' && steps.inputs.outputs.changed-performance != 'false'
         working-directory: ${{ runner.temp }}
         run: |
           apt-get download -q valgrind || { sudo apt-get update -q && apt-get download -q valgrind; }
@@ -131,7 +131,7 @@ jobs:
       # perf-gate-report workflow from the uploaded report.
       - name: Report instruction counts
         if: >-
-          !cancelled() && env.RUN_PERFORMANCE == 'true' &&
+          !cancelled() && steps.inputs.outputs.changed-performance != 'false' &&
           github.event_name == 'pull_request' && hashFiles('perf-gate.md') != ''
         env:
           PR: ${{ github.event.pull_request.number }}
@@ -145,7 +145,7 @@ jobs:
 
       - name: Upload instruction count report
         if: >-
-          !cancelled() && env.RUN_PERFORMANCE == 'true' && hashFiles('perf-gate-report/pr') != ''
+          !cancelled() && steps.inputs.outputs.changed-performance != 'false' && hashFiles('perf-gate-report/pr') != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: perf-gate-report
