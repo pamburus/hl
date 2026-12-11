@@ -15,6 +15,16 @@ Follow the contributor rules on [responsibility for automated contributions](CON
   - If only another linter has such a rule, add that linter in a separate pull request, or file a follow-up issue for it, as described in [Unrelated Issues](CONTRIBUTING.md#unrelated-issues), instead of adding it in the current change.
   - If no rule can catch the problem, continue without one, and say so in your report to the user.
 
+### Pull Request Follow-up
+
+As soon as you open a pull request, monitor its CI results and feedback from CodeRabbit and other review bots.
+
+- Fix valid findings introduced by the pull request in that same pull request. Reply in the original review thread with what changed. If a finding does not apply, explain why in the thread. For a valid pre-existing finding, find or file an issue and link it in the thread.
+- A minor CodeRabbit finding that does no harm to the product may be deferred if fixing it would require significant changes and risk additional review rounds on an already complicated pull request. Track the finding in a follow-up issue and reply in the original thread with the issue link and the reason for deferring.
+- Before pushing updates, resolve every CodeRabbit thread you have addressed, including findings fixed in the pending update, declined with an explanation, or tracked in a linked issue.
+- For each CI failure, check whether it reproduces on the pull request's base branch. Fix failures introduced by the pull request in the same pull request. If a pre-existing failure blocks CI, find or file an issue for it and link it from the pull request with the evidence. Use GitHub's issue dependency relationship to mark the issue the pull request addresses as **blocked by** the pre-existing issue. Pause work until the blocker is resolved.
+- After every push, check the new CI results and bot feedback. Continue until the required checks pass and all review bot findings are addressed, unless a documented blocker requires a pause.
+
 ### Pre-existing Bugs Found by New Tests
 
 This procedure is for maintainers only, who push branches to this repository: `gh repo view --json viewerPermission` shows `ADMIN`, `MAINTAIN` or `WRITE`. When working from a fork, skip it and follow only [Bugs Found by New Tests](CONTRIBUTING.md#bugs-found-by-new-tests).
