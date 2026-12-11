@@ -108,6 +108,18 @@ jobs:
             asset: hl-windows-arm64.zip
 
     steps:
+      # The requested source revision may predate the local action or its version pin.
+      - name: Checkout Windows setup action
+        if: runner.os == 'Windows'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+
+      - name: Setup Windows runner
+        if: runner.os == 'Windows'
+        uses: ./.github/actions/setup-windows
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.ref || github.ref }}
