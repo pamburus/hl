@@ -24,7 +24,7 @@ As soon as you open a pull request, monitor its CI results and feedback from Cod
 - A minor CodeRabbit finding that does no harm to the product may be deferred if fixing it would require significant changes and risk additional review rounds on an already complicated pull request. Track the finding in a follow-up issue and reply in the original thread with the issue link and the reason for deferring.
 - Before pushing updates, resolve every CodeRabbit thread you have addressed, including findings fixed in the pending update, declined with an explanation, or tracked in a linked issue.
 - For each CI failure, check whether it reproduces on the pull request's base branch. Fix failures introduced by the pull request in the same pull request. If a pre-existing failure blocks CI, find or file an issue for it and link it from the pull request with the evidence. If the pull request addresses an issue, use GitHub's issue dependency relationship to mark that issue as **blocked by** the pre-existing issue. For standalone pull requests (`Issue: none`), track the blocker through the link in the pull request. In either case, pause work until the blocker is resolved.
-- After every push, check the new CI results and bot feedback. Continue until the required checks pass and all review bot findings are addressed, unless a documented blocker requires a pause.
+- After every push, check CI results and bot feedback for the current head commit. Wait for the required checks to pass and for each bot expected to review the pull request to finish reviewing that commit. Address all findings before ending the follow-up loop, unless a documented blocker requires a pause.
 
 ### Pre-existing Bugs Found by New Tests
 
