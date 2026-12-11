@@ -3,9 +3,7 @@ name: CI
 on:
   push:
     branches: [develop, stable, release/*]
-  # Include PRs to master that will be retargeted to develop.
   pull_request:
-    branches: [master, develop, stable, release/*]
     types: [opened, reopened, synchronize, labeled, unlabeled, edited]
 
 permissions:
@@ -24,20 +22,26 @@ jobs:
   # Compares the instruction counts of the release build with those of its base, see scripts/README.md. On pushes, it
   # keeps the release build, so that pull requests based on that commit do not have to build their base.
   perf-gate:
-    # Skipped jobs display the raw name expression. Run a separate, empty check for unrelated edits and labels.
+    name: Performance / Gate
+    # Every PR gets the required check. Feature branches skip the benchmark.
+    if: >-
+      github.event_name == 'push' ||
+      contains(fromJSON('["master","develop","stable"]'), github.base_ref) ||
+      startsWith(github.base_ref, 'release/')
+    # An unrelated update to a release PR must leave its existing verdict intact.
+    # GitHub records an empty matrix as a startup failure with no job check.
     strategy:
-      matrix:
-        gate: >-
-          ${{ fromJSON((github.event.action == 'edited' && github.event.changes.base.ref.from != '' ||
-          (github.event.action == 'labeled' || github.event.action == 'unlabeled') &&
-          github.event.pull_request.state == 'open' && github.event.label.name == 'perf-regression-accepted' ||
-          github.event.action != 'edited' && github.event.action != 'labeled' && github.event.action != 'unlabeled')
-          && '[true]' || '[false]') }}
-    name: ${{ matrix.gate && 'Performance / Gate' || 'Performance / PR update ignored' }}
+      matrix: >-
+        ${{ (github.event_name == 'push' ||
+        contains(fromJSON('["opened","reopened","synchronize"]'), github.event.action) ||
+        (github.event.action == 'edited' && github.event.changes.base.ref.from != '') ||
+        ((github.event.action == 'labeled' || github.event.action == 'unlabeled') &&
+        github.event.pull_request.state == 'open' && github.event.label.name == 'perf-regression-accepted'))
+        && fromJSON('{"gate":[""]}') || fromJSON('{"include":[]}') }}
     # Only real checks for the same evaluation may supersede each other.
     concurrency:
       group: >-
-        ${{ matrix.gate && github.event_name == 'pull_request'
+        ${{ github.event_name == 'pull_request'
         && format('perf-gate-pr-{0}-{1}-{2}', github.event.pull_request.number,
         github.event.pull_request.head.sha, github.event.pull_request.base.sha)
         || format('perf-gate-run-{0}', github.run_id) }}
@@ -50,20 +54,19 @@ jobs:
     steps:
       # For pull requests, the merge commit and its first parent, the base it is compared with.
       - name: Checkout repository
-        if: matrix.gate
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
 
       - name: Detect changed inputs
         id: inputs
-        if: matrix.gate && github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request'
         continue-on-error: true
         timeout-minutes: 5
         uses: ./.github/actions/ci-inputs
 
       - name: Install latest toolchain
-        if: &run_performance ${{ matrix.gate && steps.inputs.outputs.changed-performance != 'false' }}
+        if: &run_performance ${{ steps.inputs.outputs.changed-performance != 'false' }}
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
         with:
           toolchain: stable
@@ -110,7 +113,7 @@ jobs:
       # image are usually recent enough, they are updated only when downloading from them fails.
       - name: Install valgrind
         if: &run_pr_performance >-
-          matrix.gate && github.event_name == 'pull_request' && steps.inputs.outputs.changed-performance != 'false'
+          github.event_name == 'pull_request' && steps.inputs.outputs.changed-performance != 'false'
         working-directory: ${{ runner.temp }}
         run: |
           apt-get download -q valgrind || { sudo apt-get update -q && apt-get download -q valgrind; }
@@ -118,7 +121,7 @@ jobs:
 
       - name: Install uv if the input detector failed
         if: >-
-          matrix.gate && github.event_name == 'pull_request' && steps.inputs.outcome != 'success'
+          github.event_name == 'pull_request' && steps.inputs.outcome != 'success'
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: false
@@ -148,7 +151,7 @@ jobs:
       # perf-gate-report workflow from the uploaded report.
       - name: Report instruction counts
         if: >-
-          !cancelled() && matrix.gate &&
+          !cancelled() &&
           github.event_name == 'pull_request' && hashFiles('perf-gate.md') != ''
         env:
           PR: ${{ github.event.pull_request.number }}
@@ -164,7 +167,7 @@ jobs:
 
       - name: Upload instruction count report
         if: >-
-          !cancelled() && matrix.gate && hashFiles('perf-gate-report/pr') != ''
+          !cancelled() && hashFiles('perf-gate-report/pr') != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: perf-gate-report
