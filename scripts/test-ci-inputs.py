@@ -240,6 +240,15 @@ def check_performance_acceptance(repo: Path, base: str, head: str) -> None:
         msg = "The performance gate must keep its name and preserve the verdict for unrelated release PR updates"
         raise AssertionError(msg)
     compare = next(step for step in job["steps"] if step.get("id") == "compare")
+    marker = next(step for step in job["steps"] if step["name"].startswith("${{ format('{0} / accepted"))
+    marker_condition = (
+        "!cancelled() && github.event_name == 'pull_request' && steps.verdict.outputs.reuse != 'true' && "
+        "(steps.inputs.outputs.changed-performance == 'false' || "
+        "(steps.compare.outputs.mode != '' && hashFiles('perf-gate.md') != ''))"
+    )
+    if marker["if"] != marker_condition:
+        msg = "Only an evaluation with no changed inputs or a completed performance report may supply a verdict"
+        raise AssertionError(msg)
     if compare["env"]["BASE"] != "${{ steps.base.outputs.sha }}":
         msg = "The performance comparison must use the base SHA selected by the workflow"
         raise AssertionError(msg)

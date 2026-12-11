@@ -216,5 +216,8 @@ jobs:
       - name: >-
           ${{ format('{0} / accepted {1}', env.VERDICT_SCOPE, steps.compare.outputs.mode == 'report-only'
           || (steps.compare.outputs.mode == '' && env.ACCEPTED == 'true')) }}
-        if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.verdict.outputs.reuse != 'true' }}
+        if: >-
+          !cancelled() && github.event_name == 'pull_request' && steps.verdict.outputs.reuse != 'true' &&
+          (steps.inputs.outputs.changed-performance == 'false' ||
+          (steps.compare.outputs.mode != '' && hashFiles('perf-gate.md') != ''))
         run: 'true'
