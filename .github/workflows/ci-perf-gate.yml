@@ -6,7 +6,7 @@ on:
   # Include PRs to master that will be retargeted to develop.
   pull_request:
     branches: [master, develop, stable, release/*]
-    types: [opened, reopened, synchronize, labeled, unlabeled]
+    types: [opened, reopened, synchronize, labeled, unlabeled, edited]
 
 permissions:
   contents: read
@@ -14,6 +14,7 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: "-Dwarnings"
+  RUSTUP_TOOLCHAIN: stable
 
 defaults:
   run:
@@ -23,20 +24,23 @@ jobs:
   # Compares the instruction counts of the release build with those of its base, see scripts/README.md. On pushes, it
   # keeps the release build, so that pull requests based on that commit do not have to build their base.
   perf-gate:
-    if: >-
-      !cancelled() && ((github.event.action != 'labeled' && github.event.action != 'unlabeled') ||
-      (github.event.pull_request.state == 'open' && github.event.label.name == 'perf-regression-accepted'))
-    # A skipped job still reports a check. Keep it separate from the gate verdict.
-    name: >-
-      ${{ ((github.event.action != 'labeled' && github.event.action != 'unlabeled') ||
-      (github.event.pull_request.state == 'open' && github.event.label.name == 'perf-regression-accepted'))
-      && 'Performance / Gate' || 'Performance / Label change ignored' }}
-    # Group checks for the same PR head so rerunning an old revision cannot cancel the current check.
+    # Skipped jobs display the raw name expression. Run a separate, empty check for unrelated edits and labels.
+    strategy:
+      matrix:
+        gate: >-
+          ${{ fromJSON((github.event.action == 'edited' && github.event.changes.base.ref.from != '' ||
+          (github.event.action == 'labeled' || github.event.action == 'unlabeled') &&
+          github.event.pull_request.state == 'open' && github.event.label.name == 'perf-regression-accepted' ||
+          github.event.action != 'edited' && github.event.action != 'labeled' && github.event.action != 'unlabeled')
+          && '[true]' || '[false]') }}
+    name: ${{ matrix.gate && 'Performance / Gate' || 'Performance / PR update ignored' }}
+    # Only real checks for the same evaluation may supersede each other.
     concurrency:
       group: >-
-        ${{ github.event_name == 'pull_request'
-        && format('perf-gate-pr-{0}-{1}', github.event.pull_request.number, github.event.pull_request.head.sha)
-        || format('perf-gate-push-{0}', github.run_id) }}
+        ${{ matrix.gate && github.event_name == 'pull_request'
+        && format('perf-gate-pr-{0}-{1}-{2}', github.event.pull_request.number,
+        github.event.pull_request.head.sha, github.event.pull_request.base.sha)
+        || format('perf-gate-run-{0}', github.run_id) }}
       cancel-in-progress: true
     permissions:
       contents: read
@@ -46,22 +50,31 @@ jobs:
     steps:
       # For pull requests, the merge commit and its first parent, the base it is compared with.
       - name: Checkout repository
+        if: matrix.gate
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 2
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
 
       - name: Detect changed inputs
         id: inputs
-        if: github.event_name == 'pull_request'
+        if: matrix.gate && github.event_name == 'pull_request'
         continue-on-error: true
         timeout-minutes: 5
         uses: ./.github/actions/ci-inputs
 
       - name: Install latest toolchain
-        if: &run_performance steps.inputs.outputs.changed-performance != 'false'
+        if: &run_performance ${{ matrix.gate && steps.inputs.outputs.changed-performance != 'false' }}
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
         with:
           toolchain: stable
+
+      - name: Identify build environment
+        if: *run_performance
+        id: build-env
+        run: |
+          # A restored binary must have been built with the same compiler, flags and runner image as the candidate.
+          fingerprint=$(printf '%s\n' "$(rustc -Vv)" "$RUSTFLAGS" "$ImageOS" "$ImageVersion" | sha256sum)
+          echo "fingerprint=${fingerprint%% *}" >> "$GITHUB_OUTPUT"
 
       - name: Setup Rust cache
         if: *run_performance
@@ -90,23 +103,24 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: target/perf-gate/hl-${{ steps.base.outputs.sha }}
-          key: perf-gate-base-${{ steps.base.outputs.sha }}
+          key: perf-gate-base-${{ steps.build-env.outputs.fingerprint }}-${{ steps.base.outputs.sha }}
 
       # Without the libc debug symbols it depends on: they must match the libc version exactly, so installing them
       # upgrades libc, which takes most of the time, and cachegrind counts without them. The package lists of the runner
       # image are usually recent enough, they are updated only when downloading from them fails.
       - name: Install valgrind
-        if: &run_pr_performance github.event_name == 'pull_request' && steps.inputs.outputs.changed-performance != 'false'
+        if: &run_pr_performance >-
+          matrix.gate && github.event_name == 'pull_request' && steps.inputs.outputs.changed-performance != 'false'
         working-directory: ${{ runner.temp }}
         run: |
           apt-get download -q valgrind || { sudo apt-get update -q && apt-get download -q valgrind; }
           sudo dpkg -i --ignore-depends=libc6-dbg valgrind_*.deb
 
-      - name: Install uv
-        if: *run_pr_performance
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - name: Install uv if the input detector failed
+        if: >-
+          matrix.gate && github.event_name == 'pull_request' && steps.inputs.outcome != 'success'
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          # The scripts have no dependencies, so there is nothing to cache.
           enable-cache: false
 
       - name: Compare instruction counts with the base
@@ -114,7 +128,9 @@ jobs:
         if: *run_pr_performance
         env:
           GH_TOKEN: ${{ github.token }}
+          BASE: ${{ steps.base.outputs.sha }}
           PR: ${{ github.event.pull_request.number }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
           # The label is read here rather than from the event, so that re-running the job after adding it takes effect.
           args=()
@@ -125,27 +141,30 @@ jobs:
           else
             echo 'mode=enforce' >> "$GITHUB_OUTPUT"
           fi
-          scripts/perf-gate.py --base HEAD^1 --hl target/release/hl --markdown perf-gate.md "${args[@]}"
+          scripts/perf-gate.py --base "$BASE" --base-cache "target/perf-gate/hl-$BASE" \
+            --hl target/release/hl --markdown perf-gate.md --report-head "$PR_HEAD" "${args[@]}"
 
       # Also when the check fails. The token of pull requests from forks cannot comment, so the comment is posted by the
       # perf-gate-report workflow from the uploaded report.
       - name: Report instruction counts
         if: >-
-          !cancelled() && steps.inputs.outputs.changed-performance != 'false' &&
+          !cancelled() && matrix.gate &&
           github.event_name == 'pull_request' && hashFiles('perf-gate.md') != ''
         env:
           PR: ${{ github.event.pull_request.number }}
           MODE: ${{ steps.compare.outputs.mode }}
+          BASE: ${{ steps.base.outputs.sha }}
         run: |
           cat perf-gate.md >> "$GITHUB_STEP_SUMMARY"
           mkdir perf-gate-report
           cp perf-gate.md perf-gate-report/
           echo "$PR" > perf-gate-report/pr
           echo "$MODE" > perf-gate-report/mode
+          echo "$BASE" > perf-gate-report/base
 
       - name: Upload instruction count report
         if: >-
-          !cancelled() && steps.inputs.outputs.changed-performance != 'false' && hashFiles('perf-gate-report/pr') != ''
+          !cancelled() && matrix.gate && hashFiles('perf-gate-report/pr') != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: perf-gate-report

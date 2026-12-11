@@ -122,32 +122,26 @@ def check_release_ci_dispatch() -> None:
     performance = yaml.load((workflows / "ci-perf-gate.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
     performance_events = set(performance["on"]["pull_request"]["types"])
     require(
-        performance_events == {"opened", "reopened", "synchronize", "labeled", "unlabeled"},
-        "the performance gate must observe the default PR events and both label changes",
+        performance_events == {"opened", "reopened", "synchronize", "labeled", "unlabeled", "edited"},
+        "the performance gate must observe default PR events, acceptance-label changes and retargets",
     )
     gate = performance["jobs"]["perf-gate"]
-    run_gate = (
-        "(github.event.action != 'labeled' && github.event.action != 'unlabeled') || "
-        "(github.event.pull_request.state == 'open' && github.event.label.name == 'perf-regression-accepted')"
-    )
     require(
-        gate["if"] == f"!cancelled() && ({run_gate})",
-        "only acceptance-label updates on an open PR can rerun the gate",
-    )
-    require(
-        gate["name"] == f"${{{{ ({run_gate}) && 'Performance / Gate' || 'Performance / Label change ignored' }}}}",
-        "a skipped label event must have a different check name from Performance / Gate",
+        "if" not in gate
+        and gate["name"] == "${{ matrix.gate && 'Performance / Gate' || 'Performance / PR update ignored' }}",
+        "ignored updates must have a separate evaluated check name",
     )
     require(
         "concurrency" not in performance
         and gate["concurrency"]
         == {
-            "group": "${{ github.event_name == 'pull_request' "
-            "&& format('perf-gate-pr-{0}-{1}', github.event.pull_request.number, github.event.pull_request.head.sha) "
-            "|| format('perf-gate-push-{0}', github.run_id) }}",
+            "group": "${{ matrix.gate && github.event_name == 'pull_request' "
+            "&& format('perf-gate-pr-{0}-{1}-{2}', github.event.pull_request.number, "
+            "github.event.pull_request.head.sha, github.event.pull_request.base.sha) "
+            "|| format('perf-gate-run-{0}', github.run_id) }}",
             "cancel-in-progress": "true",
         },
-        "only a newer gate job for the same PR head can cancel its running gate",
+        "only a gate job for the same PR evaluation can cancel a running gate",
     )
     require(
         reporter["on"]["workflow_run"] == {"workflows": ["CI"], "types": ["completed"]},
@@ -367,19 +361,77 @@ def check_performance_reports(repo: Repo) -> None:
         else:
             repo.write("gate-labels.json", ["Perf-Regression-Accepted"] if mode == "report-only" else [])
             repo.output.write_text("", encoding="utf-8")
-            repo.bash(compare, success=mode == "report-only", PR="1")
+            repo.bash(compare, success=mode == "report-only", PR="1", BASE="base", PR_HEAD=head)
             output = repo.output.read_text(encoding="utf-8").strip()
             require(output == f"mode={mode}", "the comparison must publish the evaluated mode")
             args = (repo.path / "compare-args").read_text(encoding="utf-8").splitlines()
             require(
                 ("--report-only" in args) == (mode == "report-only"), "the mode must match the comparison arguments"
             )
-            repo.bash(stage, PR="1", MODE=output.removeprefix("mode="), GITHUB_STEP_SUMMARY=str(summary))
+            repo.bash(stage, PR="1", BASE="base", MODE=output.removeprefix("mode="), GITHUB_STEP_SUMMARY=str(summary))
+            require(
+                (artifact / "base").read_text(encoding="utf-8").strip() == "base",
+                "a current producer must record the evaluated base",
+            )
         comment.unlink(missing_ok=True)
-        repo.write("live-pr.json", {"head": {"sha": live_head}, "labels": [{"name": label} for label in labels]})
-        repo.bash(post, RUN_ID="1", HEAD_SHA=head, DIR=str(artifact))
+        repo.write(
+            "live-pr.json",
+            {
+                "head": {"sha": live_head, "repo": {"full_name": "owner/test"}, "ref": "topic"},
+                "base": {"sha": "base"},
+                "labels": [{"name": label} for label in labels],
+            },
+        )
+        repo.bash(
+            post,
+            RUN_ID="1",
+            HEAD_SHA=head,
+            HEAD_REPO="owner/test",
+            HEAD_OWNER="owner",
+            HEAD_BRANCH="topic",
+            RUN_PRS="1",
+            RUN_CREATED="2026-01-01T00:00:00Z",
+            DIR=str(artifact),
+        )
         require(comment.exists() == publishes, f"unexpected comment update for {mode=}, {labels=}, {live_head=}")
         shutil.rmtree(artifact)
+
+
+def check_performance_report_targets(repo: Repo) -> None:
+    """Tie a report to a unique PR that existed when the run started."""
+    post = workflow_step("perf-gate-report", "report", "name", "Post the report")
+    artifact = repo.path / "perf-gate-report"
+    artifact.mkdir()
+    (artifact / "pr").write_text("1\n", encoding="utf-8")
+    (artifact / "base").write_text("base\n", encoding="utf-8")
+    comment = repo.path / "report-posted"
+    head_sha = "1" * 40
+    head = {"sha": head_sha, "repo": {"full_name": "fork/test"}, "ref": "topic"}
+    match = {"number": 1, "head": head, "created_at": "2025-12-01T00:00:00Z"}
+    cases: tuple[tuple[str, str, list[dict[str, object]], bool], ...] = (
+        ("1", "retargeted", [], False),
+        ("2", "base", [], False),
+        ("1,2", "base", [], False),
+        ("", "base", [match], True),
+        ("", "base", [match, dict(match, number=2)], False),
+        ("", "base", [dict(match, created_at="2026-02-01T00:00:00Z")], False),
+    )
+    for associated, live_base, matches, publishes in cases:
+        comment.unlink(missing_ok=True)
+        repo.write("live-pr.json", {"head": head, "base": {"sha": live_base}, "labels": []})
+        repo.write("matching-prs.json", matches)
+        repo.bash(
+            post,
+            RUN_ID="1",
+            HEAD_SHA=head_sha,
+            HEAD_REPO="fork/test",
+            HEAD_OWNER="fork",
+            HEAD_BRANCH="topic",
+            RUN_PRS=associated,
+            RUN_CREATED="2026-01-01T00:00:00Z",
+            DIR=str(artifact),
+        )
+        require(comment.exists() == publishes, f"unexpected comment update for {associated=}, {live_base=}, {matches=}")
 
 
 def mock_performance_report(args: list[str]) -> None:
@@ -389,6 +441,18 @@ def mock_performance_report(args: list[str]) -> None:
             print("\n".join(json.loads(Path("gate-labels.json").read_text(encoding="utf-8"))))
         case ["run", "download", "1", "--repo", "owner/test", "--name", "perf-gate-report", "--dir", _]:
             pass
+        case [
+            "api",
+            "--paginate",
+            "--method",
+            "GET",
+            "repos/owner/test/pulls",
+            "-f",
+            "state=all",
+            "-f",
+            "head=fork:topic",
+        ]:
+            print(Path("matching-prs.json").read_text(encoding="utf-8"))
         case ["api", "repos/owner/test/pulls/1"]:
             print(Path("live-pr.json").read_text(encoding="utf-8"))
         case ["api", "--paginate", "repos/owner/test/issues/1/comments", "-q", _]:
@@ -1506,7 +1570,9 @@ def main() -> None:
     check_release_ci_dispatch()
     check_coverage_routing()
     with tempfile.TemporaryDirectory() as scratch:
-        check_performance_reports(Repo(Path(scratch).resolve(), "performance-report"))
+        repo = Repo(Path(scratch).resolve(), "performance-report")
+        check_performance_reports(repo)
+        check_performance_report_targets(repo)
     print("Running forward-merge repository scenarios", flush=True)
     result = subprocess.run(
         [str(ROOT / "scripts/test-forward-merge.py")], cwd=ROOT, capture_output=True, text=True, check=False
