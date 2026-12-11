@@ -373,13 +373,12 @@ def builds(opts: argparse.Namespace, workdir: Path) -> tuple[Path, Path]:
     if opts.hl:
         return base_hl, opts.hl
     target = worktree.head_target_dir()
-    if base_git:
-        # Concurrent runs of this Docker worktree share the Cargo output. Keep a private executable for the counts.
-        hl = workdir / "head-hl"
-        with worktree.locked(target / "head.lock"):
-            shutil.copy2(build(worktree.ROOT, target, env), hl)
-        return base_hl, hl
-    return base_hl, build(worktree.ROOT, target, env)
+    # Concurrent comparisons share the Cargo output. Keep a private executable for the counts.
+    target.mkdir(parents=True, exist_ok=True)
+    hl = workdir / "head-hl"
+    with worktree.locked(target / "head.lock"):
+        shutil.copy2(build(worktree.ROOT, target, env), hl)
+    return base_hl, hl
 
 
 def measure(opts: argparse.Namespace, base_hl: Path, hl: Path, workdir: Path) -> list[Row]:

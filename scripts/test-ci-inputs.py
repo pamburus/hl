@@ -12,7 +12,7 @@ import sys
 import tempfile
 from collections.abc import Callable
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import yaml
 from lib.git import isolated_env, run_git
@@ -166,13 +166,26 @@ def check_performance_report(root: Path) -> None:
     check_performance_docker(script["builds"], root)
     counts = script["Counts"]
     output = root / "perf-gate.md"
-    for head, accepted, fails in ((101, False, False), (102, False, True), (102, True, False)):
+    cli_main = script["main"]
+    for head, accepted, expected in ((101, False, 0), (102, False, 1), (102, True, 0)):
         rows = [("json", "cat", counts([100]), counts([head]), head / 100)]
-        opts = argparse.Namespace(
-            threshold=1.01, report_only=accepted, markdown=str(output), base_hl=None, base="base", report_head="head"
-        )
+        argv = ["perf-gate.py", "--base=base", "--report-head=head", f"--markdown={output}"]
+        if accepted:
+            argv.append("--report-only")
         output.unlink(missing_ok=True)
-        if script["report"](rows, opts) != fails or "Base base, head head." not in output.read_text(encoding="utf-8"):
+        with (
+            patch.object(sys, "argv", argv),
+            patch.dict(
+                cli_main.__globals__, {"builds": Mock(return_value=(root, root)), "measure": Mock(return_value=rows)}
+            ),
+        ):
+            try:
+                cli_main()
+            except SystemExit as error:
+                actual = error.code
+            else:
+                actual = 0
+        if actual != expected or "Base base, head head." not in output.read_text(encoding="utf-8"):
             msg = f"Unexpected verdict or missing Markdown for candidate count {head}, acceptance {accepted}"
             raise AssertionError(msg)
 
@@ -212,7 +225,10 @@ def check_performance_acceptance(root: Path) -> None:
         or "if" in job
         or "github.event.action == 'edited' && github.event.changes.base.ref.from != ''" not in gate
         or "github.event.action != 'edited'" not in gate
-        or "github.event.label.name == 'perf-regression-accepted'" not in gate
+        or (
+            "github.event.pull_request.state == 'open' && github.event.label.name == 'perf-regression-accepted'"
+            not in gate
+        )
         or job["name"] != "${{ matrix.gate && 'Performance / Gate' || 'Performance / PR update ignored' }}"
         or "matrix.gate && github.event_name == 'pull_request'" not in job["concurrency"]["group"]
         or "github.event.pull_request.base.sha" not in job["concurrency"]["group"]

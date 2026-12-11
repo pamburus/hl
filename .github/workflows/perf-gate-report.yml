@@ -66,6 +66,11 @@ jobs:
           REPO: ${{ github.repository }}
           RUN_ID: ${{ github.event.workflow_run.id }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          HEAD_REPO: ${{ github.event.workflow_run.head_repository.full_name }}
+          HEAD_OWNER: ${{ github.event.workflow_run.head_repository.owner.login }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          RUN_CREATED: ${{ github.event.workflow_run.created_at }}
+          RUN_PRS: ${{ join(github.event.workflow_run.pull_requests.*.number, ',') }}
           DIR: ${{ runner.temp }}/perf-gate-report
         run: |
           gh run download "$RUN_ID" --repo "$REPO" --name perf-gate-report --dir "$DIR"
@@ -75,11 +80,28 @@ jobs:
             echo "::error::The report names an invalid pull request: $pr"
             exit 1
           fi
+          # Fork runs can omit pull_requests. Exclude PRs created after the run, and keep closed
+          # matches in the search so a later closure cannot resolve an ambiguous association.
+          if [[ -n "$RUN_PRS" ]]; then
+            target=$RUN_PRS
+          else
+            target=$(gh api --paginate --method GET "repos/$REPO/pulls" -f state=all -f head="$HEAD_OWNER:$HEAD_BRANCH" |
+              jq -rs --arg repo "$HEAD_REPO" --arg sha "$HEAD_SHA" --arg when "$RUN_CREATED" '
+                [.[][] | select(.head.repo.full_name == $repo and .head.sha == $sha)
+                       | select((.created_at | type == "string") and .created_at <= $when) | .number] |
+                if length == 1 then .[0] else empty end')
+          fi
+          if [[ "$pr" != "$target" ]]; then
+            echo "The run does not identify pull request $pr as its only target, so the report is not posted."
+            exit 0
+          fi
           # Also skips reports of runs that a newer push to the pull request has made outdated.
           pull=$(gh api "repos/$REPO/pulls/$pr")
           head=$(jq -r .head.sha <<< "$pull")
-          if [[ "$head" != "$HEAD_SHA" ]]; then
-            echo "The head of pull request $pr is $head, not $HEAD_SHA checked by the run, so the report is not posted."
+          head_repo=$(jq -r .head.repo.full_name <<< "$pull")
+          head_branch=$(jq -r .head.ref <<< "$pull")
+          if [[ "$head" != "$HEAD_SHA" || "$head_repo" != "$HEAD_REPO" || "$head_branch" != "$HEAD_BRANCH" ]]; then
+            echo "The head of pull request $pr no longer matches the run, so the report is not posted."
             exit 0
           fi
           # The head may stay the same when the target branch advances. Older workflow versions omit the base file.
