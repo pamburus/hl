@@ -5,7 +5,6 @@
 # ///
 """Identify which CI checks can skip work on a pull request."""
 
-import json
 import os
 import subprocess
 from fnmatch import fnmatchcase
@@ -169,31 +168,38 @@ def has_shell_alias() -> bool:
     return any(entry.startswith(b"120000 ") and entry.endswith(b".sh") for entry in tree.split(b"\0"))
 
 
-def skipped_checks(base: str, head: str) -> list[str]:
-    """Select only groups known to have unchanged inputs."""
+def changed_groups(base: str, head: str) -> set[str] | None:
+    """Identify groups affected by the verified pull request diff."""
     changes = changed_paths(base, head)
     if changes is None:
-        print("::warning::Could not determine pull request changes. Running all checks.")
-        return []
+        return None
     paths, symlinks_changed = changes
     if matches(paths, SHARED):
-        return []
-    skipped = [group for group, patterns in INPUTS.items() if not matches(paths, patterns)]
+        return set(INPUTS)
+    affected = {group for group, patterns in INPUTS.items() if matches(paths, patterns)}
     # The linter follows checkout symlinks, whereas Git searches each symlink's literal target path.
-    if paths and "shell" in skipped and (symlinks_changed or has_shell_alias() or shell_shebang_changed(base, paths)):
-        return [group for group in skipped if group not in {"shell", "uv"}]
-    return skipped
+    if (
+        paths
+        and "shell" not in affected
+        and (symlinks_changed or has_shell_alias() or shell_shebang_changed(base, paths))
+    ):
+        affected.update(("shell", "uv"))
+    return affected
 
 
 def main() -> None:
-    """Only emit skips after successfully reading the repository changes."""
+    """Report input changes for each group when the diff is available."""
     try:
-        skipped = skipped_checks(os.environ["PR_BASE"], os.environ["PR_HEAD"])
+        affected = changed_groups(os.environ["PR_BASE"], os.environ["PR_HEAD"])
     except (KeyError, OSError, ValueError, subprocess.CalledProcessError):
-        print("::warning::Could not determine pull request changes. Running all checks.")
-        skipped = []
+        affected = None
+    if affected is None:
+        print("::warning::Could not determine pull request changes.")
+        return
     with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
-        print(f"skipped={json.dumps(skipped)}", file=output)
+        for group in INPUTS:
+            changed = "true" if group in affected else "false"
+            print(f"changed-{group}={changed}", file=output)
 
 
 if __name__ == "__main__":

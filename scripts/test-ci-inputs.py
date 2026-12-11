@@ -1,31 +1,37 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.12"
-# dependencies = []
+# dependencies = ["pyyaml==6.0.3", "types-pyyaml==6.0.12.20250915"]
 # ///
 """Verify CI input selection against real Git merge snapshots."""
 
-import json
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
+import yaml
 from lib.git import isolated_env, run_git
 
 SCRIPT = Path(__file__).resolve().with_name("ci-inputs.py")
+GITHUB = SCRIPT.parent.parent / ".github"
 
 
-def check(repo: Path, base: str, head: str, expected: set[str]) -> None:
+def check(repo: Path, base: str, head: str, expected: set[str] | None) -> None:
     """Run the workflow's detector and check its affected groups."""
     output = repo / "output"
     output.write_text("", encoding="utf-8")
     env = isolated_env() | {"GITHUB_OUTPUT": str(output), "PR_BASE": base, "PR_HEAD": head}
     subprocess.run([sys.executable, SCRIPT], cwd=repo, env=env, check=True)
-    skipped = set(json.loads(output.read_text(encoding="utf-8").removeprefix("skipped=")))
-    actual = GROUPS - skipped
-    if actual != expected:
-        message = f"Expected {sorted(expected)}, got {sorted(actual)}"
+    expected_outputs = (
+        set()
+        if expected is None
+        else {f"changed-{group}={'true' if group in expected else 'false'}" for group in GROUPS}
+    )
+    lines = output.read_text(encoding="utf-8").splitlines()
+    actual = set(lines)
+    if len(lines) != len(expected_outputs) or actual != expected_outputs:
+        message = f"Expected {sorted(expected_outputs)}, got {sorted(lines)}"
         raise AssertionError(message)
 
 
@@ -100,8 +106,43 @@ def check_symlinks(repo: Path, base: str) -> None:
     check(repo, link_base, head, {"shell", "spelling", "uv"})
 
 
+def check_workflow_outputs() -> None:
+    """Protect the detector output bindings and the Rust and coverage gates."""
+    action = yaml.load((GITHUB / "actions/ci-inputs/action.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    expected = {
+        name: f"${{{{ steps.detect.outcome == 'success' && steps.detect.outputs.{name} || '' }}}}"
+        for name in (f"changed-{group}" for group in GROUPS)
+    }
+    actual = {name: output["value"] for name, output in action["outputs"].items()}
+    if actual != expected:
+        message = "The CI inputs action must forward each detector output by name on success"
+        raise AssertionError(message)
+
+    for file, job, step, condition in (
+        ("ci-basic.yml", "test", "Run tests", "steps.inputs.outputs.changed-rust != 'false'"),
+        (
+            "ci-coverage.yml",
+            "coverage-platform",
+            "Generate code coverage",
+            "steps.inputs.outputs.changed-coverage != 'false'",
+        ),
+        (
+            "ci-coverage.yml",
+            "coverage-platform",
+            "Record unchanged coverage inputs",
+            "steps.inputs.outputs.changed-coverage == 'false'",
+        ),
+    ):
+        workflow = yaml.load((GITHUB / "workflows" / file).read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+        steps = {item["name"]: item for item in workflow["jobs"][job]["steps"]}
+        if steps[step]["if"] != f"${{{{ {condition} }}}}":
+            message = f"{file}: {step} must use the input group decision {condition}"
+            raise AssertionError(message)
+
+
 def main() -> None:
     """Exercise empty merges, independent groups, shared inputs and uncertain diffs."""
+    check_workflow_outputs()
     with tempfile.TemporaryDirectory() as work:
         root = Path(work)
         repo = root / "repo"
@@ -167,8 +208,8 @@ def main() -> None:
         run_git(repo, "checkout", "-q", "base")
         run_git(repo, "merge", "-q", "--no-ff", "--no-edit", head)
         check(repo, base, head, RUST | {"markdown"})
-        check(repo, base, base, GROUPS)
-        check(repo, "", head, GROUPS)
+        check(repo, base, base, None)
+        check(repo, "", head, None)
 
         run_git(repo, "reset", "-q", "--hard", base)
         run_git(repo, "checkout", "-qB", "topic", base)
@@ -183,7 +224,7 @@ def main() -> None:
         run_git(root, "clone", "-q", "--depth=2", repo.as_uri(), str(shallow))
         check(shallow, base, head, RUST)
         run_git(shallow, "fetch", "-q", "--depth=1", "origin", "base")
-        check(shallow, base, head, GROUPS)
+        check(shallow, base, head, None)
 
         check_symlinks(repo, base)
 
