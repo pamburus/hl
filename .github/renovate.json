@@ -58,7 +58,7 @@
       ],
       "fileFormat": "json",
       "matchStrings": [
-        "$each($, function($tool, $name) { $tool[$exists(datasource) and $exists(package) and $exists(version) and $not($exists(`bundled-by`))].{\"depName\": $name, \"datasource\": datasource, \"packageName\": package, \"currentValue\": version, \"extractVersion\": `extract-version`} })"
+        "$each($, function($tool, $name) { $tool[$exists(datasource) and $exists(package) and $exists(version) and $not($exists(`bundled-by`))].{\"depName\": $name, \"datasource\": datasource, \"packageName\": package, \"currentValue\": version, \"extractVersion\": `extract-version`, \"registryUrl\": `registry-url`} })"
       ]
     },
     {
