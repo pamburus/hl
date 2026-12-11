@@ -224,6 +224,8 @@ def mock_review(args: list[str]) -> None:
                 print("[[]]")
         case ["api", "--paginate", "--slurp", endpoint] if endpoint.endswith("/pulls/1/reviews"):
             print(Path("reviews.json").read_text(encoding="utf-8"))
+        case ["api", "--paginate", "--slurp", "repos/owner/test/collaborators?affiliation=direct&permission=push"]:
+            print(Path("collaborators.json").read_text(encoding="utf-8"))
         case ["api", "repos/owner/test/pulls/1", "--jq", expression]:
             print(run("jq", expression, "live-pr.json", cwd=Path.cwd()))
         case ["api", endpoint] if "/commits/" in endpoint:
@@ -965,7 +967,11 @@ def event(repo: Repo, head: str, base: str, branch: str, *, bot: bool = False, f
                 "number": 1,
                 "author_association": "OWNER",
                 "head": {"sha": head, "ref": branch, "repo": {"full_name": "fork/test" if fork else "owner/test"}},
-                "base": {"sha": base, "ref": "develop"},
+                "base": {
+                    "sha": base,
+                    "ref": "develop",
+                    "repo": {"owner": {"id": 123, "type": "User"}},
+                },
                 "user": {
                     "id": 234988995 if bot else 123,
                     "login": "missionis[bot]" if bot else "maintainer",
@@ -1012,6 +1018,13 @@ def review(repo: Repo, head: str, state: str = "APPROVED", user_type: str = "Use
     )
 
 
+def write_collaborators(repo: Repo, *ids: int) -> None:
+    """Return each writer on a separate page."""
+    repo.write(
+        "collaborators.json", [[{"id": user_id, "type": "User", "permissions": {"push": True}}] for user_id in ids]
+    )
+
+
 def check_review_policy(repo: Repo, approval_step: str) -> None:
     """Check the attestation, reviewer permissions, dismissal, and stable ancestry policy."""
     scripts = ROOT / "build/ci"
@@ -1035,6 +1048,7 @@ def check_review_policy(repo: Repo, approval_step: str) -> None:
     event(repo, edited, base, "merge/manual-stable-into-develop/conflict")
     repo.bash(verified, success=False)
     repo.write("reviews.json", [[]])
+    write_collaborators(repo, 123, 456)
     repo.bash(policy, success=False)
     review(repo, head)
     repo.bash(policy, success=False)
@@ -1104,7 +1118,56 @@ def check_protected_checkout(repo: Repo, approval_step: str, scripts: Path) -> N
     review(repo, manual, "DISMISSED")
     repo.bash(approval_step, success=False)
 
+    check_sole_maintainer_approval(repo, approval_step, develop, older_stable, manual)
     check_conflict_approval(repo, approval_step, develop, older_stable, manual)
+
+
+def check_sole_maintainer_approval(repo: Repo, approval_step: str, base: str, stable: str, head: str) -> None:
+    """Only a signed merge by the sole maintainer can land without a review."""
+    branch = "merge/manual-stable-into-develop/conflict"
+    event(repo, head, base, branch)
+    repo.write("reviews.json", [[]])
+    repo.write("live-pr.json", {"auto_merge": None})
+    repo.write("resolution-head.json", head)
+    author = {"id": 123, "type": "User", "permissions": {"push": True}}
+    reviewer = {**author, "id": 456}
+    resolution = {
+        "commit": {"verification": {"verified": True}},
+        "committer": author,
+    }
+    repo.write("resolution.json", resolution)
+    write_collaborators(repo, 123, 456)
+    failure = repo.bash(approval_step, success=False)
+    require("A second person" in failure, "a reviewer on a later page must count")
+    review(repo, head)
+    repo.bash(approval_step)
+    repo.write("reviews.json", [[]])
+    repo.write("collaborators.json", [[]])
+    repo.bash(approval_step, success=False)
+
+    repo.write("collaborators.json", [[author, {**reviewer, "type": "Bot"}]])
+    repo.bash(approval_step)
+    event(repo, head, base, "resolve/stable-conflict")
+    repo.bash(approval_step)
+    event_data = json.loads((repo.path / "event.json").read_text(encoding="utf-8"))
+    event_data["pull_request"]["base"]["repo"]["owner"]["type"] = "Organization"
+    repo.write("event.json", event_data)
+    failure = repo.bash(approval_step, success=False)
+    require("A second person" in failure, "the exception must be limited to personal repositories")
+    event(repo, head, base, branch)
+    repo.write("resolution.json", {**resolution, "committer": reviewer})
+    repo.bash(approval_step, success=False)
+    repo.write("resolution.json", {**resolution, "commit": {"verification": {"verified": False}}})
+    repo.bash(approval_step, success=False)
+    repo.write("resolution.json", resolution)
+
+    repo.write("live-pr.json", {"auto_merge": {"merge_method": "merge"}})
+    repo.bash(approval_step, success=False)
+    repo.write("live-pr.json", {"auto_merge": None})
+    event(repo, stable, base, branch)
+    repo.bash(approval_step, success=False)
+    event(repo, head, base, branch, fork=True)
+    repo.bash(approval_step, success=False)
 
 
 def check_conflict_approval(repo: Repo, approval_step: str, base: str, stable: str, head: str) -> None:
