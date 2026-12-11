@@ -17,12 +17,7 @@ defaults:
     shell: bash -euo pipefail {0}
 
 jobs:
-  # Keep content conditions on steps so required matrix and singleton check names still resolve.
-  changes:
-    uses: ./.github/workflows/ci-inputs.yml
-
   test:
-    needs: changes
     # Keep the release checks on release lines and on PRs to master that are retargeted to develop.
     if: &release_checks >-
       !cancelled() && (github.event_name == 'push' ||
@@ -42,12 +37,29 @@ jobs:
 
     steps:
       - name: Checkout repository
-        if: &run_rust ${{ !contains(fromJSON(needs.changes.outputs.skipped || '[]'), 'rust') }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
+
+      - name: Detect changed inputs
+        id: inputs
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: ./.github/actions/ci-inputs
 
       - name: Setup Rust cache
-        if: *run_rust
+        if: &run_rust ${{ steps.inputs.outputs.changed-rust != 'false' }}
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Install unzip
+        if: runner.os == 'Windows' && steps.inputs.outputs.changed-rust != 'false'
+        shell: bash
+        run: |
+          if ! command -v unzip >/dev/null; then
+            choco install unzip --version=6.0.0.20250209 --yes --no-progress
+          fi
+          command -v unzip
 
       - name: Setup taplo
         if: *run_rust
@@ -146,7 +158,6 @@ jobs:
 
   # Use expression names for conditional singleton jobs so a skip does not report the required check name.
   forward-merge-tests:
-    needs: changes
     if: *release_checks
     name: ${{ 'Test / Python / Forward merge' }}
     runs-on: ubuntu-24.04
@@ -157,13 +168,20 @@ jobs:
 
     steps:
       - name: Checkout repository
-        if: &run_forward ${{ !contains(fromJSON(needs.changes.outputs.skipped || '[]'), 'forward') }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
           persist-credentials: false
 
+      - name: Detect changed inputs
+        id: inputs
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: ./.github/actions/ci-inputs
+
       - name: Install uv
-        if: *run_forward
+        if: &run_forward ${{ steps.inputs.outputs.changed-forward != 'false' }}
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
@@ -180,7 +198,7 @@ jobs:
           key: cargo-set-version-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/tool-versions.json') }}
 
       - name: Setup cargo-edit
-        if: ${{ !contains(fromJSON(needs.changes.outputs.skipped || '[]'), 'forward') && steps.cargo-edit-cache.outputs.cache-hit != 'true' }}
+        if: ${{ steps.inputs.outputs.changed-forward != 'false' && steps.cargo-edit-cache.outputs.cache-hit != 'true' }}
         uses: ./.github/actions/setup-tool
         with:
           tool: cargo-edit
@@ -210,7 +228,6 @@ jobs:
   # Checks that the workspace builds with the minimum Rust version declared in Cargo.toml. The other jobs use the
   # toolchain from rust-toolchain.toml, which is newer.
   msrv:
-    needs: changes
     if: *release_checks
     name: MSRV / ${{ matrix.platform }}
     runs-on: ${{ matrix.os }}
@@ -226,11 +243,19 @@ jobs:
 
     steps:
       - name: Checkout repository
-        if: &run_msrv ${{ !contains(fromJSON(needs.changes.outputs.skipped || '[]'), 'msrv') }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
+
+      - name: Detect changed inputs
+        id: inputs
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: ./.github/actions/ci-inputs
 
       - name: Read minimum Rust version
-        if: *run_msrv
+        if: &run_msrv ${{ steps.inputs.outputs.changed-msrv != 'false' }}
         id: msrv
         run: echo "version=$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)" >> "$GITHUB_OUTPUT"
 
@@ -249,18 +274,25 @@ jobs:
         run: cargo +${{ steps.msrv.outputs.version }} check --locked --workspace --all-targets --all-features
 
   test-nix:
-    needs: changes
     if: *release_checks
     name: ${{ 'Test / Nix' }}
     runs-on: ubuntu-24.04
 
     steps:
       - name: Checkout repository
-        if: &run_nix ${{ !contains(fromJSON(needs.changes.outputs.skipped || '[]'), 'nix') }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
+
+      - name: Detect changed inputs
+        id: inputs
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: ./.github/actions/ci-inputs
 
       - name: Install Nix
-        if: *run_nix
+        if: &run_nix ${{ steps.inputs.outputs.changed-nix != 'false' }}
         uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
 
       - name: Cache Nix store
@@ -292,22 +324,28 @@ jobs:
         run: nix build --print-build-logs --no-update-lock-file
 
   other:
-    needs: changes
     if: ${{ !cancelled() }}
     name: Test / Other
     runs-on: ubuntu-24.04
 
     steps:
       - name: Checkout repository
-        if: ${{ !contains(fromJSON(needs.changes.outputs.skipped || '[]'), 'spelling') }}
         id: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
           persist-credentials: false
+
+      - name: Detect changed inputs
+        id: inputs
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: ./.github/actions/ci-inputs
 
       - name: Install uv
         id: uv
-        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && !contains(fromJSON(needs.changes.outputs.skipped || '[]'), 'uv') }}
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.inputs.outputs.changed-uv != 'false' }}
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           # The tools are pinned in the scripts that run them, or in .github/tool-versions.json.
@@ -321,103 +359,103 @@ jobs:
 
       # The action bundles the version of markdownlint-cli2 in .github/tool-versions.json, as scripts/check-tool-versions.py checks.
       - name: markdownlint-cli2-action
-        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && !contains(fromJSON(needs.changes.outputs.skipped || '[]'), 'markdown') }}
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.inputs.outputs.changed-markdown != 'false' }}
         uses: DavidAnson/markdownlint-cli2-action@3ce8f712b5d8f31acd8e201be6d97e3d2bb23eb7 # v25.1.0
 
       # Check only the prerequisites so each check runs even if another check fails.
       - name: Test issue reference validation
-        if: ${{ !cancelled() && steps.uv.outcome == 'success' && !contains(fromJSON(needs.changes.outputs.skipped || '[]'), 'issues-test') }}
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' && steps.inputs.outputs.changed-issues-test != 'false' }}
         timeout-minutes: 2
         run: uv run --with-requirements scripts/check-pr-issues.py --script scripts/test-check-pr-issues.py
 
       # Only sets ruff up, which the next step runs, as the recipe does.
       - name: Setup ruff
         id: ruff
-        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && !contains(fromJSON(needs.changes.outputs.skipped || '[]'), 'python') }}
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.inputs.outputs.changed-python != 'false' }}
         uses: ./.github/actions/setup-tool
         with:
           tool: ruff
 
       - name: Lint Python scripts
-        if: ${{ !cancelled() && steps.uv.outcome == 'success' && steps.ruff.outcome == 'success' && !contains(fromJSON(needs.changes.outputs.skipped || '[]'), 'python') }}
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' && steps.ruff.outcome == 'success' && steps.inputs.outputs.changed-python != 'false' }}
         timeout-minutes: 5
         run: scripts/lint-python.py
 
       - name: Lint workflows and shell scripts
-        if: ${{ !cancelled() && steps.uv.outcome == 'success' && !contains(fromJSON(needs.changes.outputs.skipped || '[]'), 'shell') }}
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' && steps.inputs.outputs.changed-shell != 'false' }}
         timeout-minutes: 5
         run: scripts/lint-shell.py
 
       - name: Lint YAML files
-        if: ${{ !cancelled() && steps.uv.outcome == 'success' && !contains(fromJSON(needs.changes.outputs.skipped || '[]'), 'yaml') }}
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' && steps.inputs.outputs.changed-yaml != 'false' }}
         timeout-minutes: 5
         run: scripts/lint-yaml.py
 
       # The action bundles the version of typos in .github/tool-versions.json, as the next step checks.
       - name: Check spelling
-        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && !contains(fromJSON(needs.changes.outputs.skipped || '[]'), 'spelling') }}
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.inputs.outputs.changed-spelling != 'false' }}
         uses: crate-ci/typos@530a344fe896d73d3051f14d9985d10463c95fba # v1.53.0
 
       - name: Check the versions of the tools that actions bundle
-        if: ${{ !cancelled() && steps.uv.outcome == 'success' && !contains(fromJSON(needs.changes.outputs.skipped || '[]'), 'versions-test') }}
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' && steps.inputs.outputs.changed-versions-test != 'false' }}
         timeout-minutes: 2
         run: scripts/check-tool-versions.py
 
       - name: Check the files that the linters check
-        if: ${{ !cancelled() && steps.uv.outcome == 'success' && !contains(fromJSON(needs.changes.outputs.skipped || '[]'), 'lint-files-test') }}
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' && steps.inputs.outputs.changed-lint-files-test != 'false' }}
         timeout-minutes: 2
         run: scripts/test-lint-files.py
 
       - name: Test nightly toolchain setup
-        if: ${{ !cancelled() && steps.uv.outcome == 'success' && !contains(fromJSON(needs.changes.outputs.skipped || '[]'), 'nightly-test') }}
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' && steps.inputs.outputs.changed-nightly-test != 'false' }}
         timeout-minutes: 2
         run: bash build/ci/test-setup-nightly.sh
 
       - name: Install just
         id: just
-        if: ${{ !cancelled() && steps.uv.outcome == 'success' && !contains(fromJSON(needs.changes.outputs.skipped || '[]'), 'setup-test') }}
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' && steps.inputs.outputs.changed-setup-test != 'false' }}
         uses: ./.github/actions/setup-tool
         with:
           tool: just
 
       - name: Test running tools without installing them
-        if: ${{ !cancelled() && steps.just.outcome == 'success' && !contains(fromJSON(needs.changes.outputs.skipped || '[]'), 'setup-test') }}
+        if: ${{ !cancelled() && steps.just.outcome == 'success' && steps.inputs.outputs.changed-setup-test != 'false' }}
         timeout-minutes: 5
         run: scripts/test-setup-run.py
 
       - name: Test the store of the tools of a linked worktree
-        if: ${{ !cancelled() && steps.uv.outcome == 'success' && !contains(fromJSON(needs.changes.outputs.skipped || '[]'), 'setup-test') }}
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' && steps.inputs.outputs.changed-setup-test != 'false' }}
         timeout-minutes: 5
         run: scripts/test-setup-run.py --worktree
 
       - name: Setup git-cliff
         id: git-cliff
-        if: ${{ !cancelled() && steps.uv.outcome == 'success' && !contains(fromJSON(needs.changes.outputs.skipped || '[]'), 'release-notes-test') }}
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' && steps.inputs.outputs.changed-release-notes-test != 'false' }}
         uses: ./.github/actions/setup-tool
         with:
           tool: git-cliff
 
       - name: Check release notes
-        if: ${{ !cancelled() && steps.git-cliff.outcome == 'success' && !contains(fromJSON(needs.changes.outputs.skipped || '[]'), 'release-notes-test') }}
+        if: ${{ !cancelled() && steps.git-cliff.outcome == 'success' && steps.inputs.outputs.changed-release-notes-test != 'false' }}
         timeout-minutes: 2
         run: scripts/test-release-notes.py
 
       - name: Check the resolved label
-        if: ${{ !cancelled() && steps.uv.outcome == 'success' && !contains(fromJSON(needs.changes.outputs.skipped || '[]'), 'labels-test') }}
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' && steps.inputs.outputs.changed-labels-test != 'false' }}
         timeout-minutes: 2
         run: scripts/test-label-resolved-issues.py
 
       - name: Test the Cargo security updater
-        if: ${{ !cancelled() && steps.uv.outcome == 'success' && !contains(fromJSON(needs.changes.outputs.skipped || '[]'), 'audit-test') }}
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' && steps.inputs.outputs.changed-audit-test != 'false' }}
         timeout-minutes: 2
         run: scripts/test-cargo-audit-fix.py
 
       - name: Test CI input selection
-        if: ${{ !cancelled() && steps.uv.outcome == 'success' && !contains(fromJSON(needs.changes.outputs.skipped || '[]'), 'inputs-test') }}
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' && steps.inputs.outputs.changed-inputs-test != 'false' }}
         timeout-minutes: 2
         run: scripts/test-ci-inputs.py
 
       - name: Check pull request retargeting
-        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && !contains(fromJSON(needs.changes.outputs.skipped || '[]'), 'retarget-test') }}
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.inputs.outputs.changed-retarget-test != 'false' }}
         timeout-minutes: 2
         run: bash build/ci/test-retarget-prs.sh
