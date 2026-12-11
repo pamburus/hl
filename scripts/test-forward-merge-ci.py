@@ -65,7 +65,7 @@ def check_review_triggers() -> None:
     require(ci["on"]["pull_request"] == {}, "basic CI must run on PRs to all branches with the default events")
     other = ci["jobs"]["other"]
     require(
-        other.get("if") == "${{ !cancelled() }}" and other.get("needs") == "changes",
+        other.get("if") == "${{ !cancelled() }}" and not other.get("needs"),
         "Test / Other must run independently of release-only jobs",
     )
     pull_request = approval["on"]["pull_request"]
