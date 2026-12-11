@@ -3,7 +3,9 @@ name: CI
 on:
   push:
     branches: [develop, stable, release/*]
+  # Include PRs to master that will be retargeted to develop.
   pull_request:
+    branches: [master, develop, stable, release/*]
     types: [opened, reopened, synchronize, labeled, unlabeled, edited]
 
 permissions:
@@ -23,11 +25,6 @@ jobs:
   # keeps the release build, so that pull requests based on that commit do not have to build their base.
   perf-gate:
     name: Performance / Gate
-    # Every PR gets the required check. Feature branches skip the benchmark.
-    if: >-
-      github.event_name == 'push' ||
-      contains(fromJSON('["master","develop","stable"]'), github.base_ref) ||
-      startsWith(github.base_ref, 'release/')
     # An unrelated update to a release PR must leave its existing verdict intact.
     # GitHub records an empty matrix as a startup failure with no job check.
     strategy:

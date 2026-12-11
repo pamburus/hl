@@ -219,15 +219,10 @@ def check_performance_acceptance(root: Path) -> None:
     trigger = workflow["on"]["pull_request"]
     gate = job["strategy"]["matrix"]
     if (
-        "branches" in trigger
+        trigger["branches"] != ["master", "develop", "stable", "release/*"]
         or "branches-ignore" in trigger
         or set(trigger["types"]) != {"opened", "reopened", "synchronize", "edited", "labeled", "unlabeled"}
-        or job["if"]
-        != (
-            "github.event_name == 'push' || "
-            'contains(fromJSON(\'["master","develop","stable"]\'), github.base_ref) || '
-            "startsWith(github.base_ref, 'release/')"
-        )
+        or "if" in job
         or "github.event.action == 'edited' && github.event.changes.base.ref.from != ''" not in gate
         or (
             "github.event.pull_request.state == 'open' && github.event.label.name == 'perf-regression-accepted'"
@@ -237,7 +232,7 @@ def check_performance_acceptance(root: Path) -> None:
         or "github.event_name == 'pull_request'" not in job["concurrency"]["group"]
         or "github.event.pull_request.base.sha" not in job["concurrency"]["group"]
     ):
-        msg = "The same performance check must cover every PR and preserve the gate for unrelated release PR updates"
+        msg = "The performance gate must keep its name and preserve the verdict for unrelated release PR updates"
         raise AssertionError(msg)
     compare = next(step for step in job["steps"] if step.get("id") == "compare")
     # Simulate gh's label response and a comparator over the threshold. The workflow must pass the flag
