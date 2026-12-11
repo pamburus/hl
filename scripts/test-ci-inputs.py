@@ -121,14 +121,18 @@ def check_workflow_outputs(root: Path) -> None:
         message = "The CI inputs action must forward each detector output by name on success"
         raise AssertionError(message)
 
-    run_performance = "github.event_name == 'pull_request' && steps.inputs.outputs.changed-performance != 'false'"
+    evaluate = "steps.verdict.outputs.reuse != 'true' && steps.inputs.outputs.changed-performance != 'false'"
+    run_performance = (
+        "steps.verdict.outputs.reuse != 'true' && github.event_name == 'pull_request' "
+        "&& steps.inputs.outputs.changed-performance != 'false'"
+    )
     for file, job, step, condition in (
         ("ci-basic.yml", "test", "Run tests", "steps.inputs.outputs.changed-rust != 'false'"),
         (
             "ci-perf-gate.yml",
             "perf-gate",
             "Build",
-            "steps.inputs.outputs.changed-performance != 'false'",
+            evaluate,
         ),
         ("ci-perf-gate.yml", "perf-gate", "Install valgrind", run_performance),
         ("ci-perf-gate.yml", "perf-gate", "Compare instruction counts with the base", run_performance),
@@ -152,7 +156,6 @@ def check_workflow_outputs(root: Path) -> None:
             message = f"{file}: {step} must use the input group decision {condition}"
             raise AssertionError(message)
 
-    check_performance_acceptance(root)
     # The performance script imports the Unix worktree locking helper.
     if sys.platform != "win32":
         check_performance_report(root)
@@ -211,20 +214,22 @@ def check_performance_docker(builds: Callable[[argparse.Namespace, Path], tuple[
             checkout.assert_not_called()
 
 
-def check_performance_acceptance(root: Path) -> None:
+def check_performance_acceptance(repo: Path, base: str, head: str) -> None:
     """Execute the workflow's comparison step with a simulated regression."""
     path = GITHUB / "workflows/ci-perf-gate.yml"
     workflow = yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
     job = workflow["jobs"]["perf-gate"]
     trigger = workflow["on"]["pull_request"]
-    gate = job["strategy"]["matrix"]
+    gate = job["env"]["EVALUATE"]
     if (
         trigger["branches"] != ["master", "develop", "stable", "release/*"]
         or "branches-ignore" in trigger
         or set(trigger["types"]) != {"opened", "reopened", "synchronize", "edited", "labeled", "unlabeled"}
         or "if" in job
+        or "strategy" in job
         or "github.event.action == 'edited' && github.event.changes.base.ref.from != ''" not in gate
         or (
+            "(github.event.action == 'labeled' || github.event.action == 'unlabeled') && "
             "github.event.pull_request.state == 'open' && github.event.label.name == 'perf-regression-accepted'"
             not in gate
         )
@@ -235,6 +240,22 @@ def check_performance_acceptance(root: Path) -> None:
         msg = "The performance gate must keep its name and preserve the verdict for unrelated release PR updates"
         raise AssertionError(msg)
     compare = next(step for step in job["steps"] if step.get("id") == "compare")
+    if compare["env"]["BASE"] != "${{ steps.base.outputs.sha }}":
+        msg = "The performance comparison must use the base SHA selected by the workflow"
+        raise AssertionError(msg)
+    base_step = next(step for step in job["steps"] if step.get("id") == "base")
+    root = repo.parent
+    output = root / "performance-output"
+    subprocess.run(
+        ["bash", "-euo", "pipefail", "-c", base_step["run"]],
+        cwd=repo,
+        env=isolated_env() | {"GITHUB_EVENT_NAME": "pull_request", "GITHUB_OUTPUT": str(output)},
+        check=True,
+    )
+    selected = output.read_text(encoding="utf-8").strip()
+    if selected != f"sha={base}":
+        msg = f"Expected the performance gate to select first parent {base}, got {selected!r}"
+        raise AssertionError(msg)
     # Simulate gh's label response and a comparator over the threshold. The workflow must pass the flag
     # that allows the comparison to succeed and record the matching mode for the downstream reporter.
     stubs = """
@@ -242,6 +263,7 @@ function gh {
     printf '%s\\n' "$TEST_LABEL"
 }
 function scripts/perf-gate.py {
+    printf '%s\\n' "$@" > "$TEST_ARGUMENTS"
     for arg in "$@"; do
         if [[ "$arg" == --report-only ]]; then
             return 0
@@ -250,15 +272,17 @@ function scripts/perf-gate.py {
     return 1
 }
 """
-    output = root / "performance-output"
+    arguments = root / "performance-arguments"
     for label, mode, status in (("", "enforce", 1), ("perf-regression-accepted", "report-only", 0)):
         output.write_text("", encoding="utf-8")
+        arguments.write_text("", encoding="utf-8")
         env = isolated_env() | {
+            "TEST_ARGUMENTS": str(arguments),
             "TEST_LABEL": label,
             "GITHUB_OUTPUT": str(output),
             "PR": "1",
-            "BASE": "base",
-            "PR_HEAD": "head",
+            "BASE": selected.removeprefix("sha="),
+            "PR_HEAD": head,
         }
         result = subprocess.run(
             ["bash", "-euo", "pipefail", "-c", stubs + compare["run"]], cwd=root, env=env, check=False
@@ -268,6 +292,10 @@ function scripts/perf-gate.py {
         if actual != expected:
             msg = f"Expected performance verdict {expected} for {label!r}, got {actual}"
             raise AssertionError(msg)
+        expected_base = ["--base", base, "--base-cache", f"target/perf-gate/hl-{base}"]
+        if arguments.read_text(encoding="utf-8").splitlines()[:4] != expected_base:
+            msg = "The performance comparison must use the selected base SHA and its cached binary"
+            raise AssertionError(msg)
 
 
 def main() -> None:
@@ -276,8 +304,7 @@ def main() -> None:
         root = Path(work)
         check_workflow_outputs(root)
         repo = root / "repo"
-        repo.mkdir()
-        run_git(repo, "init", "-q", "--initial-branch=base")
+        run_git(root, "init", "-q", "--initial-branch=base", str(repo))
         # Stage a Git symlink without requiring OS symlink privileges.
         run_git(repo, "config", "core.symlinks", "false")
         (repo / "src").mkdir()
@@ -339,6 +366,7 @@ def main() -> None:
         run_git(repo, "checkout", "-q", "base")
         run_git(repo, "merge", "-q", "--no-ff", "--no-edit", head)
         check(repo, base, head, RUST | {"markdown"})
+        check_performance_acceptance(repo, base, head)
         check(repo, base, base, None)
         check(repo, "", head, None)
 

@@ -116,6 +116,64 @@ def workflow_step(workflow: str, job: str, selector: str, value: str) -> str:
     return script
 
 
+def check_performance_verdict_reuse() -> None:
+    """Run the metadata update step with past passing, failing, and unavailable verdicts."""
+    reuse = workflow_step("ci-perf-gate", "perf-gate", "id", "verdict")
+    stub = """
+function gh {
+    case "$2" in
+      */workflows/*)
+        printf '{"workflow_runs":[{"id":400,"run_number":4,"status":"in_progress"},%s,%s,%s]}\\n' \
+          '{"id":300,"run_number":3,"status":"'"$PREVIOUS_STATUS"'"}' \
+          '{"id":200,"run_number":2,"status":"completed"}' \
+          '{"id":100,"run_number":1,"status":"completed"}' ;;
+      */runs/300/jobs)
+        printf '{"jobs":[{"name":"Performance / Gate","conclusion":"%s","steps":[%s]}]}\\n' \
+          "$PREVIOUS_VERDICT" "$PREVIOUS_STEP" ;;
+      */runs/200/jobs)
+        printf '{"jobs":[{"name":"Performance / Gate","conclusion":"%s","steps":[%s]}]}\\n' \
+          "$VERDICT" '{"name":"test verdict","conclusion":"success"}' ;;
+      */runs/100/jobs)
+        printf '{"jobs":[{"name":"Performance / Gate","conclusion":"success","steps":[%s]}]}\\n' \
+          '{"name":"different verdict","conclusion":"success"}' ;;
+      *) return 2 ;;
+    esac | jq -r "$4"
+}
+"""
+    with tempfile.TemporaryDirectory() as directory:
+        output = Path(directory) / "output"
+        copied = {"name": "test verdict", "conclusion": "skipped"}
+        wrong_scope = {"name": "different verdict", "conclusion": "success"}
+        for previous_status, previous_verdict, previous_step, verdict, expected_status, expected_output in (
+            ("completed", "failure", copied, "success", 0, "reuse=true\n"),
+            ("completed", "success", wrong_scope, "failure", 1, "reuse=true\n"),
+            ("completed", "failure", copied, "cancelled", 0, ""),
+            ("queued", "failure", copied, "success", 0, ""),
+        ):
+            output.write_text("", encoding="utf-8")
+            result = subprocess.run(
+                ["bash", "-euo", "pipefail", "-c", stub + reuse],
+                env=isolated_env()
+                | {
+                    "GITHUB_OUTPUT": str(output),
+                    "GITHUB_REPOSITORY": "owner/test",
+                    "GITHUB_RUN_NUMBER": "4",
+                    "PREVIOUS_STATUS": previous_status,
+                    "PREVIOUS_STEP": json.dumps(previous_step),
+                    "PREVIOUS_VERDICT": previous_verdict,
+                    "PR_HEAD": "head",
+                    "VERDICT": verdict,
+                    "VERDICT_KEY": "test verdict",
+                },
+                capture_output=True,
+                check=False,
+            )
+            require(
+                (result.returncode, output.read_text(encoding="utf-8")) == (expected_status, expected_output),
+                f"unexpected disposition when the previous performance verdict is {verdict!r}",
+            )
+
+
 class Repo:
     """An isolated checkout, bare remote and mocked GitHub CLI."""
 
@@ -1313,6 +1371,7 @@ def check_retargeted_approval(repo: Repo) -> None:
 def main() -> None:
     """Run the generator scenarios and the tests of the live workflow steps."""
     check_review_triggers()
+    check_performance_verdict_reuse()
     print("Running forward-merge repository scenarios", flush=True)
     result = subprocess.run(
         [str(ROOT / "scripts/test-forward-merge.py")], cwd=ROOT, capture_output=True, text=True, check=False
