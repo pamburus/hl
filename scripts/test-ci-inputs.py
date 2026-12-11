@@ -121,16 +121,14 @@ def check_workflow_outputs(root: Path) -> None:
         message = "The CI inputs action must forward each detector output by name on success"
         raise AssertionError(message)
 
-    run_performance = (
-        "matrix.gate && github.event_name == 'pull_request' && steps.inputs.outputs.changed-performance != 'false'"
-    )
+    run_performance = "github.event_name == 'pull_request' && steps.inputs.outputs.changed-performance != 'false'"
     for file, job, step, condition in (
         ("ci-basic.yml", "test", "Run tests", "steps.inputs.outputs.changed-rust != 'false'"),
         (
             "ci-perf-gate.yml",
             "perf-gate",
             "Build",
-            "matrix.gate && steps.inputs.outputs.changed-performance != 'false'",
+            "steps.inputs.outputs.changed-performance != 'false'",
         ),
         ("ci-perf-gate.yml", "perf-gate", "Install valgrind", run_performance),
         ("ci-perf-gate.yml", "perf-gate", "Compare instruction counts with the base", run_performance),
@@ -218,22 +216,23 @@ def check_performance_acceptance(root: Path) -> None:
     path = GITHUB / "workflows/ci-perf-gate.yml"
     workflow = yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
     job = workflow["jobs"]["perf-gate"]
-    events = workflow["on"]["pull_request"]["types"]
-    gate = " ".join(job["strategy"]["matrix"]["gate"].split())
+    trigger = workflow["on"]["pull_request"]
+    gate = job["strategy"]["matrix"]
     if (
-        not {"edited", "labeled", "unlabeled"}.issubset(events)
+        trigger["branches"] != ["master", "develop", "stable", "release/*"]
+        or "branches-ignore" in trigger
+        or set(trigger["types"]) != {"opened", "reopened", "synchronize", "edited", "labeled", "unlabeled"}
         or "if" in job
         or "github.event.action == 'edited' && github.event.changes.base.ref.from != ''" not in gate
-        or "github.event.action != 'edited'" not in gate
         or (
             "github.event.pull_request.state == 'open' && github.event.label.name == 'perf-regression-accepted'"
             not in gate
         )
-        or job["name"] != "${{ matrix.gate && 'Performance / Gate' || 'Performance / PR update ignored' }}"
-        or "matrix.gate && github.event_name == 'pull_request'" not in job["concurrency"]["group"]
+        or job["name"] != "Performance / Gate"
+        or "github.event_name == 'pull_request'" not in job["concurrency"]["group"]
         or "github.event.pull_request.base.sha" not in job["concurrency"]["group"]
     ):
-        msg = "Only base edits and changes to the acceptance label should qualify as performance gate updates"
+        msg = "The performance gate must keep its name and preserve the verdict for unrelated release PR updates"
         raise AssertionError(msg)
     compare = next(step for step in job["steps"] if step.get("id") == "compare")
     # Simulate gh's label response and a comparator over the threshold. The workflow must pass the flag
