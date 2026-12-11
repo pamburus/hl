@@ -236,6 +236,10 @@ coverage: (setup "coverage")
 uncovered base="origin/develop": (setup "coverage")
     @scripts/coverage-diff-analysis.py -q --ide-links {{ base }}
 
+[doc('Compare instruction counts of the working tree with its base, in Docker on macOS')]
+perf-gate base="origin/stable" *args:
+    @scripts/perf-gate.py --base {{ base }} {{ args }}
+
 [doc('Run benchmarks')]
 bench *args: (setup "build")
     cargo bench --workspace --locked {{ args }}

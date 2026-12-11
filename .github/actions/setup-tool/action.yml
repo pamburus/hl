@@ -34,6 +34,19 @@ runs:
       env:
         TOOL: ${{ inputs.tool }}
 
+    # The crate installer can use unzip directly or need it to bootstrap cargo-binstall.
+    - name: Install unzip on Windows
+      if: runner.os == 'Windows' && inputs.tool != 'ruff' && inputs.tool != 'tombi'
+      shell: bash
+      run: |
+        set -euo pipefail
+        if ! command -v unzip >/dev/null; then
+          # Join output so native Windows jq adds no CRLF to the version.
+          version=$(jq -erj '.unzip.version | strings | select(length > 0)' "${GITHUB_ACTION_PATH}/../../tool-versions.json")
+          choco install unzip --version="$version" --yes --no-progress
+        fi
+        command -v unzip
+
     - name: Install ${{ inputs.tool }}
       if: inputs.tool != 'ruff' && inputs.tool != 'tombi'
       uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19

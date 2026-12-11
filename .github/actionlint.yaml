@@ -6,3 +6,6 @@ paths:
       # https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_idconcurrency,
       # but actionlint does not know it yet.
       - 'unexpected key "queue" for "concurrency" section'
+  .github/workflows/perf-gate-report.yml:
+    ignore:
+      - 'unexpected key "queue" for "concurrency" section'
