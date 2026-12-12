@@ -107,7 +107,9 @@ Docker mounts the candidate worktree read-only. Run `cargo build` before the Doc
 
 ## bench-compare.py
 
-Compares the wall-clock time of the benchmarks of the working tree with those of the commit where it forked from `origin/develop`, to see effects of caches, memory access and threads that instruction counts do not show. Timings on shared CI runners vary too much, so it runs locally only, on an otherwise idle machine.
+The `bench-compare` recipe is currently available on `develop`. On branches without it, use the [contribution guide's benchmark procedure](../CONTRIBUTING.md#performance).
+
+Compares the wall-clock time of the working tree's benchmarks with those at the merge base with the supplied revision. The recipe defaults to `origin/develop`. Pass the pull request target to use its merge base. The comparison shows effects of caches, memory access and threads that instruction counts do not show. Timings on shared CI runners vary too much, so it runs locally only, on an otherwise idle machine.
 
 - **Base**: runs the benchmarks in the base worktree and saves them as a criterion baseline. The base worktree and its build are shared with `perf-gate` as described there, and the benchmarks of the base run under the same lock as the base builds.
 - **Head**: runs the benchmarks of the working tree with `--baseline-lenient`, so benchmarks the base does not have are measured without failing the run. Criterion decides whether a difference is beyond the noise.

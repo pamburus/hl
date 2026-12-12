@@ -12,11 +12,12 @@
 
 A release line is `develop`, `stable` or a `release/*` branch.
 
-Choose the target branch by the kind of change.
+Choose the target branch by patch-release scope and the functionality the change needs.
 
-* **Product changes.** Make fixes for released behavior on the oldest supported line that needs them, usually `stable`, so that they reach users in the next patch release. Target `develop` with other product changes.
-* **Tooling and development guidelines.** Target `develop` when the change brings no value to `stable` or depends on product changes in `develop`. Examples include stress tests, benchmark comparison, and per-platform coverage, which relies on integration tests in `develop`. Target `stable` with all other tooling and development guideline changes. The forward merge carries them to `develop`.
-* **Performance gate.** Run `Performance / Gate` on pull requests to `stable` and `develop`, comparing each with the base used for its merge commit. Require this check in the Stable ruleset once it has reported reliably on `stable` pull requests.
+* **Stable.** Target `stable` with patch-level fixes for bugs present there, tooling and test improvements that leave production code untouched, performance improvements to existing behavior, and development guideline changes. The change must fit a patch release and land without adding a new feature. The forward merge carries these changes to `develop`. For a fix also needed on an older supported release line, start on the oldest supported line that needs it.
+* **Develop.** Target `develop` with new features and changes that substantially depend on functionality available only on `develop`. Assess that dependency for each performance improvement, benchmark, stress test, and integration test.
+* **Small prerequisites.** If a change otherwise fits `stable` and needs only a small prerequisite from `develop`, pause before choosing a target. Identify the prerequisite, assess whether a focused backport would make the change viable on `stable`, and recommend an option. Ask the requester or maintainer to choose between backporting the prerequisite and targeting `develop`.
+* **Performance gate.** The `Performance / Gate` check compares the tested merge commit with its base on pull requests to `stable` and `develop`. The Stable ruleset requires this check.
 * **Dependency updates.** Use these rules for product and tooling dependencies. An update confined to tooling that belongs on `develop` goes to `develop`.
   * Target `stable` with Cargo updates that keep hl changes within patch release scope and preserve its minimum supported Rust version. Automated updates fit the existing manifest requirements and pins. Routine lockfile maintenance accepts patch updates to direct crates and can include compatible transitive minors. Targeted automatic security fixes stay within the affected crate’s patch line. A maintainer can open a pull request to move a dependency outside its current requirement or pin. Explain why the change belongs in the patch release and verify it with the normal CI checks.
   * Target `stable` with GitHub Actions and Nix flake updates that apply to that branch.
