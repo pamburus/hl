@@ -6,9 +6,11 @@
 """Test the pull request watcher's activity and merge-state decisions."""
 
 import json
+import re
 import runpy
 import subprocess
 from contextlib import redirect_stdout
+from hashlib import sha256
 from io import StringIO
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -79,7 +81,32 @@ def test_edits() -> None:
     """New edits to a submitted review and a comment count as activity."""
     later = "2026-11-25T10:00:01Z"
     items = [COMMENT | {"lastEditedAt": later}, REVIEW | {"lastEditedAt": later}]
-    expect(Cursor(WHEN).advance(discussion_activity(items)), f"{later}/comment,review")
+    empty = sha256(b"").hexdigest()
+    expect(Cursor(WHEN).advance(discussion_activity(items)), f"{later}/comment-{empty},review-{empty}")
+
+
+def test_edit_within_same_second() -> None:
+    """Both a first edit and another content version can advance at the same instant."""
+    for item in (COMMENT, REVIEW):
+        cursor = Cursor(EARLIER).advance(discussion_activity([item]))
+        for body in ("first edit", "second edit"):
+            edited = item | {"lastEditedAt": WHEN, "body": body}
+            activity = discussion_activity([edited])
+            cursor = Cursor(cursor).advance(activity)
+            expect(cursor is not None, expected=True)
+            expect(Cursor(cursor).advance(activity), None)
+
+
+def test_edit_reverts_content_within_same_second() -> None:
+    """Edit history distinguishes a reversion to a previously reported body."""
+    for item in (COMMENT, REVIEW):
+        cursor = Cursor(EARLIER).advance(discussion_activity([item]))
+        for edit_id, body in (("first", "A"), ("second", "B"), ("third", "A")):
+            edited = item | {"lastEditedAt": WHEN, "body": body, "userContentEdits": {"nodes": [{"id": edit_id}]}}
+            activity = discussion_activity([edited])
+            cursor = Cursor(cursor).advance(activity)
+            expect(cursor is not None, expected=True)
+            expect(Cursor(cursor).advance(activity), None)
 
 
 def test_failed_check_at_boundary() -> None:
@@ -102,7 +129,15 @@ def test_timeline_failure_preserves_discussion_cursor() -> None:
     with patch.dict(inspect.__globals__, {"query": query}):
         result = inspect(info, EARLIER, 120)
         expect(result.startswith(f"activity {EARLIER}|{WHEN}/"), expected=True)
-        expect(query.call_args.args[1][2:6], ["--hostname", "ghe.example", "--paginate", "--slurp"])
+        arguments = query.call_args.args[1]
+        expect(arguments[2:6], ["--hostname", "ghe.example", "--paginate", "--slurp"])
+        graphql = arguments[-3]
+        for item_type in ("IssueComment", "PullRequestReview"):
+            fragment = (
+                rf"\.\.\. on {item_type}\s*\{{[^}}]*\bbody\b[^}}]*"
+                r"\buserContentEdits\(first: 1\)\s*\{\s*nodes\s*\{\s*id\s*\}"
+            )
+            expect(re.search(fragment, graphql) is not None, expected=True)
         older = {"id": "older", "createdAt": EARLIER}
         query.return_value = [{"data": {"node": {"timelineItems": {"nodes": [item]}}}} for item in (older, COMMENT)]
         resumed = inspect(info, result.removeprefix("activity "), 120)
@@ -183,6 +218,8 @@ if __name__ == "__main__":
     test_equivalent_timestamps()
     test_resume_same_second()
     test_edits()
+    test_edit_within_same_second()
+    test_edit_reverts_content_within_same_second()
     test_failed_check_at_boundary()
     test_timeline_failure_preserves_discussion_cursor()
     test_slow_timeline_does_not_confirm_conflict()

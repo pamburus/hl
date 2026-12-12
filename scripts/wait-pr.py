@@ -70,14 +70,32 @@ query($id: ID!, $endCursor: String) {
       timelineItems(first: 100, after: $endCursor, itemTypes: [ISSUE_COMMENT, PULL_REQUEST_REVIEW]) {
         pageInfo { hasNextPage endCursor }
         nodes {
-          ... on IssueComment { id createdAt lastEditedAt }
-          ... on PullRequestReview { id submittedAt lastEditedAt }
+          ... on IssueComment {
+            id createdAt lastEditedAt body
+            userContentEdits(first: 1) { nodes { id } }
+          }
+          ... on PullRequestReview {
+            id submittedAt lastEditedAt body
+            userContentEdits(first: 1) { nodes { id } }
+          }
         }
       }
     }
   }
 }
 """
+
+
+class ContentEdit(TypedDict):
+    """The identity of an edit in GitHub's content history."""
+
+    id: str
+
+
+class EditHistory(TypedDict):
+    """The latest visible edit in GitHub's content history."""
+
+    nodes: list[ContentEdit] | None
 
 
 class Item(TypedDict):
@@ -87,6 +105,8 @@ class Item(TypedDict):
     submittedAt: NotRequired[str | None]
     createdAt: NotRequired[str]
     lastEditedAt: NotRequired[str | None]
+    body: NotRequired[str]
+    userContentEdits: NotRequired[EditHistory | None]
 
 
 class Timeline(TypedDict):
@@ -200,8 +220,15 @@ def discussion_activity(items: list[Item]) -> list[tuple[datetime, str]]:
     for item in items:
         created = item.get("submittedAt") or item.get("createdAt")
         if created:
-            when = max(timestamp(created), timestamp(item.get("lastEditedAt") or created))
-            activity.append((when, item["id"]))
+            edited = item.get("lastEditedAt")
+            when = max(timestamp(created), timestamp(edited or created))
+            identity = item["id"]
+            if edited:
+                history = item.get("userContentEdits")
+                edits = history.get("nodes") if history else None
+                version = edits[0]["id"] if edits else sha256(item.get("body", "").encode()).hexdigest()
+                identity = f"{identity}-{version}"
+            activity.append((when, identity))
     return activity
 
 

@@ -173,7 +173,7 @@ It exits with:
 - 3 when a new or edited review or comment, or a failed or cancelled check, appears after the resume point, and prints `activity CURSOR`. It prints `conflict` if GitHub reports a conflict for the same head and base across observations at least 15 seconds apart
 - 4 on an error such as wrong arguments, a missing `gh`, or GitHub reporting `UNKNOWN` for the same head and base for two minutes
 
-A bare `--since` accepts an ISO 8601 timestamp with a timezone and excludes activity at that instant. A printed cursor tracks discussion and checks separately. Each part identifies the items already seen at its timestamp, so a rerun can report another item with that same timestamp. Quote the cursor when passing it to the shell. Without `--since`, the resume point is the pull request creation time.
+A bare `--since` accepts an ISO 8601 timestamp with a timezone and excludes activity at that instant. A printed cursor tracks discussion and checks separately. Each part identifies the items already seen at its timestamp, so a rerun can report another item with that same timestamp. Quote the cursor when passing it to the shell. Without `--since`, the resume point is the pull request creation time. The watcher uses GitHub’s edit history to distinguish edits to one item in the same second. When that history is unavailable, it can distinguish versions with different text.
 
 Requires uv and an authenticated `gh`.
 
