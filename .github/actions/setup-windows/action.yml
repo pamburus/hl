@@ -1,0 +1,20 @@
+name: Setup Windows runner
+description: Makes unzip available on Windows
+
+runs:
+  using: composite
+  steps:
+    - name: Ensure unzip is available
+      if: runner.os == 'Windows'
+      shell: bash
+      run: |
+        set -euo pipefail
+        if ! command -v unzip >/dev/null; then
+          # Joined output prevents native Windows jq from appending CRLF to the version.
+          version=$(jq -erj '.unzip.version | strings | select(length > 0)' "${GITHUB_ACTION_PATH}/../../tool-versions.json")
+          choco install unzip --version="$version" --yes --no-progress
+          bin="${ChocolateyInstall}\\bin"
+          printf '%s\n' "$bin" >> "$GITHUB_PATH"
+          export PATH="$(cygpath -u "$bin"):$PATH"
+        fi
+        unzip -v

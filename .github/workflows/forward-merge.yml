@@ -52,8 +52,7 @@ jobs:
           repositories: ${{ github.event.repository.name }}
 
       # The token of the app, rather than that of the workflow, so that the push and the pull request start the checks.
-      # The commit of the workflow, for its actions, since the target may not have them yet. The merge step switches to
-      # the target.
+      # Keep the workflow revision checked out so local composite actions stay intact through their post steps.
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -170,9 +169,13 @@ jobs:
           tools="$(mktemp -d)"
           trap 'rm -rf -- "${tools}"' EXIT
           git archive "${GITHUB_WORKFLOW_SHA:?}" scripts/forward-merge.py scripts/lib | tar -x -C "${tools}"
-          git switch -C "${BRANCH:?}" "origin/${TARGET:?}"
+          git worktree add -B "${BRANCH:?}" "${tools}/merge" "origin/${TARGET:?}"
+          trap 'git worktree remove --force "${tools}/merge" && rm -rf -- "${tools}"' EXIT
           status=0
-          "${tools}/scripts/forward-merge.py" "origin/${SOURCE:?}" --into "${TARGET:?}" 2> "${tools}/errors" || status=$?
+          (
+            cd "${tools}/merge" || exit
+            "${tools}/scripts/forward-merge.py" "origin/${SOURCE:?}" --into "${TARGET:?}"
+          ) 2> "${tools}/errors" || status=$?
           cat "${tools}/errors" >&2
           if (( status == 3 )); then
             {
@@ -210,9 +213,9 @@ jobs:
       - name: Attest and push the automatic merge
         if: steps.merge.outputs.merged == 'true'
         run: |
-          head="$(git rev-parse HEAD)"
+          head="$(git rev-parse "refs/heads/${BRANCH:?}")"
           previous="$(git rev-parse --verify --quiet "origin/${BRANCH}" || true)"
-          if [[ -n "$previous" && "$(git log -1 --format='%T %P' HEAD)" == "$(git log -1 --format='%T %P' "$previous")" ]]; then
+          if [[ -n "$previous" && "$(git log -1 --format='%T %P' "$head")" == "$(git log -1 --format='%T %P' "$previous")" ]]; then
             # A fresh run reproduced the existing tree and parents without any manual edits.
             head="$previous"
           else

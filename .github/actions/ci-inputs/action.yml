@@ -41,6 +41,9 @@ outputs:
   changed-nix:
     description: Whether inputs in the nix group changed
     value: ${{ steps.detect.outcome == 'success' && steps.detect.outputs.changed-nix || '' }}
+  changed-performance:
+    description: Whether inputs in the performance group changed
+    value: ${{ steps.detect.outcome == 'success' && steps.detect.outputs.changed-performance || '' }}
   changed-python:
     description: Whether inputs in the python group changed
     value: ${{ steps.detect.outcome == 'success' && steps.detect.outputs.changed-python || '' }}

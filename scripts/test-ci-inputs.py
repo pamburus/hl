@@ -5,10 +5,15 @@
 # ///
 """Verify CI input selection against real Git merge snapshots."""
 
+import argparse
+import runpy
 import subprocess
 import sys
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
+from unittest.mock import Mock, patch
 
 import yaml
 from lib.git import isolated_env, run_git
@@ -55,6 +60,7 @@ GROUPS = {
     "msrv",
     "nightly-test",
     "nix",
+    "performance",
     "python",
     "python-scan",
     "release-notes-test",
@@ -68,7 +74,7 @@ GROUPS = {
     "versions-test",
     "yaml",
 }
-RUST = {"coverage", "msrv", "nix", "rust", "rust-scan", "spelling"}
+RUST = {"coverage", "msrv", "nix", "performance", "rust", "rust-scan", "spelling"}
 
 
 def stage_symlink(repo: Path, name: str, target: str) -> None:
@@ -104,8 +110,8 @@ def check_symlinks(repo: Path, base: str) -> None:
     check(repo, link_base, head, {"shell", "spelling", "uv"})
 
 
-def check_workflow_outputs() -> None:
-    """Protect the detector output bindings and the Rust and coverage gates."""
+def check_workflow_outputs(root: Path) -> None:
+    """Protect the detector output bindings and the build gates."""
     action = yaml.load((GITHUB / "actions/ci-inputs/action.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
     expected = {
         name: f"${{{{ steps.detect.outcome == 'success' && steps.detect.outputs.{name} || '' }}}}"
@@ -116,8 +122,21 @@ def check_workflow_outputs() -> None:
         message = "The CI inputs action must forward each detector output by name on success"
         raise AssertionError(message)
 
+    evaluate = "steps.verdict.outputs.reuse != 'true' && steps.inputs.outputs.changed-performance != 'false'"
+    run_performance = (
+        "steps.verdict.outputs.reuse != 'true' && github.event_name == 'pull_request' "
+        "&& steps.inputs.outputs.changed-performance != 'false'"
+    )
     for file, job, step, condition in (
         ("ci-basic.yml", "test", "Run tests", "steps.inputs.outputs.changed-rust != 'false'"),
+        (
+            "ci-perf-gate.yml",
+            "perf-gate",
+            "Build",
+            evaluate,
+        ),
+        ("ci-perf-gate.yml", "perf-gate", "Install valgrind", run_performance),
+        ("ci-perf-gate.yml", "perf-gate", "Compare instruction counts with the base", run_performance),
         (
             "ci-coverage.yml",
             "coverage-platform",
@@ -133,19 +152,190 @@ def check_workflow_outputs() -> None:
     ):
         workflow = yaml.load((GITHUB / "workflows" / file).read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
         steps = {item["name"]: item for item in workflow["jobs"][job]["steps"]}
-        if steps[step]["if"] != f"${{{{ {condition} }}}}":
+        actual_condition = steps[step]["if"].removeprefix("${{").removesuffix("}}").strip()
+        if actual_condition != condition:
             message = f"{file}: {step} must use the input group decision {condition}"
             raise AssertionError(message)
+
+    # The performance script imports the Unix worktree locking helper.
+    if sys.platform != "win32":
+        check_performance_report(root)
+
+
+def check_performance_report(root: Path) -> None:
+    """Exercise the actual comparator at and above the threshold, with and without acceptance."""
+    script = runpy.run_path(str(SCRIPT.with_name("perf-gate.py")))
+    check_performance_docker(script["builds"], root)
+    counts = script["Counts"]
+    output = root / "perf-gate.md"
+    cli_main = script["main"]
+    for head, accepted, expected in ((101, False, 0), (102, False, 1), (102, True, 0)):
+        rows = [("json", "cat", counts([100]), counts([head]), head / 100)]
+        argv = ["perf-gate.py", "--base=base", "--report-head=head", f"--markdown={output}"]
+        if accepted:
+            argv.append("--report-only")
+        output.unlink(missing_ok=True)
+        with (
+            patch.object(sys, "argv", argv),
+            patch.dict(
+                cli_main.__globals__, {"builds": Mock(return_value=(root, root)), "measure": Mock(return_value=rows)}
+            ),
+        ):
+            try:
+                cli_main()
+            except SystemExit as error:
+                actual = error.code
+            else:
+                actual = 0
+        if actual != expected or "Base base, head head." not in output.read_text(encoding="utf-8"):
+            msg = f"Unexpected verdict or missing Markdown for candidate count {head}, acceptance {accepted}"
+            raise AssertionError(msg)
+
+
+def check_performance_docker(builds: Callable[[argparse.Namespace, Path], tuple[Path, Path]], root: Path) -> None:
+    """Reject either supplied binary before preparing a Docker base checkout."""
+    for option in ("hl", "base_hl"):
+        opts = argparse.Namespace(hl=None, base_hl=None, base_src=None, base="HEAD")
+        setattr(opts, option, root / "hl")
+        with (
+            patch.object(sys, "platform", "darwin"),
+            patch("shutil.which", side_effect=lambda name: name if name == "docker" else None),
+            patch("lib.worktree.git", return_value="base"),
+            patch("lib.worktree.checkout") as checkout,
+        ):
+            try:
+                builds(opts, root)
+            except SystemExit as error:
+                diagnostic = str(error)
+            else:
+                diagnostic = ""
+            if "Docker requires source builds." not in diagnostic:
+                msg = f"Expected Docker to reject {option}, got {diagnostic!r}"
+                raise AssertionError(msg)
+            checkout.assert_not_called()
+
+
+def check_performance_routing(workflow: dict[str, Any]) -> None:
+    """Protect the routing and step conditions for reusing a performance verdict."""
+    job = workflow["jobs"]["perf-gate"]
+    trigger = workflow["on"]["pull_request"]
+    gate = " ".join(job["env"]["EVALUATE"].split())
+    expected_gate = (
+        "${{ github.event_name == 'push' || "
+        'contains(fromJSON(\'["opened","reopened","synchronize"]\'), github.event.action) || '
+        "(github.event.action == 'edited' && github.event.changes.base.ref.from != '') || "
+        "((github.event.action == 'labeled' || github.event.action == 'unlabeled') && "
+        "github.event.pull_request.state == 'open' && github.event.label.name == 'perf-regression-accepted') }}"
+    )
+    if (
+        trigger["branches"] != ["master", "develop", "stable", "release/*"]
+        or "branches-ignore" in trigger
+        or set(trigger["types"]) != {"opened", "reopened", "synchronize", "edited", "labeled", "unlabeled"}
+        or "if" in job
+        or "strategy" in job
+        or gate != expected_gate
+        or job["name"] != "Performance / Gate"
+        or "github.event_name == 'pull_request'" not in job["concurrency"]["group"]
+        or "github.event.pull_request.base.sha" not in job["concurrency"]["group"]
+    ):
+        msg = "The performance gate must keep its name and preserve the verdict for unrelated release PR updates"
+        raise AssertionError(msg)
+    special_conditions = {
+        "verdict": "env.EVALUATE == 'false' && github.run_attempt == 1",
+        "Report instruction counts": (
+            "!cancelled() && github.event_name == 'pull_request' && hashFiles('perf-gate.md') != ''"
+        ),
+        "Upload instruction count report": "!cancelled() && hashFiles('perf-gate-report/pr') != ''",
+    }
+    for step in job["steps"]:
+        condition = " ".join(step.get("if", "").split()).removeprefix("${{ ").removesuffix(" }}")
+        expected_condition = special_conditions.pop(step.get("id", step["name"]), None)
+        if expected_condition is not None:
+            if condition != expected_condition:
+                msg = f"{step['name']} must use the condition {expected_condition}"
+                raise AssertionError(msg)
+            continue
+        guards = condition.split(" && ")
+        if "steps.verdict.outputs.reuse != 'true'" not in guards or "||" in condition:
+            msg = f"Reusing a performance verdict must skip {step['name']}"
+            raise AssertionError(msg)
+    if special_conditions:
+        msg = f"Missing performance gate steps: {', '.join(special_conditions)}"
+        raise AssertionError(msg)
+
+
+def check_performance_acceptance(repo: Path, base: str, head: str) -> None:
+    """Execute the workflow's comparison step with a simulated regression."""
+    path = GITHUB / "workflows/ci-perf-gate.yml"
+    workflow = yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    check_performance_routing(workflow)
+    job = workflow["jobs"]["perf-gate"]
+    compare = next(step for step in job["steps"] if step.get("id") == "compare")
+    if compare["env"]["BASE"] != "${{ steps.base.outputs.sha }}":
+        msg = "The performance comparison must use the base SHA selected by the workflow"
+        raise AssertionError(msg)
+    base_step = next(step for step in job["steps"] if step.get("id") == "base")
+    root = repo.parent
+    output = root / "performance-output"
+    subprocess.run(
+        ["bash", "-euo", "pipefail", "-c", base_step["run"]],
+        cwd=repo,
+        env=isolated_env() | {"GITHUB_EVENT_NAME": "pull_request", "GITHUB_OUTPUT": str(output)},
+        check=True,
+    )
+    selected = output.read_text(encoding="utf-8").strip()
+    if selected != f"sha={base}":
+        msg = f"Expected the performance gate to select first parent {base}, got {selected!r}"
+        raise AssertionError(msg)
+    # Simulate gh's label response and a comparator over the threshold. The workflow must pass the flag
+    # that allows the comparison to succeed and record the matching mode for the downstream reporter.
+    stubs = """
+function gh {
+    printf '%s\\n' "$TEST_LABEL"
+}
+function scripts/perf-gate.py {
+    printf '%s\\n' "$@" > "$TEST_ARGUMENTS"
+    for arg in "$@"; do
+        if [[ "$arg" == --report-only ]]; then
+            return 0
+        fi
+    done
+    return 1
+}
+"""
+    arguments = root / "performance-arguments"
+    for label, mode, status in (("", "enforce", 1), ("perf-regression-accepted", "report-only", 0)):
+        output.write_text("", encoding="utf-8")
+        arguments.write_text("", encoding="utf-8")
+        env = isolated_env() | {
+            "TEST_ARGUMENTS": str(arguments),
+            "TEST_LABEL": label,
+            "GITHUB_OUTPUT": str(output),
+            "PR": "1",
+            "BASE": selected.removeprefix("sha="),
+            "PR_HEAD": head,
+        }
+        result = subprocess.run(
+            ["bash", "-euo", "pipefail", "-c", stubs + compare["run"]], cwd=root, env=env, check=False
+        )
+        actual = (result.returncode, output.read_text(encoding="utf-8").splitlines())
+        expected = (status, [f"mode={mode}"])
+        if actual != expected:
+            msg = f"Expected performance verdict {expected} for {label!r}, got {actual}"
+            raise AssertionError(msg)
+        expected_base = ["--base", base, "--base-cache", f"target/perf-gate/hl-{base}"]
+        if arguments.read_text(encoding="utf-8").splitlines()[:4] != expected_base:
+            msg = "The performance comparison must use the selected base SHA and its cached binary"
+            raise AssertionError(msg)
 
 
 def main() -> None:
     """Exercise empty merges, independent groups, shared inputs and uncertain diffs."""
-    check_workflow_outputs()
     with tempfile.TemporaryDirectory() as work:
         root = Path(work)
+        check_workflow_outputs(root)
         repo = root / "repo"
-        repo.mkdir()
-        run_git(repo, "init", "-q", "--initial-branch=base")
+        run_git(root, "init", "-q", "--initial-branch=base", str(repo))
         # Stage a Git symlink without requiring OS symlink privileges.
         run_git(repo, "config", "core.symlinks", "false")
         (repo / "src").mkdir()
@@ -158,6 +348,9 @@ def main() -> None:
         for name, expected in (
             (None, set()),
             ("README.md", {"markdown", "spelling"}),
+            ("Cargo.lock", RUST),
+            ("sample/cafe.log", RUST - {"rust-scan"}),
+            ("scripts/perf-gate.py", {"inputs-test", "performance", "python", "python-scan", "spelling", "uv"}),
             ("src/new-line.rs" if sys.platform == "win32" else "src/new\nline.rs", RUST),
             ("benches/go/main.go", {"go", "spelling"}),
             ("scripts/example.py", {"python", "python-scan", "spelling", "uv"}),
@@ -173,6 +366,7 @@ def main() -> None:
             ("tools/shebang-control-space", {"shell", "spelling", "uv"}),
             ("tools/extensionless-symlink", {"shell", "spelling", "uv"}),
             ("scripts/ci-inputs.py", GROUPS),
+            (".github/workflows/ci-perf-gate.yml", GROUPS),
             (".github/tool-versions.json", GROUPS),
         ):
             run_git(repo, "checkout", "-qB", "topic", base)
@@ -203,6 +397,7 @@ def main() -> None:
         run_git(repo, "checkout", "-q", "base")
         run_git(repo, "merge", "-q", "--no-ff", "--no-edit", head)
         check(repo, base, head, RUST | {"markdown"})
+        check_performance_acceptance(repo, base, head)
         check(repo, base, base, None)
         check(repo, "", head, None)
 
