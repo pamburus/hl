@@ -25,7 +25,7 @@ pub fn parse_time(s: &str, tz: &Tz, format: &DateTimeFormat) -> Result<DateTime<
 fn relative_past(s: &str) -> Option<DateTime<Tz>> {
     if let Some(stripped) = s.strip_prefix('-') {
         let d = parse_duration(stripped).ok()?;
-        let ts = Utc::now() - Duration::from_std(d).ok()?;
+        let ts = Utc::now().checked_sub_signed(Duration::from_std(d).ok()?)?;
         Some(ts.with_timezone(&ts.timezone().into()))
     } else {
         None
@@ -35,7 +35,7 @@ fn relative_past(s: &str) -> Option<DateTime<Tz>> {
 fn relative_future(s: &str) -> Option<DateTime<Tz>> {
     if let Some(stripped) = s.strip_prefix('+') {
         let d = parse_duration(stripped).ok()?;
-        let ts = Utc::now() + Duration::from_std(d).ok()?;
+        let ts = Utc::now().checked_add_signed(Duration::from_std(d).ok()?)?;
         Some(ts.with_timezone(&ts.timezone().into()))
     } else {
         None
@@ -61,6 +61,15 @@ fn human(s: &str, tz: &Tz) -> Option<DateTime<Tz>> {
     } else {
         s.to_string()
     };
+
+    // Reject explicit signed relative offsets (e.g. "-1h", "+30m") or overflowing relative durations
+    // (e.g. "-2147483648w", "-4294967295w") before parse_date_string runs, since chrono-english
+    // casts large week counts to i32 / negates i32::MIN or reinterprets them as future dates.
+    if let Some(rest) = s.strip_prefix('-').or_else(|| s.strip_prefix('+'))
+        && parse_duration(rest).is_ok()
+    {
+        return None;
+    }
 
     let result = parse_date_string(&input, now, Dialect::Us).ok()?;
 
