@@ -75,8 +75,15 @@ impl Hl {
         )
     }
 
-    /// Constructs a CLI command with default configuration and isolated hl environment.
+    /// Constructs a CLI command using only bundled defaults and an isolated hl environment.
     pub fn command() -> Command {
+        let mut command = Self::command_with_config_discovery();
+        command.args(["--config", "-"]);
+        command
+    }
+
+    /// Constructs an isolated CLI command that still discovers system and user configuration.
+    pub fn command_with_config_discovery() -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_hl"));
         for (name, _) in std::env::vars_os() {
             // Names of environment variables are not case-sensitive on Windows.
@@ -86,7 +93,7 @@ impl Hl {
             }
         }
         command
-            .args(["--config", "-", "--paging", "never", "--color", "never"])
+            .args(["--paging", "never", "--color", "never"])
             .stdin(Stdio::null());
         command
     }
