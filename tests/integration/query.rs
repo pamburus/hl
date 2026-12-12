@@ -28,9 +28,10 @@ fn in_set_file(op: &str, path: &Path) -> String {
 const VALUES: [&str; 5] = ["line", "line1", "line2", "line3", "line4"];
 
 #[rstest]
-#[case::in_set("in", &["line1", "line2", "line3"])]
-#[case::not_in_set("not in", &["line", "line4"])]
-fn test_in_set_file_valid(#[case] op: &str, #[case] expected: &[&str]) {
+#[case::in_set(in_set_file("in", &set_file("set-valid")), &["line1", "line2", "line3"])]
+#[case::not_in_set(in_set_file("not in", &set_file("set-valid")), &["line", "line4"])]
+#[case::bare_path("v in @src/testing/assets/query/set-valid".to_owned(), &["line1", "line2", "line3"])]
+fn test_in_set_file_valid(#[case] query: String, #[case] expected: &[&str]) {
     let dir = TempDir::new().unwrap();
     let log = dir.path().join("test.log");
     let output = dir.path().join("output.log");
@@ -39,7 +40,7 @@ fn test_in_set_file_valid(#[case] op: &str, #[case] expected: &[&str]) {
 
     let mut hl = Hl::spawn([
         "--query".as_ref(),
-        in_set_file(op, &set_file("set-valid")).as_ref(),
+        query.as_ref(),
         "--output".as_ref(),
         output.as_os_str(),
         log.as_os_str(),
