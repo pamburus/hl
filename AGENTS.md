@@ -24,7 +24,30 @@ As soon as you open a pull request, monitor its CI results and feedback from Cod
 - A minor CodeRabbit finding that does no harm to the product may be deferred if fixing it would require significant changes and risk additional review rounds on an already complicated pull request. Track the finding in a follow-up issue and reply in the original thread with the issue link and the reason for deferring.
 - Before pushing updates, resolve every CodeRabbit thread you have addressed, including findings fixed in the pending update, declined with an explanation, or tracked in a linked issue.
 - For each CI failure, check whether it reproduces on the pull request's base branch. Fix failures introduced by the pull request in the same pull request. If a new test exposes a pre-existing bug, first follow [Pre-existing Bugs Found by New Tests](#pre-existing-bugs-found-by-new-tests), including marking the test as expected to fail when that procedure calls for it. If a pre-existing failure still blocks CI, find or file an issue for it and link it from the pull request with the evidence. If the pull request addresses an issue, use GitHub's issue dependency relationship to mark that issue as **blocked by** the pre-existing issue. For standalone pull requests (`Issue: none`), track the blocker through the link in the pull request. In either case, pause work until the blocker is resolved.
-- After every push, check CI results and bot feedback for the current head commit. If CodeRabbit has paused automatic reviews on the pull request, resume them by posting `@coderabbitai resume` as a standalone pull request comment. Wait for the required checks to pass and for each bot expected to review the pull request to finish reviewing that commit. Keep handling findings and CI until the pull request merges, unless a documented blocker requires a pause. If the original pull request closes without merging, stop and report that outcome to the requester.
+- After every push, check CI results and bot feedback for the current head commit. If CodeRabbit has paused automatic reviews on the pull request, resume them by posting `@coderabbitai resume` as a standalone pull request comment. Wait for the required checks to pass and for each bot expected to review the pull request to finish reviewing that commit. Then keep watching the pull request as [Waiting for the pull request](#waiting-for-the-pull-request) describes.
+
+#### Waiting for the pull request
+
+Passing checks, finished bot reviews and an approval are milestones, not the end of follow-up. A pull request that waits for a maintainer to review or merge it is not blocked: that wait is part of follow-up. Once the checks and bot reviews of a push are done, wait for the pull request with `scripts/wait-pr.py <pr> <target-branch>` in the background, as its usage (`scripts/wait-pr.py --help`) describes, instead of polling yourself or ending follow-up. When it exits, act on what it reports:
+
+- Activity: handle every review, comment and unsuccessful check newer than the `--since` of that run, or than the creation of the pull request for a run without it, not only the one at the printed time, by the rules above. What you have already handled, such as your own replies and the feedback they answer, needs nothing more. Then start the script again with `--since` and the time it printed.
+- A merge conflict: resolve it by the rules above, then start the script again with the `--since` of the run that reported it.
+- A timeout while the pull request is open: start the script again with the `--since` of that run.
+- Merged: continue with [Follow the forward merge](#follow-the-forward-merge).
+- Closed: stop and report that outcome to the requester.
+- Anything else, such as a move to another target branch or a failure of the script: report it to the requester and pause as [When follow-up ends](#when-follow-up-ends) describes.
+
+A fix pull request that a sub-agent opens in [Pre-existing Bugs Found by New Tests](#pre-existing-bugs-found-by-new-tests) is watched as that procedure describes instead, by the agent that started the sub-agent.
+
+#### When follow-up ends
+
+Follow-up ends only when one of these holds:
+
+- The pull request is merged, and you have followed every forward merge that [Follow the forward merge](#follow-the-forward-merge) requires, verifying that each destination contains the original merge commit.
+- The pull request is closed without being merged, and you have reported that to the requester.
+- The requester tells you to stop.
+
+Follow-up pauses only for a documented blocker, such as a pre-existing failure tracked in a linked issue as described above, or a step that needs the requester. When you pause, report what blocks the work and what must change before it can resume. Waiting for a maintainer, for CI or for a bot is not a blocker.
 
 #### Follow the forward merge
 
