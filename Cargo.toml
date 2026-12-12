@@ -155,7 +155,7 @@ wyhash = "0.6"
 yaml = { package = "yaml-peg", version = "~1.0" }
 
 [workspace.package]
-version = "0.37.0-alpha.71"
+version = "0.37.0-alpha.72"
 edition = "2024"
 repository = "https://github.com/pamburus/hl"
 license = "MIT"
@@ -241,7 +241,6 @@ serde_plain.workspace = true
 serde-value.workspace = true
 sha2.workspace = true
 shellwords.workspace = true
-signal-hook.workspace = true
 snap.workspace = true
 strsim.workspace = true
 strum.workspace = true
@@ -298,6 +297,7 @@ ureq = "~3.5"
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
+signal-hook.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 known-folders.workspace = true
