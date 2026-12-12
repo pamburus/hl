@@ -5,7 +5,7 @@ use std::{fs, path::PathBuf};
 use rstest::rstest;
 use tempfile::TempDir;
 
-use crate::support::hl::Hl;
+use crate::support::{assets, hl::Hl};
 
 /// Writes `content` to a file in `dir` and returns its path.
 fn input(dir: &TempDir, content: &str) -> PathBuf {
@@ -76,4 +76,43 @@ fn test_delimiter_from_environment() {
 fn test_delimiter_option_overrides_environment() {
     let lines = run("a\0b\nc", &["--delimiter", "lf"], &[("HL_DELIMITER", "nul")]);
     assert_eq!(lines, ["a\0b", "c"]);
+}
+
+// Spec 006: delimiter selection and input format also interact on mixed records.
+#[rstest]
+#[case::default(&[], Some("auto"))]
+#[case::auto(&["--delimiter=auto"], Some("auto"))]
+#[case::crlf(&["--delimiter=crlf"], Some("whole-input"))]
+#[case::newline(&["--delimiter=newline"], Some("newline"))]
+#[case::json(&["--input-format=json"], Some("json"))]
+#[case::json_auto(&["--input-format=json", "--delimiter=auto"], Some("json"))]
+#[case::json_crlf(&["--input-format=json", "--delimiter=crlf"], Some("json-first"))]
+#[case::json_newline(&["--input-format=json", "--delimiter=newline"], Some("json-first"))]
+#[case::json_allow_prefix(&["--input-format=json", "--allow-prefix"], Some("json-prefixed"))]
+#[case::logfmt(&["--input-format=logfmt"], Some("logfmt"))]
+#[case::logfmt_auto(&["--input-format=logfmt", "--delimiter=auto"], Some("logfmt"))]
+#[case::logfmt_crlf(&["--input-format=logfmt", "--delimiter=crlf"], None)]
+#[case::logfmt_newline(&["--input-format=logfmt", "--delimiter=newline"], Some("logfmt"))]
+#[case::logfmt_allow_prefix(&["--input-format=logfmt", "--allow-prefix"], Some("logfmt"))]
+#[case::allow_prefix(&["--allow-prefix"], Some("prefixed"))]
+#[case::allow_prefix_auto(&["--allow-prefix", "--delimiter=auto"], Some("prefixed"))]
+#[case::allow_prefix_crlf(&["--allow-prefix", "--delimiter=crlf"], Some("whole-input"))]
+#[case::allow_prefix_newline(&["--allow-prefix", "--delimiter=newline"], Some("prefixed"))]
+#[case::lf(&["--delimiter=lf"], Some("newline"))]
+#[case::cr(&["--delimiter=cr"], Some("whole-input"))]
+#[case::nul(&["--delimiter=nul"], Some("whole-input"))]
+fn test_mixed_records(#[case] args: &[&str], #[case] expected: Option<&str>) {
+    let expected = expected
+        .map(|name| fs::read(assets::file(&format!("fixtures/delimiter/expected/{name}.log"))).unwrap())
+        .unwrap_or_default();
+    let output = Hl::command()
+        .args(args)
+        .arg(assets::file("fixtures/delimiter/combined.log"))
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        String::from_utf8(expected).unwrap()
+    );
 }
