@@ -827,16 +827,10 @@ impl<'a> FormattingStateWithRec<'a> {
     where
         F: FnOnce(&mut Self, &mut Styler<Buf>) -> Result<R, E>,
     {
-        let dirty = self.dirty;
-        let depth = self.depth;
-        let first_line_used = self.first_line_used;
-        let ts_width = self.ts_width;
+        let layout = self.fs.save_layout();
         let result = s.transact(|s| f(self, s));
         if result.is_err() {
-            self.dirty = dirty;
-            self.depth = depth;
-            self.first_line_used = first_line_used;
-            self.ts_width = ts_width;
+            self.fs.restore_layout(&layout);
         }
         result
     }
@@ -880,6 +874,33 @@ struct FormattingState<'a> {
     extra_fields: heapless::Vec<(&'a str, RawValue<'a>), 4>,
     fields_to_expand: heapless::Vec<(&'a str, RawValue<'a>), MAX_FIELDS_TO_EXPAND_ON_HOLD>,
     last_expansion_point: Option<usize>,
+}
+
+struct FormattingLayout {
+    dirty: bool,
+    depth: usize,
+    first_line_used: bool,
+    ts_width: usize,
+}
+
+impl FormattingState<'_> {
+    #[inline(always)]
+    fn save_layout(&self) -> FormattingLayout {
+        FormattingLayout {
+            dirty: self.dirty,
+            depth: self.depth,
+            first_line_used: self.first_line_used,
+            ts_width: self.ts_width,
+        }
+    }
+
+    #[inline(always)]
+    fn restore_layout(&mut self, layout: &FormattingLayout) {
+        self.dirty = layout.dirty;
+        self.depth = layout.depth;
+        self.first_line_used = layout.first_line_used;
+        self.ts_width = layout.ts_width;
+    }
 }
 
 const MAX_FIELDS_TO_EXPAND_ON_HOLD: usize = 32;
