@@ -26,6 +26,7 @@ CONFLICT_BRANCH = f"{CONFLICT_PREFIX}-10-1"
 CONFLICT_REF = f"refs/heads/{CONFLICT_BRANCH}"
 BOT_EMAIL = "bot@example.org"
 PERSON_EMAIL = "person@example.org"
+PERFORMANCE_REPORT = "<!-- perf-gate --> fixture report\n"
 
 
 def require(condition: bool, message: str) -> None:  # noqa: FBT001 - the condition is the assertion under test
@@ -130,6 +131,11 @@ def check_release_ci_dispatch() -> None:
         "if" not in gate and "strategy" not in gate and gate["name"] == "Performance / Gate",
         "always publish the fixed-name gate job",
     )
+    upload = next(step for step in gate["steps"] if step.get("name") == "Upload instruction count report")
+    require(
+        upload["with"]["name"] == "perf-gate-report",
+        "the producer must publish the artifact the reporter downloads",
+    )
     events_to_evaluate = """
         contains(fromJSON('["opened","reopened","synchronize"]'), github.event.action) ||
         (github.event.action == 'edited' && github.event.changes.base.ref.from != '') ||
@@ -197,6 +203,17 @@ def check_coverage_routing() -> None:
         empty_upload["if"] == "steps.results.outputs.unchanged == 'true'"
         and empty_upload["with"]["run_command"] == "empty-upload",
         "a confirmed unchanged result must use an empty upload",
+    )
+    upload = platform_steps["Upload coverage result"]["with"]
+    require(
+        upload["name"] == "coverage-${{ runner.os }}"
+        and steps["Download coverage results"]["with"]["pattern"] == "coverage-*",
+        "the aggregate must download each platform's result",
+    )
+    require(
+        upload["path"]
+        == "${{ steps.unchanged.outcome == 'success' && 'target/coverage-unchanged' || 'target/lcov.info' }}",
+        "each platform must upload the file the aggregate expects for its result",
     )
     result_check = steps["Check coverage results"]
     require(result_check["env"]["ALLOW_EMPTY"] == f"${{{{ {same_repo_pr} }}}}", "forks must supply coverage reports")
@@ -400,6 +417,13 @@ class Repo:
 
 def check_performance_reports(repo: Repo) -> None:
     """Keep a stale comparison from overwriting the PR comment."""
+    discover = workflow_step("perf-gate-report", "find-report", "id", "artifact")
+    for names, output in ((["unrelated", "perf-gate-report"], "found=true\n"), (["unrelated"], "")):
+        repo.write("artifacts.json", {"artifacts": [{"id": n, "name": name} for n, name in enumerate(names, 1)]})
+        repo.output.write_text("", encoding="utf-8")
+        repo.bash(discover, RUN_ID="1")
+        require(repo.output.read_text(encoding="utf-8") == output, f"unexpected report discovery for {names}")
+
     compare = workflow_step("ci-perf-gate", "perf-gate", "id", "compare")
     stage = workflow_step("ci-perf-gate", "perf-gate", "name", "Report instruction counts")
     post = workflow_step("perf-gate-report", "report", "name", "Post the report")
@@ -411,7 +435,8 @@ def check_performance_reports(repo: Repo) -> None:
     comparator = repo.path / "scripts/perf-gate.py"
     comparator.parent.mkdir()
     comparator.write_text(
-        '#!/usr/bin/env bash\nprintf "%s\\n" "$@" > compare-args\n: > perf-gate.md\n'
+        '#!/usr/bin/env bash\nprintf "%s\\n" "$@" > compare-args\n'
+        f"printf %s {shlex.quote(PERFORMANCE_REPORT)} > perf-gate.md\n"
         "grep -Fxq -- --report-only compare-args\n",
         encoding="utf-8",
     )
@@ -428,6 +453,7 @@ def check_performance_reports(repo: Repo) -> None:
         if mode is None:
             artifact.mkdir()
             (artifact / "pr").write_text("1\n", encoding="utf-8")
+            (artifact / "perf-gate.md").write_text(PERFORMANCE_REPORT, encoding="utf-8")
         else:
             repo.write("gate-labels.json", ["Perf-Regression-Accepted"] if mode == "report-only" else [])
             repo.output.write_text("", encoding="utf-8")
@@ -460,6 +486,7 @@ def check_performance_reports(repo: Repo) -> None:
             HEAD_OWNER="owner",
             HEAD_BRANCH="topic",
             RUN_PRS="1",
+            EXISTING_COMMENT="12" if mode is not None else "",
             RUN_CREATED="2026-01-01T00:00:00Z",
             DIR=str(artifact),
         )
@@ -474,6 +501,7 @@ def check_performance_report_targets(repo: Repo) -> None:
     artifact.mkdir()
     (artifact / "pr").write_text("1\n", encoding="utf-8")
     (artifact / "base").write_text("base\n", encoding="utf-8")
+    (artifact / "perf-gate.md").write_text(PERFORMANCE_REPORT, encoding="utf-8")
     comment = repo.path / "report-posted"
     head_sha = "1" * 40
     head = {"sha": head_sha, "repo": {"full_name": "fork/test"}, "ref": "topic"}
@@ -498,6 +526,7 @@ def check_performance_report_targets(repo: Repo) -> None:
             HEAD_OWNER="fork",
             HEAD_BRANCH="topic",
             RUN_PRS=associated,
+            EXISTING_COMMENT="12",
             RUN_CREATED="2026-01-01T00:00:00Z",
             DIR=str(artifact),
         )
@@ -505,8 +534,11 @@ def check_performance_report_targets(repo: Repo) -> None:
 
 
 def mock_performance_report(args: list[str]) -> None:
-    """Simulate a downloaded report and record updates to an existing comment."""
+    """Simulate a downloaded report and verify how the reporter publishes it."""
     match args:
+        case ["api", "repos/owner/test/actions/runs/1/artifacts", "-q", query]:
+            result = subprocess.run(["jq", "-r", query, "artifacts.json"], check=True, capture_output=True, text=True)
+            print(result.stdout, end="")
         case ["pr", "view", "1", "--json", "labels", "-q", ".labels[].name"]:
             print("\n".join(json.loads(Path("gate-labels.json").read_text(encoding="utf-8"))))
         case ["run", "download", "1", "--repo", "owner/test", "--name", "perf-gate-report", "--dir", _]:
@@ -526,11 +558,27 @@ def mock_performance_report(args: list[str]) -> None:
         case ["api", "repos/owner/test/pulls/1"]:
             print(Path("live-pr.json").read_text(encoding="utf-8"))
         case ["api", "--paginate", "repos/owner/test/issues/1/comments", "-q", _]:
-            print(12)
-        case ["api", "-X", "PATCH", "repos/owner/test/issues/comments/12", "-F", _]:
-            Path("report-posted").touch()
+            print(os.environ["EXISTING_COMMENT"])
+        case ["pr", "comment", "1", "--repo", "owner/test", "--body-file", body]:
+            require(not os.environ["EXISTING_COMMENT"], "the reporter must update an existing comment")
+            record_performance_comment(body)
+        case ["api", "-X", "PATCH", "repos/owner/test/issues/comments/12", "-F", body]:
+            require(os.environ["EXISTING_COMMENT"] == "12", "the reporter must create a missing comment")
+            require(body.startswith("body=@"), "the report comment must read its body from the artifact")
+            record_performance_comment(body.removeprefix("body=@"))
         case _:
             sys.exit(f"unexpected performance report command: {args}")
+
+
+def record_performance_comment(body: str) -> None:
+    """Record a comment only after validating the report it submits."""
+    report = Path(body)
+    require(
+        report == Path("perf-gate-report").resolve() / "perf-gate.md"
+        and report.read_text(encoding="utf-8") == PERFORMANCE_REPORT,
+        "the report comment must use the downloaded report contents",
+    )
+    Path("report-posted").touch()
 
 
 def mock_review(args: list[str]) -> None:
