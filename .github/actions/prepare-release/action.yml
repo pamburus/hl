@@ -1,0 +1,128 @@
+name: Prepare release
+description: Prepare the release version, notes and schema references in the checkout
+
+inputs:
+  release-type:
+    description: Version bump to apply
+    required: true
+  require-notes:
+    description: Require at least one release note
+    default: "true"
+
+outputs:
+  version:
+    description: Prepared release version
+    value: ${{ steps.update-version.outputs.version }}
+
+runs:
+  using: composite
+  steps:
+    - name: Setup Rust toolchain
+      uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+      with:
+        toolchain: stable
+        rustflags: ""
+        cache: false
+
+    - name: Setup cargo-edit
+      uses: ./.github/actions/setup-tool
+      with:
+        tool: cargo-edit
+
+    - name: Update version in Cargo.toml
+      id: update-version
+      shell: bash -euo pipefail {0}
+      run: |
+        cargo set-version --package hl --bump "${RELEASE_TYPE:?}"
+        VERSION=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "hl") | .version')
+        echo "version=${VERSION:?}" >> "$GITHUB_OUTPUT"
+      env:
+        RELEASE_TYPE: ${{ inputs.release-type }}
+
+    - name: Setup git-cliff
+      uses: ./.github/actions/setup-tool
+      with:
+        tool: git-cliff
+
+    - name: Generate release notes
+      shell: bash -euo pipefail {0}
+      run: |
+        PREVIOUS_TAG=$(git -c versionsort.suffix=- tag -l "v*.*.*" --merged HEAD --sort=-version:refname | head -1 || echo "")
+        # git-cliff reads the authors from the GitHub commit list that starts at the end of the range. For a range ending
+        # at HEAD it reads the list of the default branch instead, and master holds only releases. So the range ends at
+        # the commit hash, which GitHub has, since nothing is committed yet. The preprocessor gets the same end.
+        CLIFF_TIP=$(git rev-parse HEAD)
+        export CLIFF_TIP
+        git-cliff --tag "v${VERSION:?}" --output RELEASE_NOTES.md --verbose "${PREVIOUS_TAG:?}..${CLIFF_TIP:?}" 2> cliff.log || {
+          cat cliff.log >&2
+          exit 1
+        }
+        cat cliff.log >&2
+        # git-cliff does not fail when its preprocessor does: the preprocessor leaves a commit unchanged with a warning,
+        # and git-cliff drops a commit whose preprocessor cannot run at all
+        if grep -F 'cliff-merged-pr:' cliff.log; then
+          echo "::error::The pull request numbers of some commits could not be found"
+          exit 1
+        fi
+        # A commit whose email GitHub links to no account has no author either, so this only warns
+        if grep -F ' by @ in ' RELEASE_NOTES.md; then
+          echo "::warning::Some changes in the release notes list no author"
+        fi
+        if [[ ${REQUIRE_NOTES} == true ]] && ! grep -q '^- ' RELEASE_NOTES.md; then
+          echo "::error::The release notes list no changes"
+          exit 1
+        fi
+      env:
+        VERSION: ${{ steps.update-version.outputs.version }}
+        REQUIRE_NOTES: ${{ inputs.require-notes }}
+        GITHUB_REPO: ${{ github.repository }}
+        GITHUB_TOKEN: ${{ github.token }}
+
+    - name: Update schema references in TOML files
+      shell: bash -euo pipefail {0}
+      run: |
+        # Find all TOML files with schema references (both relative and absolute) and update them
+        # Matches both:
+        # - Relative: #:schema (../)+schema/...
+        # - Absolute: #:schema https://raw.githubusercontent.com/${{ github.repository }}/[ref]/schema/...
+        find . -name "*.toml" -type f -exec grep -l "#:schema" {} \; | while read -r file; do
+          echo "Updating schema reference in ${file}"
+          sed -i.bak -E 's|#:schema ((\.\./)+\|https://raw\.githubusercontent\.com/${{ github.repository }}/[^/]+/)schema/|#:schema https://raw.githubusercontent.com/${{ github.repository }}/v'"${VERSION}"'/schema/|g' "${file}"
+          rm -f "${file}.bak"
+        done
+      env:
+        VERSION: ${{ steps.update-version.outputs.version }}
+
+    - name: Update schema references in JSON schema files
+      shell: bash -euo pipefail {0}
+      run: |
+        # Find all JSON schema files with schema references and update them
+        find . -name "*.schema.json" -type f -exec grep -l "https://raw.githubusercontent.com/${{ github.repository }}/" {} \; | while read -r file; do
+          echo "Updating schema reference in ${file}"
+          jq --arg version "v${VERSION}" '
+            walk(
+              if type == "string" and test("https://raw.githubusercontent.com/${{ github.repository }}/[^/]+/schema/") then
+                gsub("https://raw.githubusercontent.com/${{ github.repository }}/[^/]+/schema/"; "https://raw.githubusercontent.com/${{ github.repository }}/\($version)/schema/")
+              else
+                .
+              end
+            )
+          ' "${file}" > "${file}.tmp" && mv "${file}.tmp" "${file}"
+        done
+      env:
+        VERSION: ${{ steps.update-version.outputs.version }}
+
+    - name: Verify prepared JSON schema references
+      shell: bash -euo pipefail {0}
+      env:
+        SCHEMA_ORIGIN: https://raw.githubusercontent.com/${{ github.repository }}/
+        VERSION: ${{ steps.update-version.outputs.version }}
+      run: |
+        git ls-files -z '*.schema.json' | while IFS= read -r -d '' file; do
+          if ! jq -e --arg origin "${SCHEMA_ORIGIN}" --arg base "${SCHEMA_ORIGIN}v${VERSION}/schema/" '
+            all(.. | strings | select(startswith($origin) and contains("/schema/")); startswith($base))
+          ' "$file" >/dev/null; then
+            echo "::error file=${file}::Expected repository schema references to use v${VERSION}"
+            exit 1
+          fi
+        done
