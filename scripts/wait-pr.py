@@ -15,13 +15,16 @@ exits:
   0  when it is merged into TARGET-BRANCH; prints "merged"
   1  when it is closed without being merged, or moved to another target branch; prints "closed" or "retargeted BRANCH"
   2  when the timeout expires; prints "timeout"
-  3  when there is activity newer than TIME: a review, a comment or a failed or cancelled check, which prints
-     "activity TIME"; or when the pull request has a merge conflict, which prints "conflict"
+  3  when there is activity newer than TIME: a new or edited review or comment, or a failed or cancelled
+     check, which prints "activity CURSOR"; or when a merge conflict persists, which prints "conflict"
   4  on an error of the script itself, such as wrong arguments or a missing gh
 
-TIME is in the ISO 8601 form GitHub uses, such as 2026-11-25T10:00:00Z. Without --since, the time the pull request was
-created is used, so activity that came before the start counts too. To keep waiting after handling activity, run the
-script again with --since and the time it printed, so that activity that came in meanwhile is not missed.
+TIME is an ISO 8601 timestamp with a timezone, such as 2026-11-25T10:00:00Z. Without --since, the time the pull
+request was created is used. After handling activity through the printed cursor, pass that entire cursor as --since.
+It tracks the latest timestamps and items already reported for PR discussion and checks independently.
+
+A conflict must persist for 15 seconds on the same head and base before it is reported. If GitHub keeps reporting
+UNKNOWN for the same head and base for two minutes, the script reports the unavailable state and exits with 4.
 
 Between the checks, it waits with `gh event listen` and checks right away when a review is submitted, the state of
 the pull request changes, a check suite completes or a merge conflict appears. An event only triggers a check sooner;
@@ -39,7 +42,10 @@ import subprocess
 import sys
 import time
 import traceback
+from datetime import UTC, datetime
+from hashlib import sha256
 from typing import NoReturn, NotRequired, TypedDict, cast, override
+from urllib.parse import urlsplit
 
 # Nothing comes from scripts/lib, such as its decoding of command output: an import that fails would exit with 1, which
 # means closed, before any error can be mapped to EXIT_ERROR.
@@ -53,24 +59,50 @@ EVENTS = ",".join(
 )
 LISTEN_TIMED_OUT = 8
 QUERY_TIMEOUT = 120
+MERGE_UNKNOWN_TIMEOUT = 120
 EXIT_ERROR = 4
 
 
-class Review(TypedDict):
-    """A review of the pull request."""
+TIMELINE_QUERY = """
+query($id: ID!, $endCursor: String) {
+  node(id: $id) {
+    ... on PullRequest {
+      timelineItems(first: 100, after: $endCursor, itemTypes: [ISSUE_COMMENT, PULL_REQUEST_REVIEW]) {
+        pageInfo { hasNextPage endCursor }
+        nodes {
+          ... on IssueComment { id createdAt lastEditedAt }
+          ... on PullRequestReview { id submittedAt lastEditedAt }
+        }
+      }
+    }
+  }
+}
+"""
 
+
+class Item(TypedDict):
+    """A review or comment on the pull request."""
+
+    id: str
     submittedAt: NotRequired[str | None]
+    createdAt: NotRequired[str]
+    lastEditedAt: NotRequired[str | None]
 
 
-class Comment(TypedDict):
-    """A comment on the pull request."""
+class Timeline(TypedDict):
+    """The result of GitHub CLI's paginated GraphQL query."""
 
-    createdAt: NotRequired[str | None]
+    data: dict[str, dict[str, dict[str, list[Item]]]]
 
 
 class Check(TypedDict):
     """A check run or a commit status of the pull request."""
 
+    detailsUrl: NotRequired[str]
+    targetUrl: NotRequired[str]
+    name: NotRequired[str]
+    workflowName: NotRequired[str]
+    context: NotRequired[str]
     conclusion: NotRequired[str | None]
     state: NotRequired[str | None]
     completedAt: NotRequired[str | None]
@@ -86,8 +118,9 @@ class Info(TypedDict):
     baseRefName: str
     createdAt: str
     mergeable: str
-    reviews: NotRequired[list[Review] | None]
-    comments: NotRequired[list[Comment] | None]
+    id: str
+    headRefOid: str
+    baseRefOid: str
     statusCheckRollup: NotRequired[list[Check] | None]
 
 
@@ -102,27 +135,25 @@ class ArgumentParser(argparse.ArgumentParser):
         sys.exit(EXIT_ERROR)
 
 
-def query(pr: str) -> Info | None:
-    """Return the state of the pull request, or None if gh fails.
-
-    The messages of gh, such as hints, are printed only when it fails, to keep the output of a long wait short.
-    """
-    fields = "url,state,baseRefName,createdAt,mergeable,reviews,comments,statusCheckRollup"
+def query(pr: str, command: list[str], deadline: float) -> object:
+    """Decode a successful query within the remaining wait budget."""
+    timeout = min(QUERY_TIMEOUT, deadline - time.monotonic())
+    if timeout <= 0:
+        return None
     try:
-        # gh sets no timeout of its own, so a stalled request would keep the script past its deadline.
         result = subprocess.run(
-            ["gh", "pr", "view", pr, f"--json={fields}"],
+            ["gh", *command],
             check=False,
             capture_output=True,
             encoding="utf-8",
             errors="surrogateescape",
-            timeout=QUERY_TIMEOUT,
+            timeout=timeout,
         )
     except subprocess.TimeoutExpired:
         result = None
     if result is not None and result.returncode == 0:
         try:
-            return cast("Info", json.loads(result.stdout))
+            return json.loads(result.stdout)
         except json.JSONDecodeError:
             pass
     if result is not None:
@@ -131,14 +162,94 @@ def query(pr: str) -> Info | None:
     return None
 
 
-def latest_activity(info: Info) -> str:
-    """Return the time of the latest review, comment or failed or cancelled check, or "" if there is none."""
-    times = [review.get("submittedAt") for review in info.get("reviews") or []]
-    times += [comment.get("createdAt") for comment in info.get("comments") or []]
-    for check in info.get("statusCheckRollup") or []:
-        if (check.get("conclusion") or check.get("state")) in FAILED:
-            times.append(check.get("completedAt") or check.get("startedAt") or check.get("createdAt"))
-    return max((t for t in times if t), default="")
+def timestamp(value: str) -> datetime:
+    """Parse a timezone-aware timestamp and normalize it to UTC."""
+    parsed = datetime.fromisoformat(value)
+    if parsed.tzinfo is None:
+        msg = "timestamp must include a timezone"
+        raise ValueError(msg)
+    return parsed.astimezone(UTC)
+
+
+class Cursor:
+    """Track the latest timestamp and the items already reported at that instant."""
+
+    def __init__(self, value: str) -> None:
+        """Accept either a bare timestamp or a cursor produced by the watcher."""
+        time_part, separator, items = value.partition("/")
+        self.time = timestamp(time_part)
+        self.seen = set(items.split(",")) if separator else None
+
+    def advance(self, activity: list[tuple[datetime, str]]) -> str | None:
+        """Return the next cursor if any item is new."""
+        newest = max((when for when, _ in activity), default=self.time)
+        if newest < self.time or (newest == self.time and self.seen is None):
+            return None
+        ids = {identity for when, identity in activity if when == newest}
+        if newest == self.time:
+            seen = self.seen or set()
+            if ids <= seen:
+                return None
+            ids |= seen
+        return f"{newest.isoformat().replace('+00:00', 'Z')}/{','.join(sorted(ids))}"
+
+
+def discussion_activity(items: list[Item]) -> list[tuple[datetime, str]]:
+    """Use the latest creation or edit timestamp for each submitted item."""
+    activity = []
+    for item in items:
+        created = item.get("submittedAt") or item.get("createdAt")
+        if created:
+            when = max(timestamp(created), timestamp(item.get("lastEditedAt") or created))
+            activity.append((when, item["id"]))
+    return activity
+
+
+def check_activity(checks: list[Check]) -> list[tuple[datetime, str]]:
+    """Use the check run or status fields that gh exposes to distinguish failures."""
+    activity = []
+    counts: dict[tuple[datetime, str], int] = {}
+    for check in checks:
+        when = check.get("completedAt") or check.get("startedAt") or check.get("createdAt")
+        if when and (check.get("conclusion") or check.get("state")) in FAILED:
+            identity = (
+                check.get("workflowName"),
+                check.get("name"),
+                check.get("detailsUrl"),
+                check.get("startedAt"),
+                check.get("context"),
+                check.get("targetUrl"),
+                check.get("createdAt"),
+            )
+            fingerprint = sha256(json.dumps(identity).encode()).hexdigest()
+            # Even identical rows can represent distinct jobs in a matrix.
+            when_at = timestamp(when)
+            key = when_at, fingerprint
+            counts[key] = counts.get(key, 0) + 1
+            activity.append((when_at, f"{fingerprint}-{counts[key]}"))
+    return activity
+
+
+class MergeState:
+    """Allow GitHub time to recompute mergeability for each pair of revisions."""
+
+    def __init__(self) -> None:
+        """Start without an observation."""
+        self.observation: tuple[str, str, str] | None = None
+        self.since = 0.0
+
+    def verdict(self, info: Info, now: float) -> tuple[str, int] | None:
+        """Report a persistent conflict or an unavailable merge state."""
+        state = info["mergeable"]
+        observation = info["headRefOid"], info["baseRefOid"], state
+        if observation != self.observation:
+            self.observation = observation
+            self.since = now
+        if state == "CONFLICTING" and now - self.since >= MIN_INTERVAL:
+            return "conflict", 3
+        if state == "UNKNOWN" and now - self.since >= MERGE_UNKNOWN_TIMEOUT:
+            return "mergeability unknown", EXIT_ERROR
+        return None
 
 
 class Waiter:
@@ -165,7 +276,7 @@ class Waiter:
                     capture_output=True,
                     encoding="utf-8",
                     errors="surrogateescape",
-                    timeout=seconds + 60,
+                    timeout=min(seconds + 60, self.deadline - time.monotonic()),
                 )
             except subprocess.TimeoutExpired:
                 result = None
@@ -181,9 +292,8 @@ class Waiter:
         return True
 
 
-def verdict(info: Info, target: str, since: str) -> tuple[str, int] | None:
-    """Return what to print and the exit status when the wait is over, or None to keep waiting."""
-    activity = latest_activity(info)
+def terminal_verdict(info: Info, target: str) -> tuple[str, int] | None:
+    """Return the result when the pull request is closed, retargeted or merged."""
     base = info["baseRefName"]
     if info["state"] == "CLOSED":
         return "closed", 1
@@ -191,11 +301,59 @@ def verdict(info: Info, target: str, since: str) -> tuple[str, int] | None:
         return f"retargeted {base}", 1
     if info["state"] == "MERGED":
         return "merged", 0
-    if activity > since:
-        return f"activity {activity}", 3
-    if info["mergeable"] == "CONFLICTING":
-        return "conflict", 3
     return None
+
+
+def inspect(info: Info, since: str, deadline: float) -> str | None:
+    """Read discussion and check activity without advancing an unread source."""
+    discussion, separator, checks = since.partition("|")
+    checks = checks if separator else discussion
+    host = urlsplit(info["url"]).netloc
+    pages = cast(
+        "list[Timeline] | None",
+        query(
+            info["url"],
+            [
+                "api",
+                "graphql",
+                "--hostname",
+                host,
+                "--paginate",
+                "--slurp",
+                "-f",
+                f"query={TIMELINE_QUERY}",
+                "-f",
+                f"id={info['id']}",
+            ],
+            deadline,
+        ),
+    )
+    next_discussion = None
+    if pages is not None:
+        items = [item for page in pages for item in page["data"]["node"]["timelineItems"]["nodes"]]
+        next_discussion = Cursor(discussion).advance(discussion_activity(items))
+    next_checks = Cursor(checks).advance(check_activity(info.get("statusCheckRollup") or []))
+    if next_discussion is None and next_checks is None:
+        return None
+    return f"activity {next_discussion or discussion}|{next_checks or checks}"
+
+
+def open_verdict(info: Info, since: str, merge: MergeState, now: float, deadline: float) -> tuple[str, int] | None:
+    """Report activity or mergeability for an open pull request."""
+    if activity := inspect(info, since, deadline):
+        return activity, 3
+    return merge.verdict(info, now)
+
+
+def parse_since(since: str) -> str:
+    """Validate the timestamps in a resume argument."""
+    try:
+        for part in since.split("|", maxsplit=1):
+            Cursor(part)
+    except ValueError as exc:
+        message = "expected ISO 8601 timestamps with a timezone"
+        raise argparse.ArgumentTypeError(message) from exc
+    return since
 
 
 def main() -> int:
@@ -203,23 +361,27 @@ def main() -> int:
     parser = ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("pr", help="number or URL of the pull request")
     parser.add_argument("target", help="branch the pull request must be merged into")
-    parser.add_argument("--since", help="report only activity newer than this time")
+    parser.add_argument("--since", type=parse_since, help="timestamp or activity cursor printed by a previous run")
     parser.add_argument("--timeout", type=int, default=24 * 60 * 60, help="seconds to wait in total")
     args = parser.parse_args()
 
-    waiter = Waiter(time.monotonic() + args.timeout)
+    deadline = time.monotonic() + args.timeout
+    waiter = Waiter(deadline)
     since: str | None = args.since
+    merge = MergeState()
+    fields = "id,url,state,baseRefName,createdAt,headRefOid,baseRefOid,mergeable,statusCheckRollup"
     interval = MIN_INTERVAL
     next_check = time.monotonic()
 
     while True:
         started = time.monotonic()
-        info = query(args.pr)
+        info = cast("Info | None", query(args.pr, ["pr", "view", args.pr, f"--json={fields}"], deadline))
         if info is not None:
+            observed_at = time.monotonic()
             waiter.url = info["url"]
             if since is None:
                 since = info["createdAt"]
-            if over := verdict(info, args.target, since):
+            if over := terminal_verdict(info, args.target) or open_verdict(info, since, merge, observed_at, deadline):
                 message, status = over
                 print(message)
                 return status
@@ -228,7 +390,10 @@ def main() -> int:
         if started >= next_check:
             next_check = time.monotonic() + interval
             interval = min(interval * 2, MAX_INTERVAL)
-        if not waiter.wait(next_check):
+        until = next_check
+        if info is not None and info["mergeable"] in {"CONFLICTING", "UNKNOWN"}:
+            until = min(until, time.monotonic() + MIN_INTERVAL)
+        if not waiter.wait(until):
             print("timeout")
             return 2
 

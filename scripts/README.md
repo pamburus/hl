@@ -161,8 +161,8 @@ Waits until a pull request is merged into a target branch, or until something on
 # Wait for pull request PR to be merged into develop
 ./scripts/wait-pr.py PR develop
 
-# Keep waiting after handling the activity it reported at the printed time
-./scripts/wait-pr.py PR develop --since 2026-11-25T10:00:00Z
+# Keep waiting after handling activity using the whole cursor it printed
+./scripts/wait-pr.py PR develop --since '2026-11-25T10:00:00Z/IC_example|2026-11-25T09:00:00Z'
 ```
 
 It exits with:
@@ -170,10 +170,14 @@ It exits with:
 - 0 when the pull request is merged into the target branch
 - 1 when it is closed without being merged, or moved to another target branch
 - 2 when the timeout expires (`--timeout`, in seconds)
-- 3 when a review, a comment or a failed or cancelled check is newer than `--since`, or than the creation of the pull request when it is not given, and prints the time of that activity; or when the pull request has a merge conflict, and prints `conflict`
-- 4 on an error of the script itself, such as wrong arguments or a missing `gh`
+- 3 when a new or edited review or comment, or a failed or cancelled check, appears after the resume point, and prints `activity CURSOR`. It prints `conflict` if GitHub reports a conflict for the same head and base across observations at least 15 seconds apart
+- 4 on an error such as wrong arguments, a missing `gh`, or GitHub reporting `UNKNOWN` for the same head and base for two minutes
+
+A bare `--since` accepts an ISO 8601 timestamp with a timezone and excludes activity at that instant. A printed cursor tracks discussion and checks separately. Each part identifies the items already seen at its timestamp, so a rerun can report another item with that same timestamp. Quote the cursor when passing it to the shell. Without `--since`, the resume point is the pull request creation time.
 
 Requires uv and an authenticated `gh`.
+
+Run the watcher regression tests with `scripts/test-wait-pr.py`.
 
 ## forward-merge.py and test-forward-merge.py
 
