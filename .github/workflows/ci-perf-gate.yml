@@ -172,16 +172,16 @@ jobs:
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
           # The label is read here rather than from the event, so that re-running the job after adding it takes effect.
-          args=()
+          set --
           labels=$(gh pr view "$PR" --json labels -q '.labels[].name')
           if grep -Fixq perf-regression-accepted <<< "$labels"; then
-            args+=(--report-only)
+            set -- --report-only
             echo 'mode=report-only' >> "$GITHUB_OUTPUT"
           else
             echo 'mode=enforce' >> "$GITHUB_OUTPUT"
           fi
           scripts/perf-gate.py --base "$BASE" --base-cache "target/perf-gate/hl-$BASE" \
-            --hl target/release/hl --markdown perf-gate.md --report-head "$PR_HEAD" "${args[@]}"
+            --hl target/release/hl --markdown perf-gate.md --report-head "$PR_HEAD" "$@"
 
       # Also when the check fails. The token of pull requests from forks cannot comment, so the comment is posted by the
       # perf-gate-report workflow from the uploaded report.
