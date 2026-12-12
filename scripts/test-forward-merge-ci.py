@@ -959,28 +959,41 @@ def check_automatic_pr_reuse(repo: Repo, check: str) -> None:
 
 def check_publish(repo: Repo, publish: str) -> None:
     """Check the order of the attestation and the branch update."""
-    repo.git("switch", "-qC", "candidate", "origin/develop")
+    repo.git("switch", "-qC", BRANCH, "origin/develop")
     repo.commit("advance target again")
     expected_base = repo.rev()
     repo.git("merge", "-q", "--no-ff", "-m", "rebuild forward merge", f"origin/{BRANCH}")
+    candidate = repo.rev()
+    repo.git("switch", "--detach", "origin/stable")
     repo.output.write_text("", encoding="utf-8")
-    repo.bash(
-        publish,
-        PREVIOUS=repo.rev(f"origin/{BRANCH}"),
-        EXPECTED_BASE=expected_base,
-        GITHUB_RUN_ID="10",
-        GITHUB_RUN_ATTEMPT="1",
-        GITHUB_SERVER_URL="https://example.org",
-    )
+    env = {
+        "EXPECTED_BASE": expected_base,
+        "GITHUB_RUN_ID": "10",
+        "GITHUB_RUN_ATTEMPT": "1",
+        "GITHUB_SERVER_URL": "https://example.org",
+    }
+    repo.bash(publish, success=True, PREVIOUS=repo.rev(f"origin/{BRANCH}"), **env)
     require(repo.exists("attested"), 'repo.exists("attested")')
     require(
-        f"head={repo.rev()}" in repo.output.read_text(encoding="utf-8").splitlines(),
-        'f"head={repo.rev()}" in repo.output.read_text(encoding="utf-8").splitlines()',
+        f"head={candidate}" in repo.output.read_text(encoding="utf-8").splitlines(),
+        "attestation must select the merge candidate from the separate checkout",
     )
-    require(repo.remote_head() == repo.rev(), "remote kept the expected fixture commit")
+    require(repo.remote_head() == candidate, "remote must receive the merge candidate")
     repo.git(
         "--git-dir=remote.git", "show-ref", "--verify", "--quiet", "refs/heads/attest/forward-merge-10-1", success=False
     )
+
+    # Rebuilding the same tree and parents can produce a different commit ID.
+    repo.git("switch", BRANCH)
+    repo.git("commit", "-q", "--amend", "-m", "rebuild the same merge")
+    repo.git("switch", "--detach", "origin/stable")
+    repo.output.write_text("", encoding="utf-8")
+    repo.bash(publish, success=True, PREVIOUS=candidate, **env)
+    require(
+        f"head={candidate}" in repo.output.read_text(encoding="utf-8").splitlines(),
+        "equivalent merges must reuse the previously published head",
+    )
+    require(repo.remote_head() == candidate, "equivalent merges must preserve the remote branch tip")
 
 
 def conflicting_release_lines(repo: Repo) -> None:
@@ -1014,7 +1027,10 @@ def check_conflict_publication(repo: Repo) -> None:
     shutil.copy2(ROOT / "scripts/publish-forward-merge-conflict.py", tools)
     helper = tools / "forward-merge.py"
     helper.write_text(
-        '#!/usr/bin/env bash\nif [[ "${SIMULATE_CONFLICT}" == true ]]; then\n'
+        "#!/usr/bin/env bash\nset -euo pipefail\n"
+        '[[ "$(git symbolic-ref --short HEAD)" == "${BRANCH}" ]]\n'
+        '[[ "$(git rev-parse HEAD)" == "$(git rev-parse "origin/${TARGET}")" ]]\n'
+        'if [[ "${SIMULATE_CONFLICT}" == true ]]; then\n'
         "  printf 'error: resolve and add these files:\\n  Cargo.toml\\n' >&2\n  exit 3\nfi\n",
         encoding="utf-8",
     )
@@ -1032,6 +1048,8 @@ def check_conflict_publication(repo: Repo) -> None:
     )
 
     repo.bash(merge, SIMULATE_CONFLICT="true")
+    require(repo.rev() == repo.env["GITHUB_WORKFLOW_SHA"], "the merge must leave the workflow checkout at its revision")
+    require(len(repo.git("worktree", "list").splitlines()) == 1, "the merge worktree must be removed")
     require(repo.output.read_text(encoding="utf-8").splitlines() == ["conflict=true"], "conflicts take the draft route")
     repo.touch("fail-create")
     repo.bash(publish, success=False)
@@ -1069,11 +1087,14 @@ def check_conflict_publication(repo: Repo) -> None:
     check_conflict_ownership(repo, publish, tracking, report)
     check_conflict_refresh(repo, merge, publish, tracking)
     repo.output.write_text("", encoding="utf-8")
+    checkout = repo.rev()
     repo.bash(merge, SIMULATE_CONFLICT="false")
     require(
         repo.output.read_text(encoding="utf-8").splitlines() == ["merged=true"], "clean merges take the usual route"
     )
-    repo.push(BRANCH)
+    require(repo.rev() == checkout, "a clean merge must also preserve the workflow checkout")
+    require(repo.rev(REF) == repo.rev("origin/develop"), "the clean merge must start from the target revision")
+    repo.push(BRANCH, REF)
     pr = workflow_step("forward-merge", "forward-merge", "id", "pr")
     repo.output.write_text("", encoding="utf-8")
     repo.bash(pr, NUMBER="")
