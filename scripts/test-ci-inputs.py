@@ -12,6 +12,7 @@ import sys
 import tempfile
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 from unittest.mock import Mock, patch
 
 import yaml
@@ -215,31 +216,61 @@ def check_performance_docker(builds: Callable[[argparse.Namespace, Path], tuple[
             checkout.assert_not_called()
 
 
-def check_performance_acceptance(repo: Path, base: str, head: str) -> None:
-    """Execute the workflow's comparison step with a simulated regression."""
-    path = GITHUB / "workflows/ci-perf-gate.yml"
-    workflow = yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+def check_performance_routing(workflow: dict[str, Any]) -> None:
+    """Protect the routing and step conditions for reusing a performance verdict."""
     job = workflow["jobs"]["perf-gate"]
     trigger = workflow["on"]["pull_request"]
-    gate = job["env"]["EVALUATE"]
+    gate = " ".join(job["env"]["EVALUATE"].split())
+    expected_gate = (
+        "${{ github.event_name == 'push' || "
+        'contains(fromJSON(\'["opened","reopened","synchronize"]\'), github.event.action) || '
+        "(github.event.action == 'edited' && github.event.changes.base.ref.from != '') || "
+        "((github.event.action == 'labeled' || github.event.action == 'unlabeled') && "
+        "github.event.pull_request.state == 'open' && github.event.label.name == 'perf-regression-accepted') }}"
+    )
     if (
         trigger["branches"] != ["master", "develop", "stable", "release/*"]
         or "branches-ignore" in trigger
         or set(trigger["types"]) != {"opened", "reopened", "synchronize", "edited", "labeled", "unlabeled"}
         or "if" in job
         or "strategy" in job
-        or "github.event.action == 'edited' && github.event.changes.base.ref.from != ''" not in gate
-        or (
-            "(github.event.action == 'labeled' || github.event.action == 'unlabeled') && "
-            "github.event.pull_request.state == 'open' && github.event.label.name == 'perf-regression-accepted'"
-            not in gate
-        )
+        or gate != expected_gate
         or job["name"] != "Performance / Gate"
         or "github.event_name == 'pull_request'" not in job["concurrency"]["group"]
         or "github.event.pull_request.base.sha" not in job["concurrency"]["group"]
     ):
         msg = "The performance gate must keep its name and preserve the verdict for unrelated release PR updates"
         raise AssertionError(msg)
+    special_conditions = {
+        "verdict": "env.EVALUATE == 'false' && github.run_attempt == 1",
+        "Report instruction counts": (
+            "!cancelled() && github.event_name == 'pull_request' && hashFiles('perf-gate.md') != ''"
+        ),
+        "Upload instruction count report": "!cancelled() && hashFiles('perf-gate-report/pr') != ''",
+    }
+    for step in job["steps"]:
+        condition = " ".join(step.get("if", "").split()).removeprefix("${{ ").removesuffix(" }}")
+        expected_condition = special_conditions.pop(step.get("id", step["name"]), None)
+        if expected_condition is not None:
+            if condition != expected_condition:
+                msg = f"{step['name']} must use the condition {expected_condition}"
+                raise AssertionError(msg)
+            continue
+        guards = condition.split(" && ")
+        if "steps.verdict.outputs.reuse != 'true'" not in guards or "||" in condition:
+            msg = f"Reusing a performance verdict must skip {step['name']}"
+            raise AssertionError(msg)
+    if special_conditions:
+        msg = f"Missing performance gate steps: {', '.join(special_conditions)}"
+        raise AssertionError(msg)
+
+
+def check_performance_acceptance(repo: Path, base: str, head: str) -> None:
+    """Execute the workflow's comparison step with a simulated regression."""
+    path = GITHUB / "workflows/ci-perf-gate.yml"
+    workflow = yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    check_performance_routing(workflow)
+    job = workflow["jobs"]["perf-gate"]
     compare = next(step for step in job["steps"] if step.get("id") == "compare")
     if compare["env"]["BASE"] != "${{ steps.base.outputs.sha }}":
         msg = "The performance comparison must use the base SHA selected by the workflow"
