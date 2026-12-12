@@ -65,7 +65,7 @@ def check_review_triggers() -> None:
     require(ci["on"]["pull_request"] == {}, "basic CI must run on PRs to all branches with the default events")
     other = ci["jobs"]["other"]
     require(
-        other.get("if") == "${{ !cancelled() }}" and other.get("needs") == "changes",
+        other.get("if") == "${{ !cancelled() }}" and not other.get("needs"),
         "Test / Other must run independently of release-only jobs",
     )
     pull_request = approval["on"]["pull_request"]
@@ -122,32 +122,38 @@ def check_release_ci_dispatch() -> None:
     performance = yaml.load((workflows / "ci-perf-gate.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
     performance_events = set(performance["on"]["pull_request"]["types"])
     require(
-        performance_events == {"opened", "reopened", "synchronize", "labeled", "unlabeled"},
-        "the performance gate must observe the default PR events and both label changes",
+        performance_events == {"opened", "reopened", "synchronize", "labeled", "unlabeled", "edited"},
+        "the performance gate must observe default PR events, acceptance-label changes and retargets",
     )
     gate = performance["jobs"]["perf-gate"]
-    run_gate = (
-        "(github.event.action != 'labeled' && github.event.action != 'unlabeled') || "
-        "(github.event.pull_request.state == 'open' && github.event.label.name == 'perf-regression-accepted')"
-    )
     require(
-        gate["if"] == f"!cancelled() && ({run_gate})",
-        "only acceptance-label updates on an open PR can rerun the gate",
+        "if" not in gate and "strategy" not in gate and gate["name"] == "Performance / Gate",
+        "always publish the fixed-name gate job",
     )
+    events_to_evaluate = """
+        contains(fromJSON('["opened","reopened","synchronize"]'), github.event.action) ||
+        (github.event.action == 'edited' && github.event.changes.base.ref.from != '') ||
+        ((github.event.action == 'labeled' || github.event.action == 'unlabeled') &&
+        github.event.pull_request.state == 'open' && github.event.label.name == 'perf-regression-accepted')
+    """
+    event_filter = " ".join(events_to_evaluate.split())
     require(
-        gate["name"] == f"${{{{ ({run_gate}) && 'Performance / Gate' || 'Performance / Label change ignored' }}}}",
-        "a skipped label event must have a different check name from Performance / Gate",
+        gate["env"]["EVALUATE"] == "${{ github.event_name == 'push' || " + event_filter + " }}"
+        and next(step for step in gate["steps"] if step.get("id") == "verdict")["if"]
+        == "env.EVALUATE == 'false' && github.run_attempt == 1",
+        "eligible events and explicit reruns must evaluate, while unrelated events can reuse a verdict",
     )
     require(
         "concurrency" not in performance
         and gate["concurrency"]
         == {
-            "group": "${{ github.event_name == 'pull_request' "
-            "&& format('perf-gate-pr-{0}-{1}', github.event.pull_request.number, github.event.pull_request.head.sha) "
-            "|| format('perf-gate-push-{0}', github.run_id) }}",
+            "group": "${{ github.event_name == 'pull_request' && (" + event_filter + ") "
+            "&& format('perf-gate-pr-{0}-{1}-{2}', github.event.pull_request.number, "
+            "github.event.pull_request.head.sha, github.event.pull_request.base.sha) "
+            "|| format('perf-gate-run-{0}', github.run_id) }}",
             "cancel-in-progress": "true",
         },
-        "only a newer gate job for the same PR head can cancel its running gate",
+        "only a gate job for the same PR evaluation can cancel a running gate",
     )
     require(
         reporter["on"]["workflow_run"] == {"workflows": ["CI"], "types": ["completed"]},
@@ -173,41 +179,59 @@ def check_coverage_routing() -> None:
     platform = jobs["coverage-platform"]
     aggregate = jobs["coverage"]
     steps = {step["name"]: step for step in aggregate["steps"]}
-    skipped = "contains(fromJSON(needs.changes.outputs.skipped || '[]'), 'coverage')"
-    same_repo = "github.event.pull_request.head.repo.full_name == github.repository"
-    fork = same_repo.replace(" == ", " != ")
-    run_coverage = f"!{skipped} || {fork}"
+    platform_steps = {step["name"]: step for step in platform["steps"]}
+    same_repo_pr = (
+        "github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository"
+    )
+    require(platform_steps["Detect changed inputs"]["if"] == same_repo_pr, "forks must generate coverage")
+    require(
+        platform_steps["Generate code coverage"]["if"] == "${{ steps.inputs.outputs.changed-coverage != 'false' }}",
+        "coverage must run unless detection confirms its inputs are unchanged",
+    )
+    require(
+        steps["Upload coverage to codecov.io"]["if"] == "steps.results.outputs.unchanged == 'false'",
+        "only complete coverage reports can take the regular upload path",
+    )
     empty_upload = steps["Notify Codecov that coverage inputs are unchanged"]
     require(
-        all(step.get("if") == run_coverage for step in platform["steps"]),
-        "each platform must generate coverage for affected inputs or fork pull requests",
+        empty_upload["if"] == "steps.results.outputs.unchanged == 'true'"
+        and empty_upload["with"]["run_command"] == "empty-upload",
+        "a confirmed unchanged result must use an empty upload",
     )
-    for name in (
-        "Check coverage of all platforms",
-        "Download coverage reports",
-        "Check coverage reports",
-        "Upload coverage to codecov.io",
-    ):
-        require(steps[name].get("if") == run_coverage, f"{name} must run whenever platform coverage runs")
-    require(
-        empty_upload.get("if") == f"{skipped} && {same_repo}" and empty_upload["with"]["run_command"] == "empty-upload",
-        "only a same-repository PR with unchanged coverage inputs can take the empty upload path",
-    )
+    result_check = steps["Check coverage results"]
+    require(result_check["env"]["ALLOW_EMPTY"] == f"${{{{ {same_repo_pr} }}}}", "forks must supply coverage reports")
+    check_coverage_results(result_check["run"])
 
-    with tempfile.TemporaryDirectory() as work:
-        root = Path(work)
-        reports = root / "target/coverage-reports"
-        check = steps["Check coverage reports"]["run"]
-        for name in ("Linux", "macOS"):
-            report = reports / f"coverage-{name}/lcov.info"
-            report.parent.mkdir(parents=True)
-            report.write_text("TN:\n", encoding="utf-8")
-        error = run("bash", "-euo", "pipefail", cwd=root, stdin=check, success=False)
-        require("coverage report of Windows is missing" in error, "the aggregate must reject missing Windows coverage")
-        windows = reports / "coverage-Windows/lcov.info"
-        windows.parent.mkdir()
-        windows.write_text("TN:\n", encoding="utf-8")
-        run("bash", "-euo", "pipefail", cwd=root, stdin=check)
+
+def check_coverage_results(script: str) -> None:
+    """Exercise the aggregate step with the artifacts it downloads."""
+    report = "lcov.info"
+    marker = "coverage-unchanged"
+    contents = {report: "TN:\n", marker: "Coverage inputs are unchanged\n"}
+    cases = (
+        ("changed inputs", "true", (report, report, report), "false"),
+        ("unchanged inputs", "true", (marker, marker, marker), "true"),
+        ("mixed results", "true", (report, marker, report), "true"),
+        ("fork reports", "false", (report, report, report), "false"),
+        ("fork marker", "false", (report, report, marker), None),
+        ("missing Windows result", "true", (report, report, None), None),
+    )
+    for case, allow_empty, artifacts, unchanged in cases:
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            output = root / "output"
+            env = {**os.environ, "REPORTS": str(root), "ALLOW_EMPTY": allow_empty, "GITHUB_OUTPUT": str(output)}
+            for name, artifact in zip(("Linux", "macOS", "Windows"), artifacts, strict=True):
+                if artifact is not None:
+                    result = root / f"coverage-{name}" / artifact
+                    result.parent.mkdir()
+                    result.write_text(contents[artifact], encoding="utf-8")
+            message = run("bash", "-euo", "pipefail", cwd=root, env=env, stdin=script, success=unchanged is not None)
+            if unchanged is None:
+                require("coverage result for Windows is missing" in message, f"{case}: expected a missing result")
+                require(not output.exists(), f"{case}: rejected artifacts must not select an upload")
+            else:
+                require(output.read_text(encoding="utf-8") == f"unchanged={unchanged}\n", f"{case}: wrong upload")
 
 
 def workflow_step(workflow: str, job: str, selector: str, value: str) -> str:
@@ -216,6 +240,64 @@ def workflow_step(workflow: str, job: str, selector: str, value: str) -> str:
     steps = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"][job]["steps"]
     script: str = next(step["run"] for step in steps if step.get(selector) == value)
     return script
+
+
+def check_performance_verdict_reuse() -> None:
+    """Run the metadata update step with past passing, failing, and unavailable verdicts."""
+    reuse = workflow_step("ci-perf-gate", "perf-gate", "id", "verdict")
+    stub = """
+function gh {
+    case "$2" in
+      */workflows/*)
+        printf '{"workflow_runs":[{"id":400,"run_number":4,"status":"in_progress"},%s,%s,%s]}\\n' \
+          '{"id":300,"run_number":3,"status":"'"$PREVIOUS_STATUS"'"}' \
+          '{"id":200,"run_number":2,"status":"completed"}' \
+          '{"id":100,"run_number":1,"status":"completed"}' ;;
+      */runs/300/jobs)
+        printf '{"jobs":[{"name":"Performance / Gate","conclusion":"%s","steps":[%s]}]}\\n' \
+          "$PREVIOUS_VERDICT" "$PREVIOUS_STEP" ;;
+      */runs/200/jobs)
+        printf '{"jobs":[{"name":"Performance / Gate","conclusion":"%s","steps":[%s]}]}\\n' \
+          "$VERDICT" '{"name":"test verdict","conclusion":"success"}' ;;
+      */runs/100/jobs)
+        printf '{"jobs":[{"name":"Performance / Gate","conclusion":"success","steps":[%s]}]}\\n' \
+          '{"name":"different verdict","conclusion":"success"}' ;;
+      *) return 2 ;;
+    esac | jq -r "$4"
+}
+"""
+    with tempfile.TemporaryDirectory() as directory:
+        output = Path(directory) / "output"
+        copied = {"name": "test verdict", "conclusion": "skipped"}
+        wrong_scope = {"name": "different verdict", "conclusion": "success"}
+        for previous_status, previous_verdict, previous_step, verdict, expected_status, expected_output in (
+            ("completed", "failure", copied, "success", 0, "reuse=true\n"),
+            ("completed", "success", wrong_scope, "failure", 1, "reuse=true\n"),
+            ("completed", "failure", copied, "cancelled", 0, ""),
+            ("queued", "failure", copied, "success", 0, ""),
+        ):
+            output.write_text("", encoding="utf-8")
+            result = subprocess.run(
+                ["bash", "-euo", "pipefail", "-c", stub + reuse],
+                env=isolated_env()
+                | {
+                    "GITHUB_OUTPUT": str(output),
+                    "GITHUB_REPOSITORY": "owner/test",
+                    "GITHUB_RUN_NUMBER": "4",
+                    "PREVIOUS_STATUS": previous_status,
+                    "PREVIOUS_STEP": json.dumps(previous_step),
+                    "PREVIOUS_VERDICT": previous_verdict,
+                    "PR_HEAD": "head",
+                    "VERDICT": verdict,
+                    "VERDICT_KEY": "test verdict",
+                },
+                capture_output=True,
+                check=False,
+            )
+            require(
+                (result.returncode, output.read_text(encoding="utf-8")) == (expected_status, expected_output),
+                f"unexpected disposition when the previous performance verdict is {verdict!r}",
+            )
 
 
 class Repo:
@@ -349,19 +431,77 @@ def check_performance_reports(repo: Repo) -> None:
         else:
             repo.write("gate-labels.json", ["Perf-Regression-Accepted"] if mode == "report-only" else [])
             repo.output.write_text("", encoding="utf-8")
-            repo.bash(compare, success=mode == "report-only", PR="1")
+            repo.bash(compare, success=mode == "report-only", PR="1", BASE="base", PR_HEAD=head)
             output = repo.output.read_text(encoding="utf-8").strip()
             require(output == f"mode={mode}", "the comparison must publish the evaluated mode")
             args = (repo.path / "compare-args").read_text(encoding="utf-8").splitlines()
             require(
                 ("--report-only" in args) == (mode == "report-only"), "the mode must match the comparison arguments"
             )
-            repo.bash(stage, PR="1", MODE=output.removeprefix("mode="), GITHUB_STEP_SUMMARY=str(summary))
+            repo.bash(stage, PR="1", BASE="base", MODE=output.removeprefix("mode="), GITHUB_STEP_SUMMARY=str(summary))
+            require(
+                (artifact / "base").read_text(encoding="utf-8").strip() == "base",
+                "a current producer must record the evaluated base",
+            )
         comment.unlink(missing_ok=True)
-        repo.write("live-pr.json", {"head": {"sha": live_head}, "labels": [{"name": label} for label in labels]})
-        repo.bash(post, RUN_ID="1", HEAD_SHA=head, DIR=str(artifact))
+        repo.write(
+            "live-pr.json",
+            {
+                "head": {"sha": live_head, "repo": {"full_name": "owner/test"}, "ref": "topic"},
+                "base": {"sha": "base"},
+                "labels": [{"name": label} for label in labels],
+            },
+        )
+        repo.bash(
+            post,
+            RUN_ID="1",
+            HEAD_SHA=head,
+            HEAD_REPO="owner/test",
+            HEAD_OWNER="owner",
+            HEAD_BRANCH="topic",
+            RUN_PRS="1",
+            RUN_CREATED="2026-01-01T00:00:00Z",
+            DIR=str(artifact),
+        )
         require(comment.exists() == publishes, f"unexpected comment update for {mode=}, {labels=}, {live_head=}")
         shutil.rmtree(artifact)
+
+
+def check_performance_report_targets(repo: Repo) -> None:
+    """Tie a report to a unique PR that existed when the run started."""
+    post = workflow_step("perf-gate-report", "report", "name", "Post the report")
+    artifact = repo.path / "perf-gate-report"
+    artifact.mkdir()
+    (artifact / "pr").write_text("1\n", encoding="utf-8")
+    (artifact / "base").write_text("base\n", encoding="utf-8")
+    comment = repo.path / "report-posted"
+    head_sha = "1" * 40
+    head = {"sha": head_sha, "repo": {"full_name": "fork/test"}, "ref": "topic"}
+    match = {"number": 1, "head": head, "created_at": "2025-12-01T00:00:00Z"}
+    cases: tuple[tuple[str, str, list[dict[str, object]], bool], ...] = (
+        ("1", "retargeted", [], False),
+        ("2", "base", [], False),
+        ("1,2", "base", [], False),
+        ("", "base", [match], True),
+        ("", "base", [match, dict(match, number=2)], False),
+        ("", "base", [dict(match, created_at="2026-02-01T00:00:00Z")], False),
+    )
+    for associated, live_base, matches, publishes in cases:
+        comment.unlink(missing_ok=True)
+        repo.write("live-pr.json", {"head": head, "base": {"sha": live_base}, "labels": []})
+        repo.write("matching-prs.json", matches)
+        repo.bash(
+            post,
+            RUN_ID="1",
+            HEAD_SHA=head_sha,
+            HEAD_REPO="fork/test",
+            HEAD_OWNER="fork",
+            HEAD_BRANCH="topic",
+            RUN_PRS=associated,
+            RUN_CREATED="2026-01-01T00:00:00Z",
+            DIR=str(artifact),
+        )
+        require(comment.exists() == publishes, f"unexpected comment update for {associated=}, {live_base=}, {matches=}")
 
 
 def mock_performance_report(args: list[str]) -> None:
@@ -371,6 +511,18 @@ def mock_performance_report(args: list[str]) -> None:
             print("\n".join(json.loads(Path("gate-labels.json").read_text(encoding="utf-8"))))
         case ["run", "download", "1", "--repo", "owner/test", "--name", "perf-gate-report", "--dir", _]:
             pass
+        case [
+            "api",
+            "--paginate",
+            "--method",
+            "GET",
+            "repos/owner/test/pulls",
+            "-f",
+            "state=all",
+            "-f",
+            "head=fork:topic",
+        ]:
+            print(Path("matching-prs.json").read_text(encoding="utf-8"))
         case ["api", "repos/owner/test/pulls/1"]:
             print(Path("live-pr.json").read_text(encoding="utf-8"))
         case ["api", "--paginate", "repos/owner/test/issues/1/comments", "-q", _]:
@@ -391,6 +543,8 @@ def mock_review(args: list[str]) -> None:
                 print("[[]]")
         case ["api", "--paginate", "--slurp", endpoint] if endpoint.endswith("/pulls/1/reviews"):
             print(Path("reviews.json").read_text(encoding="utf-8"))
+        case ["api", "--paginate", "--slurp", "repos/owner/test/collaborators?affiliation=direct&permission=push"]:
+            print(Path("collaborators.json").read_text(encoding="utf-8"))
         case ["api", "repos/owner/test/pulls/1", "--jq", expression]:
             print(run("jq", expression, "live-pr.json", cwd=Path.cwd()))
         case ["api", endpoint] if "/commits/" in endpoint:
@@ -805,28 +959,41 @@ def check_automatic_pr_reuse(repo: Repo, check: str) -> None:
 
 def check_publish(repo: Repo, publish: str) -> None:
     """Check the order of the attestation and the branch update."""
-    repo.git("switch", "-qC", "candidate", "origin/develop")
+    repo.git("switch", "-qC", BRANCH, "origin/develop")
     repo.commit("advance target again")
     expected_base = repo.rev()
     repo.git("merge", "-q", "--no-ff", "-m", "rebuild forward merge", f"origin/{BRANCH}")
+    candidate = repo.rev()
+    repo.git("switch", "--detach", "origin/stable")
     repo.output.write_text("", encoding="utf-8")
-    repo.bash(
-        publish,
-        PREVIOUS=repo.rev(f"origin/{BRANCH}"),
-        EXPECTED_BASE=expected_base,
-        GITHUB_RUN_ID="10",
-        GITHUB_RUN_ATTEMPT="1",
-        GITHUB_SERVER_URL="https://example.org",
-    )
+    env = {
+        "EXPECTED_BASE": expected_base,
+        "GITHUB_RUN_ID": "10",
+        "GITHUB_RUN_ATTEMPT": "1",
+        "GITHUB_SERVER_URL": "https://example.org",
+    }
+    repo.bash(publish, success=True, PREVIOUS=repo.rev(f"origin/{BRANCH}"), **env)
     require(repo.exists("attested"), 'repo.exists("attested")')
     require(
-        f"head={repo.rev()}" in repo.output.read_text(encoding="utf-8").splitlines(),
-        'f"head={repo.rev()}" in repo.output.read_text(encoding="utf-8").splitlines()',
+        f"head={candidate}" in repo.output.read_text(encoding="utf-8").splitlines(),
+        "attestation must select the merge candidate from the separate checkout",
     )
-    require(repo.remote_head() == repo.rev(), "remote kept the expected fixture commit")
+    require(repo.remote_head() == candidate, "remote must receive the merge candidate")
     repo.git(
         "--git-dir=remote.git", "show-ref", "--verify", "--quiet", "refs/heads/attest/forward-merge-10-1", success=False
     )
+
+    # Rebuilding the same tree and parents can produce a different commit ID.
+    repo.git("switch", BRANCH)
+    repo.git("commit", "-q", "--amend", "-m", "rebuild the same merge")
+    repo.git("switch", "--detach", "origin/stable")
+    repo.output.write_text("", encoding="utf-8")
+    repo.bash(publish, success=True, PREVIOUS=candidate, **env)
+    require(
+        f"head={candidate}" in repo.output.read_text(encoding="utf-8").splitlines(),
+        "equivalent merges must reuse the previously published head",
+    )
+    require(repo.remote_head() == candidate, "equivalent merges must preserve the remote branch tip")
 
 
 def conflicting_release_lines(repo: Repo) -> None:
@@ -860,7 +1027,10 @@ def check_conflict_publication(repo: Repo) -> None:
     shutil.copy2(ROOT / "scripts/publish-forward-merge-conflict.py", tools)
     helper = tools / "forward-merge.py"
     helper.write_text(
-        '#!/usr/bin/env bash\nif [[ "${SIMULATE_CONFLICT}" == true ]]; then\n'
+        "#!/usr/bin/env bash\nset -euo pipefail\n"
+        '[[ "$(git symbolic-ref --short HEAD)" == "${BRANCH}" ]]\n'
+        '[[ "$(git rev-parse HEAD)" == "$(git rev-parse "origin/${TARGET}")" ]]\n'
+        'if [[ "${SIMULATE_CONFLICT}" == true ]]; then\n'
         "  printf 'error: resolve and add these files:\\n  Cargo.toml\\n' >&2\n  exit 3\nfi\n",
         encoding="utf-8",
     )
@@ -878,6 +1048,8 @@ def check_conflict_publication(repo: Repo) -> None:
     )
 
     repo.bash(merge, SIMULATE_CONFLICT="true")
+    require(repo.rev() == repo.env["GITHUB_WORKFLOW_SHA"], "the merge must leave the workflow checkout at its revision")
+    require(len(repo.git("worktree", "list").splitlines()) == 1, "the merge worktree must be removed")
     require(repo.output.read_text(encoding="utf-8").splitlines() == ["conflict=true"], "conflicts take the draft route")
     repo.touch("fail-create")
     repo.bash(publish, success=False)
@@ -915,11 +1087,14 @@ def check_conflict_publication(repo: Repo) -> None:
     check_conflict_ownership(repo, publish, tracking, report)
     check_conflict_refresh(repo, merge, publish, tracking)
     repo.output.write_text("", encoding="utf-8")
+    checkout = repo.rev()
     repo.bash(merge, SIMULATE_CONFLICT="false")
     require(
         repo.output.read_text(encoding="utf-8").splitlines() == ["merged=true"], "clean merges take the usual route"
     )
-    repo.push(BRANCH)
+    require(repo.rev() == checkout, "a clean merge must also preserve the workflow checkout")
+    require(repo.rev(REF) == repo.rev("origin/develop"), "the clean merge must start from the target revision")
+    repo.push(BRANCH, REF)
     pr = workflow_step("forward-merge", "forward-merge", "id", "pr")
     repo.output.write_text("", encoding="utf-8")
     repo.bash(pr, NUMBER="")
@@ -1134,7 +1309,11 @@ def event(repo: Repo, head: str, base: str, branch: str, *, bot: bool = False, f
                 "number": 1,
                 "author_association": "OWNER",
                 "head": {"sha": head, "ref": branch, "repo": {"full_name": "fork/test" if fork else "owner/test"}},
-                "base": {"sha": base, "ref": "develop"},
+                "base": {
+                    "sha": base,
+                    "ref": "develop",
+                    "repo": {"owner": {"id": 123, "type": "User"}},
+                },
                 "user": {
                     "id": 234988995 if bot else 123,
                     "login": "missionis[bot]" if bot else "maintainer",
@@ -1181,6 +1360,13 @@ def review(repo: Repo, head: str, state: str = "APPROVED", user_type: str = "Use
     )
 
 
+def write_collaborators(repo: Repo, *ids: int) -> None:
+    """Return each writer on a separate page."""
+    repo.write(
+        "collaborators.json", [[{"id": user_id, "type": "User", "permissions": {"push": True}}] for user_id in ids]
+    )
+
+
 def check_review_policy(repo: Repo, approval_step: str) -> None:
     """Check the attestation, reviewer permissions, dismissal, and stable ancestry policy."""
     scripts = ROOT / "build/ci"
@@ -1204,6 +1390,7 @@ def check_review_policy(repo: Repo, approval_step: str) -> None:
     event(repo, edited, base, "merge/manual-stable-into-develop/conflict")
     repo.bash(verified, success=False)
     repo.write("reviews.json", [[]])
+    write_collaborators(repo, 123, 456)
     repo.bash(policy, success=False)
     review(repo, head)
     repo.bash(policy, success=False)
@@ -1273,7 +1460,56 @@ def check_protected_checkout(repo: Repo, approval_step: str, scripts: Path) -> N
     review(repo, manual, "DISMISSED")
     repo.bash(approval_step, success=False)
 
+    check_sole_maintainer_approval(repo, approval_step, develop, older_stable, manual)
     check_conflict_approval(repo, approval_step, develop, older_stable, manual)
+
+
+def check_sole_maintainer_approval(repo: Repo, approval_step: str, base: str, stable: str, head: str) -> None:
+    """Only a signed merge by the sole maintainer can land without a review."""
+    branch = "merge/manual-stable-into-develop/conflict"
+    event(repo, head, base, branch)
+    repo.write("reviews.json", [[]])
+    repo.write("live-pr.json", {"auto_merge": None})
+    repo.write("resolution-head.json", head)
+    author = {"id": 123, "type": "User", "permissions": {"push": True}}
+    reviewer = {**author, "id": 456}
+    resolution = {
+        "commit": {"verification": {"verified": True}},
+        "committer": author,
+    }
+    repo.write("resolution.json", resolution)
+    write_collaborators(repo, 123, 456)
+    failure = repo.bash(approval_step, success=False)
+    require("A second person" in failure, "a reviewer on a later page must count")
+    review(repo, head)
+    repo.bash(approval_step)
+    repo.write("reviews.json", [[]])
+    repo.write("collaborators.json", [[]])
+    repo.bash(approval_step, success=False)
+
+    repo.write("collaborators.json", [[author, {**reviewer, "type": "Bot"}]])
+    repo.bash(approval_step)
+    event(repo, head, base, "resolve/stable-conflict")
+    repo.bash(approval_step)
+    event_data = json.loads((repo.path / "event.json").read_text(encoding="utf-8"))
+    event_data["pull_request"]["base"]["repo"]["owner"]["type"] = "Organization"
+    repo.write("event.json", event_data)
+    failure = repo.bash(approval_step, success=False)
+    require("A second person" in failure, "the exception must be limited to personal repositories")
+    event(repo, head, base, branch)
+    repo.write("resolution.json", {**resolution, "committer": reviewer})
+    repo.bash(approval_step, success=False)
+    repo.write("resolution.json", {**resolution, "commit": {"verification": {"verified": False}}})
+    repo.bash(approval_step, success=False)
+    repo.write("resolution.json", resolution)
+
+    repo.write("live-pr.json", {"auto_merge": {"merge_method": "merge"}})
+    repo.bash(approval_step, success=False)
+    repo.write("live-pr.json", {"auto_merge": None})
+    event(repo, stable, base, branch)
+    repo.bash(approval_step, success=False)
+    event(repo, head, base, branch, fork=True)
+    repo.bash(approval_step, success=False)
 
 
 def check_conflict_approval(repo: Repo, approval_step: str, base: str, stable: str, head: str) -> None:
@@ -1423,9 +1659,12 @@ def main() -> None:
     """Run the generator scenarios and the tests of the live workflow steps."""
     check_review_triggers()
     check_release_ci_dispatch()
+    check_performance_verdict_reuse()
     check_coverage_routing()
     with tempfile.TemporaryDirectory() as scratch:
-        check_performance_reports(Repo(Path(scratch).resolve(), "performance-report"))
+        repo = Repo(Path(scratch).resolve(), "performance-report")
+        check_performance_reports(repo)
+        check_performance_report_targets(repo)
     print("Running forward-merge repository scenarios", flush=True)
     result = subprocess.run(
         [str(ROOT / "scripts/test-forward-merge.py")], cwd=ROOT, capture_output=True, text=True, check=False

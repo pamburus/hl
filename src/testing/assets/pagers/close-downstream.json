@@ -1,0 +1,12 @@
+{
+  "pager": {
+    "candidates": [{ "profile": "test-pager" }],
+    "profiles": [
+      {
+        "name": "test-pager",
+        "command": "",
+        "modes": { "follow": { "enabled": true } }
+      }
+    ]
+  }
+}

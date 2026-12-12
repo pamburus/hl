@@ -15,7 +15,8 @@ A release line is `develop`, `stable` or a `release/*` branch.
 Choose the target branch by the kind of change.
 
 * **Product changes.** Make fixes for released behavior on the oldest supported line that needs them, usually `stable`, so that they reach users in the next patch release. Target `develop` with other product changes.
-* **Tooling and development guidelines.** Target `develop` when the change brings no value to `stable` or depends on product changes in `develop`. Examples include the performance gate, stress tests, benchmark comparison, and per-platform coverage, which relies on integration tests in `develop`. Target `stable` with all other tooling and development guideline changes. The forward merge carries them to `develop`.
+* **Tooling and development guidelines.** Target `develop` when the change brings no value to `stable` or depends on product changes in `develop`. Examples include stress tests, benchmark comparison, and per-platform coverage, which relies on integration tests in `develop`. Target `stable` with all other tooling and development guideline changes. The forward merge carries them to `develop`.
+* **Performance gate.** Run `Performance / Gate` on pull requests to `stable` and `develop`, comparing each with the base used for its merge commit. Require this check in the Stable ruleset once it has reported reliably on `stable` pull requests.
 * **Dependency updates.** Use these rules for product and tooling dependencies. An update confined to tooling that belongs on `develop` goes to `develop`.
   * Target `stable` with Cargo updates that keep hl changes within patch release scope and preserve its minimum supported Rust version. Automated updates fit the existing manifest requirements and pins. Routine lockfile maintenance accepts patch updates to direct crates and can include compatible transitive minors. Targeted automatic security fixes stay within the affected crate’s patch line. A maintainer can open a pull request to move a dependency outside its current requirement or pin. Explain why the change belongs in the patch release and verify it with the normal CI checks.
   * Target `stable` with GitHub Actions and Nix flake updates that apply to that branch.
@@ -81,7 +82,9 @@ If the lease fails, fetch and inspect the new tip before trying again. Preserve 
 
 ### Other manual forward merges
 
-Maintainer-authored PRs that bring in history from `stable` require approval of the current head from another person with write access, regardless of the branch name.
+Maintainer-authored PRs that bring in history from `stable` require approval of the current head from another person with write access, regardless of the branch name, except for the sole-owner case below.
+
+When the PR author owns the repository through a personal account and is the only person with write access, open the PR from a branch in this repository and leave auto-merge disabled. Push a merge commit with one parent from each release line, signed by the PR author with a signature GitHub verifies. Once `PR / Approve` and the required technical checks pass, use **Create a merge commit**.
 
 If a person pushes to the reserved branch, the `PR / Approve` check blocks the updated bot PR without an attestation for that head. The workflow disarms and closes the bot PR when it detects an unattested head with work missing from the release lines, preserving the branch. Recover the work on a manual branch. If there is no conflict draft, open a maintainer-authored PR from `merge/manual-stable-into-develop/<name>`. If `develop` has moved, rebuild from its current head and reapply the resolutions. Once the work is safely on the manual branch, remove the reserved branch with a lease so automation can resume.
 

@@ -15,6 +15,17 @@ Follow the contributor rules on [responsibility for automated contributions](CON
   - If only another linter has such a rule, add that linter in a separate pull request, or file a follow-up issue for it, as described in [Unrelated Issues](CONTRIBUTING.md#unrelated-issues), instead of adding it in the current change.
   - If no rule can catch the problem, continue without one, and say so in your report to the user.
 
+### Pull Request Follow-up
+
+As soon as you open a pull request, monitor its CI results and feedback from CodeRabbit and other review bots.
+
+- Before making any changes to a regular pull request branch, fetch the latest remote target branch and rebase the pull request branch onto it. Follow the [merge workflow](docs/guidelines/commits.md#how-pull-requests-land) for pull requests that must land as merge commits. Preserve their merge history, including merge commits that resolve forward-merge conflicts.
+- Fix valid findings introduced by the pull request in that same pull request. Reply in the original review thread with what changed. If a finding does not apply, explain why in the thread. For a valid pre-existing finding, find or file an issue and link it in the thread.
+- A minor CodeRabbit finding that does no harm to the product may be deferred if fixing it would require significant changes and risk additional review rounds on an already complicated pull request. Track the finding in a follow-up issue and reply in the original thread with the issue link and the reason for deferring.
+- Before pushing updates, resolve every CodeRabbit thread you have addressed, including findings fixed in the pending update, declined with an explanation, or tracked in a linked issue.
+- For each CI failure, check whether it reproduces on the pull request's base branch. Fix failures introduced by the pull request in the same pull request. If a new test exposes a pre-existing bug, first follow [Pre-existing Bugs Found by New Tests](#pre-existing-bugs-found-by-new-tests), including marking the test as expected to fail when that procedure calls for it. If a pre-existing failure still blocks CI, find or file an issue for it and link it from the pull request with the evidence. If the pull request addresses an issue, use GitHub's issue dependency relationship to mark that issue as **blocked by** the pre-existing issue. For standalone pull requests (`Issue: none`), track the blocker through the link in the pull request. In either case, pause work until the blocker is resolved.
+- After every push, check CI results and bot feedback for the current head commit. If CodeRabbit has paused automatic reviews on the pull request, resume them by posting `@coderabbitai resume` as a standalone pull request comment. Wait for the required checks to pass and for each bot expected to review the pull request to finish reviewing that commit. Address all findings before ending the follow-up loop, unless a documented blocker requires a pause.
+
 ### Pre-existing Bugs Found by New Tests
 
 This procedure is for maintainers only, who push branches to this repository: `gh repo view --json viewerPermission` shows `ADMIN`, `MAINTAIN` or `WRITE`. When working from a fork, skip it and follow only [Bugs Found by New Tests](CONTRIBUTING.md#bugs-found-by-new-tests).

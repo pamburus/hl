@@ -1,0 +1,14 @@
+2024-01-01 00:00:01.000 [INF] jsonl entry
+2024-01-01 00:00:02.000 [INF] logfmt entry
+prefix: 2024-01-01 00:00:03.000 [INF] prefixed entry
+ space: 2024-01-01 00:00:04.000 [INF] space-prefixed entry
+{
+  "ts": "2024-01-01T00:00:05Z",
+  "level": "info",
+  "msg": "pretty entry"
+}
+{
+"ts": "2024-01-01T00:00:06Z",
+"level": "info",
+"msg": "pretty-stripped entry"
+}
