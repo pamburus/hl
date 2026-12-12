@@ -2,7 +2,7 @@
 
 use std::env;
 
-use hl::pager::{ExeChecker, SystemExeChecker};
+use hl::pager::{ExeChecker, SystemExeChecker, is_available};
 
 use crate::support::{hl::Hl, log::append_record, repo::repo_file};
 
@@ -35,6 +35,7 @@ const ALWAYS_ON_PATH: &str = if cfg!(windows) { "cmd" } else { "sh" };
 #[test]
 fn test_program_on_path_is_available() {
     assert!(SystemExeChecker.is_available(ALWAYS_ON_PATH));
+    assert!(is_available(ALWAYS_ON_PATH));
 }
 
 #[test]
@@ -45,7 +46,9 @@ fn test_program_at_absolute_path_is_available() {
 
 #[test]
 fn test_missing_program_is_not_available() {
-    assert!(!SystemExeChecker.is_available("_nonexistent_binary_xyz_abc_123"));
+    let missing = "_nonexistent_binary_xyz_abc_123";
+    assert!(!SystemExeChecker.is_available(missing));
+    assert!(!is_available(missing));
 }
 
 #[cfg(unix)]
