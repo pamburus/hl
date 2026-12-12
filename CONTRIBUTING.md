@@ -192,11 +192,20 @@ fn test_name() {
 
 ### Performance
 
-The `perf-gate` CI job compares the instruction counts of the pull request with those of its base, and fails when they grow by more than 1%. Run `just perf-gate` to get the same comparison locally. For a change that adds cost on purpose, a maintainer adds the `perf-regression-accepted` label. See [perf-gate.py](scripts/README.md#perf-gatepy) for details.
+The `Performance / Gate` CI job compares the instruction counts of the pull request with those of its base, and fails when they grow by more than 1%. For local comparisons, fetch the target branch directly from `pamburus/hl` so the baseline reflects upstream. Use `develop` in place of `stable` when the pull request targets `develop`.
 
-Instruction counts do not show effects of caches, memory access or threads, so wall-clock time is measured with the benchmarks, locally only, because timings on shared CI runners vary too much. Run `just bench-compare` to compare the benchmarks of the working tree with where it forked from `origin/develop`. A criterion filter narrows it down, for example `just bench-compare origin/develop timestamp`. It skips the reference benchmarks, which measure third-party code and language or library primitives. Run it on an otherwise idle machine. See [bench-compare.py](scripts/README.md#bench-comparepy) for details.
+```bash
+git fetch https://github.com/pamburus/hl.git stable && base=$(git merge-base HEAD FETCH_HEAD)
+```
 
-For a performance-sensitive change, run `just bench-compare` once the review has settled and the pull request is ready to merge, and post its summary in the pull request.
+Run `just perf-gate "$base"`. For a change that adds cost on purpose, a maintainer adds the `perf-regression-accepted` label. See [perf-gate.py](scripts/README.md#perf-gatepy) for details.
+
+Measure wall-clock time with benchmarks to see effects of caches, memory access and threads. Run the comparison on an otherwise idle machine because timings on shared CI runners vary too much. Use the same merge base for the benchmark comparison.
+
+- Where the [benchmark comparison recipe](scripts/README.md#bench-comparepy) is available, run `just bench-compare "$base"` or add a filter, for example `just bench-compare "$base" timestamp`. The recipe skips the reference benchmarks, which measure third-party code and language or library primitives.
+- Otherwise, run `just bench` at the merge base and on the candidate with the same toolchain, options, and benchmark filters. Record the time estimates from each run and compare matching benchmarks manually. Criterion's default change percentages may refer to an earlier run in the same worktree.
+
+For a performance-sensitive change, run the benchmark comparison once the review has settled and the pull request is ready to merge, and post its summary in the pull request.
 
 ### Code Review Process
 
