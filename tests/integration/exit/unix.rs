@@ -6,6 +6,8 @@ use std::{
     os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     process::Command,
+    thread,
+    time::{Duration, Instant},
 };
 
 use rstest::rstest;
@@ -52,6 +54,33 @@ impl Drop for Release {
     }
 }
 
+/// Sends the signal and checks the exit status and signal-handling diagnostics.
+fn assert_signal_exit(mut hl: Hl, signal: libc::c_int, expected: i32) {
+    hl.signal(signal);
+    let status = hl.wait_exit(|| {}).expect("hl did not exit after the signal");
+    assert_eq!(status.code(), Some(expected), "unexpected exit status {status}");
+    let errors = hl.errors();
+    let name = if signal == libc::SIGINT { "SIGINT" } else { "SIGTERM" };
+    assert!(errors.contains(&format!("received {name}")), "{errors}");
+    assert!(
+        errors.contains(&format!("shutdown complete on signal {signal}")),
+        "{errors}"
+    );
+}
+
+/// Waits for a diagnostic from the running subprocess.
+fn wait_for_log(log: &Path, message: &str) {
+    let deadline = Instant::now() + TIMEOUT;
+    loop {
+        let text = fs::read_to_string(log).unwrap();
+        if text.contains(message) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "missing {message:?} in {text}");
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
 // ---
 
 /// A failed write to an explicit output destination is reported even when it is a broken pipe (FR-004b).
@@ -95,15 +124,56 @@ fn test_exit_code_after_output_file_write_fails() {
 #[case::interrupted_while_following(&["--follow"], libc::SIGINT, 0)]
 #[case::terminated_while_following(&["--follow"], libc::SIGTERM, 0)]
 fn test_exit_code_after_signal(#[case] args: &[&str], #[case] signal: libc::c_int, #[case] expected: i32) {
-    let args = args.iter().copied().chain(["--interrupt-ignore-count", "0"]);
-    let (mut hl, mut stdin) = Hl::spawn_with_stdin(args);
+    let args = args.iter().copied().chain(["--interrupt-ignore-count=0"]);
+    let (mut hl, mut stdin) =
+        Hl::spawn_with_stdin_and_env(args, &[("HL_DEBUG_LOG", "debug"), ("HL_DEBUG_LOG_STYLE", "never")]);
     stdin.write_all(entry("ready").as_bytes()).unwrap();
     // Once an entry is shown, the signals are handled as the options ask, such as in follow mode.
     hl.wait_entry("ready", TIMEOUT).expect("the record was not shown");
 
-    hl.signal(signal);
-    let status = hl.wait_exit(|| {}).expect("hl did not exit after the signal");
-    assert_eq!(status.code(), Some(expected), "unexpected exit status {status}");
+    assert_signal_exit(hl, signal, expected);
+}
+
+#[rstest]
+#[case::interrupted(libc::SIGINT)]
+#[case::terminated(libc::SIGTERM)]
+fn test_exit_code_after_signal_while_following_file(#[case] signal: libc::c_int) {
+    let dir = TempDir::new().unwrap();
+    let input = dir.path().join("input.log");
+    fs::write(&input, entry("ready")).unwrap();
+    let mut hl = Hl::spawn_with_debug_log(["--follow".as_ref(), input.as_os_str()], "debug");
+    hl.wait_entry("ready", TIMEOUT).expect("the record was not shown");
+    assert_signal_exit(hl, signal, 0);
+}
+
+#[test]
+fn test_termination_is_not_ignored_while_waiting_for_input() {
+    let dir = TempDir::new().unwrap();
+    let log = dir.path().join("debug.log");
+    let (mut hl, _stdin) = Hl::spawn_with_stdin_and_debug_log(["--interrupt-ignore-count=3"], &log);
+    wait_for_log(&log, "signal handler configured");
+
+    hl.signal(libc::SIGTERM);
+    let status = hl.wait_exit(|| {}).expect("hl did not exit after SIGTERM");
+    assert_eq!(status.code(), Some(143), "unexpected exit status {status}");
+}
+
+#[test]
+fn test_exit_code_after_ignored_interrupts_while_waiting_for_input() {
+    let dir = TempDir::new().unwrap();
+    let log = dir.path().join("debug.log");
+    let (mut hl, _stdin) = Hl::spawn_with_stdin_and_debug_log(["--interrupt-ignore-count=2"], &log);
+    wait_for_log(&log, "signal handler configured");
+
+    hl.signal(libc::SIGINT);
+    wait_for_log(&log, "interrupt ignored (1/2)");
+    hl.signal(libc::SIGINT);
+    wait_for_log(&log, "interrupt ignored (2/2)");
+    hl.signal(libc::SIGINT);
+    let status = hl.wait_exit(|| {}).expect("hl did not exit after repeated interrupts");
+    assert_eq!(status.code(), Some(130), "unexpected exit status {status}");
+    let errors = fs::read_to_string(log).unwrap();
+    assert!(errors.contains("shutdown complete on signal 2"), "{errors}");
 }
 
 /// Closing the pager's stdin while it is still running makes a failed write exit with 141 (FR-036).

@@ -157,36 +157,40 @@ impl Hl {
         I: IntoIterator<Item = S>,
         S: AsRef<OsStr>,
     {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_hl"));
-        for (name, _) in std::env::vars_os() {
-            // Names of environment variables are not case-sensitive on Windows.
-            let upper = name.to_string_lossy().to_ascii_uppercase();
-            if upper.starts_with("HL_") && !upper.starts_with("HL_DEBUG_LOG") {
-                command.env_remove(name);
-            }
-        }
-        command.stdin(Stdio::null());
+        let mut command = Self::command();
+        command.stderr(Stdio::piped());
         configure(&mut command);
-        let mut child = command
-            .args(["--config", "-", "--paging", "never", "--color", "never"])
-            .args(args)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let mut stderr = child.stderr.take().unwrap();
-        let errors = thread::spawn(move || {
-            let mut errors = Vec::new();
-            stderr.read_to_end(&mut errors).ok();
-            errors
+        let mut child = command.args(args).stdout(Stdio::piped()).spawn().unwrap();
+        let errors = child.stderr.take().map(|mut stderr| {
+            thread::spawn(move || {
+                let mut errors = Vec::new();
+                stderr.read_to_end(&mut errors).ok();
+                errors
+            })
         });
         let stdout = child.stdout.take().unwrap();
         let hl = Self {
             child,
             output: None,
-            errors: Some(errors),
+            errors,
         };
         (hl, stdout)
+    }
+
+    /// Constructs a CLI command with default configuration and isolated hl environment.
+    pub fn command() -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_hl"));
+        for (name, _) in std::env::vars_os() {
+            // Names of environment variables are not case-sensitive on Windows.
+            let upper = name.to_string_lossy().to_ascii_uppercase();
+            if upper == "PAGER" || (upper.starts_with("HL_") && !upper.starts_with("HL_DEBUG_LOG")) {
+                command.env_remove(name);
+            }
+        }
+        command
+            .args(["--config", "-", "--paging", "never", "--color", "never"])
+            .stdin(Stdio::null());
+        command
     }
 
     /// Returns the first entry containing `text`, unless no such entry is printed within `timeout`.
