@@ -155,7 +155,7 @@ wyhash = "0.6"
 yaml = { package = "yaml-peg", version = "~1.0" }
 
 [workspace.package]
-version = "0.37.0-alpha.70"
+version = "0.37.0-alpha.71"
 edition = "2024"
 repository = "https://github.com/pamburus/hl"
 license = "MIT"
@@ -193,7 +193,6 @@ clap.workspace = true
 clap_complete.workspace = true
 clap_mangen.workspace = true
 closure.workspace = true
-collection_macros.workspace = true
 color-print.workspace = true
 config.workspace = true
 const-str.workspace = true
@@ -221,7 +220,6 @@ humantime.workspace = true
 itertools.workspace = true
 itoa.workspace = true
 json.workspace = true
-known-folders.workspace = true
 liblzma.workspace = true
 lifecycle.workspace = true
 log.workspace = true
@@ -258,7 +256,6 @@ utf8-supported.workspace = true
 which.workspace = true
 wild.workspace = true
 wildcard.workspace = true
-winapi-util.workspace = true
 wyhash.workspace = true
 yaml.workspace = true
 
@@ -268,6 +265,7 @@ base32.workspace = true
 byte-strings.workspace = true
 bzip2.workspace = true
 clean-path.workspace = true
+collection_macros.workspace = true
 criterion.workspace = true
 fnv.workspace = true
 maplit.workspace = true
@@ -302,6 +300,8 @@ ureq = "~3.5"
 libc.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+known-folders.workspace = true
+winapi-util.workspace = true
 windows-sys = { workspace = true, features = ["Wdk_Storage_FileSystem", "Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_IO"] }
 
 [target.'cfg(windows)'.dev-dependencies]

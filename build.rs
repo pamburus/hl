@@ -231,30 +231,41 @@ fn build_capnp() -> Result<()> {
 }
 
 fn update_schema_directives() -> Result<()> {
+    println!("cargo:rerun-if-env-changed=HL_PENDING_SCHEMA_BASE");
+    let pending_schema_base = env::var("HL_PENDING_SCHEMA_BASE").ok();
+
     // Build middleware chain: cache wraps retry wraps fetch
     let fetch_hash = with_cache(with_retry(fetch_and_hash_url, MAX_FETCH_ATTEMPTS));
 
     // Process all TOML files in etc/defaults recursively
-    update_toml_schema_urls_in_dir(Path::new(DEFAULTS_DIR), &fetch_hash)?;
+    update_toml_schema_urls_in_dir(Path::new(DEFAULTS_DIR), pending_schema_base.as_deref(), &fetch_hash)?;
     Ok(())
 }
 
-fn update_toml_schema_urls_in_dir(dir: &Path, fetch_hash: &impl Fn(&str) -> Result<Hash>) -> Result<()> {
+fn update_toml_schema_urls_in_dir(
+    dir: &Path,
+    pending_schema_base: Option<&str>,
+    fetch_hash: &impl Fn(&str) -> Result<Hash>,
+) -> Result<()> {
     for entry in fs::read_dir(dir).map_err(|e| anyhow!("Failed to read directory {}: {}", dir.display(), e))? {
         let entry = entry.map_err(|e| anyhow!("Failed to read directory entry: {}", e))?;
         let path = entry.path();
 
         if path.is_dir() {
-            update_toml_schema_urls_in_dir(&path, fetch_hash)?;
+            update_toml_schema_urls_in_dir(&path, pending_schema_base, fetch_hash)?;
         } else if path.extension().and_then(|s| s.to_str()) == Some("toml") {
             println!("cargo:rerun-if-changed={}", path.display());
-            update_toml_schema_url(&path, fetch_hash)?;
+            update_toml_schema_url(&path, pending_schema_base, fetch_hash)?;
         }
     }
     Ok(())
 }
 
-fn update_toml_schema_url(toml_path: &Path, fetch_hash: &impl Fn(&str) -> Result<Hash>) -> Result<()> {
+fn update_toml_schema_url(
+    toml_path: &Path,
+    pending_schema_base: Option<&str>,
+    fetch_hash: &impl Fn(&str) -> Result<Hash>,
+) -> Result<()> {
     const SCHEMA_PREFIX: &str = "#:schema ";
 
     let content = fs::read_to_string(toml_path)
@@ -286,6 +297,12 @@ fn update_toml_schema_url(toml_path: &Path, fetch_hash: &impl Fn(&str) -> Result
 
     // Find the local schema file
     let local_schema_path = find_local_schema_file(schema_filename)?;
+
+    // Release preparation points these URLs at the tag that will publish this checkout's schemas.
+    // Keep the directives for the packaged defaults without fetching the unpublished tag.
+    if pending_schema_base.and_then(|base| schema_url.strip_prefix(base)) == Some(schema_filename) {
+        return Ok(());
+    }
 
     // Fetch remote hash with caching and retry
     let remote_hash = match fetch_hash(schema_url) {
