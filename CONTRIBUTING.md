@@ -192,11 +192,17 @@ fn test_name() {
 
 ### Performance
 
-The `Performance / Gate` CI job compares the instruction counts of the pull request with those of its base, and fails when they grow by more than 1%. Run `just perf-gate origin/stable` or `just perf-gate origin/develop`, using the pull request target, to compare locally. For a change that adds cost on purpose, a maintainer adds the `perf-regression-accepted` label. See [perf-gate.py](scripts/README.md#perf-gatepy) for details.
+The `Performance / Gate` CI job compares the instruction counts of the pull request with those of its base, and fails when they grow by more than 1%. For local comparisons, fetch the target branch directly from `pamburus/hl` so the baseline reflects upstream. Use `develop` in place of `stable` when the pull request targets `develop`.
 
-Measure wall-clock time with benchmarks to see effects of caches, memory access and threads. Run the comparison on an otherwise idle machine because timings on shared CI runners vary too much. Use the merge base with the pull request target as the baseline.
+```bash
+git fetch https://github.com/pamburus/hl.git stable && base=$(git merge-base HEAD FETCH_HEAD)
+```
 
-- Where the [benchmark comparison recipe](scripts/README.md#bench-comparepy) is available, pass the pull request target to it, for example `just bench-compare origin/develop timestamp`. The recipe skips the reference benchmarks, which measure third-party code and language or library primitives.
+Run `just perf-gate "$base"`. For a change that adds cost on purpose, a maintainer adds the `perf-regression-accepted` label. See [perf-gate.py](scripts/README.md#perf-gatepy) for details.
+
+Measure wall-clock time with benchmarks to see effects of caches, memory access and threads. Run the comparison on an otherwise idle machine because timings on shared CI runners vary too much. Use the same merge base for the benchmark comparison.
+
+- Where the [benchmark comparison recipe](scripts/README.md#bench-comparepy) is available, run `just bench-compare "$base"` or add a filter, for example `just bench-compare "$base" timestamp`. The recipe skips the reference benchmarks, which measure third-party code and language or library primitives.
 - Otherwise, run `just bench` at the merge base and on the candidate with the same toolchain, options, and benchmark filters. Record the time estimates from each run and compare matching benchmarks manually. Criterion's default change percentages may refer to an earlier run in the same worktree.
 
 For a performance-sensitive change, run the benchmark comparison once the review has settled and the pull request is ready to merge, and post its summary in the pull request.

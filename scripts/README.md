@@ -64,7 +64,7 @@ Requires [uv](https://docs.astral.sh/uv/), which runs the script, and a Unix-lik
 
 ## perf-gate.py
 
-Compares the number of instructions two builds of `hl` execute on the same inputs, to catch changes that make it slower by a constant factor, which the stress test does not see. By default it compares the working tree with the commit where it forked from `origin/stable`.
+Compares the number of instructions two builds of `hl` execute on the same inputs, to catch changes that make it slower by a constant factor, which the stress test does not see. The `perf-gate` recipe compares the working tree with the merge base of the supplied revision.
 
 - **Inputs**: the records from [`sample`](../sample), repeated with new timestamps, as JSON and as logfmt
 - **Modes**:
@@ -86,9 +86,11 @@ The job shows the counts in its summary and uploads a report for the `perf-gate-
 
 ### Comparing builds
 
+For pull requests, set `base` using the [upstream target procedure](../CONTRIBUTING.md#performance).
+
 ```bash
-# Compare with where the branch forked from origin/stable
-just perf-gate
+# Compare with the merge base of the upstream pull request target
+just perf-gate "$base"
 
 # Compare with another revision, in some modes only
 just perf-gate v0.36.5 --mode sort
@@ -109,7 +111,7 @@ Docker mounts the candidate worktree read-only. Run `cargo build` before the Doc
 
 The `bench-compare` recipe is currently available on `develop`. On branches without it, use the [contribution guide's benchmark procedure](../CONTRIBUTING.md#performance).
 
-Compares the wall-clock time of the working tree's benchmarks with those at the merge base with the supplied revision. The recipe defaults to `origin/develop`. Pass the pull request target to use its merge base. The comparison shows effects of caches, memory access and threads that instruction counts do not show. Timings on shared CI runners vary too much, so it runs locally only, on an otherwise idle machine.
+Compares the wall-clock time of the working tree's benchmarks with those at the merge base with the supplied revision. The recipe defaults to `origin/develop`. For pull requests, set `base` using the [upstream target procedure](../CONTRIBUTING.md#performance). The comparison shows effects of caches, memory access and threads that instruction counts do not show. Timings on shared CI runners vary too much, so it runs locally only, on an otherwise idle machine.
 
 - **Base**: runs the benchmarks in the base worktree and saves them as a criterion baseline. The base worktree and its build are shared with `perf-gate` as described there, and the benchmarks of the base run under the same lock as the base builds.
 - **Head**: runs the benchmarks of the working tree with `--baseline-lenient`, so benchmarks the base does not have are measured without failing the run. Criterion decides whether a difference is beyond the noise.
@@ -119,14 +121,14 @@ Compares the wall-clock time of the working tree's benchmarks with those at the 
 - **Concurrency**: one run at a time in the clone, under a lock in the git common directory; another run fails right away. Separate clones run independently.
 
 ```bash
-# Compare with where the branch forked from origin/develop
-just bench-compare
+# Compare with the merge base of the upstream pull request target
+just bench-compare "$base"
 
 # Compare with another revision, only the benchmarks matching a criterion filter
 just bench-compare v0.36.5 timestamp
 
 # Reuse the stored run of the base benchmarks, if it has the same key
-HL_BENCH_REUSE_BASE=1 just bench-compare
+HL_BENCH_REUSE_BASE=1 just bench-compare "$base"
 ```
 
 Requires [uv](https://docs.astral.sh/uv/), which runs the script.
