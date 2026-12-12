@@ -647,6 +647,7 @@ fn test_array_parser_invalid_type() {
 #[rstest]
 #[case(br#"{"some":{"deep":{"message":"test"}}}"#, Some(r#""test""#))]
 #[case(br#"{"some":{"deep":[{"message":"test"}]}}"#, None)]
+#[case(br#"{"some":{"deep":{"message":"test","\ud800":null}}}"#, None)]
 fn test_nested_predefined_fields(#[case] input: &[u8], #[case] expected: Option<&str>) {
     let predefined = PredefinedFields {
         message: Field {
@@ -662,6 +663,7 @@ fn test_nested_predefined_fields(#[case] input: &[u8], #[case] expected: Option<
     let record = RawRecord::parser().parse(input).next().unwrap().unwrap();
     let record = parser.parse(&record.record);
     assert_eq!(record.message.map(|x| x.raw_str()), expected);
+    assert_eq!(record.fields().map(|(key, _)| *key).collect::<Vec<_>>(), ["some"]);
 }
 
 #[test]
