@@ -325,17 +325,42 @@ pub struct Record<'a> {
     pub caller: Caller<'a>,
     pub(crate) fields: RecordFields<'a>,
     pub(crate) predefined: heapless::Vec<(&'a str, RawValue<'a>), MAX_PREDEFINED_FIELDS>,
+    pub(crate) level_source: Option<LevelSource<'a>>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum LevelSource<'a> {
+    Root(&'a str),
+    Nested { object: RawObject<'a>, index: usize },
 }
 
 impl<'a> Record<'a> {
     #[inline]
     pub fn fields(&self) -> impl Iterator<Item = &(&'a str, RawValue<'a>)> {
-        self.fields.iter()
+        self.fields.iter().filter(|(key, _)| !self.is_root_level(key))
     }
 
     #[inline]
     pub fn fields_for_search(&self) -> impl Iterator<Item = &(&'a str, RawValue<'a>)> {
-        self.fields().chain(self.predefined.iter())
+        self.fields.iter().chain(self.predefined.iter())
+    }
+
+    #[inline]
+    fn is_root_level(&self, key: &str) -> bool {
+        matches!(self.level_source, Some(LevelSource::Root(source)) if std::ptr::eq(source, key))
+    }
+
+    pub(crate) fn is_nested_level(&self, object: RawObject<'_>, index: usize) -> bool {
+        matches!(self.level_source, Some(LevelSource::Nested { object: source, index: position })
+            if position == index && std::ptr::eq(source.get(), object.get()))
+    }
+
+    pub(crate) fn contains_nested_level(&self, object: RawObject<'_>) -> bool {
+        let Some(LevelSource::Nested { object: source, .. }) = self.level_source else {
+            return false;
+        };
+        // Ancestors borrow overlapping slices of the same input record.
+        object.get().as_bytes().as_ptr_range().contains(&source.get().as_ptr())
     }
 
     #[inline]
@@ -352,6 +377,7 @@ impl<'a> Record<'a> {
             caller: Default::default(),
             fields: RecordFields::with_capacity(capacity),
             predefined: heapless::Vec::new(),
+            level_source: None,
         }
     }
 }
@@ -583,7 +609,15 @@ impl ParserSettings {
             }
             let k = self.level.len();
             self.level.push((mapping.clone(), variant.level));
-            self.build_block(0, &variant.names, FieldSettings::Level(k), j);
+            self.build_block(
+                0,
+                &variant.names,
+                FieldSettings::Level {
+                    index: k,
+                    track_source: false,
+                },
+                j,
+            );
             j += variant.names.len();
         }
     }
@@ -601,7 +635,14 @@ impl ParserSettings {
     }
 
     fn build_block_for_name(&mut self, n: usize, name: &str, settings: FieldSettings, priority: usize) {
-        self.blocks[n].fields.insert(name.to_owned(), (settings, priority));
+        let field = match settings {
+            FieldSettings::Level { index, .. } => FieldSettings::Level {
+                index,
+                track_source: n != 0 || name.contains('.'),
+            },
+            _ => settings,
+        };
+        self.blocks[n].fields.insert(name.to_owned(), (field, priority));
         let mut remainder = name;
         while let Some(k) = remainder.rfind('.') {
             let (name, nested) = name.split_at(k);
@@ -633,7 +674,7 @@ impl ParserSettings {
 
     #[inline]
     fn apply<'a>(&self, key: &'a str, value: RawValue<'a>, to: &mut Record<'a>, pc: &mut PriorityController) {
-        self.blocks[0].apply(self, key, value, to, pc, true);
+        self.blocks[0].apply(self, key, value, to, pc);
     }
 
     #[inline]
@@ -680,25 +721,44 @@ impl ParserSettingsBlock {
         value: RawValue<'a>,
         to: &mut Record<'a>,
         pc: &mut PriorityController,
-        is_root: bool,
-    ) -> bool {
-        let done = self.apply_match(ps, key, value, to, pc);
-        if is_root && done {
+    ) {
+        let done = self.apply_match(ps, key, value, to, pc, || LevelSource::Root(key));
+        // A dotted root key may still lose to a higher-priority level later in the record.
+        if done && !to.is_root_level(key) {
             to.predefined.push((key, value)).ok();
-        }
-        if done || !is_root {
-            return done;
+            return;
         }
 
         for pattern in &ps.ignore {
             if pattern.matches(key) {
-                return false;
+                if done {
+                    to.predefined.push((key, value)).ok();
+                }
+                return;
             }
         }
         to.fields.push((key, value));
-        false
     }
 
+    fn apply_nested<'a>(
+        &self,
+        ps: &ParserSettings,
+        source: RawObject<'a>,
+        to: &mut Record<'a>,
+        pc: &mut PriorityController,
+    ) {
+        let mut object = Object::default();
+        if source.parse_into(&mut object).is_ok() {
+            for (index, (key, value)) in object.fields.iter().enumerate() {
+                self.apply_match(ps, key, *value, to, pc, || LevelSource::Nested {
+                    object: source,
+                    index,
+                });
+            }
+        }
+    }
+
+    #[inline]
     fn apply_match<'a>(
         &self,
         ps: &ParserSettings,
@@ -706,14 +766,14 @@ impl ParserSettingsBlock {
         value: RawValue<'a>,
         to: &mut Record<'a>,
         pc: &mut PriorityController,
+        source: impl FnOnce() -> LevelSource<'a>,
     ) -> bool {
         match self.fields.get(key) {
             Some((field, priority)) => {
-                let kind = field.kind();
-                if let Some(kind) = kind {
-                    pc.prioritize(kind, *priority, |pc| field.apply_ctx(ps, value, to, pc))
+                if let Some(kind) = field.kind() {
+                    pc.prioritize(kind, *priority, |pc| field.apply_ctx(ps, value, to, pc, source))
                 } else {
-                    field.apply_ctx(ps, value, to, pc)
+                    field.apply_ctx(ps, value, to, pc, source)
                 }
             }
             None => false,
@@ -761,7 +821,7 @@ impl PriorityController {
 #[derive(Clone, Copy, Debug)]
 enum FieldSettings {
     Time,
-    Level(usize),
+    Level { index: usize, track_source: bool },
     Logger,
     Message,
     Caller,
@@ -771,7 +831,13 @@ enum FieldSettings {
 }
 
 impl FieldSettings {
-    fn apply<'a>(&self, ps: &ParserSettings, value: RawValue<'a>, to: &mut Record<'a>) -> bool {
+    fn apply<'a>(
+        &self,
+        ps: &ParserSettings,
+        value: RawValue<'a>,
+        to: &mut Record<'a>,
+        source: impl FnOnce() -> LevelSource<'a>,
+    ) -> bool {
         match *self {
             Self::Time => {
                 let s = value.raw_str();
@@ -788,15 +854,13 @@ impl FieldSettings {
                     false
                 }
             }
-            Self::Level(i) => {
+            Self::Level { index, track_source } => {
                 let value = value.parse().ok().unwrap_or_else(|| value.raw_str());
-                if let Some(level) = ps.level[i].0.get(value) {
-                    to.level = Some(*level);
-                    true
-                } else {
-                    to.level = ps.level[i].1;
-                    false
-                }
+                let (levels, fallback) = &ps.level[index];
+                let level = levels.get(value).copied();
+                to.level = level.or(*fallback);
+                to.level_source = (track_source && level.is_some()).then(source);
+                level.is_some()
             }
             Self::Logger => {
                 to.logger = value.parse::<&str>().ok().filter(|s| !s.is_empty());
@@ -841,21 +905,16 @@ impl FieldSettings {
         value: RawValue<'a>,
         to: &mut Record<'a>,
         ctx: &mut PriorityController,
+        source: impl FnOnce() -> LevelSource<'a>,
     ) -> bool {
         match *self {
-            Self::Nested(nested) => match value {
-                RawValue::Object(value) => {
-                    let mut object = Object::default();
-                    if value.parse_into(&mut object).is_ok() {
-                        for (key, value) in object.fields.iter() {
-                            ps.blocks[nested].apply_match(ps, key, *value, to, ctx);
-                        }
-                    }
-                    false
+            Self::Nested(nested) => {
+                if let RawValue::Object(object) = value {
+                    ps.blocks[nested].apply_nested(ps, object, to, ctx);
                 }
-                _ => false,
-            },
-            _ => self.apply(ps, value, to),
+                false
+            }
+            _ => self.apply(ps, value, to, source),
         }
     }
 
@@ -863,7 +922,7 @@ impl FieldSettings {
     fn kind(&self) -> Option<FieldKind> {
         match self {
             Self::Time => Some(FieldKind::Time),
-            Self::Level(_) => Some(FieldKind::Level),
+            Self::Level { .. } => Some(FieldKind::Level),
             Self::Logger => Some(FieldKind::Logger),
             Self::Message => Some(FieldKind::Message),
             Self::Caller => Some(FieldKind::Caller),
