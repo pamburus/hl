@@ -656,7 +656,7 @@ impl ParserSettings {
 
     #[inline]
     fn apply<'a>(&self, key: &'a str, value: RawValue<'a>, to: &mut Record<'a>, pc: &mut PriorityController) {
-        self.blocks[0].apply(self, key, value, to, pc, true);
+        self.blocks[0].apply_root(self, key, value, to, pc);
     }
 
     #[inline]
@@ -702,30 +702,40 @@ impl ParserSettingsBlock {
         self.fields.insert(name.to_owned(), value);
     }
 
-    fn apply<'a>(
+    fn apply_root<'a>(
         &self,
         ps: &ParserSettings,
         key: &'a str,
         value: RawValue<'a>,
         to: &mut Record<'a>,
         pc: &mut PriorityController,
-        is_root: bool,
-    ) -> bool {
-        let done = self.apply_match(ps, key, value, to, pc);
-        if is_root && done {
+    ) {
+        if self.apply_match(ps, key, value, to, pc) {
             to.predefined.push((key, value)).ok();
-        }
-        if done || !is_root {
-            return done;
+            return;
         }
 
         for pattern in &ps.ignore {
             if pattern.matches(key) {
-                return false;
+                return;
             }
         }
         to.fields.push((key, value));
-        false
+    }
+
+    fn apply_nested<'a>(
+        &self,
+        ps: &ParserSettings,
+        source: RawObject<'a>,
+        to: &mut Record<'a>,
+        pc: &mut PriorityController,
+    ) {
+        let mut object = Object::default();
+        if source.parse_into(&mut object).is_ok() {
+            for (key, value) in object.fields.iter() {
+                self.apply_match(ps, key, *value, to, pc);
+            }
+        }
     }
 
     fn apply_match<'a>(
@@ -912,18 +922,12 @@ impl FieldSettings {
         ctx: &mut PriorityController,
     ) -> bool {
         match *self {
-            Self::Nested(nested) => match value {
-                RawValue::Object(value) => {
-                    let mut object = Object::default();
-                    if value.parse_into(&mut object).is_ok() {
-                        for (key, value) in object.fields.iter() {
-                            ps.blocks[nested].apply_match(ps, key, *value, to, ctx);
-                        }
-                    }
-                    false
+            Self::Nested(nested) => {
+                if let RawValue::Object(object) = value {
+                    ps.blocks[nested].apply_nested(ps, object, to, ctx);
                 }
-                _ => false,
-            },
+                false
+            }
             _ => self.apply(ps, value, to),
         }
     }
