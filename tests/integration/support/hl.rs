@@ -1,7 +1,7 @@
 use std::{
     ffi::OsStr,
     io::{BufRead, BufReader, Read},
-    process::{Child, Command, ExitStatus, Stdio},
+    process::{Child, ChildStdout, Command, ExitStatus, Stdio},
     sync::mpsc,
     thread,
     time::{Duration, Instant},
@@ -29,6 +29,29 @@ impl Hl {
         I: IntoIterator<Item = S>,
         S: AsRef<OsStr>,
     {
+        let (mut hl, stdout) = Self::spawn_unread(args);
+        let mut stdout = BufReader::new(stdout);
+        let (tx, rx) = mpsc::channel();
+        thread::spawn(move || {
+            let mut line = Vec::new();
+            // Once the receiver is dropped, the output is closed by returning.
+            while stdout.read_until(b'\n', &mut line).is_ok_and(|n| n != 0) {
+                if tx.send(String::from_utf8_lossy(&line).trim_end().to_owned()).is_err() {
+                    return;
+                }
+                line.clear();
+            }
+        });
+        hl.output = Some(rx);
+        hl
+    }
+
+    /// Starts `hl` and returns its stdout pipe so the caller controls when to close it.
+    pub fn spawn_unread<I, S>(args: I) -> (Self, ChildStdout)
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<OsStr>,
+    {
         let mut child = Self::command()
             .args(args)
             .stdout(Stdio::piped())
@@ -41,23 +64,15 @@ impl Hl {
             stderr.read_to_end(&mut errors).ok();
             errors
         });
-        let mut stdout = BufReader::new(child.stdout.take().unwrap());
-        let (tx, rx) = mpsc::channel();
-        thread::spawn(move || {
-            let mut line = Vec::new();
-            // Once the receiver is dropped, the output is closed by returning.
-            while stdout.read_until(b'\n', &mut line).is_ok_and(|n| n != 0) {
-                if tx.send(String::from_utf8_lossy(&line).trim_end().to_owned()).is_err() {
-                    return;
-                }
-                line.clear();
-            }
-        });
-        Self {
-            child,
-            output: Some(rx),
-            errors: Some(errors),
-        }
+        let stdout = child.stdout.take().unwrap();
+        (
+            Self {
+                child,
+                output: None,
+                errors: Some(errors),
+            },
+            stdout,
+        )
     }
 
     /// Constructs a CLI command with default configuration and isolated hl environment.
@@ -66,7 +81,7 @@ impl Hl {
         for (name, _) in std::env::vars_os() {
             // Names of environment variables are not case-sensitive on Windows.
             let upper = name.to_string_lossy().to_ascii_uppercase();
-            if upper.starts_with("HL_") && !upper.starts_with("HL_DEBUG_LOG") {
+            if upper == "PAGER" || (upper.starts_with("HL_") && !upper.starts_with("HL_DEBUG_LOG")) {
                 command.env_remove(name);
             }
         }
@@ -121,6 +136,13 @@ impl Hl {
             thread::sleep(Duration::from_millis(100));
         }
         self.child.try_wait().unwrap()
+    }
+
+    /// Returns the captured standard error after `hl` has exited.
+    pub fn errors(&mut self) -> String {
+        assert!(self.child.try_wait().unwrap().is_some(), "hl is still running");
+        let errors = self.errors.take().unwrap().join().unwrap();
+        String::from_utf8_lossy(&errors).into_owned()
     }
 }
 

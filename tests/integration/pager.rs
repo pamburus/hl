@@ -4,6 +4,31 @@ use std::env;
 
 use hl::pager::{ExeChecker, SystemExeChecker};
 
+use crate::support::{hl::Hl, log::append_record, repo::repo_file};
+
+const PAGER_START: &str = "<pager input>";
+const PAGER_END: &str = "</pager input>";
+const FAIL_ON_CLOSED_STDOUT: &str = "TEST_PAGER_FAIL_ON_CLOSED_STDOUT";
+const PAGER_ARGS: &[&str] = &["--exact", "pager::child_runs_test_pager", "--ignored", "--nocapture"];
+
+/// An executable pager on every supported platform, using the integration test binary itself.
+fn copy_pager() -> String {
+    let exe = env::current_exe().unwrap();
+    let args = [exe.to_str().unwrap()].into_iter().chain(PAGER_ARGS.iter().copied());
+    shellwords::join(&args.collect::<Vec<_>>())
+}
+
+/// Extracts the pager's input from the child test harness's output.
+fn paged_input(stdout: &str) -> &str {
+    let (_, body) = stdout
+        .split_once(PAGER_START)
+        .unwrap_or_else(|| panic!("pager did not start: {stdout}"));
+    let (body, _) = body
+        .split_once(PAGER_END)
+        .unwrap_or_else(|| panic!("pager did not finish: {stdout}"));
+    body
+}
+
 /// A program that is on `PATH` on every supported platform.
 const ALWAYS_ON_PATH: &str = if cfg!(windows) { "cmd" } else { "sh" };
 
@@ -31,4 +56,144 @@ fn test_file_without_execute_permission_is_not_available() {
     let file = tempfile::NamedTempFile::new().unwrap();
     fs::set_permissions(file.path(), fs::Permissions::from_mode(0o644)).unwrap();
     assert!(!SystemExeChecker.is_available(file.path().to_str().unwrap()));
+}
+
+/// Runs as a subprocess and copies the pager input byte for byte, or exits early when the profile requests it.
+#[test]
+#[ignore = "run by the pager integration tests"]
+fn child_runs_test_pager() {
+    use std::io::{self, BufRead, ErrorKind, Write};
+
+    if env::var_os(FAIL_ON_CLOSED_STDOUT).is_some() {
+        let mut line = String::new();
+        io::stdin().lock().read_line(&mut line).unwrap();
+        let mut stdout = io::stdout().lock();
+        stdout.write_all(line.as_bytes()).unwrap();
+        stdout.flush().unwrap();
+        // Outlast the pipe buffer so a write fails after the parent reads the first line and closes its pipe.
+        let block = [b'x'; 8192];
+        for _ in 0..1024 {
+            match stdout.write_all(&block) {
+                Err(err) if err.kind() == ErrorKind::BrokenPipe => std::process::exit(3),
+                result => result.unwrap(),
+            }
+        }
+        return;
+    }
+
+    let mut stdout = io::stdout().lock();
+    stdout.write_all(PAGER_START.as_bytes()).unwrap();
+    io::copy(&mut io::stdin().lock(), &mut stdout).unwrap();
+    stdout.write_all(PAGER_END.as_bytes()).unwrap();
+}
+
+// FR-025 and SC-010 of spec 010: the pager can be selected through either environment variable.
+#[rstest::rstest]
+#[case::hl_pager("HL_PAGER", None)]
+#[case::pager("PAGER", None)]
+#[case::nul("HL_PAGER", Some("nul"))]
+fn test_cli_sends_records_to_environment_pager(#[case] var: &str, #[case] delimiter: Option<&str>) {
+    let input = repo_file("sample/prometheus.log");
+    let direct = Hl::command().arg(&input).output().unwrap();
+    assert!(direct.status.success());
+
+    let mut command = Hl::command();
+    command
+        .args(["--paging=always"])
+        .arg(input)
+        .env(var, copy_pager())
+        .env_remove(FAIL_ON_CLOSED_STDOUT);
+    if let Some(delimiter) = delimiter {
+        command.env("HL_PAGER_DELIMITER", delimiter);
+    }
+    let output = command.output().unwrap();
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let body = paged_input(&stdout);
+    let expected = String::from_utf8(direct.stdout).unwrap();
+    let expected = if delimiter.is_some() {
+        expected.replace('\n', "\0")
+    } else {
+        expected
+    };
+    assert_eq!(body, expected);
+}
+
+#[test]
+fn test_cli_pages_colored_help() {
+    let output = Hl::command()
+        .args(["--help", "--color=always", "--paging=always"])
+        .env("HL_PAGER", copy_pager())
+        .env_remove(FAIL_ON_CLOSED_STDOUT)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let body = paged_input(&stdout);
+    assert!(body.contains("\x1b[") && body.contains("Usage:"), "{body}");
+}
+
+#[test]
+fn test_cli_reports_missing_environment_pager() {
+    let dir = tempfile::tempdir().unwrap();
+    let missing = dir.path().join("missing-pager");
+    let output = Hl::command()
+        .args(["--paging=always"])
+        .arg(repo_file("sample/prometheus.log"))
+        .env("HL_PAGER", shellwords::escape(missing.to_str().unwrap()))
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains("HL_PAGER") && stderr.contains("missing-pager") && stderr.contains("not found in PATH"),
+        "{stderr}"
+    );
+    assert!(output.stdout.is_empty(), "{:?}", output.stdout);
+}
+
+/// Closing the downstream reader ends the pager while `hl` is still following its input.
+#[test]
+fn test_cli_exits_when_downstream_reader_closes() {
+    use std::{
+        fs,
+        io::{BufRead, BufReader},
+        sync::mpsc,
+        thread,
+        time::Duration,
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("config.json");
+    let input = dir.path().join("app.log");
+    append_record(&input, "first record");
+    let mut settings: json::Value =
+        json::from_str(include_str!("../../src/testing/assets/pagers/close-downstream.json")).unwrap();
+    settings["pager"]["profiles"][0]["command"] = json::to_value(env::current_exe().unwrap()).unwrap();
+    fs::write(&config, settings.to_string()).unwrap();
+    let (mut hl, stdout) = Hl::spawn_unread([
+        "--config".as_ref(),
+        config.as_os_str(),
+        "--follow".as_ref(),
+        "--tail=1".as_ref(),
+        "--paging=always".as_ref(),
+        input.as_os_str(),
+    ]);
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        let record = BufReader::new(stdout)
+            .lines()
+            .map_while(Result::ok)
+            .find(|line| line.contains("first record"));
+        // The temporary reader has closed the pipe before the parent checks the exit status.
+        let _ = tx.send(record);
+    });
+    assert!(
+        rx.recv_timeout(Duration::from_secs(10)).ok().flatten().is_some(),
+        "the pager did not show the first record"
+    );
+    let status = hl.stop(|| {}).expect("hl did not exit after the pager failed");
+    let stderr = hl.errors();
+    assert_eq!(status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("exited with code 3"), "{stderr}");
 }

@@ -85,3 +85,16 @@ fn test_in_set_file_not_found() {
         panic!("unexpected error: {err:?}");
     }
 }
+
+#[test]
+fn test_cli_rejects_unknown_level_in_query() {
+    let output = Hl::command()
+        .args(["--query", "level=x"])
+        .arg(crate::support::repo::repo_file("sample/prometheus.log"))
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("invalid level") && stderr.contains("\"x\""), "{stderr}");
+    assert!(output.stdout.is_empty(), "{:?}", output.stdout);
+}
