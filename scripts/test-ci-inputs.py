@@ -6,6 +6,9 @@
 """Verify CI input selection against real Git merge snapshots."""
 
 import argparse
+import contextlib
+import io
+import os
 import runpy
 import subprocess
 import sys
@@ -167,6 +170,9 @@ def check_performance_report(root: Path) -> None:
     """Exercise the actual comparator at and above the threshold, with and without acceptance."""
     script = runpy.run_path(str(SCRIPT.with_name("perf-gate.py")))
     check_performance_docker(script["builds"], root)
+    check_performance_docker_base(script["main"], root)
+    check_performance_options(script["main"])
+    check_performance_supplied_base(script["builds"], root)
     counts = script["Counts"]
     output = root / "perf-gate.md"
     cli_main = script["main"]
@@ -193,6 +199,63 @@ def check_performance_report(root: Path) -> None:
             raise AssertionError(msg)
 
 
+def check_performance_options(cli_main: Callable[[], None]) -> None:
+    """Reject invalid numbers before preparing either build."""
+    usage_error = 2
+    for option, diagnostic in (
+        ("--threshold=nan", "--threshold must be finite"),
+        ("--threshold=inf", "--threshold must be finite"),
+        ("--threshold=-inf", "--threshold must be finite"),
+        ("--repeat=0", "--repeat must be positive"),
+        ("--repeat=-1", "--repeat must be positive"),
+    ):
+        stderr = io.StringIO()
+        prepare_builds = Mock(side_effect=AssertionError(f"Prepared builds with {option}"))
+        with (
+            patch.object(sys, "argv", ["perf-gate.py", option]),
+            patch.dict(cli_main.__globals__, {"builds": prepare_builds}),
+            contextlib.redirect_stderr(stderr),
+        ):
+            try:
+                cli_main()
+            except SystemExit as error:
+                if error.code == usage_error and diagnostic in stderr.getvalue():
+                    continue
+            msg = f"Expected an argument error for {option}, got {stderr.getvalue()!r}"
+            raise AssertionError(msg)
+
+
+def check_performance_supplied_base(
+    builds: Callable[[argparse.Namespace, Path], tuple[Path, Path]], root: Path
+) -> None:
+    """Build the candidate with a supplied base executable and no base revision."""
+    base_hl = root / "base-executable"
+    candidate = root / "built-candidate"
+    candidate.write_bytes(b"candidate executable")
+    candidate.chmod(0o755)
+    target = root / "candidate-target"
+    opts = argparse.Namespace(
+        hl=None, base_hl=base_hl, base_src=None, base="missing-base", base_cache=None, base_git=None
+    )
+    build = Mock(return_value=candidate)
+    with (
+        patch.object(sys, "platform", "linux"),
+        patch("shutil.which", return_value="valgrind"),
+        patch("lib.worktree.git", side_effect=AssertionError("Resolved an unused base revision")),
+        patch("lib.worktree.checkout", side_effect=AssertionError("Checked out an unused base revision")),
+        patch("lib.worktree.head_target_dir", return_value=target),
+        patch.dict(builds.__globals__, {"build": build, "build_environment": Mock(return_value={})}),
+    ):
+        result = builds(opts, root)
+    build.assert_called_once_with(SCRIPT.parent.parent, target, {})
+    if result != (base_hl, root / "head-hl") or not os.access(result[1], os.X_OK):
+        msg = f"Expected the supplied base and an executable copy of the candidate build, got {result!r}"
+        raise AssertionError(msg)
+    if result[1].read_bytes() != candidate.read_bytes():
+        msg = "The candidate executable copy did not preserve its contents"
+        raise AssertionError(msg)
+
+
 def check_performance_docker(builds: Callable[[argparse.Namespace, Path], tuple[Path, Path]], root: Path) -> None:
     """Reject either supplied binary before preparing a Docker base checkout."""
     for option in ("hl", "base_hl"):
@@ -201,7 +264,7 @@ def check_performance_docker(builds: Callable[[argparse.Namespace, Path], tuple[
         with (
             patch.object(sys, "platform", "darwin"),
             patch("shutil.which", side_effect=lambda name: name if name == "docker" else None),
-            patch("lib.worktree.git", return_value="base"),
+            patch("lib.worktree.git", side_effect=AssertionError("Resolved an unused Docker base revision")),
             patch("lib.worktree.checkout") as checkout,
         ):
             try:
@@ -214,6 +277,31 @@ def check_performance_docker(builds: Callable[[argparse.Namespace, Path], tuple[
                 msg = f"Expected Docker to reject {option}, got {diagnostic!r}"
                 raise AssertionError(msg)
             checkout.assert_not_called()
+
+
+def check_performance_docker_base(cli_main: Callable[[], None], root: Path) -> None:
+    """Pass the resolved fork point and its checkout to the Docker comparison."""
+    base = "1" * 40
+    base_src = root / "base-source"
+    argv = ["perf-gate.py", "--base=origin/stable"]
+    with (
+        patch.object(sys, "argv", argv),
+        patch.object(sys, "platform", "darwin"),
+        patch("shutil.which", side_effect=lambda name: name if name == "docker" else None),
+        patch("lib.worktree.git", return_value=base) as git,
+        patch("lib.worktree.checkout", return_value=base_src) as checkout,
+        patch("lib.worktree.common_dir", return_value=root / "git"),
+        patch("subprocess.run", return_value=subprocess.CompletedProcess([], 0)) as run,
+        contextlib.suppress(SystemExit),
+    ):
+        cli_main()
+    git.assert_called_once_with("merge-base", "HEAD", "origin/stable")
+    checkout.assert_called_once_with(base)
+    run.assert_called_once()
+    command = run.call_args.args[0]
+    if command[:2] != ["docker", "run"] or f"{base_src}:/base" not in command or f"--base={base}" not in command:
+        msg = f"Expected Docker to compare against the merge base, got {command!r}"
+        raise AssertionError(msg)
 
 
 def check_performance_routing(workflow: dict[str, Any]) -> None:
