@@ -45,7 +45,7 @@ from pathlib import Path
 
 from lib.cmd import UTF8
 from lib.git import isolated_env, run_git
-from lib.versions import tool_version
+from lib.versions import tool_version, tool_versions
 
 ROOT = Path(__file__).absolute().parent.parent
 SETUP = ROOT / "contrib" / "bin" / "setup.py"
@@ -62,6 +62,7 @@ AUDIT_CRATE = f"cargo-audit@{tool_version('cargo-audit')}"
 EDIT_CRATE = f"cargo-edit@{tool_version('cargo-edit')}"
 JUST_CRATE = f"just@{tool_version('just')}"
 BINSTALL_VERSION = tool_version("cargo-binstall")
+BINSTALL_TOOLCHAIN = tool_versions()["cargo-binstall"]["rust-toolchain"]
 
 # A fake command, a Python script that the Python running this test runs. It records its name and its arguments in the
 # file of $CALLS, prints $OUTPUT_<name>, if it is set, and exits with $FAKE_STATUS. A probe, a call that ends with
@@ -78,7 +79,7 @@ me, args = Path(sys.argv[0]), sys.argv[1:]
 if me.stem == "cargo-binstall" and args == ["-V"]:
     version = os.environ["BINSTALL_VERSION"] if me.parent.name == "bin" else os.environ["PATH_BINSTALL_VERSION"]
     sys.stdout.buffer.write((version + "\\r\\n").encode())
-    sys.exit(0)
+    sys.exit(int(me.parent.name != "bin" and "cargo-binstall" in os.environ.get("BROKEN", "").split()))
 if me.stem == "cargo" and len(args) == 2 and args[1] == "--version" and (sub := shutil.which(f"cargo-{args[0]}")):
     sys.exit(subprocess.run([sub, *args], check=False).returncode)
 if args and args[-1] in ("--version", "--help"):
@@ -92,6 +93,8 @@ if args and args[-1] in ("--version", "--help"):
     sys.exit(int(os.environ.get("VERSION_STATUS", "0")))
 with open(os.environ["CALLS"], "a", encoding="utf-8") as calls:
     calls.write(" ".join([me.name, *args]) + "\\n")
+if me.stem == "rustup" and args[:1] == ["run"] and args[2] == "cargo":
+    me, args = me.with_name("cargo"), args[3:]
 print(os.environ.get(f"OUTPUT_{me.stem}", ""), end="")
 destination = None
 if me.stem == "cargo" and args[:5] == [
@@ -99,7 +102,10 @@ if me.stem == "cargo" and args[:5] == [
 ]:
     destination = Path(args[6]) / "bin" / "cargo-binstall"
 elif me.stem == "cargo-binstall":
-    if me.parent.name != "bin" and os.environ["PATH_BINSTALL_VERSION"] != os.environ["BINSTALL_VERSION"]:
+    if me.parent.name != "bin" and (
+        os.environ["PATH_BINSTALL_VERSION"] != os.environ["BINSTALL_VERSION"]
+        or "cargo-binstall" in os.environ.get("BROKEN", "").split()
+    ):
         sys.exit(1)
     if args[:1] == ["--root"]:
         destination = Path(args[1]) / "bin" / os.environ["FAKE_BIN"]
@@ -233,10 +239,11 @@ def check_bat(fakes: Fakes) -> bool:
 def check_binstall_bootstrap(fakes: Fakes) -> bool:
     """Check that setup builds a missing cargo-binstall with cargo, even where a package manager is found."""
     fakes.reset()
-    for command in ("cargo", "scoop"):
+    for command in ("cargo", "rustup", "scoop"):
         fakes.add(command)
-    proc = setup(fakes, "bat")
+    proc = setup(fakes, "bat", BROKEN="rustup")
     root = fakes.binstall_cache / BINSTALL_VERSION
+    install = f"rustup run {BINSTALL_TOOLCHAIN} cargo install"
     ok = check(
         proc,
         fakes,
@@ -244,7 +251,8 @@ def check_binstall_bootstrap(fakes: Fakes) -> bool:
         ok=proc.returncode == 0
         and fakes.recorded()
         == [
-            f"cargo install cargo-binstall --version {BINSTALL_VERSION} --locked --root {root}",
+            f"rustup toolchain install {BINSTALL_TOOLCHAIN} --profile minimal",
+            f"{install} cargo-binstall --version {BINSTALL_VERSION} --locked --root {root}",
             "cargo-binstall bat --locked --no-confirm",
         ],
     )
@@ -605,9 +613,11 @@ def check_uv_bootstrap(fakes: Fakes, just: str) -> bool:
     fakes.reset()
     for tool in ("sh", "git", "jq", "tr"):
         fakes.link(tool)
-    fakes.add("cargo")
+    for tool in ("cargo", "rustup"):
+        fakes.add(tool)
     proc = fakes.run(just, "check-uv")
     root = fakes.binstall_cache / BINSTALL_VERSION
+    install = f"rustup run {BINSTALL_TOOLCHAIN} cargo install"
     ok = check(
         proc,
         fakes,
@@ -615,17 +625,40 @@ def check_uv_bootstrap(fakes: Fakes, just: str) -> bool:
         ok=proc.returncode == 0
         and fakes.recorded()
         == [
-            f"cargo install cargo-binstall --version {BINSTALL_VERSION} --locked --root {root}",
+            f"{install} cargo-binstall --version {BINSTALL_VERSION} --locked --root {root}",
+            "cargo-binstall uv --no-confirm",
+        ],
+    )
+    shutil.rmtree(fakes.binstall_cache)
+    fakes.calls.unlink()
+    proc = fakes.run(just, "check-uv", BROKEN="rustup")
+    ok &= check(
+        proc,
+        fakes,
+        "the uv bootstrap provisions a missing compiler before installing cargo-binstall",
+        ok=proc.returncode == 0
+        and fakes.recorded()
+        == [
+            f"rustup toolchain install {BINSTALL_TOOLCHAIN} --profile minimal",
+            f"{install} cargo-binstall --version {BINSTALL_VERSION} --locked --root {root}",
             "cargo-binstall uv --no-confirm",
         ],
     )
     fakes.add("cargo-binstall")
     fakes.calls.unlink(missing_ok=True)
     proc = fakes.run(just, "check-uv", PATH_BINSTALL_VERSION="0.0.1")
-    return ok & check(
+    ok &= check(
         proc,
         fakes,
         "the uv bootstrap reuses the cached installer when another version is on PATH",
+        ok=proc.returncode == 0 and fakes.recorded() == ["cargo-binstall uv --no-confirm"],
+    )
+    fakes.calls.unlink()
+    proc = fakes.run(just, "check-uv", BROKEN="cargo-binstall")
+    return ok & check(
+        proc,
+        fakes,
+        "the uv bootstrap rejects a PATH installer whose version probe fails",
         ok=proc.returncode == 0 and fakes.recorded() == ["cargo-binstall uv --no-confirm"],
     )
 

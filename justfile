@@ -443,14 +443,19 @@ check-uv:
     fi
     version=$(jq -erj '."cargo-binstall".version' .github/tool-versions.json)
     installer_version() {
-        "$1" -V 2>/dev/null | tr -d '\r'
+        reported=$("$1" -V 2>/dev/null) || return 0
+        printf '%s' "$reported" | tr -d '\r'
     }
     installer=cargo-binstall
     if [ "$(installer_version "$installer")" != "$version" ]; then
         root="$HL_BINSTALL_CACHE/$version"
         installer="$root/bin/cargo-binstall"
         if [ "$(installer_version "$installer")" != "$version" ]; then
-            cargo install cargo-binstall --version "$version" --locked --root "$root"
+            toolchain=$(jq -erj '."cargo-binstall"."rust-toolchain"' .github/tool-versions.json)
+            if ! rustup run "$toolchain" cargo --version >/dev/null 2>&1; then
+                rustup toolchain install "$toolchain" --profile minimal
+            fi
+            rustup run "$toolchain" cargo install cargo-binstall --version "$version" --locked --root "$root"
         fi
     fi
     test "$(installer_version "$installer")" = "$version"

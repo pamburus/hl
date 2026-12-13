@@ -34,10 +34,15 @@ TOOL_VERSIONS = ROOT / ".github" / "tool-versions.json"
 STALE_SECONDS = 24 * 60 * 60
 
 
+def tool_pin(tool: str) -> dict[str, str]:
+    """Return a tool's entry in the versions file."""
+    versions: dict[str, dict[str, str]] = json.loads(TOOL_VERSIONS.read_text(encoding="utf-8"))
+    return versions[tool]
+
+
 def tool_version(tool: str) -> str:
     """Return the version of a tool in the versions file."""
-    versions: dict[str, dict[str, str]] = json.loads(TOOL_VERSIONS.read_text(encoding="utf-8"))
-    return versions[tool]["version"]
+    return tool_pin(tool)["version"]
 
 
 def found(command: str) -> bool:
@@ -140,7 +145,8 @@ def setup_cargo_nightly() -> None:
 
 def setup_cargo_binstall() -> str:
     """Find the pinned installer or build it in the worktree's bootstrap cache."""
-    version = tool_version("cargo-binstall")
+    pin = tool_pin("cargo-binstall")
+    version = pin["version"]
     installed = shutil.which("cargo-binstall")
     if installed and binstall_version(installed) == version:
         return installed
@@ -149,9 +155,23 @@ def setup_cargo_binstall() -> str:
     installed = shutil.which("cargo-binstall", path=root / "bin")
     if installed and binstall_version(installed) == version:
         return installed
-    if not found("cargo"):
-        please_install("cargo-binstall")
-    run("cargo", "install", "cargo-binstall", "--version", version, "--locked", "--root", str(root))
+    toolchain = pin["rust-toolchain"]
+    setup_rustup()
+    if not succeeds("rustup", "run", toolchain, "cargo", "--version"):
+        run("rustup", "toolchain", "install", toolchain, "--profile", "minimal")
+    run(
+        "rustup",
+        "run",
+        toolchain,
+        "cargo",
+        "install",
+        "cargo-binstall",
+        "--version",
+        version,
+        "--locked",
+        "--root",
+        str(root),
+    )
     installed = shutil.which("cargo-binstall", path=root / "bin")
     if installed is None or binstall_version(installed) != version:
         please_install("cargo-binstall")
