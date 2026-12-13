@@ -33,6 +33,14 @@ Run the release workflow on `stable` for a patch release, on `develop` for a min
 
 A release from `develop` replaces the latest release, so it MUST include every change on `stable`: the workflow refuses to run until `stable` is merged into `develop`, and checks it again before it publishes anything. It then fast-forwards `stable` to the release, which becomes the base of the next patch releases, and sets the version of `develop` to the next minor, as `X.(Y+1).0-alpha.0`, so that `stable` stays an older line that forward merges accept. Before starting the release, review the [Renovate branch exceptions](dependency-updates.md) against the versions and tools it will promote.
 
+### Recovering after the release refs change
+
+The workflow publishes the verified archives before advancing the release branches. It updates Latest and starts package distribution only after the branch push succeeds. If the push fails after publication, inspect the target refs and rerun the failed finalization job once the tagged release can be merged safely. It verifies the existing tag and assets before trying the ref update again.
+
+If a release from `develop` stops before publication because `stable` advanced beyond the tag, first check that the release is still a draft and its tag matches the failed run's commit. After the run has stopped, delete that unpublished draft and its matching tag. Merge `stable` into `develop` before starting a fresh run for the same version.
+
+If a release from `develop` was published and `stable` advanced to a commit the release tag does not contain, that tag cannot replace `stable`. Keep the published release and its immutable tag as a historical release. Merge `stable` into `develop`, then use a pull request to advance the development version to the next unused patch version in pre-release form. For example, after an unpromoted `v0.37.0`, set `0.37.1-alpha.1` with `cargo set-version --package hl 0.37.1-alpha.1`. Once that pull request lands, run a patch release from `develop`. The replacement tag includes the intervening stable changes and can become Latest.
+
 ## Fixes for released lines
 
 Choose the source line using [Branches](#branches), then merge the change forward into each newer line, in the order `release/*` branches, `stable`, `develop`. Cherry-picks are only for backports, where a change made on a newer line is needed on an older one. Make them as described in [Issue references](commits.md#issue-references).

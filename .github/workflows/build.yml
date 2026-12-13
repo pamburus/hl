@@ -22,8 +22,6 @@ on:
         type: string
         default: ""
 
-# The release caller grants contents: write. The rehearsal caller grants contents: read.
-
 jobs:
   build:
     name: Compile for ${{ matrix.name }}
@@ -223,9 +221,12 @@ jobs:
         if: ${{ !inputs.rehearsal && matrix.archiver == 'tar.gz' && matrix.universal == true }}
         run: tar -C ./target -cz -f ${{ matrix.asset }} hl
 
-      - name: Upload binaries to release
+      - name: Stage release archive
         if: ${{ !inputs.rehearsal }}
-        run: |
-          gh release upload "${{ inputs.release }}" "${{ matrix.asset }}" --clobber
-        env:
-          GH_TOKEN: ${{ github.token }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-binary-${{ matrix.name }}
+          path: ${{ matrix.asset }}
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true

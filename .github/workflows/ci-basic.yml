@@ -454,6 +454,11 @@ jobs:
         timeout-minutes: 2
         run: scripts/test-ci-inputs.py
 
+      - name: Test release asset verification
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' && steps.inputs.outputs.changed-release-assets-test != 'false' }}
+        timeout-minutes: 2
+        run: scripts/test-release-assets.py
+
       - name: Test Cross installation
         if: ${{ !cancelled() && steps.uv.outcome == 'success' && steps.inputs.outputs.changed-python != 'false' }}
         timeout-minutes: 2
