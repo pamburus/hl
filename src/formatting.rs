@@ -12,7 +12,7 @@ use itertools::izip;
 use unicode_width::UnicodeWidthStr;
 
 // workspace imports
-use encstr::EncodedString;
+use encstr::{AnyEncodedString, Builder as EncodedStringBuilder, EncodedString, json::ReplaceUnpairedSurrogates};
 
 // local imports
 use crate::{
@@ -669,8 +669,7 @@ impl RecordFormatter {
                                 MultilineExpansion::Standard => ExtendedSpaceAction::Abort,
                                 MultilineExpansion::Inline => ExtendedSpaceAction::Inline,
                             };
-                            let result = self.message_format.format(value, buf, xsa.into()).unwrap();
-                            match result {
+                            match format_string(&**self.message_format, value, buf, xsa.into()) {
                                 string::FormatResult::Ok(_) => Ok(()),
                                 string::FormatResult::Aborted => Err(MessageFormatError::ExpansionNeeded),
                             }
@@ -1062,7 +1061,7 @@ impl<'a> FieldFormatter<'a> {
                             (false, MultilineExpansion::Disabled) => ExtendedSpaceAction::Escape,
                             (false, MultilineExpansion::Standard) => ExtendedSpaceAction::Abort,
                         };
-                        ValueFormatAuto.format(value, buf, xsa.into()).unwrap()
+                        format_string(&ValueFormatAuto, value, buf, xsa.into())
                     })
                 });
                 match result {
@@ -1085,7 +1084,18 @@ impl<'a> FieldFormatter<'a> {
                 s.element(Element::Null, |s| s.batch(|buf| buf.extend(b"null")));
             }
             RawValue::Object(value) => {
-                let item = value.parse().unwrap();
+                let Ok(item) = value.parse().or_else(|error| {
+                    log::error!("cannot format value: {error}");
+                    value.parse_with_surrogate_replacement()
+                }) else {
+                    if fs.flatten {
+                        return ValueFormatResult::Empty;
+                    }
+                    s.element(Element::Object, |s| {
+                        s.batch(|buf| buf.extend_from_slice(b"<invalid value>"))
+                    });
+                    return ValueFormatResult::Ok;
+                };
                 if !fs.flatten && (!fs.expanded || value.is_empty()) {
                     s.element(Element::Object, |s| {
                         s.batch(|buf| buf.push(b'{'));
@@ -1289,6 +1299,44 @@ enum MessageFormatError {
     ExpansionNeeded,
     FormattingAsFieldNeeded,
     EmptyMessage,
+}
+
+#[inline(always)]
+fn format_string(
+    format: &(impl Format + ?Sized),
+    value: EncodedString<'_>,
+    buf: &mut Buf,
+    options: string::FormatOptions<'_>,
+) -> string::FormatResult {
+    let start = buf.len();
+    match format.format(value, buf, options) {
+        Ok(result) => result,
+        Err(error) => recover_string(format, value, buf, start, options, error),
+    }
+}
+
+#[cold]
+fn recover_string(
+    format: &(impl Format + ?Sized),
+    value: EncodedString<'_>,
+    buf: &mut Buf,
+    start: usize,
+    options: string::FormatOptions<'_>,
+    error: string::Error,
+) -> string::FormatResult {
+    log::error!("cannot format value: {error}");
+    buf.truncate(start);
+    if let EncodedString::Json(value) = value {
+        let mut decoded = EncodedStringBuilder::with_capacity(value.source().len());
+        if ReplaceUnpairedSurrogates(value).decode(&mut decoded).is_ok() {
+            if let Ok(result) = format.format(EncodedString::raw(decoded.as_str()), buf, options) {
+                return result;
+            }
+            buf.truncate(start);
+        }
+    }
+    buf.extend_from_slice(b"<invalid value>");
+    string::FormatResult::Ok(None)
 }
 
 // ---

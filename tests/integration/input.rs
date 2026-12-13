@@ -203,19 +203,38 @@ fn test_indexed_input_of_file(#[case] sequential: bool) {
 }
 
 #[rstest::rstest]
-#[case::empty(&[], b"", "")]
-#[case::concurrency(&["--concurrency=4"], b"\n", "\n")]
-#[case::explicit_stdin(&["-"], b"{\"level\":\"info\",\"msg\":\"ready\"}\n", "####-##-## ##:##:##.### [INF] ready\n")]
-#[case::follow(&["--follow"], b"{\"level\":\"info\",\"msg\":\"ready\"}\n", "####-##-## ##:##:##.### [INF] ready\n")]
+#[case::empty(&[], b"", "", None)]
+#[case::concurrency(&["--concurrency=4"], b"\n", "\n", None)]
+#[case::explicit_stdin(&["-"], b"{\"level\":\"info\",\"msg\":\"ready\"}\n", "####-##-## ##:##:##.### [INF] ready\n", None)]
+#[case::follow(&["--follow"], b"{\"level\":\"info\",\"msg\":\"ready\"}\n", "####-##-## ##:##:##.### [INF] ready\n", None)]
 #[case::crlf(
     &["--delimiter=crlf"],
     b"{\"level\":\"info\",\"msg\":\"a\"}\n{\"level\":\"info\",\"msg\":\"b\"}\r\n",
     "####-##-## ##:##:##.### [INF] a\n####-##-## ##:##:##.### [INF] b\n",
+    None,
 )]
-fn test_cli_reads_stdin(#[case] args: &[&str], #[case] input: &[u8], #[case] expected: &str) {
+#[case::surrogate_expansion(
+    &["--expansion=always", "--ascii=always"],
+    "{\"msg\":\"before\\uD800\\nafter\"}\n{\"msg\":\"second record\"}\n".as_bytes(),
+    concat!(
+        "####-##-## ##:##:##.### [###] ~\n",
+        "                        [ ~ ]   > msg=|=>\n",
+        "                        [ ~ ]      \tbefore�\n",
+        "                        [ ~ ]      \tafter\n",
+        "####-##-## ##:##:##.### [###] second record\n",
+    ),
+    Some("cannot format value"),
+)]
+fn test_cli_reads_stdin(
+    #[case] args: &[&str],
+    #[case] input: &[u8],
+    #[case] expected: &str,
+    #[case] diagnostic: Option<&str>,
+) {
     use std::{io::Write, process::Stdio};
 
     let mut child = Hl::command()
+        .env_remove("HL_DEBUG_LOG")
         .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -224,8 +243,64 @@ fn test_cli_reads_stdin(#[case] args: &[&str], #[case] input: &[u8], #[case] exp
         .unwrap();
     child.stdin.take().unwrap().write_all(input).unwrap();
     let output = child.wait_with_output().unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    if let Some(diagnostic) = diagnostic {
+        assert!(stderr.contains(diagnostic), "{stderr}");
+    }
     assert_eq!(String::from_utf8(output.stdout).unwrap(), expected);
+}
+
+#[rstest::rstest]
+#[case::nested_key(r#"{"test":{"a\uD800b":0,"o\u006b":1}}"#, "never", false, " :: test={ a�b=0 ok=1 }")]
+#[case::flattened_nested_key(r#"{"test":{"a\uDC00b":0}}"#, "always", false, " :: test.a�b=0")]
+#[case::message(r#"{"msg":"before\uD800after"}"#, "never", false, " before�after")]
+#[case::field(r#"{"test":"before\uD800\u0041-end"}"#, "never", false, " :: test=before�A-end")]
+#[case::array_element(r#"{"test":["before\uDC00","after"]}"#, "never", false, " :: test=[before� after]")]
+#[case::pair_after_unpaired(r#"{"msg":"\uD800\uD83D\uDE00\uDFFF"}"#, "never", false, " �😀�")]
+#[case::quoted_message(r#"{"msg":"é\uD800\"\\\n"}"#, "never", true, r#" "é�\"\\\n""#)]
+#[case::literal_del("{\"msg\":\"before\\uD800\x7fafter\"}", "never", true, r#" "before�\u007fafter""#)]
+fn test_cli_continues_after_invalid_json_escape(
+    #[case] malformed: &str,
+    #[case] flatten: &str,
+    #[case] quote_message: bool,
+    #[case] formatted: &str,
+) {
+    use std::{io::Write, process::Stdio};
+
+    let mut command = Hl::command();
+    let _config = quote_message.then(|| {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("config.toml");
+        fs::write(&path, "formatting.message.format = 'always-double-quoted'\n").unwrap();
+        command.arg("--config").arg(path);
+        dir
+    });
+    let mut child = command
+        .env_remove("HL_DEBUG_LOG")
+        .args(["--flatten", flatten, "--ascii", "always"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let subsequent = r#"{"msg":"second record"}"#;
+    writeln!(child.stdin.take().unwrap(), "{malformed}\n{subsequent}").unwrap();
+
+    let output = child.wait_with_output().unwrap();
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(output.status.success(), "{stderr}");
+    assert!(stderr.contains("cannot format value"), "{stderr}");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let subsequent = if quote_message {
+        r#""second record""#
+    } else {
+        "second record"
+    };
+    assert_eq!(
+        stdout,
+        format!("####-##-## ##:##:##.### [###]{formatted}\n####-##-## ##:##:##.### [###] {subsequent}\n")
+    );
 }
 
 #[test]

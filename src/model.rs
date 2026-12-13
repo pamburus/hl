@@ -20,7 +20,7 @@ use titlecase::titlecase;
 use wildcard::Pattern;
 
 // other local crates
-use encstr::{AnyEncodedString, EncodedString};
+use encstr::{AnyEncodedString, Builder as EncodedStringBuilder, EncodedString, json::ReplaceUnpairedSurrogates};
 use serde_logfmt::logfmt;
 
 // local imports
@@ -232,6 +232,15 @@ impl<'a> RawObject<'a> {
         match self {
             Self::Json(value) => Object::from_json(value.get()),
         }
+    }
+
+    #[cold]
+    pub(crate) fn parse_with_surrogate_replacement(&self) -> Result<Object<'a>> {
+        let mut result = Object::default();
+        let visitor = ObjectKeyVisitor::<32, true>::new(&mut result.fields);
+        let mut deserializer = json::Deserializer::from_str(self.get());
+        deserializer.deserialize_map(visitor).map_err(Error::JsonParseError)?;
+        Ok(result)
     }
 
     #[inline]
@@ -1846,18 +1855,20 @@ impl<'a> Deserialize<'a> for ObjectKey<'a> {
 
 // ---
 
-struct ObjectKeyVisitor<'a, 't, const N: usize> {
+struct ObjectKeyVisitor<'a, 't, const N: usize, const REPLACE_SURROGATES: bool = false> {
     target: &'t mut heapopt::Vec<(ObjectKey<'a>, RawValue<'a>), N>,
 }
 
-impl<'a, 't, const N: usize> ObjectKeyVisitor<'a, 't, N> {
+impl<'a, 't, const N: usize, const REPLACE_SURROGATES: bool> ObjectKeyVisitor<'a, 't, N, REPLACE_SURROGATES> {
     #[inline]
     fn new(target: &'t mut heapopt::Vec<(ObjectKey<'a>, RawValue<'a>), N>) -> Self {
         Self { target }
     }
 }
 
-impl<'a, 'r, const N: usize> Visitor<'a> for ObjectKeyVisitor<'a, 'r, N> {
+impl<'a, 'r, const N: usize, const REPLACE_SURROGATES: bool> Visitor<'a>
+    for ObjectKeyVisitor<'a, 'r, N, REPLACE_SURROGATES>
+{
     type Value = ();
 
     fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
@@ -1869,7 +1880,26 @@ impl<'a, 'r, const N: usize> Visitor<'a> for ObjectKeyVisitor<'a, 'r, N> {
         self.target.clear();
         self.target.reserve(access.size_hint().unwrap_or(0));
 
-        while let Some((key, value)) = access.next_entry::<ObjectKey<'a>, &'a json::raw::RawValue>()? {
+        while let Some((key, value)) = if REPLACE_SURROGATES {
+            access
+                .next_entry::<&'a json::raw::RawValue, &'a json::raw::RawValue>()?
+                .map(|(key, value)| {
+                    let key = match json::from_str::<ObjectKey<'a>>(key.get()) {
+                        Ok(key) => key,
+                        Err(_) => {
+                            let mut decoded = EncodedStringBuilder::with_capacity(key.get().len());
+                            ReplaceUnpairedSurrogates(key.get().into())
+                                .decode(&mut decoded)
+                                .map_err(serde::de::Error::custom)?;
+                            ObjectKey::Owned(decoded.into_string().into())
+                        }
+                    };
+                    Ok::<_, M::Error>((key, value))
+                })
+                .transpose()?
+        } else {
+            access.next_entry()?
+        } {
             self.target.push((key, value.into()));
         }
 

@@ -51,6 +51,73 @@ impl<'a> From<&'a str> for JsonEncodedString<'a> {
     }
 }
 
+/// Decodes unpaired surrogate escapes as U+FFFD.
+pub struct ReplaceUnpairedSurrogates<'a>(pub JsonEncodedString<'a>);
+
+impl<'a> AnyEncodedString<'a> for ReplaceUnpairedSurrogates<'a> {
+    type Tokens = SurrogateReplacementTokens<'a>;
+
+    fn decode<H: Handler>(&self, mut handler: H) -> Result<()> {
+        let mut tokens = self.tokens();
+        for token in tokens.by_ref() {
+            handler.handle(token?);
+        }
+        if tokens.closed { Ok(()) } else { Err(Error::Eof) }
+    }
+
+    fn tokens(&self) -> Self::Tokens {
+        SurrogateReplacementTokens {
+            inner: self.0.tokens(),
+            closed: false,
+        }
+    }
+
+    fn source(&self) -> &'a str {
+        self.0.source()
+    }
+
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+pub struct SurrogateReplacementTokens<'a> {
+    inner: Tokens<'a>,
+    closed: bool,
+}
+
+impl<'a> Iterator for SurrogateReplacementTokens<'a> {
+    type Item = Result<Token<'a>>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.closed {
+            return None;
+        }
+        let start = self.inner.0.index;
+        match self.inner.input().get(start) {
+            Some(b'"') => {
+                self.closed = true;
+                return None;
+            }
+            Some(b'\x7f') => {
+                // DEL is valid literal JSON text, but the strict tokenizer flags it at a token boundary.
+                self.inner.0.index += 1;
+                return Some(Ok(Token::Char('\x7f')));
+            }
+            _ => {}
+        }
+        match self.inner.next()? {
+            Err(Error::UnexpectedEndOfHexEscape | Error::LoneLeadingSurrogateInHexEscape) => {
+                // The strict tokenizer rewinds on error. Consume only the first escape,
+                // so that a following escape is still available to the next call.
+                self.inner.0.index = start + 6;
+                Some(Ok(Token::Char(char::REPLACEMENT_CHARACTER)))
+            }
+            result => Some(result),
+        }
+    }
+}
+
 // ---
 
 pub struct Appender<'a> {
