@@ -6,6 +6,7 @@
 """Verify CI input selection against real Git merge snapshots."""
 
 import argparse
+import json
 import runpy
 import subprocess
 import sys
@@ -165,6 +166,7 @@ def check_workflow_outputs(root: Path) -> None:
 def check_performance_report(root: Path) -> None:
     """Exercise the actual comparator at and above the threshold, with and without acceptance."""
     script = runpy.run_path(str(SCRIPT.with_name("perf-gate.py")))
+    check_performance_logfmt(script)
     check_performance_docker(script["builds"], root)
     counts = script["Counts"]
     output = root / "perf-gate.md"
@@ -190,6 +192,97 @@ def check_performance_report(root: Path) -> None:
         if actual != expected or "Base base, head head." not in output.read_text(encoding="utf-8"):
             msg = f"Unexpected verdict or missing Markdown for candidate count {head}, acceptance {accepted}"
             raise AssertionError(msg)
+
+
+def parse_logfmt_value(line: str, index: int, key: str) -> tuple[str, int]:
+    """Parse one quoted or raw logfmt value starting at index."""
+    length = len(line)
+    if index < length and line[index] == '"':
+        value, end = json.JSONDecoder().raw_decode(line, index)
+        if not isinstance(value, str):
+            msg = f"Expected quoted logfmt string for {key!r}: {line!r}"
+            raise AssertionError(msg)
+        if end < length and line[end] > " ":
+            msg = f"Expected delimiter after quoted value for {key!r}: {line!r}"
+            raise AssertionError(msg)
+        return value, end
+
+    start = index
+    while index < length and line[index] > " ":
+        if line[index] in ('"', "="):
+            msg = f"Unexpected {line[index]!r} in unquoted logfmt value for {key!r}: {line!r}"
+            raise AssertionError(msg)
+        index += 1
+    return line[start:index], index
+
+
+def parse_logfmt_line(line: str) -> dict[str, str]:
+    """Parse a logfmt line with the same quoting and raw-value rules as hl."""
+    fields: dict[str, str] = {}
+    index = 0
+    length = len(line)
+    while index < length:
+        while index < length and line[index] <= " ":
+            index += 1
+        if index == length:
+            break
+        start = index
+        while index < length and line[index] > " " and line[index] not in ('"', "="):
+            index += 1
+        if index in {start, length} or line[index] != "=":
+            msg = f"Expected key=value in logfmt line at offset {index}: {line!r}"
+            raise AssertionError(msg)
+        key = line[start:index]
+        value, index = parse_logfmt_value(line, index + 1, key)
+        fields[key] = value
+    return fields
+
+
+def check_performance_logfmt(script: dict[str, Any]) -> None:
+    """Ensure generated logfmt benchmark records quote arrays and stay parseable."""
+    logfmt_value = script["logfmt_value"]
+    logfmt_line = script["logfmt_line"]
+    sample_records = script["sample_records"]
+
+    endpoints = ["/health", "/users", "/orders"]
+    expected_endpoints = json.dumps(json.dumps(endpoints))
+    if logfmt_value(endpoints) != expected_endpoints:
+        msg = f"Expected quoted serialized array {expected_endpoints!r}, got {logfmt_value(endpoints)!r}"
+        raise AssertionError(msg)
+
+    for value, expected in (
+        ([], '"[]"'),
+        ([1, 2, 3], '"[1, 2, 3]"'),
+        ([{"table": "logs", "rows": 5000}], json.dumps(json.dumps([{"table": "logs", "rows": 5000}]))),
+        (True, "true"),
+        (False, "false"),
+        (None, "null"),
+        (42, "42"),
+        (12.5, "12.5"),
+        ("info", "info"),
+        ("", '""'),
+        ("a b", '"a b"'),
+        ('a"b', r'"a\"b"'),
+        ("a=b", '"a=b"'),
+        ("a\x01b", r'"a\u0001b"'),
+    ):
+        actual = logfmt_value(value)
+        if actual != expected:
+            msg = f"Expected logfmt_value({value!r}) == {expected!r}, got {actual!r}"
+            raise AssertionError(msg)
+
+    sample_lines = [logfmt_line(record) for record in sample_records()]
+    if not sample_lines:
+        msg = "Expected non-empty performance sample records"
+        raise AssertionError(msg)
+    for line in sample_lines:
+        if not parse_logfmt_line(line):
+            msg = f"Expected parsed logfmt fields for sample line: {line!r}"
+            raise AssertionError(msg)
+    endpoints_lines = [parse_logfmt_line(line) for line in sample_lines if "endpoints=" in line]
+    if not endpoints_lines or endpoints_lines[0]["endpoints"] != json.dumps(endpoints):
+        msg = "Expected sample endpoints array to round-trip through logfmt parsing"
+        raise AssertionError(msg)
 
 
 def check_performance_docker(builds: Callable[[argparse.Namespace, Path], tuple[Path, Path]], root: Path) -> None:
@@ -349,7 +442,7 @@ def main() -> None:
             (None, set()),
             ("README.md", {"markdown", "spelling"}),
             ("Cargo.lock", RUST),
-            ("sample/cafe.log", RUST - {"rust-scan"}),
+            ("sample/cafe.log", RUST - {"rust-scan"} | {"inputs-test", "uv"}),
             ("scripts/perf-gate.py", {"inputs-test", "performance", "python", "python-scan", "spelling", "uv"}),
             ("src/new-line.rs" if sys.platform == "win32" else "src/new\nline.rs", RUST),
             ("benches/go/main.go", {"go", "spelling"}),

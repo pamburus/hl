@@ -38,6 +38,7 @@ CHECK_TESTS = {
         "scripts/lib/cmd.py",
         "scripts/lib/git.py",
         "scripts/lib/worktree.py",
+        "sample/*",
     ),
     "issues-test": ("scripts/*check-pr-issues.py", "scripts/lib/*", "scripts/fixtures/*"),
     "labels-test": ("scripts/*label-resolved-issues.py", "scripts/lib/*", "scripts/fixtures/*"),
