@@ -370,6 +370,7 @@ def main() -> None:
             ("scripts/stress-test.py", {"python", "python-scan", "spelling", "stress", "uv"}),
             ("scripts/stress-test.toml", {"rust", "spelling", "stress"}),
             (".github/workflows/ci-perf-gate.yml", GROUPS),
+            (".github/workflows/build.yml", GROUPS),
             (".github/tool-versions.json", GROUPS),
         ):
             run_git(repo, "checkout", "-qB", "topic", base)
