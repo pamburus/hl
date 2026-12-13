@@ -12,3 +12,6 @@ heapless.workspace = true
 
 [dev-dependencies]
 more-asserts.workspace = true
+
+[lints]
+workspace = true

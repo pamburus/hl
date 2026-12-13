@@ -71,6 +71,10 @@ mod imp {
 
     const FALLBACK_POLLING_INTERVAL: Duration = Duration::from_secs(1);
 
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "match the Windows adapter, whose polling thread owns the paths"
+    )]
     pub fn run<H>(paths: Vec<PathBuf>, mut handle: H) -> Result<()>
     where
         H: FnMut(Event) -> Result<()>,
@@ -101,6 +105,10 @@ mod imp {
 
     use super::*;
 
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "match the Windows adapter, whose polling thread owns the paths"
+    )]
     pub fn run<H>(paths: Vec<PathBuf>, mut handle: H) -> Result<()>
     where
         H: FnMut(Event) -> Result<()>,
@@ -134,9 +142,7 @@ mod imp {
             watcher.watch()?;
 
             while synced {
-                let event = if let Some(event) = watcher.poll(Some(Duration::from_secs(1))) {
-                    event
-                } else {
+                let Some(event) = watcher.poll(Some(Duration::from_secs(1))) else {
                     continue;
                 };
 

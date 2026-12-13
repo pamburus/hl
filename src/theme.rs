@@ -430,7 +430,7 @@ pub struct ExpandedValuePrefix {
 impl From<&themecfg::Style> for ExpandedValuePrefix {
     fn from(style: &themecfg::Style) -> Self {
         Self {
-            value: styled(style.into(), &Self::default().value),
+            value: styled(&style.into(), &Self::default().value),
         }
     }
 }
@@ -452,7 +452,7 @@ pub struct ExpandedValueSuffix {
 impl From<&themecfg::Style> for ExpandedValueSuffix {
     fn from(style: &themecfg::Style) -> Self {
         Self {
-            value: styled(style.into(), &Self::default().value),
+            value: styled(&style.into(), &Self::default().value),
         }
     }
 }
@@ -467,8 +467,8 @@ impl Default for ExpandedValueSuffix {
 
 // ---
 
-fn styled(style: Style, text: &str) -> String {
-    if style == Style::reset() {
+fn styled(style: &Style, text: &str) -> String {
+    if *style == Style::reset() {
         return text.into();
     }
 

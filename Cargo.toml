@@ -10,6 +10,9 @@ keywords = ["cli", "json", "log", "logfmt", "viewer"]
 categories = ["command-line-utilities", "development-tools", "parsing", "text-processing"]
 build = "build.rs"
 
+[lints]
+workspace = true
+
 [workspace]
 members = [
   ".",
@@ -18,6 +21,7 @@ members = [
   "crates/enumset-serde",
   "crates/heapopt",
   "crates/lifecycle",
+  "crates/mline",
   "crates/pager",
   "crates/serde-logfmt",
   "crates/styled-help",
@@ -130,10 +134,26 @@ wyhash = "0.6"
 yaml = { package = "yaml-peg", version = "~1.0" }
 
 [workspace.package]
-version = "0.36.8-alpha.5"
+version = "0.36.8-alpha.6"
 edition = "2024"
 repository = "https://github.com/pamburus/hl"
 license = "MIT"
+
+# Every crate of the workspace inherits these with `lints.workspace = true`.
+[workspace.lints.rust]
+trivial_numeric_casts = "warn"
+unsafe_op_in_unsafe_fn = "warn"
+unused_lifetimes = "warn"
+
+[workspace.lints.clippy]
+dbg_macro = "warn"
+implicit_clone = "warn"
+manual_let_else = "warn"
+needless_pass_by_value = "warn"
+should_panic_without_expect = "warn"
+todo = "warn"
+unchecked_time_subtraction = "warn"
+unimplemented = "warn"
 
 [[bench]]
 harness = false

@@ -19,13 +19,13 @@ fn bench(c: &mut Criterion) {
         (samples::str::query01::JSON, BatchSize::SmallInput),
         (samples::str::ipsum01::JSON, BatchSize::SmallInput),
     ] {
-        bench_with(c, "json", input, Json, batch);
+        bench_with(c, "json", input, &Json, batch);
     }
     for (input, batch) in [
         (samples::str::query01::RAW, BatchSize::SmallInput),
         (samples::str::ipsum01::RAW, BatchSize::SmallInput),
     ] {
-        bench_with(c, "raw", input, Raw, batch);
+        bench_with(c, "raw", input, &Raw, batch);
     }
 }
 
@@ -33,7 +33,7 @@ fn bench_with<I: InputConstruct>(
     c: &mut Criterion,
     title: &str,
     input: &'static str,
-    constructor: I,
+    constructor: &I,
     batch: BatchSize,
 ) {
     let param = format!("{}:{}:{}", title, input.len(), hash(input));

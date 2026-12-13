@@ -10,12 +10,8 @@ use crate::settings::{Field, FieldShowOption};
 #[test]
 fn test_raw_record_parser_empty_line() {
     let parser = RawRecordParser::new();
-    let stream = parser.parse(b"");
-    let mut stream = match stream {
-        s @ RawRecordStream::Empty => s,
-        _ => panic!(),
-    };
-
+    let mut stream = parser.parse(b"");
+    assert!(matches!(stream, RawRecordStream::Empty));
     assert!(stream.next().is_none());
 }
 
@@ -23,9 +19,8 @@ fn test_raw_record_parser_empty_line() {
 fn test_raw_record_parser_empty_object() {
     let parser = RawRecordParser::new();
     let stream = parser.parse(b"{}");
-    let mut stream = match stream {
-        RawRecordStream::Json(s) => s,
-        _ => panic!(),
+    let RawRecordStream::Json(mut stream) = stream else {
+        panic!("expected a JSON stream");
     };
 
     let rec = stream.next().unwrap().unwrap();

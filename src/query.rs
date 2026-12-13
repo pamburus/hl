@@ -198,12 +198,14 @@ fn field_expr_filter(pair: Pair<Rule>) -> Result<Query> {
             ValueMatchPolicy::Numerically(NumericOp::In(parse_number_set(rhs)?)),
             op == Rule::op_not_in,
         ),
-        (Rule::op_equal, Rule::number) => (ValueMatchPolicy::Numerically(NumericOp::Eq(parse_number(rhs)?)), false),
-        (Rule::op_not_equal, Rule::number) => (ValueMatchPolicy::Numerically(NumericOp::Ne(parse_number(rhs)?)), false),
-        (Rule::op_ge, Rule::number) => (ValueMatchPolicy::Numerically(NumericOp::Ge(parse_number(rhs)?)), false),
-        (Rule::op_gt, Rule::number) => (ValueMatchPolicy::Numerically(NumericOp::Gt(parse_number(rhs)?)), false),
-        (Rule::op_le, Rule::number) => (ValueMatchPolicy::Numerically(NumericOp::Le(parse_number(rhs)?)), false),
-        (Rule::op_lt, Rule::number) => (ValueMatchPolicy::Numerically(NumericOp::Lt(parse_number(rhs)?)), false),
+        (Rule::op_equal, Rule::number) => (ValueMatchPolicy::Numerically(NumericOp::Eq(parse_number(&rhs)?)), false),
+        (Rule::op_not_equal, Rule::number) => {
+            (ValueMatchPolicy::Numerically(NumericOp::Ne(parse_number(&rhs)?)), false)
+        }
+        (Rule::op_ge, Rule::number) => (ValueMatchPolicy::Numerically(NumericOp::Ge(parse_number(&rhs)?)), false),
+        (Rule::op_gt, Rule::number) => (ValueMatchPolicy::Numerically(NumericOp::Gt(parse_number(&rhs)?)), false),
+        (Rule::op_le, Rule::number) => (ValueMatchPolicy::Numerically(NumericOp::Le(parse_number(&rhs)?)), false),
+        (Rule::op_lt, Rule::number) => (ValueMatchPolicy::Numerically(NumericOp::Lt(parse_number(&rhs)?)), false),
         _ => unreachable!(),
     };
 
@@ -218,7 +220,7 @@ fn field_expr_filter(pair: Pair<Rule>) -> Result<Query> {
     }
 
     Ok(Query::new(FieldFilter::new(
-        parse_field_name(lhs)?.borrowed(),
+        &parse_field_name(lhs)?.borrowed(),
         match_policy,
         flags,
     )))
@@ -233,7 +235,7 @@ fn field_exists_filter(pair: Pair<Rule>) -> Result<Query> {
     for arg in args {
         let field_name = parse_field_name(arg)?;
         let query = Query::new(FieldFilter::new(
-            field_name.borrowed(),
+            &field_name.borrowed(),
             ValueMatchPolicy::Any,
             FieldFilterFlags::empty(),
         ));
@@ -315,7 +317,7 @@ fn parse_string_set_file(pair: Pair<Rule>) -> Result<Vec<String>> {
             if line.starts_with('"') {
                 json::from_str(line.as_str()).map_err(|e| Error::FailedToParseJsonLine { line: i + 1, source: e })
             } else {
-                Ok(line.to_owned())
+                Ok(line)
             }
         })
         .collect::<Result<Vec<_>>>()
@@ -325,7 +327,7 @@ fn parse_string_set_file(pair: Pair<Rule>) -> Result<Vec<String>> {
         })
 }
 
-fn parse_number(pair: Pair<Rule>) -> Result<Number> {
+fn parse_number(pair: &Pair<Rule>) -> Result<Number> {
     assert_eq!(pair.as_rule(), Rule::number);
 
     let inner = pair.as_str();
@@ -336,7 +338,7 @@ fn parse_number_set(pair: Pair<Rule>) -> Result<Vec<Number>> {
     assert_eq!(pair.as_rule(), Rule::number_set);
 
     let inner = pair.into_inner();
-    inner.map(|p| parse_number(p)).collect::<Result<Vec<_>>>()
+    inner.map(|p| parse_number(&p)).collect::<Result<Vec<_>>>()
 }
 
 fn parse_level(pair: Pair<Rule>) -> Result<Level> {

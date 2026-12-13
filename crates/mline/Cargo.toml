@@ -10,3 +10,6 @@ workspace = "../.."
 [dependencies]
 heapopt.workspace = true
 itertools.workspace = true
+
+[lints]
+workspace = true
