@@ -442,7 +442,9 @@ jobs:
       - name: Check the resolved label
         if: ${{ !cancelled() && steps.uv.outcome == 'success' && steps.inputs.outputs.changed-labels-test != 'false' }}
         timeout-minutes: 2
-        run: scripts/test-label-resolved-issues.py
+        run: |
+          scripts/test-label-resolved-issues.py
+          scripts/test-sync-issue-statuses.py
 
       - name: Test the Cargo security updater
         if: ${{ !cancelled() && steps.uv.outcome == 'success' && steps.inputs.outputs.changed-audit-test != 'false' }}
