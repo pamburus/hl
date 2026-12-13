@@ -17,12 +17,14 @@ This document captures research findings and technical decisions for implementin
 **Decision**: Use the `which` crate for cross-platform PATH lookup.
 
 **Rationale**:
+
 - Cross-platform support (Unix and Windows)
 - Well-maintained crate with minimal dependencies
 - Simple API: `which::which("fzf")` returns `Result<PathBuf, Error>`
 - Already handles PATH parsing and executable detection
 
 **Alternatives Considered**:
+
 - Manual PATH parsing: More code, platform-specific edge cases
 - `std::process::Command::spawn` and check error: Wasteful, actually starts the process
 - Shell `command -v`: Not portable to Windows
@@ -34,6 +36,7 @@ This document captures research findings and technical decisions for implementin
 **Decision**: Use serde's `#[serde(untagged)]` enum pattern.
 
 **Rationale**:
+
 ```rust
 #[derive(Deserialize)]
 #[serde(untagged)]
@@ -42,12 +45,14 @@ pub enum PagerConfig {
     Priority(Vec<String>),
 }
 ```
+
 - Clean deserialization of both `pager = "fzf"` and `pager = ["fzf", "less"]`
 - No custom deserializer needed
 - Pattern already used elsewhere in the codebase (e.g., `ListOrCommaSeparatedList`)
 - No `Default` impl needed - defaults come from `etc/defaults/config.toml` (embedded at compile time)
 
 **Alternatives Considered**:
+
 - Custom deserializer: More complex, not needed
 - Always use array in config: Breaking change, less user-friendly
 
@@ -58,6 +63,7 @@ pub enum PagerConfig {
 **Decision**: Always parse as a command using `shellwords::split`, then check if it matches a profile at selection time.
 
 **Rationale**:
+
 - Simpler parsing logic - no heuristics about what "looks like" a profile name
 - Profile names are checked at selection time against actual config
 - Single-word values like `HL_PAGER=less` are always treated as direct commands (backward compatible)
@@ -68,6 +74,7 @@ pub enum PagerConfig {
 - Maintains backward compatibility - env vars don't require profile definitions
 
 **Implementation**:
+
 ```rust
 fn try_spec_as_profile_or_command(&self, cmd: &[String], role: PagerRole) -> Option<SelectedPager> {
     // If it's a single word and matches a profile name, use the profile
@@ -89,12 +96,14 @@ fn try_spec_as_profile_or_command(&self, cmd: &[String], role: PagerRole) -> Opt
 **Decision**: Use trait-based dependency injection for environment access and executable checking.
 
 **Rationale**:
+
 - Tests can use mock implementations that return controlled values
 - No need to manipulate actual environment variables (which can cause test interference)
 - No dependency on which executables are installed on the test machine
 - Follows Rust idioms for testable code
 
 **Implementation**:
+
 ```rust
 pub trait EnvProvider {
     fn get(&self, name: &str) -> Option<String>;
@@ -119,12 +128,14 @@ pub struct PagerSelector<'a, E = SystemEnv, C = SystemExeChecker> {
 **Decision**: Use the existing `log` crate with `log::debug!` macros.
 
 **Rationale**:
+
 - `log` crate already in dependencies
 - Standard Rust logging pattern
 - Can be enabled via `RUST_LOG=debug` or similar
 - No runtime overhead when disabled
 
 **Implementation**:
+
 - Use `log::debug!` for selection decisions
 - Log which profiles are tried and why they're skipped
 - Log final selection result
@@ -136,13 +147,15 @@ pub struct PagerSelector<'a, E = SystemEnv, C = SystemExeChecker> {
 **Decision**: Create a new `src/pager/` module directory.
 
 **Rationale**:
+
 - Follows existing project patterns (`src/theme/`, `src/settings/`)
 - Clear separation of concerns
 - Allows growth (config, selection can be separate files)
 - Tests in `src/pager/tests.rs` following project convention
 
 **Structure**:
-```
+
+```text
 src/pager/
 ├── mod.rs          # Re-exports
 ├── config.rs       # PagerConfig, PagerProfile, PagerRole, PagerRoleConfig
@@ -157,6 +170,7 @@ src/pager/
 **Decision**: Default to `false` (no pager in follow mode unless explicitly enabled). This is handled via `#[serde(default)]` which gives `None`/`false` for missing fields.
 
 **Rationale**:
+
 - Safer default: streaming to an unprepared pager can cause issues
 - Matches existing behavior where follow mode disables pager
 - Explicit opt-in ensures user has configured appropriate follow.args
@@ -170,11 +184,13 @@ src/pager/
 **Decision**: Use `std::process::Command::env()` method.
 
 **Rationale**:
+
 - Standard library support, no additional dependencies
 - Already used in existing code for `LESSCHARSET`
 - Simple iteration over profile's env map
 
 **Implementation**:
+
 ```rust
 for (key, value) in &profile.env {
     command.env(key, value);
@@ -188,6 +204,7 @@ for (key, value) in &profile.env {
 **Decision**: Implement new behavior (disable pager) as specified in FR-019.
 
 **Rationale**:
+
 - New behavior is more intuitive (empty = disable)
 - Current behavior is arguably a bug
 - Document in CHANGELOG as behavior change
@@ -202,12 +219,14 @@ for (key, value) in &profile.env {
 **Decision**: Yes, auto-add `-R` flag and set `LESSCHARSET=UTF-8` when `less` is used as a direct command (not via profile).
 
 **Rationale**:
+
 - Maintains backward compatibility with existing behavior
 - `-R` enables ANSI color support which is essential for hl output
 - `LESSCHARSET=UTF-8` ensures proper Unicode handling
 - Profile-based usage is authoritative - no auto-modification
 
 **Implementation**:
+
 ```rust
 fn apply_less_defaults(mut command: Vec<String>) -> (Vec<String>, HashMap<String, String>) {
     let mut env = HashMap::new();
@@ -231,12 +250,14 @@ fn apply_less_defaults(mut command: Vec<String>) -> (Vec<String>, HashMap<String
 **Decision**: Use external TOML files in `src/testing/assets/pagers/` per constitution Principle VII.
 
 **Rationale**:
+
 - Constitution requires external data files instead of inline multiline strings
 - External files can be validated with TOML linters
 - Easier to reuse test data across multiple tests
 - Tests embed files at compile time using `include_str!`
 
 **Implementation**:
+
 ```rust
 const SINGLE_PROFILE: &str = include_str!("../testing/assets/pagers/single-profile.toml");
 const PRIORITY_LIST: &str = include_str!("../testing/assets/pagers/priority-list.toml");
@@ -246,7 +267,7 @@ const PRIORITY_LIST: &str = include_str!("../testing/assets/pagers/priority-list
 ## Dependencies Summary
 
 | Dependency | Version | Status | Purpose |
-|------------|---------|--------|---------|
+| ------------ | --------- | -------- | --------- |
 | `which` | ^7.0 | **New** | PATH lookup for executable availability |
 | `serde` | existing | No change | Configuration deserialization |
 | `shellwords` | existing | No change | Command string parsing |

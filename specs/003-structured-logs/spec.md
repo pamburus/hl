@@ -23,11 +23,13 @@ This feature operates consistently across all input formats and is transparent t
 ## User Stories & Acceptance Criteria
 
 ### US-1: Extract Log Level Field
+
 **As a** DevOps engineer
 **I want to** have the log level field automatically identified and extracted from structured logs
 **So that** I can filter by severity level and apply level-specific formatting
 
 **Acceptance Criteria:**
+
 - Given parsed records with a field named according to level patterns (configured in `fields.predefined.level.names`)
 - When the record is processed
 - Then the level field is extracted and mapped to a canonical `level` representation
@@ -35,11 +37,13 @@ This feature operates consistently across all input formats and is transparent t
 - And if multiple fields match level patterns, the first configured match is used
 
 ### US-2: Extract Message Field
+
 **As a** application developer
 **I want to** have the message/log text field automatically identified
 **So that** it can be displayed and filtered consistently
 
 **Acceptance Criteria:**
+
 - Given parsed records with a field name matching message patterns (configured in `fields.predefined.message.names`)
 - When the record is processed
 - Then the message field is extracted and mapped to canonical form
@@ -47,11 +51,13 @@ This feature operates consistently across all input formats and is transparent t
 - And if no configured message field is found, no message is extracted
 
 ### US-3: Extract Timestamp Field
+
 **As a** a system administrator
 **I want to** have the timestamp field automatically identified and parsed
 **So that** time-based filtering, sorting, and display work correctly
 
 **Acceptance Criteria:**
+
 - Given parsed records with a field named according to timestamp patterns (configured in `fields.predefined.time.names`)
 - When the record is processed
 - Then the timestamp field is extracted and parsed
@@ -60,22 +66,26 @@ This feature operates consistently across all input formats and is transparent t
 - And if multiple timestamp fields exist, the first configured match is used
 
 ### US-4: Extract Logger Field
+
 **As a** a developer debugging applications
 **I want to** have the logger name field automatically identified
 **So that** I can filter logs by source component
 
 **Acceptance Criteria:**
+
 - Given parsed records with a field named according to logger patterns (configured in `fields.predefined.logger.names`)
 - When the record is processed
 - Then the logger field is extracted and mapped to canonical form
 - And the logger name is available to downstream features for display and filtering
 
 ### US-5: Extract Caller Information
+
 **As a** a developer
 **I want to** have the caller/source location field automatically identified
 **So that** I can trace where log messages originated
 
 **Acceptance Criteria:**
+
 - Given parsed records with a field named according to caller patterns (configured in `fields.predefined.caller.names`, `fields.predefined.caller-file.names`, `fields.predefined.caller-line.names`)
 - When the record is processed
 - Then the caller information is extracted and parsed into components (name, file, line)
@@ -84,11 +94,13 @@ This feature operates consistently across all input formats and is transparent t
 - And missing components are gracefully omitted from display while maintaining separator consistency
 
 ### US-6: Configurable Field Recognition
+
 **As a** a DevOps engineer with custom logging standards
 **I want to** customize which field names are recognized as predefined fields
 **So that** I can adapt hl to my organization's logging conventions
 
 **Acceptance Criteria:**
+
 - Given a configuration file with custom field name patterns in `fields.predefined`
 - When logs are processed
 - Then the custom field names are recognized and mapped according to the configuration
@@ -96,11 +108,13 @@ This feature operates consistently across all input formats and is transparent t
 - And configuration can be changed without modifying code
 
 ### US-7: Format-Independent Field Extraction
+
 **As a** a user processing mixed log formats
 **I want to** have field extraction work the same way regardless of input format
 **So that** I get consistent behavior with JSON, logfmt, or other formats
 
 **Acceptance Criteria:**
+
 - Given records parsed from different formats (JSON, logfmt)
 - When they are processed through the structured logs engine
 - Then predefined fields are extracted and mapped identically
@@ -108,11 +122,13 @@ This feature operates consistently across all input formats and is transparent t
 - And configuration applies uniformly across all formats
 
 ### US-8: Preserve Unmapped Fields
+
 **As a** a user
 **I want to** have custom fields that don't match predefined patterns preserved
 **So that** I can access all data even if it's not mapped to standard fields
 
 **Acceptance Criteria:**
+
 - Given parsed records with fields that don't match any predefined patterns
 - When the record is processed
 - Then these custom fields are preserved and passed through
@@ -120,11 +136,13 @@ This feature operates consistently across all input formats and is transparent t
 - And they can be displayed or filtered if downstream features support it
 
 ### US-9: Handle Missing Predefined Fields
+
 **As a** a user with incomplete log records
 **I want to** have graceful handling when predefined fields are not present
 **So that** processing continues without errors
 
 **Acceptance Criteria:**
+
 - Given parsed records that don't contain any of the configured predefined field names
 - When the record is processed
 - Then the record is processed successfully with those fields omitted from the output record
@@ -137,11 +155,13 @@ This feature operates consistently across all input formats and is transparent t
 ### Processing Pipeline
 
 **Data Path:**
-```
+
+```text
 Parsed Record (from any format) → Predefined Field Detection → Field Extraction & Mapping → Enhanced Record → Downstream Features
 ```
 
 **Key Components:**
+
 1. **Input:** Parsed record from any input format (JSON, logfmt, etc.) containing arbitrary fields
 2. **Detection:** Field names are matched against configured predefined patterns
 3. **Extraction:** Matching fields are extracted and mapped to canonical forms
@@ -151,6 +171,7 @@ Parsed Record (from any format) → Predefined Field Detection → Field Extract
 ### Predefined Fields
 
 **Standard Predefined Fields:**
+
 - **level** — Log severity level (error, warning, info, debug, trace, etc.)
 - **message** — Log message or text content
 - **timestamp** — Timestamp of the log event
@@ -162,11 +183,13 @@ Parsed Record (from any format) → Predefined Field Detection → Field Extract
 **Location:** `fields.predefined` section in `config.toml`
 
 **Configuration Structure:**
+
 - Each predefined field has a `names` array listing recognized field name patterns
 - Recognition is case-sensitive (configuration specifies exact names to match)
 - The first matching name in the configuration order is used
 
 **Example Configuration:**
+
 ```toml
 [fields.predefined.level]
 names = ["level", "LEVEL", "Level"]
@@ -187,6 +210,7 @@ names = ["caller", "CALLER", "Caller"]
 ### Field Extraction Behavior
 
 **Recognition Process:**
+
 1. For each predefined field type (level, message, timestamp, etc.)
 2. Check if any field in the record matches the configured names (in order)
 3. If match found, extract and map to canonical form
@@ -194,10 +218,12 @@ names = ["caller", "CALLER", "Caller"]
 5. For timestamp and level fields, the configuration (`show` property) controls whether missing fields are displayed with special placeholders during rendering
 
 **Multiple Matches:**
+
 - If a record contains multiple fields that could map to the same predefined field, the first configured match is used
 - Other similarly-named fields are preserved as custom fields
 
 **Type Conversion:**
+
 - Field values are converted to appropriate types for the predefined field
 - Timestamps are parsed into normalized form
 - Level values are normalized to canonical level names if applicable
@@ -208,6 +234,7 @@ names = ["caller", "CALLER", "Caller"]
 ### Caller Field Parsing
 
 **Caller Component Extraction:**
+
 - When a caller field is matched, it is parsed to extract components:
   - **Caller name** (function/method name)
   - **Caller file** (source file path)
@@ -216,6 +243,7 @@ names = ["caller", "CALLER", "Caller"]
 - All components are optional; records may have any subset of caller information
 
 **Caller Display Format:**
+
 - When displaying caller information, components are rendered in sequence:
   1. Caller name (if present)
   2. `punctuation.caller-name-file-separator` (if name and file/line are both present)
@@ -228,11 +256,13 @@ names = ["caller", "CALLER", "Caller"]
 ### Timestamp Parsing
 
 **Supported Formats:**
+
 - RFC-3339 with timezone (e.g., `2025-01-01T10:00:00Z`, `2025-01-01T10:00:00+01:00`)
 - Unix timestamps (seconds, milliseconds, microseconds, nanoseconds)
 - ISO 8601 date-time format without timezone (e.g., `2025-01-01 10:00:00`, `2025-01-01 10:00:00.123`)
 
 **Behavior:**
+
 - Timestamps are automatically detected and converted to a normalized representation
 - Decimal Unix timestamps may omit the digits on either side of the decimal point, as in `-.5` or `5.`. A timestamp must contain at least one digit.
 - Decimal Unix timestamps preserve their sign, including values between `-1` and `0` in the selected unit. Fractions round to the nearest nanosecond, with ties rounded away from zero. Values outside the supported timestamp range are treated as unrecognized timestamps.
@@ -240,6 +270,7 @@ names = ["caller", "CALLER", "Caller"]
 - Naive datetime (without timezone) assumes UTC
 
 **Unknown Format Handling:**
+
 - If a timestamp field value doesn't match any recognized format, it is treated as a string literal
 - Unknown timestamp values are output as-is but truncated to the width of the output time format (as determined by `--time-format` in the output rendering, not input parsing)
 - In concatenation mode: unrecognized timestamps are displayed as string literals with truncation to output width
@@ -249,12 +280,14 @@ names = ["caller", "CALLER", "Caller"]
 
 **Unix Timestamp Unit Detection:**
 When a numeric timestamp is detected, the unit (seconds, milliseconds, microseconds, nanoseconds) can be:
+
 - Auto-detected based on the magnitude of the number
 - Explicitly specified via `--unix-timestamp-unit` option or `HL_UNIX_TIMESTAMP_UNIT` environment variable
 
 ### Level Normalization
 
 **Standard Levels:**
+
 - `trace`
 - `debug`
 - `info`
@@ -262,15 +295,17 @@ When a numeric timestamp is detected, the unit (seconds, milliseconds, microseco
 - `error`
 
 **Normalization:**
+
 - Input level values are mapped to standard levels based on configuration
 - Multiple aliases for the same level (e.g., "warn" → "warning", "err" → "error") are handled per configuration
 - Level variants are configured in `fields.predefined.level.variants` with field names and mapped values
 
 **Unknown Level Handling:**
+
 - Behavior depends on the `fields.predefined.level.show` configuration setting:
 
   | Configuration | Behavior |
-  |---------------|----------|
+  | --------------- | ---------- |
   | `show: "never"` | Unknown level values are not treated as predefined fields; displayed as regular custom fields |
   | `show: "auto"` | Unknown level values are not treated as predefined fields; displayed as regular custom fields |
   | `show: "always"` | Unknown level values are replaced with "(?)" placeholder in output |
@@ -281,12 +316,15 @@ When a numeric timestamp is detected, the unit (seconds, milliseconds, microseco
 ## Configuration & CLI
 
 **CLI Flags:**
+
 - `--unix-timestamp-unit <UNIT>` — Specify Unix timestamp unit for ambiguous numeric timestamps (auto/s/ms/us/ns)
 
 **Environment Variables:**
+
 - `HL_UNIX_TIMESTAMP_UNIT=ms` — Set Unix timestamp unit
 
 **Configuration File** (`config.toml`):
+
 ```toml
 [fields.predefined.time]
 names = ["field names to recognize as timestamp"]
@@ -311,6 +349,7 @@ hide = ["exact field names to hide"]
 ```
 
 **Field Rendering Behavior:**
+
 - Most predefined fields: Missing fields are omitted from records and not rendered
 - Timestamp field: Missing behavior controlled by `fields.predefined.time.show` configuration
 - Level field: Missing behavior controlled by `fields.predefined.level.show` configuration; unknown levels also subject to this setting
@@ -318,6 +357,7 @@ hide = ["exact field names to hide"]
 - These configuration properties specify how missing and unknown values are displayed (e.g., with placeholders or special indicators)
 
 **Timestamp Output Format Consistency:**
+
 - Parsed timestamps show every formatted field and literal. If the result exceeds the usual timestamp column width, the column expands for that record. Continuation lines use the rendered timestamp column width in terminal cells.
 - The `--time-format` option determines:
   - The format of parsed timestamps in the output
@@ -327,6 +367,7 @@ hide = ["exact field names to hide"]
 - Unrecognized timestamp strings are truncated to fit the output width, ensuring consistent output alignment
 
 **Caller Output Format:**
+
 - Caller components are rendered using configuration from `punctuation` section:
   - `punctuation.source-location-separator` — Precedes the entire caller block
   - `punctuation.caller-name-file-separator` — Separates caller name from file information
@@ -339,6 +380,7 @@ hide = ["exact field names to hide"]
 ## Testing Requirements
 
 ### Unit Tests
+
 - Record with level field matching config: level extracted and mapped correctly
 - Record with message field matching config: message extracted correctly
 - Record with timestamp field matching config: timestamp parsed and converted
@@ -361,6 +403,7 @@ hide = ["exact field names to hide"]
 - Configuration with case-sensitive matching: field names matched exactly as configured
 
 ### Integration Tests
+
 - JSON records: fields extracted according to configuration
 - Logfmt records: fields extracted with same configuration
 - Mixed JSON and logfmt: fields extracted consistently
@@ -371,6 +414,7 @@ hide = ["exact field names to hide"]
 - Custom fields and predefined fields coexist: both available to downstream features
 
 ### Edge Cases
+
 - Record with null predefined field value: handled gracefully
 - Record with predefined field having unexpected type: conversion attempted or value preserved
 - Very long message field: no truncation
@@ -400,15 +444,18 @@ For details on each feature, see their respective specifications.
 ## Performance Characteristics
 
 **Field Extraction:**
+
 - Field name matching is performed once per record during processing
 - Matching is sequential (stops at first match per field type)
 - Timestamp parsing happens only for extracted timestamp fields
 
 **Typical Performance:**
+
 - Field extraction adds minimal overhead to record processing
 - Performance is proportional to number of fields in record and number of configured patterns
 
 **Actual performance varies based on:**
+
 - Complexity of timestamp format parsing
 - Number of fields in each record
 - Number of configured predefined field patterns

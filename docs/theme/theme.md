@@ -29,6 +29,7 @@
 Theme configuration v1.1 introduces role-based styling with inheritance, making themes more maintainable and consistent. All themes automatically inherit from a built-in `@base` theme that provides sensible defaults.
 
 **Key Features:**
+
 - **Role-based styling**: Define reusable styles
 - **Inheritance**: Styles and elements can inherit from other styles
 - **Mode operations**: Add/remove modes instead of replacing
@@ -40,15 +41,17 @@ Theme configuration v1.1 introduces role-based styling with inheritance, making 
 > **💡 Define generic styles first, specific elements only when necessary**
 >
 > For maximum compatibility with future versions:
+>
 > 1. **Start with styles** - Define colors and modes in the `[styles]` section using role names
 > 2. **Let elements inherit** - Elements automatically inherit from their default style roles
 > 3. **Override sparingly** - Only define elements in `[elements]` when you need element-specific styling
 >
-> **Why?** Future versions may add new elements. If you define generic styles (e.g., `primary`, `secondary`, `accent`), 
-> new elements will automatically pick up your theme's colors. If you only define specific elements, new elements 
+> **Why?** Future versions may add new elements. If you define generic styles (e.g., `primary`, `secondary`, `accent`),
+> new elements will automatically pick up your theme's colors. If you only define specific elements, new elements
 > will fall back to the default `@base` colors, potentially breaking your theme's visual consistency.
 >
 > **Example - Good (future-proof):**
+>
 > ```toml
 > [styles]
 > primary = { foreground = "#E5C07B" }
@@ -57,6 +60,7 @@ Theme configuration v1.1 introduces role-based styling with inheritance, making 
 > ```
 >
 > **Example - Less ideal:**
+>
 > ```toml
 > [elements]
 > time = { foreground = "#E5C07B" }
@@ -65,16 +69,17 @@ Theme configuration v1.1 introduces role-based styling with inheritance, making 
 > ```
 
 **Supported Formats:**
+
 - TOML (`.toml`) - Recommended
 - YAML (`.yaml`, `.yml`)
 - JSON (`.json`)
 
 **Theme Locations:**
 
-| OS      | Location                                                   |
-|---------|-----------------------------------------------------------|
-| macOS   | `~/.config/hl/themes/*.{toml,yaml,yml,json}`             |
-| Linux   | `~/.config/hl/themes/*.{toml,yaml,yml,json}`             |
+| OS | Location |
+| --- | --- |
+| macOS | `~/.config/hl/themes/*.{toml,yaml,yml,json}` |
+| Linux | `~/.config/hl/themes/*.{toml,yaml,yml,json}` |
 | Windows | `%USERPROFILE%\AppData\Roaming\hl\themes\*.{toml,yaml,yml,json}` |
 
 ## Theme Structure
@@ -133,6 +138,7 @@ version = "1.1"
 ```
 
 **Supported versions:**
+
 - `"1.1"` - Current version, adds `unknown` level support
 - `"1.0"` - Previous version
 
@@ -145,6 +151,7 @@ tags = ["dark", "256color"]
 ```
 
 **Available tags:**
+
 - `dark` - Dark theme
 - `light` - Light theme
 - `16color` - Optimized for 16-color terminals
@@ -157,14 +164,14 @@ Tags can be combined (e.g., `["dark", "light"]` means compatible with both).
 
 **Optional.** Define reusable styles with role names as keys.
 
-> **💡 Tip:** Define your theme colors here first! Elements inherit from these styles by default, 
-> ensuring consistency and better forward compatibility. The more you use generic style roles instead 
+> **💡 Tip:** Define your theme colors here first! Elements inherit from these styles by default,
+> ensuring consistency and better forward compatibility. The more you use generic style roles instead
 > of specific element overrides, the better your theme will adapt to future versions.
 
 **All 19 predefined role names:**
 
 | Role Name | Default Purpose |
-|------|----------------|
+| --- | --- |
 | `default` | Implicit base for all roles |
 | `primary` | Main content styling |
 | `secondary` | Secondary/dimmed content |
@@ -199,8 +206,8 @@ error = { style = "primary", foreground = "bright-red", modes = ["bold"] }
 
 **Optional.** Define styles for specific log elements.
 
-> **💡 Tip:** Only override elements when you need element-specific styling that differs from 
-> the inherited style roles. Most themes can achieve their look using just the `[styles]` section, 
+> **💡 Tip:** Only override elements when you need element-specific styling that differs from
+> the inherited style roles. Most themes can achieve their look using just the `[styles]` section,
 > letting elements inherit naturally.
 
 Elements in the `@base` theme inherit from style roles. The diagram below shows the default inheritance relationships:
@@ -208,13 +215,14 @@ Elements in the `@base` theme inherit from style roles. The diagram below shows 
 ![Element Inheritance Diagram](theme-element-inheritance.svg)
 
 **Legend:**
+
 - **Solid arrows** - Style inheritance (element inherits from style role)
 - **Dashed arrows** - Parent-inner relationship (inner element inherits from parent element by default)
 
 **All 28 predefined elements:**
 
 | Category | Elements |
-|----------|----------|
+| --- | --- |
 | **Input** | `input`, `input-number`, `input-number-inner`, `input-name`, `input-name-inner` |
 | **Metadata** | `time`, `level`, `level-inner`, `logger`, `logger-inner`, `caller`, `caller-inner` |
 | **Message** | `message`, `message-delimiter`, `field`, `key`, `ellipsis` |
@@ -234,6 +242,7 @@ string = { style = "value", foreground = "#98C379" }
 ### Levels
 
 **Optional.** Override element styles per log level. Supports six log levels:
+
 - `unknown` - Unrecognized log level (v1.1+)
 - `trace` - Trace level
 - `debug` - Debug level
@@ -268,6 +277,7 @@ failed = {
 ```
 
 **Structure:**
+
 - `text` - The indicator character/text
 - `outer.prefix` - Text before outer wrapper
 - `outer.suffix` - Text after outer wrapper
@@ -330,22 +340,26 @@ Text rendering modes (case-sensitive):
 #### Mode Operations (v1 feature)
 
 **Add mode:**
+
 ```toml
 modes = ["bold"]           # Same as ["+bold"]
 modes = ["+bold"]          # Explicit add
 ```
 
 **Remove inherited mode:**
+
 ```toml
 modes = ["-faint"]         # Remove faint mode
 ```
 
 **Combine operations:**
+
 ```toml
 modes = ["-faint", "bold", "italic"]  # Remove faint, add bold and italic
 ```
 
 **Conflict resolution** (last occurrence wins):
+
 ```toml
 modes = ["+bold", "-bold"]    # Bold is removed
 modes = ["-bold", "+bold"]    # Bold is added
@@ -356,6 +370,7 @@ modes = ["-bold", "+bold"]    # Bold is added
 Reference one or more parent styles (by role name) for inheritance.
 
 **Single inheritance:**
+
 ```toml
 [styles.warning]
 style = "primary"
@@ -363,6 +378,7 @@ foreground = "yellow"
 ```
 
 **Multiple inheritance:**
+
 ```toml
 [styles.accent-secondary]
 style = ["accent", "secondary"]
@@ -400,6 +416,7 @@ level-inner = { style = ["level", "warning"] }
 ```
 
 For warning-level `level-inner`:
+
 1. Start with `@base` elements.level-inner
 2. Merge user elements.level-inner (adds bold mode)
 3. Merge levels.warning.level-inner (adds style reference)
@@ -418,6 +435,7 @@ secondary = { style = "primary", modes = ["-italic", "faint"] }
 ```
 
 Result for `secondary`:
+
 - Inherits: `bold`, `italic`
 - Removes: `italic`
 - Adds: `faint`
@@ -435,6 +453,7 @@ accent-secondary = { style = ["accent", "secondary"] }
 ```
 
 Resolution of `accent-secondary` style:
+
 1. Start with `accent` style → foreground: green
 2. Merge `secondary` style → adds modes: faint
 3. **Final:** foreground: green, modes: faint
@@ -453,6 +472,7 @@ Certain elements form parent-inner pairs where the inner element renders inside 
 **Default behavior:** Inner elements without explicit styles inherit the parent's resolved style.
 
 **Override behavior:**
+
 ```toml
 [elements]
 level = { foreground = "cyan" }
@@ -569,6 +589,7 @@ v0 themes are still supported but v1 offers more powerful features.
 ### Version 1.1 Changes
 
 **Added in v1.1:**
+
 - Support for `unknown` style role - used for unrecognized log levels
 - Support for `unknown` in `levels` section for styling entries with unrecognized levels
 
@@ -594,6 +615,7 @@ level-inner.style = ["level", "unknown"]
 ### Simple Migration from v0
 
 **v0 theme:**
+
 ```yaml
 elements:
   message:
@@ -604,6 +626,7 @@ elements:
 ```
 
 **v1 equivalent:**
+
 ```toml
 version = "1.1"
 
@@ -615,6 +638,7 @@ time = { foreground = "bright-black" }
 ### DRY with Styles
 
 **v0 (repetitive):**
+
 ```yaml
 elements:
   message:
@@ -627,6 +651,7 @@ elements:
 ```
 
 **v1 (DRY with styles):**
+
 ```toml
 version = "1.1"
 
@@ -646,6 +671,7 @@ number = { style = "primary" }
 **v1:** Child modes **modify** parent modes (add/remove operations).
 
 **v0 behavior:**
+
 ```yaml
 levels:
   warning:
@@ -654,6 +680,7 @@ levels:
 ```
 
 **v1 equivalent:**
+
 ```toml
 [levels.warning.level]
 modes = ["bold"]  # Adds bold to inherited modes
@@ -665,7 +692,7 @@ modes = ["bold"]  # Adds bold to inherited modes
 ### Key Differences
 
 | Feature | v0 | v1 |
-|---------|----|----|
+| --- | --- | --- |
 | **Version field** | Optional (missing = v0) | Required (`"1.0"`) |
 | **Styles section** | Not supported | 18 predefined role names |
 | **Inheritance** | Parent-inner elements only | Styles + elements |

@@ -443,6 +443,7 @@ def main() -> None:
         for name, expected in (
             (None, set()),
             ("README.md", {"markdown", "spelling"}),
+            ("docs/nested/example.md", {"markdown", "spelling"}),
             ("Cargo.lock", RUST),
             ("sample/cafe.log", RUST - {"rust-scan"}),
             ("scripts/perf-gate.py", {"inputs-test", "performance", "python", "python-scan", "spelling", "uv"}),
@@ -453,7 +454,17 @@ def main() -> None:
             ("build/ci/coverage.py", {"coverage", "forward", "python", "python-scan", "spelling", "uv"}),
             (
                 "contrib/bin/setup.py",
-                {"coverage", "nightly-test", "python", "python-scan", "rust", "setup-test", "spelling", "uv"},
+                {
+                    "coverage",
+                    "lint-files-test",
+                    "nightly-test",
+                    "python",
+                    "python-scan",
+                    "rust",
+                    "setup-test",
+                    "spelling",
+                    "uv",
+                },
             ),
             ("scripts/test-check-toml.py", {"python", "python-scan", "rust", "spelling", "uv"}),
             ("tools/extensionless", {"shell", "spelling", "uv"}),

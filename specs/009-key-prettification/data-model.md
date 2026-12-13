@@ -7,7 +7,7 @@
 Config-level representation of formatting preferences.
 
 | Field | Type | Default | Notes |
-|-------|------|---------|-------|
+| --- | --- | --- | --- |
 | flatten | `Option<FlattenOption>` | `None` | Existing |
 | expansion | `ExpansionOptions` | `default()` | Existing |
 | message | `MessageFormatting` | `default()` | Existing |
@@ -19,7 +19,7 @@ Config-level representation of formatting preferences.
 Immutable formatter used during record processing.
 
 | Field | Type | Notes |
-|-------|------|-------|
+| --- | --- | --- |
 | ... | ... | Existing fields unchanged |
 | **prettify_field_keys** | **`bool`** | **New. Set to `!raw_fields && cfg.prettify_field_keys.unwrap_or(true)` during `build()`.** |
 
@@ -28,7 +28,7 @@ Immutable formatter used during record processing.
 ### KeyPrefix::push()
 
 | Parameter | Type | Notes |
-|-----------|------|-------|
+| --- | --- | --- |
 | key | `&str` | Existing |
 | **prettify** | **`bool`** | **New. When true, applies `key_prettify`; when false, copies key bytes verbatim.** |
 
@@ -57,7 +57,7 @@ No new config fields and no new formatter state. Quoting is gated on the existin
 ### Key quote style (derived per key)
 
 | Style | Chosen when the key… | Example |
-|-------|----------------------|---------|
+| --- | --- | --- |
 | Plain | is non-empty and has none of the trigger classes (research Decision 6) | `user-id` |
 | Double-quoted | has no `"`, backslash, control, tab or newline | `"user name"` |
 | Single-quoted | has `"` but no `'`, backslash, control, tab or newline | `'say "hi"'` |
@@ -69,6 +69,6 @@ An empty key is double-quoted: `""`.
 ### Modified functions
 
 | Function | Change |
-|----------|--------|
+| --- | --- |
 | `KeyPrefix::push()` | Gains a quote flag; quotes the pushed segment when needed |
 | `FieldFormatter::begin()` | Writes the key through the shared key writer |

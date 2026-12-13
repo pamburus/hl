@@ -360,6 +360,8 @@ jobs:
       - name: markdownlint-cli2-action
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.inputs.outputs.changed-markdown != 'false' }}
         uses: DavidAnson/markdownlint-cli2-action@3ce8f712b5d8f31acd8e201be6d97e3d2bb23eb7 # v25.1.0
+        with:
+          globs: '' # Select files through the repository configuration.
 
       # Check only the prerequisites so each check runs even if another check fails.
       - name: Test issue reference validation
