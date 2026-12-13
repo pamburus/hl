@@ -45,6 +45,15 @@ The [CI input detector](../../scripts/ci-inputs.py) compares the merge commit te
 
 Gate the work inside required jobs so GitHub still reports the same check names. When coverage is gated by the detector, it uses Codecov's empty upload for pull requests that leave coverage inputs unchanged, so Codecov can report its own required statuses. Fork pull requests use the normal coverage report upload because the empty-upload command requires a token. The PR policy and approval workflows run on their existing events.
 
+## Approval retarget workflow
+
+The [approval retarget signal](../../.github/workflows/approval-retarget-signal.yml) runs without token permissions.
+A move from `develop` to `stable` wakes the [retirement workflow](../../.github/workflows/ci-pr-approval-retarget.yml),
+which GitHub loads from `master`. The consumer checks GitHub's PR timeline and current head before using its
+Actions write permission to retire obsolete approval runs. Keep it checkout-free and treat the signal as a wake-up.
+An ordinary edit targeting `stable` skips retirement. GitHub must admit the PR's `pull_request` run to send a signal.
+The replacement takes effect after it reaches `master`.
+
 ## Issue resolution workflow
 
 [`sync-issue-statuses.py`](../../scripts/sync-issue-statuses.py) uses the current open pull requests and resolved labels to
