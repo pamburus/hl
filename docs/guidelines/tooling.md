@@ -47,12 +47,12 @@ Gate the work inside required jobs so GitHub still reports the same check names.
 
 ## Approval retarget workflow
 
-GitHub loads [the approval retarget workflow](../../.github/workflows/ci-pr-approval-retarget.yml) from `master`.
-The repository's **Allow approval retarget workflow** Actions policy permits `pull_request_target` for
-`.github/workflows/ci-pr-approval-retarget.yml`. Keep the policy scoped to that path and the workflow checkout-free.
-The job needs permission to retire stale approval runs after a pull request moves from `develop` to `stable`.
-An ordinary edit to a pull request targeting `stable` should skip the job. If a run fails before creating any jobs,
-check the repository's Actions policies for the workflow path and event.
+The [approval retarget signal](../../.github/workflows/approval-retarget-signal.yml) runs without token permissions.
+A move from `develop` to `stable` wakes the [retirement workflow](../../.github/workflows/ci-pr-approval-retarget.yml),
+which GitHub loads from `master`. The consumer checks GitHub's PR timeline and current head before using its
+Actions write permission to retire obsolete approval runs. Keep it checkout-free and treat the signal as a wake-up.
+An ordinary edit targeting `stable` skips retirement. GitHub must admit the PR's `pull_request` run to send a signal.
+The replacement takes effect after it reaches `master`.
 
 ## Issue resolution workflow
 

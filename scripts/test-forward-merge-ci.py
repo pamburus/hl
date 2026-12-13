@@ -814,14 +814,55 @@ def mock_conflict_links(args: list[str]) -> None:
             mock_publish(args)
 
 
+def mock_verify_approval_retarget(args: list[str]) -> None:
+    """Return GitHub's PR candidates and base-ref history."""
+    match args:
+        case [
+            "api",
+            "--paginate",
+            "--slurp",
+            "--method",
+            "GET",
+            "repos/owner/test/pulls",
+            "-f",
+            "state=all",
+            "-f",
+            "head=contributor:feature",
+        ]:
+            print(Path("retarget-pulls.json").read_text(encoding="utf-8"))
+        case ["api", "graphql", "-f", query, "-f", "owner=owner", "-f", "repo=test", "-F", "pr=9"]:
+            require("timelineItems(last: 1, itemTypes: [BASE_REF_CHANGED_EVENT])" in query, "read the latest retarget")
+            nodes = json.loads(Path("retarget-events.json").read_text(encoding="utf-8"))
+            print(json.dumps({"data": {"repository": {"pullRequest": {"timelineItems": {"nodes": nodes}}}}}))
+        case ["api", endpoint] if endpoint.startswith("repos/owner/test/git/commits/"):
+            commit = endpoint.rsplit("/", 1)[-1]
+            require(commit in {"b" * 40, "e" * 40, "f" * 40}, "verify only the expected test merge candidates")
+            if os.environ.get("FAIL_GIT_LOOKUP") and commit == "f" * 40:
+                Path("commit-lookup-failed").touch()
+                sys.exit(1)
+            base, head = {"b": ("c", "a"), "e": ("c", "d"), "f": ("d", "a")}[commit[0]]
+            print(json.dumps({"parents": [{"sha": base * 40}, {"sha": head * 40}]}))
+        case _:
+            raise AssertionError(args)
+
+
 def mock_retarget_approval(args: list[str]) -> None:
     """Return the live PR and model the original workflow run and its new attempt."""
     match args:
         case ["api", "repos/owner/test/pulls/9"]:
             print(Path("current-pr.json").read_text(encoding="utf-8"))
-        case ["api", "--paginate", "--slurp", endpoint] if endpoint == (
-            f"repos/owner/test/actions/workflows/ci-pr-approval.yml/runs?head_sha={'a' * 40}"
-        ):
+        case [
+            "api",
+            "--paginate",
+            "--slurp",
+            "--method",
+            "GET",
+            "repos/owner/test/actions/workflows/ci-pr-approval.yml/runs",
+            "-f",
+            "branch=feature",
+            "-f",
+            "created=<=2026-01-01T12:00:00Z",
+        ]:
             print(Path("approval-runs.json").read_text(encoding="utf-8"))
         case [
             "api",
@@ -880,7 +921,7 @@ def mock_retarget_approval(args: list[str]) -> None:
             require(Path("rerun").exists(), "the workflow must cancel the new attempt")
             Path("cancel").touch()
         case _:
-            raise AssertionError(args)
+            mock_verify_approval_retarget(args)
 
 
 def mock_gh() -> None:
@@ -1638,34 +1679,129 @@ def check_retargeted_approval(repo: Repo) -> None:
     workflow = "ci-pr-approval-retarget"
     path = ROOT / ".github/workflows" / f"{workflow}.yml"
     config = yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    signal_path = ROOT / ".github/workflows/approval-retarget-signal.yml"
+    signal = yaml.load(signal_path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
     require(
-        config["on"] == {"pull_request_target": {"branches": ["stable"], "types": ["edited"]}},
-        "only edits of PRs targeting stable can retire an approval check",
+        signal["on"] == {"pull_request": {"branches": ["stable"], "types": ["edited"]}}
+        and signal["run-name"]
+        == "${{ github.event.changes.base.ref.from == 'develop' && 'Retargeted from develop' || 'Ordinary edit' }}"
+        and signal["permissions"] == {}
+        and signal["jobs"]["signal"]["if"] == "github.event.changes.base.ref.from == 'develop'",
+        "only retargets from develop to stable should send a permissionless signal",
+    )
+    require(
+        config["on"] == {"workflow_run": {"workflows": [signal["name"]], "types": ["completed"]}},
+        "the retirement workflow must use a completed signal",
     )
     job = config["jobs"]["retire-approval"]
     require(
-        job["if"] == "github.event.changes.base.ref.from == 'develop'", "only retire approval after leaving develop"
+        job["if"]
+        == "github.event.workflow_run.event == 'pull_request' && "
+        "github.event.workflow_run.path == '.github/workflows/approval-retarget-signal.yml' && "
+        "github.event.workflow_run.conclusion == 'success' && "
+        "github.event.workflow_run.display_title == 'Retargeted from develop'"
+        and all("uses" not in step for step in job["steps"])
+        and job["steps"][1]["if"] == "steps.retarget.outputs.pr != ''",
+        "retirement must use trusted workflow code and a verified retarget",
     )
+    verify = workflow_step(workflow, "retire-approval", "id", "retarget")
     step = workflow_step(workflow, "retire-approval", "name", "Retire the approval check from develop")
     head = "a" * 40
-    failed_run = {"id": 101, "event": "pull_request", "status": "completed", "conclusion": "failure"}
+    retargeted_at = "2026-01-01T12:00:00Z"
+    pull = {
+        "number": 9,
+        "created_at": "2025-12-30T00:00:00Z",
+        "state": "open",
+        "head": {"repo": {"full_name": "contributor/test"}, "ref": "feature", "sha": head},
+        "base": {"ref": "stable"},
+    }
+    transition = {"previousRefName": "develop", "currentRefName": "stable", "createdAt": retargeted_at}
+    merge_head = "b" * 40
+    association = [{"number": 9, "head": {"sha": head}}]
+    associated = pull | {"merge_commit_sha": merge_head}
+    success = f"pr=9\nhead={head}\nretargeted_at={retargeted_at}\n"
+    for pulls, events, run_head, run_prs, expected in (
+        ([pull], [transition], head, [], success),
+        ([associated], [transition], merge_head, [], success),
+        ([associated, associated | {"number": 10}], [transition], merge_head, association, success),
+        ([pull], [transition], merge_head, association, ""),
+        ([pull, pull | {"number": 10, "state": "closed"}], [transition], head, [], success),
+        ([pull, pull | {"number": 10}], [transition], head, [], ""),
+        ([pull], [transition], head, [{"number": 9, "head": {"sha": merge_head}}], ""),
+        ([pull], [], head, [], ""),
+        ([pull], [transition | {"previousRefName": "feature"}], head, [], ""),
+        ([pull], [transition | {"createdAt": "2026-01-01T11:55:00Z"}], head, [], ""),
+        ([pull], [transition | {"createdAt": "2026-01-01T12:00:02Z"}], head, [], ""),
+        ([pull | {"base": {"ref": "develop"}}], [transition], head, [], ""),
+        ([pull], [transition], merge_head, [], ""),
+    ):
+        repo.write("retarget-pulls.json", [pulls])
+        repo.write("retarget-events.json", events)
+        output_path = repo.path / "github-output"
+        output_path.write_text("", encoding="utf-8")
+        repo.bash(
+            verify,
+            RUN_HEAD=run_head,
+            RUN_PRS=json.dumps(run_prs),
+            HEAD_BRANCH="feature",
+            HEAD_OWNER="contributor",
+            HEAD_REPO="contributor/test",
+            RUN_CREATED="2026-01-01T12:00:01Z",
+            GITHUB_OUTPUT=str(output_path),
+        )
+        require(output_path.read_text(encoding="utf-8") == expected, "only a current, unambiguous retarget may proceed")
+
+    approval_pr = {"number": 9, "head": {"sha": head}, "base": {"ref": "develop", "sha": "c" * 40}}
+    failed_run = {
+        "id": 101,
+        "event": "pull_request",
+        "status": "completed",
+        "conclusion": "failure",
+        "head_sha": head,
+        "created_at": "2026-01-01T11:59:00Z",
+    }
     repo.write(
         "approval-runs.json",
         [
             {
                 "workflow_runs": [
-                    failed_run | {"id": 106, "status": "queued", "conclusion": None, "pull_requests": [{"number": 9}]},
-                    failed_run | {"id": 107, "pull_requests": [{"number": 9}]},
-                    failed_run | {"id": 108, "pull_requests": [{"number": 9}]},
-                    failed_run | {"pull_requests": [{"number": 9}]},
-                    failed_run | {"id": 102, "pull_requests": [{"number": 10}]},
-                    failed_run | {"id": 103, "pull_requests": [{"number": 9}, {"number": 10}]},
-                    failed_run | {"id": 104, "conclusion": "success", "pull_requests": [{"number": 9}]},
-                    failed_run | {"id": 105, "pull_requests": [{"number": 9}]},
+                    failed_run | {"id": 106, "status": "queued", "conclusion": None, "pull_requests": [approval_pr]},
+                    failed_run | {"id": 107, "pull_requests": [approval_pr]},
+                    failed_run | {"id": 108, "pull_requests": [approval_pr]},
+                    failed_run | {"pull_requests": [approval_pr], "head_sha": merge_head},
+                    failed_run | {"id": 112, "pull_requests": [approval_pr], "head_sha": "e" * 40},
+                    failed_run | {"id": 113, "pull_requests": [approval_pr], "head_sha": "f" * 40},
+                    failed_run | {"id": 102, "pull_requests": [approval_pr | {"number": 10}]},
+                    failed_run | {"id": 103, "pull_requests": [approval_pr, approval_pr | {"number": 10}]},
+                    failed_run | {"id": 104, "conclusion": "success", "pull_requests": [approval_pr]},
+                    failed_run
+                    | {
+                        "id": 110,
+                        "pull_requests": [approval_pr | {"base": {"ref": "stable"}}],
+                        "created_at": retargeted_at,
+                    },
+                    failed_run | {"id": 111, "pull_requests": [approval_pr | {"head": {"sha": merge_head}}]},
+                    failed_run | {"id": 105, "pull_requests": [approval_pr]},
+                    failed_run | {"id": 109, "pull_requests": [approval_pr], "created_at": "2026-01-01T12:00:01Z"},
                 ]
             }
         ],
     )
+    repo.write("current-pr.json", {"state": "open", "base": {"ref": "stable"}, "head": {"sha": head}})
+    repo.bash(
+        step,
+        success=False,
+        PR_NUMBER="9",
+        PR_HEAD=head,
+        HEAD_BRANCH="feature",
+        RETARGETED_AT=retargeted_at,
+        FAIL_GIT_LOOKUP="1",
+    )
+    require(
+        repo.exists("commit-lookup-failed") and not repo.exists("rerun"),
+        "the failed commit lookup must leave the approval run alone",
+    )
+
     for state, base, live_head in (
         ("open", "develop", head),
         ("open", "stable", "b" * 40),
@@ -1673,7 +1809,7 @@ def check_retargeted_approval(repo: Repo) -> None:
         ("open", "stable", head),
     ):
         repo.write("current-pr.json", {"state": state, "base": {"ref": base}, "head": {"sha": live_head}})
-        output = repo.bash(step, PR_NUMBER="9", PR_HEAD=head)
+        output = repo.bash(step, PR_NUMBER="9", PR_HEAD=head, HEAD_BRANCH="feature", RETARGETED_AT=retargeted_at)
         if (state, base, live_head) != ("open", "stable", head):
             require(not repo.exists("rerun"), "a stale event must leave the current checks alone")
         else:
