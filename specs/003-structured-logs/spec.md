@@ -272,6 +272,10 @@ When a numeric timestamp is detected, the unit (seconds, milliseconds, microseco
 - Input level values are mapped to standard levels based on configuration
 - Multiple aliases for the same level (e.g., "warn" → "warning", "err" → "error") are handled per configuration
 - Level variants are configured in `fields.predefined.level.variants` with field names and mapped values
+- A dotted level name such as `log.level` can match a nested JSON member or a literal key in JSON or logfmt.
+- Only the dotted field that supplied the extracted level is omitted from custom-field output. Unmapped dotted fields and aliases that did not supply the level follow normal field visibility rules.
+- In `--raw-fields` output, a raw object retains all of its members, including the member that supplied the level.
+- If removing the extracted level leaves an object with no visible content, omit the object while preserving separators around other fields. In expanded output, the omitted object does not create an empty continuation line.
 
 **Unknown Level Handling:**
 - Behavior depends on the `fields.predefined.level.show` configuration setting:
@@ -423,7 +427,6 @@ For details on each feature, see their respective specifications.
 ## Future Enhancements (Out of Scope)
 
 - Dynamic field type inference
-- Nested field path extraction for predefined fields
 - Regular expression field matching (currently exact string matching)
 - Custom field normalization rules
 - Predefined field validation against schemas
