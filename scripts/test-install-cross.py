@@ -17,6 +17,10 @@ import yaml
 
 WORKFLOW = Path(__file__).resolve().parents[1] / ".github/workflows/build.yml"
 STUBS = r"""
+# Older macOS versions provide shasum instead of sha256sum.
+if ! command -v sha256sum >/dev/null; then
+    sha256sum() { shasum -a 256 "$@"; }
+fi
 uname() { [[ "$1" != -s ]] && echo "$TEST_ARCH" || echo Linux; }
 curl() {
     printf '%s\n' "${@: -1}" > "$CARGO_HOME/download"
@@ -58,8 +62,10 @@ def main() -> None:
             ("mismatch", script, "x86_64", archive, "true"),
             ("unavailable", verified_script, "x86_64", root / "missing", "true"),
             ("unsupported", verified_script, "aarch64", archive, "true"),
+            ("unpinned-version", verified_script, "x86_64", archive, "true"),
             ("publishing", verified_script, "x86_64", archive, "false"),
         ):
+            install_version = "0.0.0" if case == "unpinned-version" else version
             cargo_home = root / case
             cargo_home.mkdir()
             github_env = cargo_home / "github-env"
@@ -68,7 +74,7 @@ def main() -> None:
                 env=os.environ
                 | {
                     "CARGO_HOME": str(cargo_home),
-                    "CROSS_VERSION": version,
+                    "CROSS_VERSION": install_version,
                     "GITHUB_ENV": str(github_env),
                     "REHEARSAL": rehearsal,
                     "TEST_ARCH": arch,
@@ -83,7 +89,7 @@ def main() -> None:
             expect("failed SHA-256 verification" in result.stdout, case == "mismatch", case)
 
             download = cargo_home / "download"
-            if rehearsal == "true" and arch == "x86_64":
+            if case in {"verified", "mismatch", "unavailable"}:
                 expect(
                     download.read_text(encoding="utf-8").strip(),
                     f"https://github.com/cross-rs/cross/releases/download/v{version}/cross-x86_64-unknown-linux-gnu.tar.gz",
@@ -97,12 +103,14 @@ def main() -> None:
             if case == "verified":
                 expect(source_install.exists(), expected=False, case=case)
                 for name in ("cross", "cross-util"):
-                    expect((bin_dir / name).read_bytes(), (root / name).read_bytes(), case)
+                    installed = bin_dir / name
+                    expect(installed.read_bytes(), (root / name).read_bytes(), case)
+                    expect(os.access(installed, os.X_OK), expected=True, case=f"{case}: {name} is executable")
             else:
                 expect(bin_dir.exists(), expected=False, case=case)
                 expect(
                     source_install.read_text(encoding="utf-8").splitlines(),
-                    ["install", "cross", "--version", version, "--locked"],
+                    ["install", "cross", "--version", install_version, "--locked"],
                     case,
                 )
 
