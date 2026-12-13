@@ -1,0 +1,3 @@
+{
+  "excludeAuthors": ["*[bot]", "Copilot", "app/copilot-swe-agent"]
+}
