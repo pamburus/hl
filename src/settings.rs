@@ -171,10 +171,8 @@ impl PredefinedFields {
             &self.caller_file.0.names,
             &self.caller_line.0.names,
         ];
-        let levels = self.level.variants.iter().map(|v| v.names.as_slice());
         fields
             .into_iter()
-            .chain(levels)
             .flatten()
             .filter(|name| name.contains('.'))
             .map(|s| s.as_str())
