@@ -118,8 +118,8 @@ jobs:
 
     steps:
       # The requested source revision may predate the local action or its version pin.
-      - name: Checkout Windows setup action
-        if: runner.os == 'Windows'
+      - name: Checkout runner setup actions
+        if: runner.os == 'Windows' || matrix.cross
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.workflow_sha }}
@@ -128,6 +128,12 @@ jobs:
       - name: Setup Windows runner
         if: runner.os == 'Windows'
         uses: ./.github/actions/setup-windows
+
+      - name: Setup cargo-binstall
+        if: matrix.cross
+        uses: ./.github/actions/setup-tool
+        with:
+          tool: cargo-binstall
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -156,7 +162,7 @@ jobs:
           # renovate: datasource=crate depName=cross
           CROSS_VERSION: "0.2.5"
         run: |
-          cargo install cross --version "$CROSS_VERSION" --locked
+          cargo binstall "cross@=${CROSS_VERSION}" --locked --no-confirm --disable-strategies quick-install
           echo "CARGO=cross" >> "$GITHUB_ENV"
 
       - name: Add Target

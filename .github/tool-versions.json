@@ -4,6 +4,11 @@
     "package": "cargo-audit",
     "version": "0.23.0"
   },
+  "cargo-binstall": {
+    "datasource": "crate",
+    "package": "cargo-binstall",
+    "version": "1.30.0"
+  },
   "cargo-edit": {
     "datasource": "crate",
     "package": "cargo-edit",
