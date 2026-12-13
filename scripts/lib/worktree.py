@@ -29,6 +29,7 @@ ROOT = Path(__file__).resolve().parents[2]
 PREFIX = "base-"
 EXPIRY = 14 * 24 * 60 * 60
 LOCK = "hl-base-worktrees.lock"
+PENDING_USE = "hl-base-worktree-in-use"
 # The time of the last use, in the administrative directory of the worktree, so that git removes it with the worktree.
 # It also marks the worktrees made here, so that others with a similar name are left alone.
 USED = "hl-base-last-used"
@@ -131,11 +132,25 @@ def expire(registered: list[Path], keep: Path) -> None:
 
 
 @contextmanager
-def checkout(sha: str) -> Iterator[Path]:
-    """Prepare a clean base worktree and hold the clone lock while the caller uses it."""
+def reserve(recover: Callable[[Path], None] | None = None) -> Iterator[None]:
+    """Hold the clone lock and resolve any recorded use before allowing worktree mutations."""
     common = common_dir()
-    path = home() / ".worktrees" / f"{PREFIX}{sha[:12]}"
+    pending = common / PENDING_USE
     with locked(common / LOCK):
+        if pending.exists():
+            if recover is not None:
+                recover(pending)
+            if pending.exists():
+                msg = f"Cannot prepare a base worktree while previous use is recorded in {pending}"
+                raise RuntimeError(msg)
+        yield
+
+
+@contextmanager
+def checkout(sha: str, recover: Callable[[Path], None] | None = None) -> Iterator[Path]:
+    """Prepare a clean base worktree and hold the clone lock while the caller uses it."""
+    path = home() / ".worktrees" / f"{PREFIX}{sha[:12]}"
+    with reserve(recover):
         git("worktree", "prune")
         registered = worktrees()
         # Earlier versions of perf-gate kept one worktree for every base, inside the worktree they ran from.

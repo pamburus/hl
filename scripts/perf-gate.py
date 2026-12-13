@@ -36,6 +36,7 @@ import tempfile
 from collections.abc import Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import ExitStack, nullcontext
+from functools import partial
 from pathlib import Path
 from typing import IO, override
 
@@ -227,6 +228,45 @@ def build_base(src: Path, sha: str, hl: Path, env: dict[str, str], git_dir: Path
     return hl
 
 
+def docker_environment() -> dict[str, str]:
+    """Keep Docker commands on one context even when the configured default changes."""
+    env = dict(os.environ)
+    if not env.get("DOCKER_CONTEXT") and not env.get("DOCKER_HOST"):
+        env["DOCKER_CONTEXT"] = subprocess.check_output(["docker", "context", "show"], env=env, **UTF8).strip()
+    return env
+
+
+def docker_daemon_id(env: dict[str, str]) -> str:
+    """Identify the Docker daemon that owns the container."""
+    daemon = subprocess.check_output(["docker", "info", "--format", "{{.ID}}"], env=env, **UTF8).strip()
+    if not daemon:
+        msg = "Docker did not report a daemon ID"
+        raise RuntimeError(msg)
+    return daemon
+
+
+def clear_docker_use(cidfile: Path) -> None:
+    """Clear the recorded base use after its container has terminated."""
+    cidfile.unlink(missing_ok=True)
+    cidfile.with_suffix(".daemon").unlink(missing_ok=True)
+
+
+def remove_docker_container(cidfile: Path, *, env: dict[str, str] | None = None) -> None:
+    """Recover a recorded checkout on the Docker daemon that owns the container."""
+    # The client can fail while the container is alive. Docker writes its ID before starting it.
+    if cidfile.exists():
+        container = cidfile.read_text(encoding="utf-8").strip()
+        if container:
+            daemon = cidfile.with_suffix(".daemon").read_text(encoding="utf-8")
+            env = docker_environment() if env is None else env
+            if docker_daemon_id(env) != daemon:
+                msg = f"Cannot release the base worktree. Select Docker daemon {daemon} to remove {container}."
+                raise RuntimeError(msg)
+            # Force removal succeeds even if Docker already removed the container on exit.
+            subprocess.run(["docker", "container", "rm", "--force", container], env=env, check=True)
+    clear_docker_use(cidfile)
+
+
 def in_docker(opts: argparse.Namespace, workdir: Path) -> int:
     """Run the script in a Docker container, and return its exit status.
 
@@ -238,11 +278,14 @@ def in_docker(opts: argparse.Namespace, workdir: Path) -> int:
         sys.exit("Use --hl or --base-hl on Linux with Valgrind. Docker requires source builds.")
     opts.base = worktree.git("merge-base", "HEAD", opts.base)
     # The container shares the source with other comparisons from this clone for its entire run.
-    with worktree.checkout(opts.base) as base_src:
-        cidfile = workdir / "docker.cid"
+    common = worktree.common_dir()
+    env = docker_environment()
+    recover = partial(remove_docker_container, env=env)
+    with worktree.checkout(opts.base, recover) as base_src:
+        cidfile = common / worktree.PENDING_USE
         cmd = ["docker", "run", "--rm", "--cidfile", str(cidfile)]
         cmd += ["-v", f"{worktree.ROOT}:/src:ro", "-v", f"{base_src}:/base"]
-        cmd += ["-v", f"{worktree.common_dir()}:/git:ro"]
+        cmd += ["-v", f"{common}:/git:ro"]
         cmd += ["-v", "hl-cargo-registry:/usr/local/cargo/registry", "-v", "hl-cargo-git:/usr/local/cargo/git"]
         cmd += ["-v", "hl-rustup:/usr/local/rustup", "-v", "hl-perf-gate-target:/target"]
         # Every source is mounted at /src, so Cargo needs a candidate target directory per host worktree.
@@ -260,15 +303,15 @@ def in_docker(opts: argparse.Namespace, workdir: Path) -> int:
         cmd += ["--report-only"] if opts.report_only else []
         if opts.markdown:
             cmd += ["--markdown=/report/perf-gate.md", f"--report-head={worktree.git('rev-parse', 'HEAD')}"]
+        cidfile.with_suffix(".daemon").write_text(docker_daemon_id(env), encoding="utf-8")
+        result = None
         try:
-            result = subprocess.run(cmd, check=False)
-        except KeyboardInterrupt:
-            # Docker writes the ID before starting the container. The client can exit while the container is alive.
-            container = cidfile.read_text(encoding="utf-8").strip() if cidfile.exists() else ""
-            if container:
-                # Force removal succeeds even if Docker already removed the container on exit.
-                subprocess.run(["docker", "container", "rm", "--force", container], check=True)
-            raise
+            result = subprocess.run(cmd, env=env, check=False)
+        finally:
+            if result is None or result.returncode != 0:
+                recover(cidfile)
+            else:
+                clear_docker_use(cidfile)
     generated = workdir / "perf-gate.md"
     if opts.markdown and generated.is_file():
         shutil.copyfile(generated, opts.markdown)
@@ -391,10 +434,10 @@ def builds(opts: argparse.Namespace, workdir: Path) -> tuple[Path, Path]:
             if opts.base_src:
                 base_src = Path(opts.base_src)
                 if base_git is None:
-                    stack.enter_context(worktree.locked(worktree.common_dir() / worktree.LOCK))
+                    stack.enter_context(worktree.reserve(remove_docker_container))
             else:
                 opts.base = worktree.git("merge-base", "HEAD", opts.base)
-                base_src = stack.enter_context(worktree.checkout(opts.base))
+                base_src = stack.enter_context(worktree.checkout(opts.base, remove_docker_container))
             print(f"base: {opts.base}", flush=True)
             # CI caches by base revision and build environment. Local runs let Cargo check what to reuse.
             base_cache = opts.base_cache or workdir / "base-hl"

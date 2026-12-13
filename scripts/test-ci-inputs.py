@@ -10,6 +10,7 @@ import contextlib
 import io
 import os
 import runpy
+import signal
 import subprocess
 import sys
 import tempfile
@@ -310,8 +311,11 @@ def check_performance_docker_base(script: dict[str, Any], root: Path) -> None:
         patch.object(worktree, "git", partial(worktree.git, cwd=repo)),
         patch.object(worktree, "run", partial(worktree.run, cwd=repo)),
     ):
-        check_docker_worktree_lock(script, base, interrupt=False)
-        check_docker_worktree_lock(script, base, interrupt=True)
+        for outcome in (0, -signal.SIGKILL, KeyboardInterrupt):
+            check_docker_worktree_lock(script, base, outcome)
+        check_docker_worktree_lock(script, base, -signal.SIGKILL, cleanup_status=125)
+        check_pending_docker_use(script, base)
+        check_docker_worktree_lock(script, base, 0)
         check_base_build_lock(script, root, base, in_container=False)
         check_base_build_lock(script, root, base, in_container=True)
 
@@ -328,13 +332,15 @@ def require_lock_held(script: dict[str, Any], path: Path) -> None:
     raise AssertionError(msg)
 
 
-def require_cli_exit(cli_main: Callable[[], None], expected: type[KeyboardInterrupt] | int) -> None:
+def require_cli_exit(
+    cli_main: Callable[[], None], expected: type[KeyboardInterrupt | subprocess.CalledProcessError] | int
+) -> None:
     """Check that the CLI propagates cancellation or the container's exit status."""
-    outcome: type[KeyboardInterrupt] | str | int | None = None
+    outcome: type[KeyboardInterrupt | subprocess.CalledProcessError] | str | int | None = None
     try:
         cli_main()
-    except KeyboardInterrupt:
-        outcome = KeyboardInterrupt
+    except (KeyboardInterrupt, subprocess.CalledProcessError) as error:
+        outcome = type(error)
     except SystemExit as error:
         outcome = error.code
     if outcome != expected:
@@ -342,11 +348,80 @@ def require_cli_exit(cli_main: Callable[[], None], expected: type[KeyboardInterr
         raise AssertionError(msg)
 
 
-def check_docker_worktree_lock(script: dict[str, Any], base: str, *, interrupt: bool) -> None:
-    """Keep the checkout lock continuously through Docker use and cancellation cleanup."""
+def docker_result(command: list[str], status: int, *, checked: bool) -> subprocess.CompletedProcess[str]:
+    """Model subprocess.run's checked Docker exit status."""
+    result = subprocess.CompletedProcess[str](command, status)
+    if checked:
+        result.check_returncode()
+    return result
+
+
+def check_pending_docker_use(script: dict[str, Any], base: str) -> None:
+    """Block checkout while the old container is unresolved, including from another Docker daemon."""
+    worktree = script["worktree"]
+    pending = worktree.common_dir() / worktree.PENDING_USE
+    if pending.read_text(encoding="utf-8") != "test-container":
+        msg = "Failed removal must keep the Docker container recorded"
+        raise AssertionError(msg)
+    base_src = worktree.ROOT / ".worktrees" / f"base-{base[:12]}"
+    sentinel = base_src / "build-in-progress"
+    sentinel.touch()
+    recover = script["remove_docker_container"]
+    unexpected_remove = Mock(side_effect=AssertionError("Attempted removal on the wrong Docker daemon"))
+    with patch.dict(
+        recover.__globals__,
+        docker_environment=dict,
+        docker_daemon_id=lambda _: "another-daemon",
+        subprocess=Mock(run=unexpected_remove),
+    ):
+        try:
+            with worktree.checkout(base, recover):
+                pass
+        except RuntimeError as error:
+            if "Select Docker daemon" not in str(error):
+                raise
+        else:
+            msg = "A checkout proceeded while the original Docker daemon was unavailable"
+            raise AssertionError(msg)
+    if not sentinel.exists():
+        msg = "Checkout modified the base worktree before pending container recovery"
+        raise AssertionError(msg)
+
+
+def require_docker_context(env: object) -> None:
+    """The selected context must stay pinned after another command changes the default."""
+    if not isinstance(env, dict) or env.get("DOCKER_CONTEXT") != "test-context":
+        msg = "Docker command did not use the context selected for the comparison"
+        raise AssertionError(msg)
+
+
+def docker_context_change() -> Callable[..., str]:
+    """Simulate a concurrent default-context change immediately after probing the daemon."""
+    context = "test-context"
+
+    def docker_output(command: list[str], **kwargs: object) -> str:
+        nonlocal context
+        if command == ["docker", "context", "show"]:
+            return context
+        if command != ["docker", "info", "--format", "{{.ID}}"]:
+            msg = f"Unexpected Docker command {command!r}"
+            raise AssertionError(msg)
+        require_docker_context(kwargs.get("env"))
+        context = "another-context"
+        return "test-daemon"
+
+    return docker_output
+
+
+def check_docker_worktree_lock(
+    script: dict[str, Any], base: str, outcome: type[KeyboardInterrupt] | int, *, cleanup_status: int = 0
+) -> None:
+    """Keep the checkout lock continuously through Docker use and failure cleanup."""
     worktree = script["worktree"]
     base_src = worktree.ROOT.resolve() / ".worktrees" / f"base-{base[:12]}"
     lock_path = worktree.common_dir() / worktree.LOCK
+    pending = lock_path.with_name(worktree.PENDING_USE)
+    recovering = pending.exists()
     real_lock = worktree.locked
     events: list[str] = []
 
@@ -359,30 +434,36 @@ def check_docker_worktree_lock(script: dict[str, Any], base: str, *, interrupt: 
         finally:
             events.append("release")
 
-    def run_docker(command: list[str], **_kwargs: bool) -> subprocess.CompletedProcess[str]:
+    def run_docker(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
         require_lock_held(script, lock_path)
+        require_docker_context(kwargs.get("env"))
         if command == ["docker", "container", "rm", "--force", "test-container"]:
             events.append("remove Docker container")
-            return subprocess.CompletedProcess(command, 0)
-        if command[:2] != ["docker", "run"] or f"{base_src}:/base" not in command or f"--base={base}" not in command:
+            return docker_result(command, cleanup_status, checked=kwargs.get("check") is True)
+        base_args = {f"{base_src}:/base", f"--base={base}"}
+        if command[:2] != ["docker", "run"] or not base_args.issubset(command):
             msg = f"Expected Docker to compare against the merge base, got {command!r}"
             raise AssertionError(msg)
         events.append("run Docker container")
-        if interrupt:
+        if outcome != 0:
             Path(command[command.index("--cidfile") + 1]).write_text("test-container", encoding="utf-8")
+        if not isinstance(outcome, int):
             raise KeyboardInterrupt
-        return subprocess.CompletedProcess(command, 23)
+        return subprocess.CompletedProcess(command, outcome)
 
     with (
         patch.object(sys, "argv", ["perf-gate.py", "--base=base"]),
         patch.object(sys, "platform", "darwin"),
         patch("shutil.which", side_effect=lambda name: name if name == "docker" else None),
         patch.object(worktree, "locked", trace_lock),
-        patch.dict(script["in_docker"].__globals__, subprocess=Mock(run=run_docker)),
+        patch.dict(os.environ, DOCKER_CONTEXT="", DOCKER_HOST=""),
+        patch.dict(
+            script["in_docker"].__globals__, subprocess=Mock(run=run_docker, check_output=docker_context_change())
+        ),
     ):
-        require_cli_exit(script["main"], KeyboardInterrupt if interrupt else 23)
-    expected = ["acquire", "run Docker container"]
-    if interrupt:
+        require_cli_exit(script["main"], subprocess.CalledProcessError if cleanup_status else outcome)
+    expected = ["acquire"] + ["remove Docker container"] * recovering + ["run Docker container"]
+    if outcome != 0:
         expected.append("remove Docker container")
     expected.append("release")
     if events != expected:
