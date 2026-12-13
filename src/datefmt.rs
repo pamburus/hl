@@ -92,7 +92,46 @@ impl DateTimeFormatter {
             bytes,
             chars: sample.chars().count() + extra,
         };
-        (width, sample.width() + extra)
+        let columns = if sample.is_ascii() || !self.has_unix_timestamp() {
+            sample.width() + extra
+        } else {
+            self.unix_timestamp_columns()
+        };
+        (width, columns)
+    }
+
+    fn unix_timestamp_columns(&self) -> usize {
+        let literal_width = |literal: &[u8], follows_directive| {
+            let standalone = std::str::from_utf8(&literal[1..])
+                .expect("date format literal is UTF-8")
+                .width();
+            if follows_directive {
+                // A preceding ASCII field can form a keycap with the literal. Measure both
+                // forms because joining an emoji can also make the sequence narrower.
+                let joined = std::str::from_utf8(literal)
+                    .expect("date format literal with ASCII prefix is UTF-8")
+                    .width()
+                    .saturating_sub(1);
+                standalone.max(joined)
+            } else {
+                standalone
+            }
+        };
+
+        let mut literal = vec![b'#'];
+        let mut columns = 0;
+        let mut follows_directive = false;
+        for item in &self.format {
+            match *item {
+                Item::Char(byte) => literal.push(byte),
+                _ => {
+                    columns += literal_width(&literal, follows_directive) + item.max_width(self.tz);
+                    literal.truncate(1);
+                    follows_directive = true;
+                }
+            }
+        }
+        columns + literal_width(&literal, follows_directive)
     }
 
     pub(crate) fn has_unix_timestamp(&self) -> bool {
