@@ -50,6 +50,9 @@ outputs:
   changed-python-scan:
     description: Whether inputs in the python-scan group changed
     value: ${{ steps.detect.outcome == 'success' && steps.detect.outputs.changed-python-scan || '' }}
+  changed-release-assets-test:
+    description: Whether inputs in the release-assets-test group changed
+    value: ${{ steps.detect.outcome == 'success' && steps.detect.outputs.changed-release-assets-test || '' }}
   changed-release-notes-test:
     description: Whether inputs in the release-notes-test group changed
     value: ${{ steps.detect.outcome == 'success' && steps.detect.outputs.changed-release-notes-test || '' }}

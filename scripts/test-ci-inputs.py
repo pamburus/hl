@@ -63,6 +63,7 @@ GROUPS = {
     "performance",
     "python",
     "python-scan",
+    "release-assets-test",
     "release-notes-test",
     "retarget-test",
     "rust",
@@ -354,6 +355,7 @@ def main() -> None:
             ("scripts/perf-gate.py", {"inputs-test", "performance", "python", "python-scan", "spelling", "uv"}),
             ("src/new-line.rs" if sys.platform == "win32" else "src/new\nline.rs", RUST),
             ("benches/go/main.go", {"go", "spelling"}),
+            ("nix/binary-assets.json", {"nix", "release-assets-test", "spelling", "uv"}),
             ("scripts/example.py", {"python", "python-scan", "spelling", "uv"}),
             ("build/ci/coverage.py", {"coverage", "forward", "python", "python-scan", "spelling", "uv"}),
             (

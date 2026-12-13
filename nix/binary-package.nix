@@ -24,19 +24,12 @@ let
         acc: v: if builtins.compareVersions v acc > 0 then v else acc
       ) (builtins.head availableVersions) availableVersions;
 
-  # Map Nix system to asset name
-  getAssetName =
-    system:
-    {
-      "x86_64-linux" = "hl-linux-x86_64-musl.tar.gz";
-      "aarch64-linux" = "hl-linux-arm64-musl.tar.gz";
-      "x86_64-darwin" = "hl-macos-x86_64.tar.gz";
-      "aarch64-darwin" = "hl-macos-arm64.tar.gz";
-    }
-    .${system} or (throw "Unsupported system: ${system}");
+  binaryAssets = builtins.fromJSON (builtins.readFile ./binary-assets.json);
 
   # Build the download URL
-  assetName = getAssetName stdenv.hostPlatform.system;
+  assetName =
+    binaryAssets.${stdenv.hostPlatform.system}
+      or (throw "Unsupported system: ${stdenv.hostPlatform.system}");
   downloadUrl = "https://github.com/pamburus/hl/releases/download/v${version}/${assetName}";
 
   # Get hash for the current version and asset

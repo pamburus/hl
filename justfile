@@ -175,7 +175,7 @@ platform:
     @echo {{ HL_TOOLS_PLATFORM }}
 
 [doc('Run the standard local CI checks')]
-ci: check test lint audit fmt-check check-schema test-check-toml check-tool-versions test-release-notes test-label-resolved-issues test-check-pr-issues test-cargo-audit-fix test-ci-inputs test-lint-files test-retarget-prs test-setup-nightly test-setup-run test-wait-pr test-install-cross
+ci: check test lint audit fmt-check check-schema test-check-toml check-tool-versions test-release-notes test-label-resolved-issues test-check-pr-issues test-cargo-audit-fix test-ci-inputs test-lint-files test-retarget-prs test-setup-nightly test-setup-run test-wait-pr test-install-cross test-release-assets
     @echo "✅ All local CI checks passed"
 
 [doc('Dry-run Renovate against GitHub using the local config')]
@@ -212,6 +212,10 @@ test-ci-inputs: check-uv
 [doc('Test verified Cross installation and source fallback')]
 test-install-cross: check-uv
     @scripts/test-install-cross.py
+
+[doc('Test draft release asset verification and Nix hash generation')]
+test-release-assets: check-uv
+    @scripts/test-release-assets.py
 
 [doc('Check that the linters check only the files of the repository, also from a git hook')]
 test-lint-files: check-uv
