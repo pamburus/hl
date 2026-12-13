@@ -101,11 +101,16 @@ impl DateTimeFormatter {
 
     fn unix_timestamp_columns(&self) -> usize {
         let literal_width = |literal: &[u8], follows_directive| {
-            let standalone = std::str::from_utf8(&literal[1..]).unwrap().width();
+            let standalone = std::str::from_utf8(&literal[1..])
+                .expect("date format literal is UTF-8")
+                .width();
             if follows_directive {
                 // A preceding ASCII field can form a keycap with the literal. Measure both
                 // forms because joining an emoji can also make the sequence narrower.
-                let joined = std::str::from_utf8(literal).unwrap().width().saturating_sub(1);
+                let joined = std::str::from_utf8(literal)
+                    .expect("date format literal with ASCII prefix is UTF-8")
+                    .width()
+                    .saturating_sub(1);
                 standalone.max(joined)
             } else {
                 standalone
