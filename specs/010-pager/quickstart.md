@@ -205,7 +205,7 @@ PAGER=badcmd hl logfile.log
 ## Files Modified/Created
 
 | File | Action | Description |
-|------|--------|-------------|
+| ------ | -------- | ------------- |
 | `Cargo.toml` | Modify | Add `which` dependency |
 | `src/lib.rs` | Modify | Add `pub mod pager;` |
 | `src/pager/mod.rs` | Create | Module exports |

@@ -255,7 +255,7 @@ The script generates a comprehensive report with three main sections:
 
 ### Example Output
 
-```
+```text
 📝 CHANGED RANGES (by file)
 src/app.rs: 8 23 143 225 257-258 (5 lines)
 src/model.rs: 479 576-579 601-603 (7 lines)

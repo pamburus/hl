@@ -51,7 +51,7 @@
 
 ### Implementation for User Story 1
 
-- [X] T008 [P] [US1] Add prettify_field_keys: Option<bool> field to Formatting struct in src/settings.rs (after line 397)
+- [X] T008 [P] [US1] Add prettify_field_keys: `Option<bool>` field to Formatting struct in src/settings.rs (after line 397)
 - [X] T009 [P] [US1] Update Sample implementation for Formatting struct to include prettify_field_keys field in src/settings.rs
 - [X] T010 [P] [US1] Add prettify-field-keys = true config option with comment to etc/defaults/config.toml under [formatting] section
 - [X] T011 [US1] Add prettify_field_keys: bool field to RecordFormatter struct in src/formatting.rs (around line 379)
@@ -175,13 +175,13 @@ This feature consists of a single user story, so delivery is atomic:
 
 ---
 
-# Amendment 2026-10-21: Key Quoting (#1609)
+## Amendment 2026-10-21: Key Quoting (#1609)
 
 **Input**: User Stories 2-5, FR-006 to FR-016 in [spec.md](spec.md); Amendment sections of [plan.md](plan.md), [research.md](research.md) (Decisions 6-11), [data-model.md](data-model.md), [quickstart.md](quickstart.md)
 
 **Tests**: Included. The constitution requires test-first development (Principle V).
 
-## Phase 5: Foundational (Blocking Prerequisites)
+### Phase 5: Foundational (Blocking Prerequisites)
 
 **Purpose**: The shared key writer used by every story below.
 
@@ -193,7 +193,7 @@ This feature consists of a single user story, so delivery is atomic:
 
 ---
 
-## Phase 6: User Story 2 - Read Fields Whose Keys Contain Spaces or Separators (Priority: P1) 🎯 MVP
+### Phase 6: User Story 2 - Read Fields Whose Keys Contain Spaces or Separators (Priority: P1) 🎯 MVP
 
 **Goal**: Top-level keys that are empty or contain trigger characters are quoted.
 
@@ -207,7 +207,7 @@ This feature consists of a single user story, so delivery is atomic:
 
 ---
 
-## Phase 7: User Story 3 - Plain Keys Stay Unquoted (Priority: P1)
+### Phase 7: User Story 3 - Plain Keys Stay Unquoted (Priority: P1)
 
 **Goal**: Output for plain keys is unchanged.
 
@@ -220,7 +220,7 @@ This feature consists of a single user story, so delivery is atomic:
 
 ---
 
-## Phase 8: User Story 4 - Nested Keys Quote Each Path Segment (Priority: P2)
+### Phase 8: User Story 4 - Nested Keys Quote Each Path Segment (Priority: P2)
 
 **Goal**: Flattened paths quote only the segments that need it; non-flattened and expanded layouts quote keys the same way.
 
@@ -234,7 +234,7 @@ This feature consists of a single user story, so delivery is atomic:
 
 ---
 
-## Phase 9: User Story 5 - Quote Character Adapts to the Key (Priority: P3)
+### Phase 9: User Story 5 - Quote Character Adapts to the Key (Priority: P3)
 
 **Goal**: Keys with quotes or control characters pick the right quote style and stay on one line.
 
@@ -247,7 +247,7 @@ This feature consists of a single user story, so delivery is atomic:
 
 ---
 
-## Phase 10: Polish & Cross-Cutting Concerns
+### Phase 10: Polish & Cross-Cutting Concerns
 
 - [X] T038 Add a test in src/formatting/tests.rs that a hide filter (`-h "user name"`) still matches the original key (FR-014)
 - [X] T039 Run the quickstart.md amendment scenarios with the built binary and confirm the outputs
@@ -257,7 +257,7 @@ This feature consists of a single user story, so delivery is atomic:
 
 ---
 
-## Amendment Dependencies & Execution Order
+### Amendment Dependencies & Execution Order
 
 - **Phase 5** blocks all later phases.
 - **US2 (Phase 6)** and **US3 (Phase 7)** depend only on Phase 5. US3 verifies US2 caused no regressions, so run it right after US2.
@@ -265,18 +265,18 @@ This feature consists of a single user story, so delivery is atomic:
 - **US5 (Phase 9)** depends on Phases 6 and 8 (nested keys go through both call sites).
 - **Phase 10** runs last.
 
-### Parallel Opportunities
+#### Parallel Opportunities for Key Quoting
 
 All amendment tasks touch the same two files, so code tasks are sequential. Test-writing tasks T028, T031, T033 and T036 can be drafted in parallel once T026 exists.
 
-## Amendment Implementation Strategy
+### Amendment Implementation Strategy
 
 1. Phase 5 (key writer), then Phase 6 (US2): the issue repro is fixed for top-level keys. This is the MVP.
 2. Phase 7 (US3): confirm nothing else changed.
 3. Phase 8 (US4) and Phase 9 (US5): nested paths and quote styles.
 4. Phase 10: coverage, benchmarks, CI.
 
-## Amendment Summary
+### Amendment Summary
 
 - **Total**: 18 tasks (T025-T042)
 - Foundational: 3 · US2: 3 · US3: 2 · US4: 3 · US5: 2 · Polish: 5
