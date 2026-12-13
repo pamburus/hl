@@ -40,7 +40,12 @@ CHECK_TESTS = {
         "scripts/lib/worktree.py",
     ),
     "issues-test": ("scripts/*check-pr-issues.py", "scripts/lib/*", "scripts/fixtures/*"),
-    "labels-test": ("scripts/*label-resolved-issues.py", "scripts/lib/*", "scripts/fixtures/*"),
+    "labels-test": (
+        "scripts/*label-resolved-issues.py",
+        "scripts/*sync-issue-statuses.py",
+        "scripts/lib/*",
+        "scripts/fixtures/*",
+    ),
     "lint-files-test": (
         "scripts/test-lint-files.py",
         "scripts/lib/cmd.py",

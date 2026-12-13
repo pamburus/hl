@@ -44,3 +44,19 @@ The linters MUST leave out the files that an installer brings into the repositor
 The [CI input detector](../../scripts/ci-inputs.py) compares the merge commit tested by GitHub Actions with its base parent. Update its input groups when a check gains an input, such as a fixture, config file or build tool. Changes to shared workflow files, actions and tool versions run all groups. Pushes and scheduled scans also run all groups, as do pull requests when the detector cannot verify the diff.
 
 Gate the work inside required jobs so GitHub still reports the same check names. When coverage is gated by the detector, it uses Codecov's empty upload for pull requests that leave coverage inputs unchanged, so Codecov can report its own required statuses. Fork pull requests use the normal coverage report upload because the empty-upload command requires a token. The PR policy and approval workflows run on their existing events.
+
+## Issue resolution workflow
+
+[`sync-issue-statuses.py`](../../scripts/sync-issue-statuses.py) uses the current open pull requests and resolved labels to
+reconcile issue statuses. For pull request activity, the Issue Resolution Signal workflow wakes Issue / Resolution.
+The signal has no token permissions and passes no pull request data to the sync. The sync runs default-branch code and
+reads pull request state and description history from GitHub.
+
+The hourly schedule catches pull request activity that cannot start a signal, including activity on
+merge-conflicted pull requests. Each reconciliation checks for closures and description edits since the last
+successful reconciliation. The first run looks back one hour. The status sync keeps an issue in review or in progress
+when a current pull request still closes it, and skips merged pull requests when recovering dropped references.
+The new triggers take effect when their workflows reach `master`.
+
+[`test-sync-issue-statuses.py`](../../scripts/test-sync-issue-statuses.py) tests reconciliation with recorded pull request
+activity and a stubbed checkpoint lookup. Run it with `just test-label-resolved-issues`.
