@@ -390,6 +390,9 @@ def builds(opts: argparse.Namespace, workdir: Path) -> tuple[Path, Path]:
     target.mkdir(parents=True, exist_ok=True)
     hl = workdir / "head-hl"
     with worktree.locked(target / "head.lock"):
+        if opts.base_hl:
+            # Cargo can overwrite the supplied executable when it is in the head target directory.
+            base_hl = shutil.copy2(base_hl, workdir / "base-hl")
         shutil.copy2(build(worktree.ROOT, target, env), hl)
     return base_hl, hl
 
