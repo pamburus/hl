@@ -228,6 +228,41 @@ fn test_cli_reads_stdin(#[case] args: &[&str], #[case] input: &[u8], #[case] exp
     assert_eq!(String::from_utf8(output.stdout).unwrap(), expected);
 }
 
+#[rstest::rstest]
+#[case::nested_key(r#"{"test":{"\uD800":0}}"#, "never", " :: test=<invalid value>")]
+#[case::flattened_nested_key(r#"{"test":{"\uD800":0}}"#, "always", "")]
+#[case::message(r#"{"msg":"before\uD800"}"#, "never", " <invalid value>")]
+#[case::field(r#"{"test":"before\uD800"}"#, "never", " :: test=<invalid value>")]
+#[case::array_element(r#"{"test":["before\uD800","after"]}"#, "never", " :: test=[<invalid value> after]")]
+fn test_cli_continues_after_invalid_json_escape(
+    #[case] malformed: &str,
+    #[case] flatten: &str,
+    #[case] formatted: &str,
+) {
+    use std::{io::Write, process::Stdio};
+
+    let mut child = Hl::command()
+        .env_remove("HL_DEBUG_LOG")
+        .args(["--flatten", flatten, "--ascii", "always"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let subsequent = r#"{"msg":"second record"}"#;
+    writeln!(child.stdin.take().unwrap(), "{malformed}\n{subsequent}").unwrap();
+
+    let output = child.wait_with_output().unwrap();
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(output.status.success(), "{stderr}");
+    assert!(stderr.contains("cannot format value"), "{stderr}");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(
+        stdout,
+        format!("####-##-## ##:##:##.### [###]{formatted}\n####-##-## ##:##:##.### [###] second record\n")
+    );
+}
+
 #[test]
 fn test_cli_writes_to_explicit_output() {
     let dir = TempDir::new().unwrap();

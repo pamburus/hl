@@ -669,10 +669,15 @@ impl RecordFormatter {
                                 MultilineExpansion::Standard => ExtendedSpaceAction::Abort,
                                 MultilineExpansion::Inline => ExtendedSpaceAction::Inline,
                             };
-                            let result = self.message_format.format(value, buf, xsa.into()).unwrap();
-                            match result {
-                                string::FormatResult::Ok(_) => Ok(()),
-                                string::FormatResult::Aborted => Err(MessageFormatError::ExpansionNeeded),
+                            let start = buf.len();
+                            match self.message_format.format(value, buf, xsa.into()) {
+                                Ok(string::FormatResult::Ok(_)) => Ok(()),
+                                Ok(string::FormatResult::Aborted) => Err(MessageFormatError::ExpansionNeeded),
+                                Err(error) => {
+                                    buf.truncate(start);
+                                    write_invalid_value(buf, error);
+                                    Ok(())
+                                }
                             }
                         })
                     })
@@ -1062,7 +1067,15 @@ impl<'a> FieldFormatter<'a> {
                             (false, MultilineExpansion::Disabled) => ExtendedSpaceAction::Escape,
                             (false, MultilineExpansion::Standard) => ExtendedSpaceAction::Abort,
                         };
-                        ValueFormatAuto.format(value, buf, xsa.into()).unwrap()
+                        let start = buf.len();
+                        match ValueFormatAuto.format(value, buf, xsa.into()) {
+                            Ok(result) => result,
+                            Err(error) => {
+                                buf.truncate(start);
+                                write_invalid_value(buf, error);
+                                string::FormatResult::Ok(None)
+                            }
+                        }
                     })
                 });
                 match result {
@@ -1085,7 +1098,17 @@ impl<'a> FieldFormatter<'a> {
                 s.element(Element::Null, |s| s.batch(|buf| buf.extend(b"null")));
             }
             RawValue::Object(value) => {
-                let item = value.parse().unwrap();
+                let item = match value.parse() {
+                    Ok(item) => item,
+                    Err(error) => {
+                        if fs.flatten {
+                            log::error!("cannot format value: {error}");
+                            return ValueFormatResult::Empty;
+                        }
+                        s.element(Element::Object, |s| s.batch(|buf| write_invalid_value(buf, error)));
+                        return ValueFormatResult::Ok;
+                    }
+                };
                 if !fs.flatten && (!fs.expanded || value.is_empty()) {
                     s.element(Element::Object, |s| {
                         s.batch(|buf| buf.push(b'{'));
@@ -1289,6 +1312,12 @@ enum MessageFormatError {
     ExpansionNeeded,
     FormattingAsFieldNeeded,
     EmptyMessage,
+}
+
+#[cold]
+fn write_invalid_value(buf: &mut Buf, error: impl std::fmt::Display) {
+    log::error!("cannot format value: {error}");
+    buf.extend_from_slice(b"<invalid value>");
 }
 
 // ---
