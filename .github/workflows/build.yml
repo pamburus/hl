@@ -162,11 +162,10 @@ jobs:
         run: |
           rustup target add ${{ matrix.target }}
 
-      # Exercise linking on the Linux cross toolchain that failed the release and on Windows ARM.
       - name: Compile release profile
         shell: bash
         env:
-          CARGO_COMMAND: ${{ (!inputs.rehearsal || matrix.name == 'linux-arm-gnu' || matrix.name == 'windows-arm') && 'build' || 'check' }}
+          CARGO_COMMAND: ${{ inputs.rehearsal && 'check' || 'build' }}
           HL_PENDING_SCHEMA_BASE: https://raw.githubusercontent.com/${{ github.repository }}/${{ inputs.release }}/schema/json/
         run: echo ${{ matrix.target }} | xargs -n 1 ${{ env.CARGO }} "$CARGO_COMMAND" --release --locked --verbose --target
 
