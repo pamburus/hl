@@ -366,7 +366,7 @@ def main() -> None:
             ("tools/shebang-control-space", {"shell", "spelling", "uv"}),
             ("tools/extensionless-symlink", {"shell", "spelling", "uv"}),
             ("scripts/ci-inputs.py", GROUPS),
-            (".github/workflows/ci-perf-gate.yml", GROUPS),
+            (".github/workflows/build.yml", GROUPS),
             (".github/tool-versions.json", GROUPS),
         ):
             run_git(repo, "checkout", "-qB", "topic", base)
