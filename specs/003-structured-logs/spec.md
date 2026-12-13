@@ -360,7 +360,7 @@ hide = ["exact field names to hide"]
 **Timestamp Output Format Consistency:**
 
 - Parsed timestamps show every formatted field and literal. If the result exceeds the usual timestamp column width, the column expands for that record. Continuation lines use the rendered timestamp column width in terminal cells.
-- For timestamp formats that include `%s`, hl sets a fixed column width in terminal cells when literal text has a display width independent of the surrounding fields. Each `%s` reserves enough space for every digit and the sign across the supported timestamp range. Tabs and Unicode sequences that combine with an adjacent field retain their context-dependent terminal behavior.
+- For timestamp formats that include `%s`, hl sets a fixed column width in terminal cells, accounting for Unicode literals that combine with an adjacent field. Each `%s` reserves enough space for every digit and the sign across the supported timestamp range. Tabs retain their position-dependent terminal behavior.
 - The `--time-format` option determines:
   - The format of parsed timestamps in the output
     - `%s` displays whole seconds since the Unix epoch for the recorded instant, regardless of the display time zone. Fractional seconds round down, so an instant half a second before the epoch displays as `-1`
