@@ -47,6 +47,41 @@ fn test_formatter_max_length_counts_utf8_bytes() {
 }
 
 #[test]
+fn test_max_width_of_format_with_unix_seconds() {
+    let template =
+        "é %s %C %-Y %-G %y %g %m %d %V %H %I %M %S %p %b %a %j %B %A %9N %3N %z %:z %::z %:::z %Z %3Z %u %q %-s";
+    let formatter = DateTimeFormatter::new(format(template), Tz::IANA(UTC));
+    let width = formatter.max_width();
+    assert_eq!(formatter.max_length(), width.bytes);
+    assert_eq!(width.bytes, width.chars + 1);
+
+    for instant in [DateTime::<chrono::Utc>::MIN_UTC, DateTime::<chrono::Utc>::MAX_UTC] {
+        let rendered = f(template, instant.with_timezone(&Tz::IANA(UTC)));
+        assert!(rendered.len() <= width.bytes);
+        assert_eq!(rendered.matches(&instant.timestamp().to_string()).count(), 2);
+    }
+}
+
+#[test]
+fn test_max_width_of_unix_seconds_with_explicit_fraction_precision() {
+    let formatter = DateTimeFormatter::new(
+        vec![
+            Item::Nanosecond((Flags::empty(), 32)),
+            Item::Char(b' '),
+            Item::UnixTimestamp(mask!(SpacePadding)),
+        ],
+        Tz::IANA(UTC),
+    );
+    let timestamp = Timestamp::new("2024-02-29T00:15:06Z");
+    let mut output = Vec::new();
+    formatter
+        .reformat_rfc3339(&mut output, timestamp.as_rfc3339().unwrap())
+        .unwrap();
+    assert!(output.ends_with(b" 1709165706"));
+    assert!(output.len() <= formatter.max_width().bytes);
+}
+
+#[test]
 fn test_compile_offset() {
     assert_eq!(format("%:z"), vec![Item::TimeZoneOffset((Flags::empty(), 2))]);
 }
@@ -206,6 +241,8 @@ fn test_timezone_offset_formats_rfc3339(#[case] format_str: &str, #[case] expect
     "Thursday  February 29 | 02/29/24 | 02/29/24 | 00:15:06 | Feb | % | 20 | 12:15:06 AM"
 )]
 #[case::utc_zone_name("UTC", "%Z/%#Z/%^Z/%:z/%::z | %s", "UTC/utc/UTC/+00:00/+00:00:00 | 1709165706")]
+#[case::unix_seconds_new_york("America/New_York", "%s %F %T", "1709165706 2024-02-28 19:15:06")]
+#[case::unix_seconds_kathmandu("Asia/Kathmandu", "%s %F %T", "1709165706 2024-02-29 06:00:06")]
 fn test_formats_timestamp_in_requested_time_zone(#[case] zone: &str, #[case] format_str: &str, #[case] expected: &str) {
     let value = "2024-02-29T00:15:06.123456789Z";
     let timestamp = Timestamp::new(value);
