@@ -1,6 +1,45 @@
 use super::*;
 
 #[test]
+fn test_surrogate_replacement_preserves_valid_tokens() {
+    let source = r#""é\\uD800\uD800\uD83D\uDE00\uDFFF\n\u0041""#;
+    let strict = JsonEncodedString::new(source);
+    assert!(strict.decode(Ignorer).is_err());
+
+    let replacing = ReplaceUnpairedSurrogates(strict);
+    let mut decoded = Builder::new();
+    replacing.decode(&mut decoded).unwrap();
+    assert_eq!(decoded.as_str(), "é\\uD800�😀�\nA");
+    assert_eq!(replacing.chars().collect::<Result<String>>().unwrap(), decoded.as_str());
+    assert_eq!(replacing.source(), source);
+    assert!(!replacing.is_empty());
+}
+
+#[test]
+fn test_surrogate_replacement_preserves_other_errors() {
+    let replacement = ReplaceUnpairedSurrogates(JsonEncodedString::new(r#""\uD800\q""#));
+    assert_eq!(replacement.decode(Ignorer), Err(Error::InvalidEscape));
+
+    let unclosed = ReplaceUnpairedSurrogates(JsonEncodedString::new(r#""\uD800\""#));
+    assert_eq!(unclosed.decode(Ignorer), Err(Error::Eof));
+
+    let empty = ReplaceUnpairedSurrogates(JsonEncodedString::new(r#""""#));
+    assert!(empty.is_empty());
+    let mut tokens = empty.tokens();
+    assert!(tokens.next().is_none());
+    assert!(tokens.next().is_none());
+}
+
+#[test]
+fn test_surrogate_replacement_preserves_literal_del() {
+    let replacing = ReplaceUnpairedSurrogates(JsonEncodedString::new("\"\\uD800\x7f\\uD800\\u007f\""));
+    let mut decoded = Builder::new();
+    replacing.decode(&mut decoded).unwrap();
+    assert_eq!(decoded.as_str(), "�\x7f�\x7f");
+    assert_eq!(replacing.chars().collect::<Result<String>>().unwrap(), decoded.as_str());
+}
+
+#[test]
 fn test_decode_hex_val() {
     assert_eq!(decode_hex_val(b'0'), Some(0));
     assert_eq!(decode_hex_val(b'1'), Some(1));

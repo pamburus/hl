@@ -104,6 +104,71 @@ impl<'a> RecordExt<'a> for Record<'a> {
     }
 }
 
+struct RejectFormattedString;
+
+impl Format for RejectFormattedString {
+    fn format<'a>(
+        &self,
+        _: EncodedString<'a>,
+        buf: &mut Vec<u8>,
+        _: super::string::FormatOptions<'a>,
+    ) -> super::string::Result<super::string::FormatResult> {
+        buf.extend_from_slice(b"partial");
+        Err(encstr::Error::InvalidEscape.into())
+    }
+}
+
+#[rstest]
+#[case::invalid_escape(r#""before\q""#)]
+#[case::invalid_escape_after_surrogate(r#""before\uD800\q""#)]
+fn test_format_string_with_unrecoverable_escape(#[case] source: &str) {
+    let mut buf = b"prefix ".to_vec();
+    let _ = format_string(
+        &ValueFormatAuto,
+        EncodedString::json(source),
+        &mut buf,
+        ExtendedSpaceAction::Inline.into(),
+    );
+    assert_eq!(buf, b"prefix <invalid value>");
+}
+
+#[test]
+fn test_format_recovery_handles_only_json_strings() {
+    let mut buf = Vec::new();
+    let _ = recover_string(
+        &ValueFormatAuto,
+        EncodedString::raw(r#""\uD800""#),
+        &mut buf,
+        0,
+        ExtendedSpaceAction::Inline.into(),
+        super::string::Error::ParseError(encstr::Error::InvalidEscape),
+    );
+    assert_eq!(buf, b"<invalid value>");
+}
+
+#[test]
+fn test_format_recovery_rolls_back_a_failed_retry() {
+    let mut buf = Vec::new();
+    let _ = recover_string(
+        &RejectFormattedString,
+        EncodedString::json(r#""\uD800""#),
+        &mut buf,
+        0,
+        ExtendedSpaceAction::Inline.into(),
+        super::string::Error::ParseError(encstr::Error::UnexpectedEndOfHexEscape),
+    );
+    assert_eq!(buf, b"<invalid value>");
+}
+
+#[rstest]
+#[case::nested(false, "data=<invalid value>")]
+#[case::flattened(true, "")]
+fn test_format_object_with_unrecoverable_input(#[case] flatten: bool, #[case] expected: &str) {
+    let rec = Record::from_fields(&[("data", RawObject::Json(json_raw_value("42")).into())]);
+    let formatter = formatter().with_theme(Default::default()).with_flatten(flatten).build();
+    assert_eq!(formatter.format_to_string(&rec), expected);
+}
+
 #[test]
 fn test_nested_objects() {
     let ka = json_raw_value(r#"{"va":{"kb":42,"kc":43}}"#);

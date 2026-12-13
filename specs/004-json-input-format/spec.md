@@ -35,6 +35,7 @@ This feature works with line-delimited JSON (NDJSON/JSONL) where each line is a 
 - Then each line is parsed as a separate JSON record
 - And nested fields and arrays are accessible to downstream features
 - And parsing errors on a single line do not prevent processing of subsequent lines
+- And if rendering encounters an unpaired Unicode surrogate escape in a string value or nested key, it reports the error and substitutes one Unicode replacement character (U+FFFD) for each unpaired surrogate while preserving the surrounding text
 
 ### US-2: Extract Nested JSON Fields
 
@@ -300,6 +301,7 @@ allow_prefix = false
 
 ### Integration Tests
 
+- Unpaired Unicode surrogate escape in a rendered string or nested key: report the error, display U+FFFD in place of each unpaired surrogate, and render the next record
 - CLI: `hl --input-format json file.jsonl` forces JSON parsing
 - CLI: `hl --input-format auto file.jsonl` auto-detects JSON
 - CLI: `hl --allow-prefix file.log` with JSON-with-prefix logs processed correctly
