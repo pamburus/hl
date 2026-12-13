@@ -36,11 +36,13 @@ This feature operates at the input layer before any parsing, allowing flexibilit
 ## User Stories & Acceptance Criteria
 
 ### US-1: Default Newline Delimiter
+
 **As a** a standard user  
 **I want to** have log messages split by newlines automatically  
 **So that** I don't need to configure anything for typical line-delimited logs
 
 **Acceptance Criteria:**
+
 - Given a log input with lines separated by LF or CRLF line endings
 - When I run `hl logfile.log` without specifying a delimiter
 - Then messages are automatically detected and split on newline boundaries
@@ -49,11 +51,13 @@ This feature operates at the input layer before any parsing, allowing flexibilit
 - And a CR that is not followed by LF is message content, not a line ending; input with CR-only line endings needs `--delimiter cr` (see US-4)
 
 ### US-2: Delimiter Selection
+
 **As a** a system engineer  
 **I want to** select the delimiter of log messages  
 **So that** I can process logs that are not delimited by newlines
 
 **Acceptance Criteria:**
+
 - Given logs delimited by NUL, CR, LF or CRLF, or by line endings without continuation lines
 - When I run `hl --delimiter <delimiter> logfile.log` with the name of that delimiter
 - Then messages are split using the specified delimiter
@@ -61,58 +65,69 @@ This feature operates at the input layer before any parsing, allowing flexibilit
 - And configuration can be changed without modifying code
 
 ### US-3: NUL Delimiter
+
 **As a** a user with NUL-delimited input  
 **I want to** process messages delimited by NUL bytes  
 **So that** I can handle logs from tools that output NUL-separated records
 
 **Acceptance Criteria:**
+
 - Given input where messages are separated by NUL bytes
 - When I run `hl --delimiter nul logfile.log`
 - Then messages are split on NUL bytes
 - And the input is processed correctly
 
 ### US-4: Carriage Return Delimiter
+
 **As a** a user with CR-delimited input  
 **I want to** process messages delimited by carriage return  
 **So that** I can handle logs using CR-only line endings
 
 **Acceptance Criteria:**
+
 - Given input where messages are separated by CR (carriage return) characters
 - When I run `hl --delimiter cr logfile.log`
 - Then messages are split on CR boundaries
 - And the input is processed correctly
 
 ### US-5: LF Delimiter
+
 **As a** a user  
 **I want to** explicitly specify LF as the delimiter  
 **So that** I have control over which newline format is used
 
 **Acceptance Criteria:**
+
 - Given input where messages are separated by LF characters
 - When I run `hl --delimiter lf logfile.log`
 - Then messages are split on LF boundaries
 - And only LF is used as the delimiter (not CR or CRLF combinations)
 
 ### US-6: CRLF Delimiter
+
 **As a** a user with Windows-style line endings  
 **I want to** explicitly specify CRLF as the delimiter  
 **So that** messages are split on Windows line endings (CR+LF pairs)
 
 **Acceptance Criteria:**
+
 - Given input where messages are separated by CRLF (CR+LF) sequences
 - When I run `hl --delimiter crlf logfile.log`
 - Then messages are split on CRLF boundaries
 - And both CR and LF must be present together for a split to occur
 
 ### US-7: Custom String Delimiter (removed)
+
 Removed in issue #1843: `--delimiter` accepts only the named delimiters, and custom string delimiters are listed under [Future Enhancements](#future-enhancements-out-of-scope). The identifier is not reused.
 
 ### US-8: Environment Variable Configuration
+
 **As a** a system administrator  
 **I want to** set the delimiter via environment variable  
 **So that** I can configure it systemwide or for specific commands
 
 **Acceptance Criteria:**
+
 - Given an environment variable `HL_DELIMITER` set to a delimiter value
 - When I run `hl logfile.log`
 - Then the delimiter from the environment variable is used
@@ -123,6 +138,7 @@ Removed in issue #1843: `--delimiter` accepts only the named delimiters, and cus
 ### Delimiter Types
 
 **Predefined Delimiters:**
+
 - **NUL** (`nul`) — NUL byte (`\0`), useful for data from tools that output NUL-separated records
 - **CR** (`cr`) — Carriage return (`\r`), single CR character
 - **LF** (`lf`) — Line feed (`\n`), single LF character (Unix/Linux standard)
@@ -130,6 +146,7 @@ Removed in issue #1843: `--delimiter` accepts only the named delimiters, and cus
 - **Newline** (`newline`) — every LF, together with a CR directly before it, so LF and CRLF line endings, also mixed in one input; unlike auto-detection with the default input format and without `--allow-prefix`, no line continues the message before it
 
 **Auto-Detection (Default):**
+
 - If no delimiter is specified, the input is scanned for newline patterns
 - With `--allow-prefix` or `--input-format logfmt`, the default delimiter is the newline delimiter, so no line continues the message before it; continuation lines, described below, apply only to the default input format without `--allow-prefix`, and `--input-format json` follows the JSON Objects rules
 - In auto-detection mode, LF is the canonical line ending delimiter
@@ -142,6 +159,7 @@ Removed in issue #1843: `--delimiter` accepts only the named delimiters, and cus
 - When a read ends right after a line break, the message ends there at once, unless the line before the line break shows that a pretty-printed JSON object goes on: the line starts and ends with `{`, or it starts with a space or a tab and the first line of its message starts and ends with `{` and no line of the message starts with `}`. A line that starts with `}` ends the object, as the content of a pretty-printed object is indented, also when indented lines follow it. So a pretty-printed object that fits in the buffer is one message however it is read, while a JSON-L record, which ends with `}` on its first line, ends at once also when indented lines continue it, and no other message waits for the next line; a continuation line of another message that comes in a later read is a message of its own (issue #1870). The part of an object larger than the buffer that such a read ends is not held, as its first line is in an earlier part (issue #1883)
 
 **JSON Objects:**
+
 - With `--input-format json` and without `--allow-prefix`, the default delimiter splits messages between JSON objects instead of at each line break, so that pretty-printed JSON objects are read as one message
 - A message ends at whitespace that holds a line break and comes after a `}` or before a `{`, unless the JSON around it shows that the object goes on: a `,`, `[`, `]` or `}` after the whitespace, or a `,`, `[` or `:` before it
 - Outside follow mode, when a message larger than the buffer (`--buffer-size`) is read in parts, a `}` at the end of a part followed by a line break ends the message only when what follows the line break does, as it would if the message were read at once
@@ -150,11 +168,13 @@ Removed in issue #1843: `--delimiter` accepts only the named delimiters, and cus
 ### Processing Pipeline
 
 **Data Path:**
-```
+
+```text
 Input Stream → Delimiter-Based Message Splitting → Individual Messages → Parsing → Downstream Features
 ```
 
 **Key Properties:**
+
 - Delimiter splitting happens at the lowest level, before any parsing
 - Messages are identified by the boundaries defined by the delimiter
 - All subsequent processing (format detection, parsing, field extraction) operates on the delimited messages
@@ -162,15 +182,18 @@ Input Stream → Delimiter-Based Message Splitting → Individual Messages → P
 ### Error Handling
 
 **Delimiter Specification:**
+
 - If a value other than one of the supported values is specified, an error that lists the supported values is reported and hl exits with code 2
 
 **Delimiter Not Found:**
+
 - If a specified delimiter is not found in the input, the entire input is treated as a single message
 - This is normal operation, not an error condition
 - No warning or error message is issued
 - This provides flexibility for inputs that may or may not contain the specified delimiter
 
 **Empty Messages:**
+
 - When consecutive delimiters occur (producing empty message content), the empty message is passed through to the downstream parsing layer
 - The parsing layer decides the outcome:
   - In concatenation mode: empty records pass through unaltered as blank lines
@@ -179,21 +202,25 @@ Input Stream → Delimiter-Based Message Splitting → Individual Messages → P
 - This behavior is consistent with the raw content fallback strategy used by input format features
 
 **Parsing of Delimited Messages:**
+
 - Once messages are delimited, each message is passed to the downstream parsing layer
 - Parsing errors may result if a message is malformed or too large for the input format parser
 
 ## Configuration & CLI
 
 **CLI Flags:**
+
 - `--delimiter <DELIM>` — Specify message delimiter, one of the supported values below
 
 **Environment Variables:**
+
 - `HL_DELIMITER=<delim>` — Set message delimiter
 
 **Configuration File** (`config.toml`):
 Currently, delimiter configuration is not supported in config files; only CLI and environment variables are available.
 
 **Supported Values:**
+
 - `auto` — Auto-detection (default)
 - `nul` — NUL byte delimiter
 - `cr` — Carriage return delimiter
@@ -206,6 +233,7 @@ The values are case-sensitive: only the lowercase spelling is accepted.
 ## Testing Requirements
 
 ### Unit Tests
+
 - Default newline detection: LF-delimited input split correctly
 - Default newline detection: a CR not followed by LF is preserved as message content, so CR-delimited input is one message
 - Default newline detection: CRLF-delimited input split correctly
@@ -218,6 +246,7 @@ The values are case-sensitive: only the lowercase spelling is accepted.
 - Very long message between delimiters: no truncation
 
 ### Integration Tests
+
 - CLI: `hl --delimiter nul file.log` splits on NUL bytes
 - CLI: `hl --delimiter '|||' file.log` is rejected with an error that lists the supported values
 - Environment variable: `HL_DELIMITER=cr hl file.log` uses CR delimiter
@@ -226,6 +255,7 @@ The values are case-sensitive: only the lowercase spelling is accepted.
 - Mixed delimiters in input: delimiter consistency
 
 ### Edge Cases
+
 - Empty input
 - Input with only delimiters (no messages)
 - Delimiter at start or end of input
@@ -247,14 +277,17 @@ For details on how each feature uses delimited messages, see their respective sp
 ## Performance Characteristics
 
 **Delimiter Scanning:**
+
 - Delimiter matching is performed once per input stream during segmentation
 - Performance depends on delimiter complexity and input size
 - Simple delimiters (single byte) are faster than the two-byte CRLF delimiter
 
 **Typical Performance (on modern hardware):**
+
 - Single-byte delimiter (LF, CR, NUL): ~GiB/s scanning speed
 
 **Actual performance varies based on:**
+
 - Input stream characteristics
 - Message size distribution
 

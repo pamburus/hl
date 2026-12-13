@@ -35,11 +35,13 @@ This feature works with line-delimited logfmt records where each line contains s
 ## User Stories & Acceptance Criteria
 
 ### US-1: Parse Line-Delimited Logfmt Logs
+
 **As a** systems engineer  
 **I want to** process logs in logfmt format (key=value pairs)  
 **So that** I can analyze structured log output from tools and applications that use logfmt
 
 **Acceptance Criteria:**
+
 - Given a log file with one logfmt record per line (e.g., `level=info msg="User login" user_id=42`)
 - When I run `hl logs.log`
 - Then each line is parsed as a separate logfmt record
@@ -47,11 +49,13 @@ This feature works with line-delimited logfmt records where each line contains s
 - And parsing errors on a single line do not prevent processing of subsequent lines
 
 ### US-2: Extract Key-Value Pairs
+
 **As a** a user processing logfmt logs  
 **I want to** have key-value pairs extracted as individual fields  
 **So that** I can filter and display them consistently
 
 **Acceptance Criteria:**
+
 - Given logfmt records with various key-value pairs
 - When records are processed
 - Then each key-value pair is extracted as a named field
@@ -61,33 +65,39 @@ This feature works with line-delimited logfmt records where each line contains s
 - And multiple fields in a single record are all extracted
 
 ### US-3: Automatic Format Detection
+
 **As a** a user processing mixed log formats  
 **I want to** process logfmt logs without explicitly specifying the format  
 **So that** logfmt is automatically detected based on content
 
 **Acceptance Criteria:**
+
 - Given a log file with logfmt content (first character is not `{`)
 - When I run `hl logfile.log` without the `--input-format` flag
 - Then logfmt format is automatically detected
 - And the file is parsed as logfmt without explicit configuration
 
 ### US-4: Explicit Logfmt Format Specification
+
 **As a** a user with ambiguous log content  
 **I want to** explicitly specify logfmt format even if content might be ambiguous  
 **So that** parsing is deterministic regardless of content characteristics
 
 **Acceptance Criteria:**
+
 - Given a log file
 - When I run `hl --input-format logfmt logfile.log`
 - Then the file is forcibly parsed as logfmt
 - And lines that are not logfmt records, including empty lines and JSON records, are discarded in every mode, with no error
 
 ### US-5: Handle Quoted Values
+
 **As a** a user with complex logfmt data  
 **I want to** have quoted values and escaped characters handled correctly  
 **So that** values containing spaces and special characters are preserved
 
 **Acceptance Criteria:**
+
 - Given logfmt records with quoted string values (e.g., `msg="error: something went wrong"`)
 - When records are processed
 - Then quoted values are parsed correctly
@@ -95,22 +105,26 @@ This feature works with line-delimited logfmt records where each line contains s
 - And the resulting field value contains the actual string content without quotes
 
 ### US-6: Handle Multiple Values per Key
+
 **As a** a user with repeated keys in logfmt records  
 **I want to** have clarity on how multiple values for the same key are handled  
 **So that** I understand the behavior with non-standard logfmt
 
 **Acceptance Criteria:**
+
 - Given logfmt records with the same key appearing multiple times
 - When records are processed
 - Then the behavior is deterministic (typically first or last value is used)
 - And the record is still parsed without errors
 
 ### US-7: Infer and Preserve Value Types for Better Formatting
+
 **As a** a DevOps engineer  
 **I want to** have unquoted logfmt values inferred as their semantic types (numbers, booleans)  
 **So that** the output can apply appropriate formatting and color highlighting
 
 **Acceptance Criteria:**
+
 - Given logfmt records with unquoted values (e.g., `status=200 error=false duration=1.5`)
 - When records are processed
 - Then unquoted numeric values are inferred as numbers
@@ -120,11 +134,13 @@ This feature works with line-delimited logfmt records where each line contains s
 - And filtering and comparisons still work on the string values for consistency
 
 ### US-8: Streaming Logfmt Parsing
+
 **As a** a user with very large logfmt log files  
 **I want to** process huge logfmt files without loading them entirely into memory  
 **So that** memory usage stays bounded regardless of file size
 
 **Acceptance Criteria:**
+
 - Given a multi-gigabyte logfmt log file
 - When I run `hl huge-log.log`
 - Then the file is parsed in a streaming fashion, one record at a time
@@ -136,6 +152,7 @@ This feature works with line-delimited logfmt records where each line contains s
 ### Input Format
 
 **Logfmt Format:**
+
 - Each line is a complete logfmt record
 - Lines are separated by LF or CRLF by default; `--delimiter` selects another delimiter, such as CR, see [Input Message Delimiter](../006-input-message-delimiter/spec.md)
 - Each record consists of space-separated key=value pairs
@@ -144,6 +161,7 @@ This feature works with line-delimited logfmt records where each line contains s
 - Each record is processed independently
 
 **Key-Value Pairs:**
+
 - Bare keys are non-empty and must not contain control characters, space, `"`, `'`, `(`, `)`, `,`, `;`, `<`, `=`, `>`, `[`, `\`, `]`, `^`, `` ` ``, `{`, `|`, `}` or DEL; non-ASCII characters are allowed
 - Quoted keys are enclosed in double quotes and follow the same rules as quoted values, so they can contain any character and can be empty (e.g. `"user name"=alice`, `""=x`)
 - A quoted key that contains escape sequences makes the line fall back to raw content, the same as a JSON key with escape sequences
@@ -164,6 +182,7 @@ This feature works with line-delimited logfmt records where each line contains s
 ### Format Detection
 
 **Detection Order (in Auto Mode):**
+
 1. If the line starts with `{`, parse as JSON (handled by JSON input format)
 2. Otherwise, try logfmt parsing
 3. If logfmt parsing fails, try remaining supported input formats
@@ -172,11 +191,13 @@ This feature works with line-delimited logfmt records where each line contains s
 ### Processing Pipeline
 
 **Data Path:**
-```
+
+```text
 Line → Format Detection → Logfmt Parsing → Record Fields → Downstream Features
 ```
 
 **Key Properties:**
+
 - Each line is independent
 - Parsing failures on one line do not affect subsequent lines
 - Key-value extraction happens during parsing
@@ -185,6 +206,7 @@ Line → Format Detection → Logfmt Parsing → Record Fields → Downstream Fe
 ### Error Handling
 
 **Parsing Failures:**
+
 - With `--input-format` set to `auto`, a line that cannot be parsed as logfmt is attempted with the remaining supported formats, and if all of them fail, it is treated as raw content
 - With `--input-format logfmt`, a line that cannot be parsed as logfmt is raw content
 - No parsing error is reported
@@ -192,11 +214,13 @@ Line → Format Detection → Logfmt Parsing → Record Fields → Downstream Fe
 - With `--input-format logfmt`, every line that is not a logfmt record is raw content, including empty lines and JSON records
 
 **Empty Records and Whitespace-Only Lines:**
+
 - Empty lines (completely blank or containing only whitespace) are treated as raw content
 - They follow the same fallback strategy as unparseable lines: pass through unfiltered in concatenation and following modes, discard if filters are applied, if `--input-format` is set to a format other than `auto`, or in sorting mode
 - This ensures no data loss in concatenation and following modes when no filter is applied and no input format is forced, while maintaining consistent filtering behavior
 
 **Type Inference:**
+
 - Logfmt format itself defines all values as strings (no type system)
 - Type inference happens during parsing for **display formatting only** (not for filtering/comparison)
 - Unquoted values are inspected to determine inferred type:
@@ -208,6 +232,7 @@ Line → Format Detection → Logfmt Parsing → Record Fields → Downstream Fe
 - Purpose of type inference: enable appropriate color highlighting and formatting in output (e.g., numeric values in blue, booleans in bold, null in special formatting)
 
 **Filtering Behavior (Type Inference NOT Applied):**
+
 - Field filtering (`-f` option): All values are compared as strings (exact match, substring, wildcard, regex). Type inference does not affect filtering.
 - Query filtering (`-q` option): Numeric operators (=, !=, >, <, >=, <=) require the field value to be parseable as a number. If parsing fails, the record does not pass the filter. Type inference is not used for this determination.
 - Example: `unquoted_count=200` and `quoted_count="200"` both fail numeric filtering in query mode if the underlying value cannot be converted to a number (they're both strings in logfmt)
@@ -216,14 +241,17 @@ Line → Format Detection → Logfmt Parsing → Record Fields → Downstream Fe
 ## Configuration & CLI
 
 **CLI Flags:**
+
 - `--input-format logfmt` — Force logfmt parsing regardless of content; lines that are not logfmt records are discarded
 
 **Environment Variables:**
+
 - `HL_INPUT_FORMAT=logfmt` — Force logfmt format
 
 **Message Delimiter Configuration:** The `--delimiter` option is handled by the separate Input Message Delimiter feature.
 
 **Configuration File** (`config.toml`):
+
 ```toml
 input_format = "auto"    # or: "json", "logfmt"
 ```
@@ -231,6 +259,7 @@ input_format = "auto"    # or: "json", "logfmt"
 ## Testing Requirements
 
 ### Unit Tests
+
 - Valid logfmt record: parsed correctly, fields extracted
 - Logfmt with simple key=value pairs: all extracted
 - Logfmt with quoted values containing spaces: parsed correctly, treated as strings
@@ -252,6 +281,7 @@ input_format = "auto"    # or: "json", "logfmt"
 - Quoted key with escape sequences (`"a\"b"=1`): line falls back to raw content
 
 ### Integration Tests
+
 - CLI: `hl --input-format logfmt file.log` forces logfmt parsing
 - CLI: `hl file.log` auto-detects logfmt from content
 - Large file: Multi-gigabyte logfmt file processes without memory issues
@@ -263,6 +293,7 @@ input_format = "auto"    # or: "json", "logfmt"
 - Query filtering with numeric values: `unquoted_status=200` passes numeric filtering if "200" parses as a number; `quoted_status="200"` also passes if the quoted string value "200" parses as a number
 
 ### Edge Cases
+
 - Empty file
 - File with only whitespace/newlines
 - Logfmt with no key-value pairs (empty records): treated as raw content
@@ -294,16 +325,19 @@ For details on each other feature, see their respective specifications.
 ## Performance Characteristics
 
 **Streaming Logfmt Parsing:**
+
 - Each line is parsed independently and immediately
 - Records are not buffered entirely; memory usage is bounded
 - Parsing speed depends on record complexity and CPU capability
 
 **Typical Performance (on modern hardware):**
+
 - Simple logfmt (few fields): ~100+ MB/s
 - Complex logfmt (many fields, long values): ~50-100 MB/s
 - Large field values: scales with field size
 
 **Actual performance varies based on:**
+
 - Number of key-value pairs per record
 - Field value sizes
 - CPU capabilities

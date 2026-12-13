@@ -24,7 +24,7 @@ Add a `prettify-field-keys` config option (default `true`) to control whether un
 *GATE: Must pass before Phase 0 research. Re-check after Phase 1 design.*
 
 | Principle | Status | Notes |
-|-----------|--------|-------|
+| ----------- | -------- | ------- |
 | I. Performance First | PASS | Skipping string replacement is equal or faster than current behavior |
 | II. Composability & Modularity | PASS | New option threads through existing config → builder → formatter pipeline |
 | III. User Experience & Intuitiveness | PASS | Default preserves current behavior; option name is self-documenting |
@@ -93,6 +93,7 @@ Note: Currently `--raw-fields` only disables value unescaping but does NOT disab
 ### 1. Config layer (`src/settings.rs`)
 
 Add to `Formatting` struct (after line 397):
+
 ```rust
 pub prettify_field_keys: Option<bool>,
 ```
@@ -102,6 +103,7 @@ Update `Sample for Formatting` to include the new field.
 ### 2. Default config (`etc/defaults/config.toml`)
 
 Add under `[formatting]` section (after `flatten`):
+
 ```toml
 # Prettify field keys by replacing underscores with hyphens. Options: [true, false].
 prettify-field-keys = true
@@ -110,20 +112,26 @@ prettify-field-keys = true
 ### 3. Formatter pipeline (`src/formatting.rs`)
 
 **RecordFormatter** (line 379):
+
 - Add field: `prettify_field_keys: bool`
 
 **build()** (line 305):
+
 - Extract from config and combine with raw_fields:
+
   ```rust
   prettify_field_keys: !self.raw_fields && cfg.prettify_field_keys.unwrap_or(true),
   ```
 
 **KeyPrefix::push()** (line 896):
+
 - Add `prettify: bool` parameter
 - Conditionally call `key_prettify` or raw extend
 
 **FieldFormatter::begin()** (line 1211):
+
 - Replace unconditional `key.key_prettify(buf)` with conditional:
+
   ```rust
   if self.rf.prettify_field_keys {
       key.key_prettify(buf);
@@ -133,11 +141,13 @@ prettify-field-keys = true
   ```
 
 **Flattened path** (line 1181):
+
 - Pass prettify flag: `fs.key_prefix.push(key, self.rf.prettify_field_keys)`
 
 ### 4. Tests (`src/formatting/tests.rs`)
 
 Add tests verifying:
+
 1. Default behavior (prettify=true): `k_a` → `k-a` (existing test already covers this)
 2. prettify=false: `k_a` stays `k_a`
 3. Flattened with prettify=false: `k_a.va.kb` preserves underscores in all segments
@@ -149,11 +159,11 @@ Add tests verifying:
 
 **Spec**: User Stories 2-5, FR-006 to FR-016, SC-004 to SC-007 in [spec.md](spec.md)
 
-### Summary
+### Key Quoting Summary
 
 Quote field keys in the human-readable output when they are empty or contain characters that make a field ambiguous. Keys are quoted by the same quote-character cascade as string values, but without the value-only checks (number-like, literals, `{`/`[`) and without trimming. Each flattened path segment is quoted on its own. Plain keys keep the current, allocation-free path.
 
-### Technical Context
+### Key Quoting Technical Context
 
 **Language/Version**: Rust (stable, edition 2024)
 **Primary Dependencies**: `encstr` (JSON escaping for the fallback quote style), `enumset` (character class masks)
@@ -162,10 +172,10 @@ Quote field keys in the human-readable output when they are empty or contain cha
 **Constraints**: Output for plain keys byte-for-byte unchanged (SC-005); no new config option (spec Out of Scope)
 **Scale/Scope**: 1 source file modified (`src/formatting.rs`) plus tests
 
-### Constitution Check
+### Key Quoting Constitution Check
 
 | Principle | Status | Notes |
-|-----------|--------|-------|
+| ----------- | -------- | ------- |
 | I. Performance First | PASS | Plain keys: one byte-class scan, no allocation. Allocation only in the rare escape fallback |
 | II. Composability & Modularity | PASS | New key format lives next to the value formats in the `string` module and reuses its character analysis |
 | III. User Experience & Intuitiveness | PASS | Removes ambiguous output; typical output unchanged |
@@ -176,7 +186,7 @@ Quote field keys in the human-readable output when they are empty or contain cha
 
 No violations.
 
-### Source Code (files to modify)
+### Key Quoting Source Code (files to modify)
 
 ```text
 src/
@@ -185,7 +195,7 @@ src/
     └── tests.rs         # Tests for key quoting
 ```
 
-### Design Decisions
+### Key Quoting Design Decisions
 
 See [research.md](research.md), Decisions 6-11.
 
