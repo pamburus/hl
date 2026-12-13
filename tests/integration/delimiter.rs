@@ -1,6 +1,6 @@
 //! Input message delimiter, set with `--delimiter` and `HL_DELIMITER`, see spec 006.
 
-use std::{fs, path::PathBuf};
+use std::{fs, path::PathBuf, process::Output};
 
 use rstest::rstest;
 use tempfile::TempDir;
@@ -15,17 +15,20 @@ fn input(dir: &TempDir, content: &str) -> PathBuf {
 }
 
 /// Runs `hl` on a file holding `content`, with `args` and the environment variables `vars`,
-/// and returns the lines it prints after it exits successfully.
-fn run(content: &str, args: &[&str], vars: &[(&str, &str)]) -> Vec<String> {
+/// and returns its output and exit status.
+fn run(content: &str, args: &[&str], vars: &[(&str, &str)]) -> Output {
     // Created before the process, so it is removed after the process has stopped.
     let dir = TempDir::new().unwrap();
     let path = input(&dir, content);
-    let output = Hl::command()
+    Hl::command()
         .args(args)
         .arg(path)
         .envs(vars.iter().copied())
         .output()
-        .unwrap();
+        .unwrap()
+}
+
+fn successful_lines(output: Output) -> Vec<String> {
     assert!(
         output.status.success(),
         "hl exited with {}: {}",
@@ -52,7 +55,7 @@ fn run(content: &str, args: &[&str], vars: &[(&str, &str)]) -> Vec<String> {
 #[case::crlf("crlf", "a\r\nb", &["a", "b"])]
 #[case::newline("newline", "{\"x\":1,\r\n \"y\":2}\n", &["{\"x\":1,", " \"y\":2}"])]
 fn test_named_delimiter_splits_input(#[case] delimiter: &str, #[case] content: &str, #[case] expected: &[&str]) {
-    let lines = run(content, &["--delimiter", delimiter], &[]);
+    let lines = successful_lines(run(content, &["--delimiter", delimiter], &[]));
     assert_eq!(lines, expected);
 }
 
@@ -60,22 +63,46 @@ fn test_named_delimiter_splits_input(#[case] delimiter: &str, #[case] content: &
 // continues the message before it.
 #[test]
 fn test_auto_delimiter_with_allow_prefix() {
-    let lines = run("{\"x\":1,\n \"y\":2}", &["--allow-prefix"], &[]);
+    let lines = successful_lines(run("{\"x\":1,\n \"y\":2}", &["--allow-prefix"], &[]));
     assert_eq!(lines, ["{\"x\":1,", " \"y\":2}"]);
 }
 
 // Spec 006, US-8: the delimiter is taken from `HL_DELIMITER`.
 #[test]
 fn test_delimiter_from_environment() {
-    let lines = run("a\rb", &[], &[("HL_DELIMITER", "cr")]);
+    let lines = successful_lines(run("a\rb", &[], &[("HL_DELIMITER", "cr")]));
     assert_eq!(lines, ["a", "b"]);
 }
 
 // Spec 006, US-8: `--delimiter` overrides `HL_DELIMITER`.
 #[test]
 fn test_delimiter_option_overrides_environment() {
-    let lines = run("a\0b\nc", &["--delimiter", "lf"], &[("HL_DELIMITER", "nul")]);
+    let lines = successful_lines(run("a\0b\nc", &["--delimiter", "lf"], &[("HL_DELIMITER", "nul")]));
     assert_eq!(lines, ["a\0b", "c"]);
+}
+
+// Spec 006, Error Handling: invalid delimiter values are rejected before input is processed.
+#[rstest]
+#[case::custom_string(&["--delimiter", "|||"], &[])]
+#[case::uppercase_name(&["--delimiter", "NUL"], &[])]
+#[case::empty(&["--delimiter", ""], &[])]
+#[case::environment(&[], &[("HL_DELIMITER", "NUL")])]
+fn test_invalid_delimiter_is_rejected(#[case] args: &[&str], #[case] vars: &[(&str, &str)]) {
+    let output = run("a|||b", args, vars);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(2), "{stderr}");
+    assert!(output.stdout.is_empty(), "{:?}", output.stdout);
+    assert!(stderr.contains("--delimiter"), "{stderr}");
+    let values = stderr
+        .lines()
+        .find_map(|line| line.split_once("possible values:").map(|(_, values)| values))
+        .unwrap_or_else(|| panic!("missing possible-values diagnostic: {stderr}"));
+    let mut values: Vec<_> = values
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|value| !value.is_empty())
+        .collect();
+    values.sort_unstable();
+    assert_eq!(values, ["auto", "cr", "crlf", "lf", "newline", "nul"], "{stderr}");
 }
 
 // Spec 006: delimiter selection and input format also interact on mixed records.
