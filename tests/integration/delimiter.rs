@@ -9,8 +9,6 @@ use crate::support::{assets, hl::Hl};
 
 const TIMEOUT: Duration = Duration::from_secs(10);
 
-const SUPPORTED_VALUES: &str = "[possible values: auto, cr, lf, crlf, newline, nul]";
-
 /// Writes `content` to a file in `dir` and returns its path.
 fn input(dir: &TempDir, content: &str) -> PathBuf {
     let path = dir.path().join("input.log");
@@ -62,14 +60,34 @@ fn test_auto_delimiter_with_allow_prefix() {
 // Spec 006, Error Handling and Supported Values: any other value, also a custom string or an uppercase name,
 // is rejected with an error that lists the supported values, and exit code 2.
 #[rstest]
-#[case::custom_string("|||")]
-#[case::uppercase_name("NUL")]
-#[case::empty("")]
-fn test_other_delimiter_is_rejected(#[case] delimiter: &str) {
-    let (lines, code, errors) = run("a|||b", &["--delimiter", delimiter], &[]);
-    assert_eq!(code, Some(2));
+#[case::custom_string(&["--delimiter", "|||"], &[])]
+#[case::uppercase_name(&["--delimiter", "NUL"], &[])]
+#[case::empty(&["--delimiter", ""], &[])]
+#[case::environment(&[], &[("HL_DELIMITER", "NUL")])]
+fn test_other_delimiter_is_rejected(#[case] args: &[&str], #[case] vars: &[(&str, &str)]) {
+    let (lines, code, stderr) = run("a|||b", args, vars);
+    assert_eq!(code, Some(2), "{stderr}");
     assert!(lines.is_empty(), "{lines:?}");
-    assert!(errors.contains(SUPPORTED_VALUES), "{errors}");
+    assert!(
+        stderr
+            .lines()
+            .any(|line| line.starts_with("error: ") && line.contains(" for '--delimiter <DELIMITER>'")),
+        "{stderr}"
+    );
+    let values = stderr
+        .lines()
+        .find_map(|line| {
+            let line = line.trim();
+            let diagnostic = line
+                .strip_prefix('[')
+                .and_then(|line| line.strip_suffix(']'))
+                .unwrap_or(line);
+            diagnostic.strip_prefix("possible values:")
+        })
+        .unwrap_or_else(|| panic!("missing possible-values diagnostic: {stderr}"));
+    let mut values: Vec<_> = values.split(',').map(str::trim).collect();
+    values.sort_unstable();
+    assert_eq!(values, ["auto", "cr", "crlf", "lf", "newline", "nul"], "{stderr}");
 }
 
 // Spec 006, US-8: the delimiter is taken from `HL_DELIMITER`.
@@ -125,12 +143,4 @@ fn test_mixed_records(#[case] args: &[&str], #[case] expected: Option<&str>) {
         String::from_utf8(output.stdout).unwrap(),
         String::from_utf8(expected).unwrap()
     );
-}
-
-// Spec 006, Error Handling: an unsupported value in `HL_DELIMITER` is rejected as well.
-#[test]
-fn test_other_delimiter_in_environment_is_rejected() {
-    let (_, code, errors) = run("a", &[], &[("HL_DELIMITER", "NUL")]);
-    assert_eq!(code, Some(2));
-    assert!(errors.contains(SUPPORTED_VALUES), "{errors}");
 }
