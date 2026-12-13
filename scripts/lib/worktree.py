@@ -92,11 +92,11 @@ def target_dir() -> Path:
 
 
 @contextmanager
-def locked(path: Path) -> Iterator[None]:
-    """Hold an exclusive lock on a file."""
+def locked(path: Path) -> Iterator[int]:
+    """Hold an exclusive lock on a file and yield its open file descriptor."""
     with path.open("w", encoding="utf-8") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        yield
+        yield lock.fileno()
 
 
 def worktrees() -> list[Path]:
@@ -132,25 +132,25 @@ def expire(registered: list[Path], keep: Path) -> None:
 
 
 @contextmanager
-def reserve(recover: Callable[[Path], None] | None = None) -> Iterator[None]:
+def reserve(recover: Callable[[Path], None] | None = None) -> Iterator[int]:
     """Hold the clone lock and resolve any recorded use before allowing worktree mutations."""
     common = common_dir()
     pending = common / PENDING_USE
-    with locked(common / LOCK):
+    with locked(common / LOCK) as descriptor:
         if pending.exists():
             if recover is not None:
                 recover(pending)
             if pending.exists():
                 msg = f"Cannot prepare a base worktree while previous use is recorded in {pending}"
                 raise RuntimeError(msg)
-        yield
+        yield descriptor
 
 
 @contextmanager
-def checkout(sha: str, recover: Callable[[Path], None] | None = None) -> Iterator[Path]:
+def checkout(sha: str, recover: Callable[[Path], None] | None = None) -> Iterator[tuple[Path, int]]:
     """Prepare a clean base worktree and hold the clone lock while the caller uses it."""
     path = home() / ".worktrees" / f"{PREFIX}{sha[:12]}"
-    with reserve(recover):
+    with reserve(recover) as descriptor:
         git("worktree", "prune")
         registered = worktrees()
         # Earlier versions of perf-gate kept one worktree for every base, inside the worktree they ran from.
@@ -169,7 +169,7 @@ def checkout(sha: str, recover: Callable[[Path], None] | None = None) -> Iterato
             git("worktree", "add", "-q", "--detach", str(path), sha)
         used(path).touch()
         expire(registered, path)
-        yield path
+        yield path, descriptor
 
 
 def changed(git_dir: Path, last: str | None, sha: str) -> list[str]:

@@ -281,7 +281,7 @@ def in_docker(opts: argparse.Namespace, workdir: Path) -> int:
     common = worktree.common_dir()
     env = docker_environment()
     recover = partial(remove_docker_container, env=env)
-    with worktree.checkout(opts.base, recover) as base_src:
+    with worktree.checkout(opts.base, recover) as (base_src, descriptor):
         cidfile = common / worktree.PENDING_USE
         cmd = ["docker", "run", "--rm", "--cidfile", str(cidfile)]
         cmd += ["-v", f"{worktree.ROOT}:/src:ro", "-v", f"{base_src}:/base"]
@@ -306,15 +306,18 @@ def in_docker(opts: argparse.Namespace, workdir: Path) -> int:
         cidfile.with_suffix(".daemon").write_text(docker_daemon_id(env), encoding="utf-8")
         result = None
         try:
-            result = subprocess.run(cmd, env=env, check=False)
+            # The client may still be launching the container if the Python host is killed.
+            result = subprocess.run(cmd, env=env, check=False, pass_fds=(descriptor,))
         finally:
-            if result is None or result.returncode != 0:
-                recover(cidfile)
-            else:
-                clear_docker_use(cidfile)
-    generated = workdir / "perf-gate.md"
-    if opts.markdown and generated.is_file():
-        shutil.copyfile(generated, opts.markdown)
+            try:
+                if result is None or result.returncode != 0:
+                    recover(cidfile)
+                else:
+                    clear_docker_use(cidfile)
+            finally:
+                generated = workdir / "perf-gate.md"
+                if result is not None and opts.markdown and generated.is_file():
+                    shutil.copyfile(generated, opts.markdown)
     return result.returncode
 
 
@@ -437,7 +440,7 @@ def builds(opts: argparse.Namespace, workdir: Path) -> tuple[Path, Path]:
                     stack.enter_context(worktree.reserve(remove_docker_container))
             else:
                 opts.base = worktree.git("merge-base", "HEAD", opts.base)
-                base_src = stack.enter_context(worktree.checkout(opts.base, remove_docker_container))
+                base_src, _ = stack.enter_context(worktree.checkout(opts.base, remove_docker_container))
             print(f"base: {opts.base}", flush=True)
             # CI caches by base revision and build environment. Local runs let Cargo check what to reuse.
             base_cache = opts.base_cache or workdir / "base-hl"

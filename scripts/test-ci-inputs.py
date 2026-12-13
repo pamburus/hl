@@ -313,7 +313,7 @@ def check_performance_docker_base(script: dict[str, Any], root: Path) -> None:
     ):
         for outcome in (0, -signal.SIGKILL, KeyboardInterrupt):
             check_docker_worktree_lock(script, base, outcome)
-        check_docker_worktree_lock(script, base, -signal.SIGKILL, cleanup_status=125)
+        check_docker_worktree_lock(script, base, 1, cleanup_status=125)
         check_pending_docker_use(script, base)
         check_docker_worktree_lock(script, base, 0)
         check_base_build_lock(script, root, base, in_container=False)
@@ -413,6 +413,22 @@ def docker_context_change() -> Callable[..., str]:
     return docker_output
 
 
+def write_docker_fixture_report(command: list[str]) -> None:
+    """Write the report the container would leave in its mounted output directory."""
+    mount = next(arg.removesuffix(":/report") for arg in command if arg.endswith(":/report"))
+    (Path(mount) / "perf-gate.md").write_text("comparison result", encoding="utf-8")
+
+
+def check_docker_artifacts(pending: Path, report: Path, *, cleanup_failed: bool, interrupted: bool) -> None:
+    """Keep the pending-use files only when needed, and publish the result of a completed comparison."""
+    if pending.exists() != cleanup_failed or pending.with_suffix(".daemon").exists() != cleanup_failed:
+        msg = "The Docker container and daemon records must remain only after cleanup fails"
+        raise AssertionError(msg)
+    if not interrupted and (not report.is_file() or report.read_text(encoding="utf-8") != "comparison result"):
+        msg = "Expected the completed Docker comparison report on the host"
+        raise AssertionError(msg)
+
+
 def check_docker_worktree_lock(
     script: dict[str, Any], base: str, outcome: type[KeyboardInterrupt] | int, *, cleanup_status: int = 0
 ) -> None:
@@ -424,13 +440,17 @@ def check_docker_worktree_lock(
     recovering = pending.exists()
     real_lock = worktree.locked
     events: list[str] = []
+    descriptors: list[int] = []
+    report = worktree.ROOT / "perf-gate.md"
+    report.unlink(missing_ok=True)
 
     @contextlib.contextmanager
-    def trace_lock(path: Path) -> Iterator[None]:
+    def trace_lock(path: Path) -> Iterator[int]:
         try:
-            with real_lock(path):
+            with real_lock(path) as descriptor:
                 events.append("acquire")
-                yield
+                descriptors.append(descriptor)
+                yield descriptor
         finally:
             events.append("release")
 
@@ -445,14 +465,17 @@ def check_docker_worktree_lock(
             msg = f"Expected Docker to compare against the merge base, got {command!r}"
             raise AssertionError(msg)
         events.append("run Docker container")
-        if outcome != 0:
-            Path(command[command.index("--cidfile") + 1]).write_text("test-container", encoding="utf-8")
+        if kwargs.get("pass_fds") != tuple(descriptors):
+            msg = "The Docker client must inherit the held clone lock"
+            raise AssertionError(msg)
+        Path(command[command.index("--cidfile") + 1]).write_text("test-container", encoding="utf-8")
         if not isinstance(outcome, int):
             raise KeyboardInterrupt
+        write_docker_fixture_report(command)
         return subprocess.CompletedProcess(command, outcome)
 
     with (
-        patch.object(sys, "argv", ["perf-gate.py", "--base=base"]),
+        patch.object(sys, "argv", ["perf-gate.py", "--base=base", f"--markdown={report}"]),
         patch.object(sys, "platform", "darwin"),
         patch("shutil.which", side_effect=lambda name: name if name == "docker" else None),
         patch.object(worktree, "locked", trace_lock),
@@ -472,6 +495,9 @@ def check_docker_worktree_lock(
     flock = worktree.fcntl
     with lock_path.open(encoding="utf-8") as lock:
         flock.flock(lock, flock.LOCK_EX | flock.LOCK_NB)
+    check_docker_artifacts(
+        pending, report, cleanup_failed=bool(cleanup_status), interrupted=outcome is KeyboardInterrupt
+    )
 
 
 def check_base_build_lock(script: dict[str, Any], root: Path, base: str, *, in_container: bool) -> None:
