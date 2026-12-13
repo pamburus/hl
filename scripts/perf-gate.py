@@ -95,8 +95,10 @@ def timestamp(i: int) -> str:
 def logfmt_value(v: object) -> str:
     """Return a value in logfmt, quoted where needed."""
     if isinstance(v, str):
-        return v if v and re.fullmatch(r'[^\s"=]+', v) else json.dumps(v)
-    return json.dumps(v)
+        return v if v and re.fullmatch(r'[^\x00-\x20\s"=]+', v) else json.dumps(v)
+    if v is None or isinstance(v, bool | int | float):
+        return json.dumps(v)
+    return json.dumps(json.dumps(v))
 
 
 def logfmt(record: Record, prefix: str = "") -> Iterator[str]:
