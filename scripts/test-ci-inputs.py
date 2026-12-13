@@ -127,6 +127,12 @@ def check_workflow_outputs(root: Path) -> None:
         message = "The CI inputs action must forward each detector output by name on success"
         raise AssertionError(message)
 
+    basic = yaml.load((GITHUB / "workflows/ci-basic.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    inputs_test = next(step for step in basic["jobs"]["other"]["steps"] if step["name"] == "Test CI input selection")
+    if inputs_test["run"].strip() != "scripts/test-ci-inputs.py --performance-shell":
+        message = "The Ubuntu CI input selection step must run the performance shell test"
+        raise AssertionError(message)
+
     evaluate = "steps.verdict.outputs.reuse != 'true' && steps.inputs.outputs.changed-performance != 'false'"
     run_performance = (
         "steps.verdict.outputs.reuse != 'true' && github.event_name == 'pull_request' "
@@ -360,8 +366,8 @@ def check_performance_routing(workflow: dict[str, Any]) -> None:
         raise AssertionError(msg)
 
 
-def check_performance_acceptance(repo: Path, base: str, head: str) -> None:
-    """Execute the workflow's comparison step with a simulated regression."""
+def check_performance_acceptance(repo: Path, base: str, head: str, *, run_shell: bool) -> None:
+    """Check workflow wiring and optionally execute it with a simulated regression."""
     path = GITHUB / "workflows/ci-perf-gate.yml"
     workflow = yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
     check_performance_routing(workflow)
@@ -370,6 +376,9 @@ def check_performance_acceptance(repo: Path, base: str, head: str) -> None:
     if compare["env"]["BASE"] != "${{ steps.base.outputs.sha }}":
         msg = "The performance comparison must use the base SHA selected by the workflow"
         raise AssertionError(msg)
+    if not run_shell:
+        return
+
     base_step = next(step for step in job["steps"] if step.get("id") == "base")
     root = repo.parent
     output = root / "performance-output"
@@ -425,7 +434,7 @@ function scripts/perf-gate.py {
             raise AssertionError(msg)
 
 
-def main() -> None:
+def main(*, performance_shell: bool) -> None:
     """Exercise empty merges, independent groups, shared inputs and uncertain diffs."""
     with tempfile.TemporaryDirectory() as work:
         root = Path(work)
@@ -497,7 +506,7 @@ def main() -> None:
         run_git(repo, "checkout", "-q", "base")
         run_git(repo, "merge", "-q", "--no-ff", "--no-edit", head)
         check(repo, base, head, RUST | {"markdown"})
-        check_performance_acceptance(repo, base, head)
+        check_performance_acceptance(repo, base, head, run_shell=performance_shell)
         check(repo, base, base, None)
         check(repo, "", head, None)
 
@@ -520,4 +529,8 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--performance-shell", action="store_true", help="also run the performance acceptance test (requires Bash)"
+    )
+    main(performance_shell=parser.parse_args().performance_shell)
