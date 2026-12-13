@@ -17,6 +17,7 @@ import re
 import shutil
 import subprocess
 import sys
+import sysconfig
 import tempfile
 import time
 import uuid
@@ -33,10 +34,15 @@ TOOL_VERSIONS = ROOT / ".github" / "tool-versions.json"
 STALE_SECONDS = 24 * 60 * 60
 
 
+def tool_pin(tool: str) -> dict[str, str]:
+    """Return a tool's entry in the versions file."""
+    versions: dict[str, dict[str, str]] = json.loads(TOOL_VERSIONS.read_text(encoding="utf-8"))
+    return versions[tool]
+
+
 def tool_version(tool: str) -> str:
     """Return the version of a tool in the versions file."""
-    versions: dict[str, dict[str, str]] = json.loads(TOOL_VERSIONS.read_text(encoding="utf-8"))
-    return versions[tool]["version"]
+    return tool_pin(tool)["version"]
 
 
 def found(command: str) -> bool:
@@ -137,19 +143,50 @@ def setup_cargo_nightly() -> None:
         run("rustup", "toolchain", "install", "nightly")
 
 
-def setup_cargo_binstall() -> None:
-    """Install cargo-binstall with cargo, unless it is found."""
-    if found("cargo-binstall"):
-        return
-    if not found("cargo"):
+def setup_cargo_binstall() -> str:
+    """Find the pinned installer or build it in the worktree's bootstrap cache."""
+    pin = tool_pin("cargo-binstall")
+    version = pin["version"]
+    installed = shutil.which("cargo-binstall")
+    if installed and binstall_version(installed) == version:
+        return installed
+    cache = Path(os.environ.get("HL_BINSTALL_CACHE", ROOT / ".tools" / sysconfig.get_platform() / "bootstrap"))
+    root = cache / version
+    installed = shutil.which("cargo-binstall", path=root / "bin")
+    if installed and binstall_version(installed) == version:
+        return installed
+    toolchain = pin["rust-toolchain"]
+    setup_rustup()
+    if not succeeds("rustup", "run", toolchain, "cargo", "--version"):
+        run("rustup", "toolchain", "install", toolchain, "--profile", "minimal")
+    run(
+        "rustup",
+        "run",
+        toolchain,
+        "cargo",
+        "install",
+        "cargo-binstall",
+        "--version",
+        version,
+        "--locked",
+        "--root",
+        str(root),
+    )
+    installed = shutil.which("cargo-binstall", path=root / "bin")
+    if installed is None or binstall_version(installed) != version:
         please_install("cargo-binstall")
-    run("cargo", "install", "cargo-binstall", "--locked")
+    return installed
+
+
+def binstall_version(command: str) -> str:
+    """Read cargo-binstall's bare version string."""
+    proc = launch((command, "-V"), quiet=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    return proc.stdout.strip() if proc.returncode == 0 else ""
 
 
 def binstall(*args: str) -> None:
     """Install a crate with cargo-binstall, without asking."""
-    setup_cargo_binstall()
-    run("cargo", "binstall", *args, "--no-confirm")
+    run(setup_cargo_binstall(), *args, "--no-confirm")
 
 
 def setup_cargo_edit() -> None:
