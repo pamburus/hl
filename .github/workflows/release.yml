@@ -27,7 +27,7 @@ jobs:
       actions: read
     runs-on: ubuntu-24.04
     outputs:
-      version: ${{ steps.update-version.outputs.version }}
+      version: ${{ steps.prepare.outputs.version }}
       release-tag: ${{ steps.create-release.outputs.release-tag }}
       temp-branch: ${{ steps.create-temp-branch.outputs.branch }}
 
@@ -74,66 +74,16 @@ jobs:
           git checkout -b "${TEMP_BRANCH:?}"
           echo "branch=${TEMP_BRANCH:?}" >> "$GITHUB_OUTPUT"
 
-      - name: Setup Rust toolchain
-        uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+      - name: Prepare release
+        id: prepare
+        uses: ./.github/actions/prepare-release
         with:
-          toolchain: stable
-          rustflags: ""
-
-      - name: Setup cargo-edit
-        uses: ./.github/actions/setup-tool
-        with:
-          tool: cargo-edit
-
-      - name: Update version in Cargo.toml
-        id: update-version
-        run: |
-          cargo set-version --package ${{ github.event.repository.name }} --bump "${{ github.event.inputs.release-type }}"
-          VERSION=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "${{ github.event.repository.name }}") | .version')
-          echo "version=${VERSION?}" >> "$GITHUB_OUTPUT"
-
-      - name: Setup git-cliff
-        uses: ./.github/actions/setup-tool
-        with:
-          tool: git-cliff
-
-      - name: Generate release notes
-        id: release-notes
-        run: |
-          VERSION=${{ steps.update-version.outputs.version }}
-          PREVIOUS_TAG=$(git -c versionsort.suffix=- tag -l "v*.*.*" --merged HEAD --sort=-version:refname | head -1 || echo "")
-          # git-cliff reads the authors from the GitHub commit list that starts at the end of the range. For a range ending
-          # at HEAD it reads the list of the default branch instead, and master holds only releases. So the range ends at
-          # the commit hash, which GitHub has, since nothing is committed yet. The preprocessor gets the same end.
-          CLIFF_TIP=$(git rev-parse HEAD)
-          export CLIFF_TIP
-          git-cliff --tag "v${VERSION:?}" --output RELEASE_NOTES.md --verbose "${PREVIOUS_TAG:?}..${CLIFF_TIP:?}" 2> cliff.log || {
-            cat cliff.log >&2
-            exit 1
-          }
-          cat cliff.log >&2
-          # git-cliff does not fail when its preprocessor does: the preprocessor leaves a commit unchanged with a warning,
-          # and git-cliff drops a commit whose preprocessor cannot run at all
-          if grep -F 'cliff-merged-pr:' cliff.log; then
-            echo "::error::The pull request numbers of some commits could not be found"
-            exit 1
-          fi
-          # A commit whose email GitHub links to no account has no author either, so this only warns
-          if grep -F ' by @ in ' RELEASE_NOTES.md; then
-            echo "::warning::Some changes in the release notes list no author"
-          fi
-          if ! grep -q '^- ' RELEASE_NOTES.md; then
-            echo "::error::The release notes list no changes"
-            exit 1
-          fi
-        env:
-          GITHUB_REPO: ${{ github.repository }}
-          GITHUB_TOKEN: ${{ github.token }}
+          release-type: ${{ inputs.release-type }}
 
       - name: Create draft release
         id: create-release
         run: |
-          VERSION=${{ steps.update-version.outputs.version }}
+          VERSION=${{ steps.prepare.outputs.version }}
 
           # Check if version is a pre-release (contains hyphen)
           if [[ "${VERSION}" == *-* ]]; then
@@ -151,38 +101,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
 
-      - name: Update schema references in TOML files
-        run: |
-          VERSION=${{ steps.update-version.outputs.version }}
-
-          # Find all TOML files with schema references (both relative and absolute) and update them
-          # Matches both:
-          # - Relative: #:schema (../)+schema/...
-          # - Absolute: #:schema https://raw.githubusercontent.com/${{ github.repository }}/[ref]/schema/...
-          find . -name "*.toml" -type f -exec grep -l "#:schema" {} \; | while read -r file; do
-            echo "Updating schema reference in ${file}"
-            sed -i.bak -E 's|#:schema ((\.\./)+\|https://raw\.githubusercontent\.com/${{ github.repository }}/[^/]+/)schema/|#:schema https://raw.githubusercontent.com/${{ github.repository }}/v'"${VERSION}"'/schema/|g' "${file}"
-            rm -f "${file}.bak"
-          done
-
-      - name: Update schema references in JSON schema files
-        run: |
-          VERSION=${{ steps.update-version.outputs.version }}
-
-          # Find all JSON schema files with schema references and update them
-          find . -name "*.schema.json" -type f -exec grep -l "https://raw.githubusercontent.com/${{ github.repository }}/" {} \; | while read -r file; do
-            echo "Updating schema reference in ${file}"
-            jq --arg version "v${VERSION}" '
-              walk(
-                if type == "string" and test("https://raw.githubusercontent.com/${{ github.repository }}/[^/]+/schema/") then
-                  gsub("https://raw.githubusercontent.com/${{ github.repository }}/[^/]+/schema/"; "https://raw.githubusercontent.com/${{ github.repository }}/\($version)/schema/")
-                else
-                  .
-                end
-              )
-            ' "${file}" > "${file}.tmp" && mv "${file}.tmp" "${file}"
-          done
-
       - name: Commit version update
         run: |
           git config --local user.name "missionis[bot]"
@@ -190,7 +108,7 @@ jobs:
           git add Cargo.toml Cargo.lock
           git add -u "*.toml" || true
           git add -u "*.schema.json" || true
-          git commit -m "chore(release): bump version to ${{ steps.update-version.outputs.version }}"
+          git commit -m "chore(release): bump version to ${{ steps.prepare.outputs.version }}"
           git push origin "refs/heads/${{ steps.create-temp-branch.outputs.branch }}"
 
   build:
