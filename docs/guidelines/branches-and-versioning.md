@@ -37,11 +37,18 @@ A release from `develop` replaces the latest release, so it MUST include every c
 
 Rerun the original workflow run. A full rerun reuses the preparation branch and staged notes. Before a
 tag exists, it can regenerate missing notes from the original revision after verifying that preparation
-produces the same tracked files. If the run already pushed its tag, the workflow also reuses the staged archives and verifies their digests before
-continuing publication. If an attempt already dispatched package distribution successfully, later attempts
-skip that step. If a dispatch failed without a clear response, check the run history in `action-hub`
-before retrying to avoid a duplicate dispatch. After finalization succeeds, a retry only needs to finish
+produces the same tracked files. After the run pushes its tag, it reuses the staged archives and verifies
+their digests before continuing publication. Later attempts skip package distribution if an earlier
+attempt recorded a successful dispatch. After finalization succeeds, a retry only needs to finish
 temporary branch cleanup.
+
+If the dispatch might have reached `action-hub` without the source step recording success, check the
+`Publish Package Updates` runs there before retrying. This includes failures without a clear response,
+cancellations, and interrupted runs. Match the downstream run to the dispatch attempt and verify its
+package input in the run details. If you confirm that `action-hub` accepted it, follow that run to
+completion and rerun any failed jobs there. Then verify that the release is public and the expected refs advanced. Once the original
+release run has stopped, remove only its temporary branch with a lease against the prepared SHA. Rerun
+the original release workflow only after confirming that `action-hub` did not accept its dispatch.
 
 A fresh release run can remove stale preparation branches for completed runs outside GitHub's rerun
 window when their artifacts have expired and the version tag is absent. It can also remove empty,

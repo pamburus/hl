@@ -703,15 +703,19 @@ def test_retry_routing(jobs: dict[str, Any]) -> None:
     finalize_history = next(step for step in jobs["finalize-release"]["steps"] if step.get("id") == "history")
     expect(prepare_history, finalize_history)
     finalization = jobs["finalize-release"]["steps"][1:]
-    for prior_finalized, dispatched in (("false", "false"), ("false", "true"), ("true", "true")):
+    for history, should_finalize, should_dispatch in (
+        ({}, True, True),
+        ({"finalized": "false", "dispatched": "false"}, True, True),
+        ({"finalized": "false", "dispatched": "true"}, True, False),
+        ({"finalized": "true", "dispatched": "true"}, False, False),
+    ):
         context = {
             "github": {"ref_name": "develop"},
-            "steps": {"history": {"outputs": {"finalized": prior_finalized, "dispatched": dispatched}}},
+            "steps": {"history": {"outputs": history}},
         }
         expect(
             [retry_gate(step["if"], context) for step in finalization],
-            [prior_finalized == "false"] * (len(finalization) - 1)
-            + [prior_finalized == "false" and dispatched == "false"],
+            [should_finalize] * (len(finalization) - 1) + [should_dispatch],
         )
 
 
