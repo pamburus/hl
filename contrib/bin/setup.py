@@ -17,6 +17,7 @@ import re
 import shutil
 import subprocess
 import sys
+import sysconfig
 import tempfile
 import time
 import uuid
@@ -137,19 +138,35 @@ def setup_cargo_nightly() -> None:
         run("rustup", "toolchain", "install", "nightly")
 
 
-def setup_cargo_binstall() -> None:
-    """Install cargo-binstall with cargo, unless it is found."""
-    if found("cargo-binstall"):
-        return
+def setup_cargo_binstall() -> str:
+    """Find the pinned installer or build it in the worktree's bootstrap cache."""
+    version = tool_version("cargo-binstall")
+    installed = shutil.which("cargo-binstall")
+    if installed and binstall_version(installed) == version:
+        return installed
+    cache = Path(os.environ.get("HL_BINSTALL_CACHE", ROOT / ".tools" / sysconfig.get_platform() / "bootstrap"))
+    root = cache / version
+    installed = shutil.which("cargo-binstall", path=root / "bin")
+    if installed and binstall_version(installed) == version:
+        return installed
     if not found("cargo"):
         please_install("cargo-binstall")
-    run("cargo", "install", "cargo-binstall", "--locked")
+    run("cargo", "install", "cargo-binstall", "--version", version, "--locked", "--root", str(root))
+    installed = shutil.which("cargo-binstall", path=root / "bin")
+    if installed is None or binstall_version(installed) != version:
+        please_install("cargo-binstall")
+    return installed
+
+
+def binstall_version(command: str) -> str:
+    """Read cargo-binstall's bare version string."""
+    proc = launch((command, "-V"), quiet=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    return proc.stdout.strip() if proc.returncode == 0 else ""
 
 
 def binstall(*args: str) -> None:
     """Install a crate with cargo-binstall, without asking."""
-    setup_cargo_binstall()
-    run("cargo", "binstall", *args, "--no-confirm")
+    run(setup_cargo_binstall(), *args, "--no-confirm")
 
 
 def setup_cargo_edit() -> None:
