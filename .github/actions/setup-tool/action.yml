@@ -35,10 +35,16 @@ runs:
         TOOL: ${{ inputs.tool }}
 
     - name: Install ${{ inputs.tool }}
-      if: inputs.tool != 'ruff' && inputs.tool != 'tombi'
+      if: inputs.tool != 'cargo-binstall' && inputs.tool != 'ruff' && inputs.tool != 'tombi'
       uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
       with:
         tool: ${{ inputs.tool }}@${{ steps.version.outputs.version }}
+
+    - name: Install cargo-binstall
+      if: inputs.tool == 'cargo-binstall'
+      uses: cargo-bins/cargo-binstall@61bf47cba4e290bf1ba43faad383b29f44f7e5c6 # v1.30.0
+      with:
+        version: ${{ steps.version.outputs.version }}
 
     # The commit preprocessor of git-cliff runs with uv. It keeps the cache directory of an earlier setup of uv in the job.
     - name: Install uv for git-cliff

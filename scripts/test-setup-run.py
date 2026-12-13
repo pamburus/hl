@@ -45,7 +45,7 @@ from pathlib import Path
 
 from lib.cmd import UTF8
 from lib.git import isolated_env, run_git
-from lib.versions import tool_version
+from lib.versions import tool_version, tool_versions
 
 ROOT = Path(__file__).absolute().parent.parent
 SETUP = ROOT / "contrib" / "bin" / "setup.py"
@@ -61,6 +61,8 @@ CLIFF_CRATE = f"git-cliff@{tool_version('git-cliff')}"
 AUDIT_CRATE = f"cargo-audit@{tool_version('cargo-audit')}"
 EDIT_CRATE = f"cargo-edit@{tool_version('cargo-edit')}"
 JUST_CRATE = f"just@{tool_version('just')}"
+BINSTALL_VERSION = tool_version("cargo-binstall")
+BINSTALL_TOOLCHAIN = tool_versions()["cargo-binstall"]["rust-toolchain"]
 
 # A fake command, a Python script that the Python running this test runs. It records its name and its arguments in the
 # file of $CALLS, prints $OUTPUT_<name>, if it is set, and exits with $FAKE_STATUS. A probe, a call that ends with
@@ -74,6 +76,10 @@ import os, shutil, subprocess, sys
 from pathlib import Path
 
 me, args = Path(sys.argv[0]), sys.argv[1:]
+if me.stem == "cargo-binstall" and args == ["-V"]:
+    version = os.environ["BINSTALL_VERSION"] if me.parent.name == "bin" else os.environ["PATH_BINSTALL_VERSION"]
+    sys.stdout.buffer.write((version + "\\r\\n").encode())
+    sys.exit(int(me.parent.name != "bin" and "cargo-binstall" in os.environ.get("BROKEN", "").split()))
 if me.stem == "cargo" and len(args) == 2 and args[1] == "--version" and (sub := shutil.which(f"cargo-{args[0]}")):
     sys.exit(subprocess.run([sub, *args], check=False).returncode)
 if args and args[-1] in ("--version", "--help"):
@@ -87,23 +93,30 @@ if args and args[-1] in ("--version", "--help"):
     sys.exit(int(os.environ.get("VERSION_STATUS", "0")))
 with open(os.environ["CALLS"], "a", encoding="utf-8") as calls:
     calls.write(" ".join([me.name, *args]) + "\\n")
+if me.stem == "rustup" and args[:1] == ["run"] and args[2] == "cargo":
+    me, args = me.with_name("cargo"), args[3:]
 print(os.environ.get(f"OUTPUT_{me.stem}", ""), end="")
-installs = {
-    "install cargo-binstall --locked": "cargo-binstall",
-    "binstall uv --no-confirm": "uv",
-}
-if me.name == "cargo" and args[:2] == ["binstall", "--root"]:
-    (bin := Path(args[2]) / "bin").mkdir(parents=True)
+destination = None
+if me.stem == "cargo" and args[:5] == [
+    "install", "cargo-binstall", "--version", os.environ["BINSTALL_VERSION"], "--locked",
+]:
+    destination = Path(args[6]) / "bin" / "cargo-binstall"
+elif me.stem == "cargo-binstall":
+    if me.parent.name != "bin" and (
+        os.environ["PATH_BINSTALL_VERSION"] != os.environ["BINSTALL_VERSION"]
+        or "cargo-binstall" in os.environ.get("BROKEN", "").split()
+    ):
+        sys.exit(1)
+    if args[:1] == ["--root"]:
+        destination = Path(args[1]) / "bin" / os.environ["FAKE_BIN"]
+    elif args[0].startswith("just@"):
+        destination = me.with_name("just")
 # Each file of the fake, which on Windows has a batch file next to it.
-for cargo in me.parent.glob("cargo*") if me.name == "cargo" else ():
-    if cargo.stem != "cargo":
-        continue
-    if " ".join(args) in installs:
-        shutil.copy2(cargo, cargo.with_stem(installs[" ".join(args)]))
-    if args[:1] == ["binstall"] and args[1].startswith("just@"):
-        shutil.copy2(cargo, cargo.with_stem("just"))
-    if args[:2] == ["binstall", "--root"]:
-        shutil.copy2(cargo, bin / cargo.name.replace("cargo", os.environ["FAKE_BIN"]))
+if destination is not None:
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(me, destination)
+    if (launcher := me.with_suffix(".cmd")).is_file():
+        shutil.copy2(launcher, destination.with_suffix(".cmd"))
 sys.exit(int(os.environ.get("FAKE_STATUS", "0")))
 """
 
@@ -116,6 +129,7 @@ class Fakes:
         self.dir = tmp / "fakes"
         self.dir.mkdir()
         self.calls = tmp / "calls"
+        self.binstall_cache = tmp / "bootstrap"
         self.shell_dir: Path | None = None
 
     def add(self, name: str) -> None:
@@ -156,6 +170,7 @@ exec "$FAKE_PYTHON" "$0" "$@"
         shutil.rmtree(self.dir)
         self.dir.mkdir()
         self.calls.unlink(missing_ok=True)
+        shutil.rmtree(self.binstall_cache, ignore_errors=True)
         self.shell_dir = None
 
     def recorded(self) -> list[str]:
@@ -174,6 +189,9 @@ exec "$FAKE_PYTHON" "$0" "$@"
             "PATH": str(self.dir),
             "CALLS": str(self.calls),
             "FAKE_PYTHON": Path(sys.executable).as_posix(),
+            "HL_BINSTALL_CACHE": str(self.binstall_cache),
+            "BINSTALL_VERSION": BINSTALL_VERSION,
+            "PATH_BINSTALL_VERSION": BINSTALL_VERSION,
         } | env
         if self.shell_dir is not None:
             variables["PATH"] += os.pathsep + str(self.shell_dir)
@@ -214,22 +232,38 @@ def check_bat(fakes: Fakes) -> bool:
         proc,
         fakes,
         "setup installs bat with cargo-binstall without asking, not with a package manager",
-        ok=proc.returncode == 0 and fakes.recorded() == ["cargo binstall bat --locked --no-confirm"],
+        ok=proc.returncode == 0 and fakes.recorded() == ["cargo-binstall bat --locked --no-confirm"],
     )
 
 
 def check_binstall_bootstrap(fakes: Fakes) -> bool:
     """Check that setup builds a missing cargo-binstall with cargo, even where a package manager is found."""
     fakes.reset()
-    for command in ("cargo", "scoop"):
+    for command in ("cargo", "rustup", "scoop"):
         fakes.add(command)
-    proc = setup(fakes, "bat")
-    return check(
+    proc = setup(fakes, "bat", BROKEN="rustup")
+    root = fakes.binstall_cache / BINSTALL_VERSION
+    install = f"rustup run {BINSTALL_TOOLCHAIN} cargo install"
+    ok = check(
         proc,
         fakes,
         "setup builds a missing cargo-binstall with cargo, not with a package manager",
         ok=proc.returncode == 0
-        and fakes.recorded() == ["cargo install cargo-binstall --locked", "cargo binstall bat --locked --no-confirm"],
+        and fakes.recorded()
+        == [
+            f"rustup toolchain install {BINSTALL_TOOLCHAIN} --profile minimal",
+            f"{install} cargo-binstall --version {BINSTALL_VERSION} --locked --root {root}",
+            "cargo-binstall bat --locked --no-confirm",
+        ],
+    )
+    fakes.add("cargo-binstall")
+    fakes.calls.unlink()
+    proc = setup(fakes, "bat", PATH_BINSTALL_VERSION="0.0.1")
+    return ok & check(
+        proc,
+        fakes,
+        "setup reuses its cached installer when another version is on PATH",
+        ok=proc.returncode == 0 and fakes.recorded() == ["cargo-binstall bat --locked --no-confirm"],
     )
 
 
@@ -317,7 +351,7 @@ def check_stored(fakes: Fakes, tmp: Path) -> bool:
         "setup installs a pinned tool into the store and links it into the tools directory, whatever is first on PATH",
         ok=first.returncode == 0
         and len(calls) == 1
-        and calls[0].startswith(f"cargo binstall --root {store / 'git-cliff' / '.tmp-'}")
+        and calls[0].startswith(f"cargo-binstall --root {store / 'git-cliff' / '.tmp-'}")
         and calls[0].endswith(f" --no-track {CLIFF_CRATE} --locked --no-confirm")
         and installed.is_file()
         and (tools / "git-cliff").samefile(installed)
@@ -391,7 +425,7 @@ def check_platform(fakes: Fakes, tmp: Path) -> bool:
         version = tool_version("git-cliff")
         search = os.pathsep.join((str(tools / "bin"), str(fakes.dir)))
         proc = fakes.run(sys.executable, script, "git-cliff", PATH=search, PRINTED=version, FAKE_BIN="git-cliff", **env)
-        asked = [call for call in fakes.recorded() if call.startswith(("just", "cargo binstall just"))]
+        asked = [call for call in fakes.recorded() if call.startswith(("just", "cargo-binstall just"))]
         return check(
             proc,
             fakes,
@@ -421,7 +455,7 @@ def check_platform(fakes: Fakes, tmp: Path) -> bool:
             ASKED,
             "setup on its own installs just, and keeps the tools of the system and machine that it prints",
             [
-                f"cargo binstall {JUST_CRATE} --locked --no-confirm",
+                f"cargo-binstall {JUST_CRATE} --locked --no-confirm",
                 f"just --justfile {asked / 'justfile'} --set repository-state none platform",
             ],
             OUTPUT_just=ASKED,
@@ -574,6 +608,61 @@ def check(proc: subprocess.CompletedProcess[str], fakes: Fakes, message: str, *,
     return ok
 
 
+def check_uv_bootstrap(fakes: Fakes, just: str) -> bool:
+    """Exercise fresh provisioning and cached reuse before uv is available."""
+    fakes.reset()
+    for tool in ("sh", "git", "jq", "tr"):
+        fakes.link(tool)
+    for tool in ("cargo", "rustup"):
+        fakes.add(tool)
+    proc = fakes.run(just, "check-uv")
+    root = fakes.binstall_cache / BINSTALL_VERSION
+    install = f"rustup run {BINSTALL_TOOLCHAIN} cargo install"
+    ok = check(
+        proc,
+        fakes,
+        "without uv but with cargo, the recipes install cargo-binstall and then uv with it",
+        ok=proc.returncode == 0
+        and fakes.recorded()
+        == [
+            f"{install} cargo-binstall --version {BINSTALL_VERSION} --locked --root {root}",
+            "cargo-binstall uv --no-confirm",
+        ],
+    )
+    shutil.rmtree(fakes.binstall_cache)
+    fakes.calls.unlink()
+    proc = fakes.run(just, "check-uv", BROKEN="rustup")
+    ok &= check(
+        proc,
+        fakes,
+        "the uv bootstrap provisions a missing compiler before installing cargo-binstall",
+        ok=proc.returncode == 0
+        and fakes.recorded()
+        == [
+            f"rustup toolchain install {BINSTALL_TOOLCHAIN} --profile minimal",
+            f"{install} cargo-binstall --version {BINSTALL_VERSION} --locked --root {root}",
+            "cargo-binstall uv --no-confirm",
+        ],
+    )
+    fakes.add("cargo-binstall")
+    fakes.calls.unlink(missing_ok=True)
+    proc = fakes.run(just, "check-uv", PATH_BINSTALL_VERSION="0.0.1")
+    ok &= check(
+        proc,
+        fakes,
+        "the uv bootstrap reuses the cached installer when another version is on PATH",
+        ok=proc.returncode == 0 and fakes.recorded() == ["cargo-binstall uv --no-confirm"],
+    )
+    fakes.calls.unlink()
+    proc = fakes.run(just, "check-uv", BROKEN="cargo-binstall")
+    return ok & check(
+        proc,
+        fakes,
+        "the uv bootstrap rejects a PATH installer whose version probe fails",
+        ok=proc.returncode == 0 and fakes.recorded() == ["cargo-binstall uv --no-confirm"],
+    )
+
+
 def main() -> int:
     """Run the cases, and fail if any of them fails."""
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
@@ -652,18 +741,7 @@ def main() -> int:
             and Path(first) == ROOT / ".tools" / Path(*given.stdout.strip().split("/")) / "bin",
         )
         ok &= check_schema_uri(fakes, just, Path(work))
-        fakes.reset()
-        for tool in ("sh", "git"):
-            fakes.link(tool)
-        fakes.add("cargo")
-        proc = fakes.run(just, "check-uv")
-        ok &= check(
-            proc,
-            fakes,
-            "without uv but with cargo, the recipes install cargo-binstall and then uv with it",
-            ok=proc.returncode == 0
-            and fakes.recorded() == ["cargo install cargo-binstall --locked", "cargo binstall uv --no-confirm"],
-        )
+        ok &= check_uv_bootstrap(fakes, just)
 
         if not WINDOWS:
             ok &= check_unavailable(fakes, just)

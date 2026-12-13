@@ -33,6 +33,7 @@ export HL_BUILD_SRC_STATE := repository-state
 # on PATH. The system and the machine have the names that just gives them, which setup gets from here too.
 export HL_TOOLS_PLATFORM := os() / arch()
 export PATH := justfile_directory() / ".tools" / HL_TOOLS_PLATFORM / "bin" + PATH_VAR_SEP + env("PATH")
+export HL_BINSTALL_CACHE := env("HL_BINSTALL_CACHE", justfile_directory() / ".tools" / HL_TOOLS_PLATFORM / "bootstrap")
 
 # The sample log that the screenshots show, `cafe.log` unless `SCREENSHOT_SAMPLE` names another
 screenshot-sample := env("SCREENSHOT_SAMPLE", "cafe.log")
@@ -434,9 +435,31 @@ need tool url:
 
 # Helper recipe to install uv, which runs the scripts of the repository, with cargo-binstall if it is missing
 [private]
+[script]
 check-uv:
-    {{ if !which("uv") { if !which("cargo-binstall") { "cargo install cargo-binstall --locked" } } }}
-    {{ if !which("uv") { "cargo binstall uv --no-confirm" } }}
+    set -eu
+    if command -v uv >/dev/null; then
+        exit 0
+    fi
+    version=$(jq -erj '."cargo-binstall".version' .github/tool-versions.json)
+    installer_version() {
+        reported=$("$1" -V 2>/dev/null) || return 0
+        printf '%s' "$reported" | tr -d '\r'
+    }
+    installer=cargo-binstall
+    if [ "$(installer_version "$installer")" != "$version" ]; then
+        root="$HL_BINSTALL_CACHE/$version"
+        installer="$root/bin/cargo-binstall"
+        if [ "$(installer_version "$installer")" != "$version" ]; then
+            toolchain=$(jq -erj '."cargo-binstall"."rust-toolchain"' .github/tool-versions.json)
+            if ! rustup run "$toolchain" cargo --version >/dev/null 2>&1; then
+                rustup toolchain install "$toolchain" --profile minimal
+            fi
+            rustup run "$toolchain" cargo install cargo-binstall --version "$version" --locked --root "$root"
+        fi
+    fi
+    test "$(installer_version "$installer")" = "$version"
+    "$installer" uv --no-confirm
 
 # Helper to evaluate repository state hash needed for version build metadata
 [private]
