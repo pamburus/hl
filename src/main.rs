@@ -9,6 +9,7 @@ use std::{
 };
 
 // third-party imports
+use anstyle_parse::state::{Action, State, state_change};
 use chrono::Utc;
 use clap::{CommandFactory, Parser};
 use enumset::enum_set;
@@ -176,7 +177,8 @@ fn run() -> Result<()> {
     // Configure timezone.
     let tz = if opt.local { Tz::Local } else { Tz::IANA(opt.time_zone) };
     // Configure time format.
-    let time_format = LinuxDateFormat::new(&opt.time_format).compile();
+    let plain_time_format = strip_ansi_escapes(&opt.time_format);
+    let time_format = LinuxDateFormat::new(&plain_time_format).compile();
     // Configure filter.
     let filter = hl::Filter {
         fields: hl::FieldFilterSet::new(&opt.filter)?,
@@ -413,6 +415,35 @@ fn run() -> Result<()> {
 
     // Run the app with signal handling.
     SignalHandler::run(interrupt_ignore_count, std::time::Duration::from_secs(1), run)
+}
+
+fn strip_ansi_escapes(text: &str) -> String {
+    let mut plain = String::with_capacity(text.len());
+    let mut state = State::Ground;
+    for ch in text.chars() {
+        // Feed the ANSI state machine control characters and ASCII, never UTF-8 continuation bytes.
+        if ch > '\u{9f}' {
+            if state == State::Ground {
+                plain.push(ch);
+            }
+            continue;
+        }
+
+        let mut byte = ch as u8;
+        if byte >= 0x80 {
+            // C1 controls have a 7-bit ESC form that the state machine recognizes.
+            state = state_change(state, b'\x1b').0;
+            byte -= 0x40;
+        }
+        let (next, action) = state_change(state, byte);
+        if next != State::Anywhere {
+            state = next;
+        }
+        if (action == Action::Print && ch != '\u{7f}') || (action == Action::Execute && ch.is_ascii_whitespace()) {
+            plain.push(ch);
+        }
+    }
+    plain
 }
 
 fn main() {

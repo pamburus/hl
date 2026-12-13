@@ -1164,6 +1164,7 @@ name = "hl"
 version = "0.36.8-alpha.4"
 dependencies = [
  "anstream",
+ "anstyle-parse",
  "anyhow",
  "assert_matches",
  "base32",
