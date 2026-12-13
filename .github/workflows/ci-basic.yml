@@ -454,6 +454,11 @@ jobs:
         timeout-minutes: 2
         run: scripts/test-ci-inputs.py
 
+      - name: Test Cross installation
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' && steps.inputs.outputs.changed-python != 'false' }}
+        timeout-minutes: 2
+        run: scripts/test-install-cross.py
+
       - name: Test the pull request watcher
         if: ${{ !cancelled() && steps.uv.outcome == 'success' && steps.inputs.outputs.changed-python != 'false' }}
         timeout-minutes: 2

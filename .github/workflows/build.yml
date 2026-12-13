@@ -119,7 +119,7 @@ jobs:
     steps:
       # The requested source revision may predate the local action or its version pin.
       - name: Checkout runner setup actions
-        if: runner.os == 'Windows' || (inputs.rehearsal && matrix.cross)
+        if: runner.os == 'Windows'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.workflow_sha }}
@@ -128,12 +128,6 @@ jobs:
       - name: Setup Windows runner
         if: runner.os == 'Windows'
         uses: ./.github/actions/setup-windows
-
-      - name: Setup cargo-binstall
-        if: inputs.rehearsal && matrix.cross
-        uses: ./.github/actions/setup-tool
-        with:
-          tool: cargo-binstall
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -158,15 +152,41 @@ jobs:
 
       - name: Install Cross
         if: matrix.cross
+        shell: bash
         env:
           # renovate: datasource=crate depName=cross
           CROSS_VERSION: "0.2.5"
           REHEARSAL: ${{ inputs.rehearsal }}
         run: |
-          if [[ "$REHEARSAL" == "true" ]]; then
-            cargo binstall "cross@=${CROSS_VERSION}" --locked --no-confirm --disable-strategies quick-install
-          else
-            # Publishing uses the registry-checksummed source.
+          install_verified_cross() {
+            local asset digest
+            # Update the version, asset and digest together. Only pinned hosts use a prebuilt archive.
+            case "$CROSS_VERSION/$(uname -s)/$(uname -m)" in
+              0.2.5/Linux/x86_64)
+                asset=cross-x86_64-unknown-linux-gnu.tar.gz
+                digest=642375d1bcf3bd88272c32ba90e999f3d983050adf45e66bd2d3887e8e838bad
+                ;;
+              *) return 1 ;;
+            esac
+
+            local work
+            work=$(mktemp -d) || return 1
+            (
+              trap 'rm -rf "$work"' EXIT
+              cd "$work" || exit 1
+              curl --fail --silent --show-error --location --output "$asset" \
+                "https://github.com/cross-rs/cross/releases/download/v$CROSS_VERSION/$asset" || exit 1
+              if ! printf '%s  %s\n' "$digest" "$asset" | sha256sum -c -; then
+                echo "::warning::Cross archive failed SHA-256 verification. Building from source."
+                exit 1
+              fi
+              tar -xzf "$asset" cross cross-util || exit 1
+              local bin="${CARGO_HOME:-$HOME/.cargo}/bin"
+              mkdir -p "$bin" && install -m 755 cross cross-util "$bin"
+            )
+          }
+
+          if [[ "$REHEARSAL" != "true" ]] || ! install_verified_cross; then
             cargo install cross --version "$CROSS_VERSION" --locked
           fi
           echo "CARGO=cross" >> "$GITHUB_ENV"
