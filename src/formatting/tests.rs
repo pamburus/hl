@@ -2637,3 +2637,62 @@ fn test_key_quoting_hide_filter_matches_original_key() {
         r#""a b"=1 ..."#
     );
 }
+
+#[rstest]
+#[case::kathmandu(
+    "Asia/Kathmandu",
+    "%Z",
+    "\u{fe0f}\u{20e3}",
+    1,
+    [("1900-01-01T00:00:00Z", "LMT"), ("2024-01-01T00:00:00Z", "###")]
+)]
+#[case::addis_ababa(
+    "Africa/Addis_Ababa",
+    "%1Z",
+    "\u{fe0f}\u{20e3}",
+    6,
+    [("1910-06-15T00:00:00Z", "#"), ("2024-01-01T00:00:00Z", "E")]
+)]
+#[case::joined_emoji(
+    "Africa/Addis_Ababa",
+    "%1Z",
+    "\u{fe0f}\u{20e3}\u{200d}😀",
+    6,
+    [("1910-06-15T00:00:00Z", "#"), ("2024-01-01T00:00:00Z", "E")]
+)]
+fn test_timestamp_columns_align_when_unicode_combines_with_a_field(
+    #[case] zone: &str,
+    #[case] directive: &str,
+    #[case] suffix: &str,
+    #[case] repetitions: usize,
+    #[case] timestamps: [(&str, &str); 2],
+) {
+    let format = format!("%s {}", format!("{directive}{suffix}").repeat(repetitions));
+    let formatter = RecordFormatterBuilder::new()
+        .with_timestamp_formatter(DateTimeFormatter::new(
+            LinuxDateFormat::new(&format).compile(),
+            Tz::IANA(zone.parse().unwrap()),
+        ))
+        .build();
+
+    let [first, second] = timestamps.map(|(timestamp, abbreviation)| {
+        let record = Record {
+            ts: Some(Timestamp::new(timestamp)),
+            level: Some(Level::Info),
+            ..Default::default()
+        };
+        let output = formatter.format_to_string(&record);
+        let (prefix, _) = output.split_once("|INF|").unwrap();
+        assert!(
+            prefix
+                .trim_end()
+                .ends_with(&format!("{abbreviation}{suffix}").repeat(repetitions)),
+            "{output}"
+        );
+        prefix.width()
+    });
+    assert_eq!(
+        first, second,
+        "the level marker should start in the same terminal column"
+    );
+}
