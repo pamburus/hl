@@ -200,6 +200,7 @@ test-forward-merge: (setup "cargo-edit")
 [doc('Check which issues scripts/label-resolved-issues.py takes the resolved label from')]
 test-label-resolved-issues: check-uv
     @scripts/test-label-resolved-issues.py
+    @scripts/test-sync-issue-statuses.py
 
 [doc('Check which declarations and follow-up items count toward issue references')]
 test-check-pr-issues: check-uv

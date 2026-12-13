@@ -15,25 +15,29 @@ name: Issue / Resolution
 # still close the issue.
 #
 # The job then sets the issue statuses to match, see scripts/sync-issue-statuses.py. Pull request events only update the
-# statuses. Issue statuses are in public preview, so a failure to set them does not fail the job.
+# statuses. Issue statuses are in public preview, so they do not affect the result of labeling.
 #
 # Removing the label by hand moves the issue back as well, unless unreleased commits still close it, in which case the
 # label is added again.
 #
-# The `issues` trigger runs from master, so changes to it take effect with a release. The `pull_request_target` trigger
-# runs from the base branch of the pull request. The job never checks out the code of a pull request; it only reads pull
-# requests through the API.
+# The issues, workflow_run and schedule triggers run from master. The signal workflow supplies a wake-up only.
+# This job runs trusted code and reads pull request state and edits directly from GitHub. A schedule catches
+# events for pull requests that cannot start a signal, such as those with merge conflicts.
 
 "on":
   push:
     branches: [develop, stable, "release/*"]
   issues:
     types: [reopened, unlabeled]
-  pull_request_target:
-    types: [opened, reopened, edited, synchronize, ready_for_review, converted_to_draft, closed]
+  workflow_run:
+    workflows: [Issue Resolution Signal]
+    types: [completed]
+  schedule:
+    - cron: '17 * * * *'
   workflow_dispatch:
 
 permissions:
+  actions: read
   contents: read
   issues: write
   pull-requests: read
@@ -45,16 +49,17 @@ defaults:
 jobs:
   label:
     name: Apply Resolved Labels
-    # Events of a merged pull request leave the statuses as they are, and so do an edit that keeps the description and
-    # the removal of another label.
+    # Accept the signal only from the named pull request workflow. Its run can supply neither code nor input data.
     if: >-
-      !github.event.pull_request.merged &&
       (github.event.action != 'unlabeled' || github.event.label.name == 'resolved') &&
-      (github.event.action != 'edited' || github.event.changes.body)
+      (github.event_name != 'workflow_run' ||
+        (github.event.workflow_run.path == '.github/workflows/issue-resolution-signal.yml' &&
+         github.event.workflow_run.event == 'pull_request' &&
+         github.event.workflow_run.conclusion == 'success'))
     # A run reads labels, issues and pull requests before it changes them, so runs go one at a time. Otherwise an older
     # run could write what it read before a newer run wrote its own, such as In review after the pull request was closed
     # and another run moved the issue back. Pending runs wait in a queue instead of replacing each other, because a run
-    # for a reopened issue, a closed pull request or an edited description carries a change that no later run knows.
+    # for a reopened issue or a removed label carries a change that no later run knows.
     # The group is set on the job, so that a run skipped by the condition above takes no place in the queue.
     concurrency:
       group: Label resolved issues
@@ -66,8 +71,9 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # Only the labeling needs the history.
-          fetch-depth: ${{ github.event_name == 'pull_request_target' && 1 || 0 }}
+          fetch-depth: ${{ (github.event_name == 'workflow_run' || github.event_name == 'schedule') && 1 || 0 }}
           filter: tree:0
+          persist-credentials: false
 
       - name: Install uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
@@ -77,7 +83,7 @@ jobs:
 
       - name: Update labels of issues closed by unreleased commits
         id: label
-        if: github.event_name != 'pull_request_target'
+        if: github.event_name != 'workflow_run' && github.event_name != 'schedule'
         run: ./scripts/label-resolved-issues.py "${REPO:?}"
         env:
           GH_TOKEN: ${{ github.token }}
@@ -90,7 +96,8 @@ jobs:
         # A failed labeling still reports the issues it has unlabeled. An issue whose label has been removed by hand is
         # moved back unless the labeling has added the label again.
         if: ${{ !cancelled() }}
-        continue-on-error: true
+        # A failed PR reconciliation must not become the next run's checkpoint.
+        continue-on-error: ${{ github.event_name != 'workflow_run' && github.event_name != 'schedule' }}
         run: ./scripts/sync-issue-statuses.py "${REPO:?}"
         env:
           GH_TOKEN: ${{ github.token }}
@@ -100,7 +107,4 @@ jobs:
           UNLABELED: >-
             ${{ steps.label.outputs.unlabeled }}
             ${{ github.event.action == 'unlabeled' && github.event.issue.number || '' }}
-          CLOSED_PR: ${{ github.event.action == 'closed' && github.event.pull_request.number || '' }}
-          EDITED_PR: ${{ github.event.action == 'edited' && github.event.pull_request.number || '' }}
-          PREVIOUS_BODY: ${{ github.event.action == 'edited' && github.event.changes.body.from || '' }}
-          BODY: ${{ github.event.action == 'edited' && github.event.pull_request.body || '' }}
+          RECONCILE_PRS: ${{ (github.event_name == 'workflow_run' || github.event_name == 'schedule') && '1' || '' }}

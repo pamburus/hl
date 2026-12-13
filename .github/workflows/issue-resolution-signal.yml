@@ -1,0 +1,15 @@
+---
+name: Issue Resolution Signal
+
+"on":
+  pull_request:
+    types: [opened, reopened, edited, synchronize, ready_for_review, converted_to_draft, closed]
+
+permissions: {}
+
+jobs:
+  signal:
+    name: Signal pull request activity
+    runs-on: ubuntu-24.04
+    steps:
+      - run: 'true'
