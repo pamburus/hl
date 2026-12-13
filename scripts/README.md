@@ -75,8 +75,8 @@ Compares the number of instructions two builds of `hl` execute on the same input
   - `cat` and sorting a file with 4 processing threads
   - following stdin
 - **Counts**: from cachegrind, with one processing thread unless the mode sets more and an empty cache unless the mode needs an index, so repeated runs differ by well under 1%
-- **Runs**: once per input and mode on each build by default, as many at a time as there are CPUs; with `--repeat N`, the medians are compared
-- **Check**: fails when the head exceeds the base by more than 1% in any input and mode
+- **Runs**: once per input and mode on each build by default, as many at a time as there are CPUs. With `--repeat N`, the medians are compared. `N` must be positive
+- **Check**: fails when the head exceeds the base by more than 1% in any input and mode. Use `--threshold RATIO` to set a finite head-to-base ratio
 
 Following a file is left out, because how much `hl` reads per wakeup depends on timing.
 
@@ -97,6 +97,9 @@ just perf-gate v0.36.5 --mode sort
 
 # Compare two builds directly
 ./scripts/perf-gate.py --base-hl path/to/base/hl --hl path/to/head/hl
+
+# Build only the candidate and compare it with a supplied base executable
+./scripts/perf-gate.py --base-hl path/to/base/hl
 ```
 
 The base is checked out by [`lib/worktree.py`](lib/worktree.py), in the `.worktrees/base-<sha>` worktree of the main worktree of the clone, or of the git common directory where no worktree can find the main one, as in a bare clone, which every worktree of the clone comparing with the same commit shares. Local changes in it are discarded, and base worktrees unused for 14 days are removed. The `.worktrees/perf-gate-base` worktree of earlier versions is removed when found.
