@@ -30,13 +30,34 @@ jobs:
       issues: read
       actions: read
     runs-on: ubuntu-24.04
+    env:
+      PREPARATION_SUBJECT: '^chore\(release\): bump version to ([0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?)$'
     outputs:
-      version: ${{ steps.prepare.outputs.version }}
-      prepared-sha: ${{ steps.commit.outputs.sha }}
-      temp-branch: ${{ steps.create-temp-branch.outputs.branch }}
+      version: ${{ steps.recover.outputs.version || steps.prepare.outputs.version }}
+      prepared-sha: ${{ steps.recover.outputs.sha || steps.commit.outputs.sha }}
+      tagged: ${{ steps.recover.outputs.tagged }}
+      finalized: ${{ steps.history.outputs.finalized }}
+      cleaned: ${{ steps.history.outputs.cleaned }}
 
     steps:
+      - &retry-history
+        name: Check earlier attempts of this release run
+        id: history
+        if: github.run_attempt != '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --paginate --slurp "repos/${GITHUB_REPOSITORY:?}/actions/runs/${GITHUB_RUN_ID:?}/jobs?filter=all&per_page=100" |
+            jq -r --argjson attempt "${GITHUB_RUN_ATTEMPT:?}" '
+              [.[].jobs[] | select(.run_attempt < $attempt)] |
+              "finalized=\(any(.[]; .name == "Finalize" and .conclusion == "success"))",
+              "cleaned=\(any(.[]; .name == "Clean Up" and .conclusion == "success"))",
+              "dispatched=\(any(.[]; .name == "Finalize" and
+                any(.steps[]?; .name == "Trigger publish workflow to distribute release" and .conclusion == "success")))"
+            ' >> "$GITHUB_OUTPUT"
+
       - name: Check if running on allowed branch
+        if: steps.history.outputs.finalized != 'true'
         run: |
           if [[ "${REF_NAME}" == "develop" || "${REF_NAME}" == "stable" || "${REF_NAME}" == "release/"* ]]; then
             echo "✅ Running on allowed branch: ${REF_NAME}"
@@ -55,36 +76,153 @@ jobs:
           RELEASE_TYPE: ${{ github.event.inputs.release-type }}
 
       - name: Checkout repository
+        if: steps.history.outputs.finalized != 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           token: ${{ github.token }}
           fetch-depth: 0
           fetch-tags: true
 
-      # A release from develop includes the patch releases of stable, which it replaces as the latest release, so that
-      # no fix made on stable is missing from it. The check runs again right before the push.
+      - name: Recover this run's preparation
+        id: recover
+        if: steps.history.outputs.finalized != 'true'
+        run: |
+          # Keep the initial preparation ref across both kinds of rerun.
+          branch="release-prep-${GITHUB_RUN_ID:?}-1"
+          ref="refs/remotes/origin/$branch"
+          echo "branch=$branch" >> "$GITHUB_OUTPUT"
+          if git show-ref --verify --quiet "$ref"; then
+            sha=$(git rev-parse "$ref")
+            subject=$(git show -s --format=%s "$sha")
+            if [[ "$(git rev-parse "${sha}^")" != "${GITHUB_SHA:?}" ||
+                  ! "$subject" =~ ${PREPARATION_SUBJECT:?} ]]; then
+              echo "::error::Preparation branch $branch does not match this run"
+              exit 1
+            fi
+            version="${BASH_REMATCH[1]}"
+            echo "sha=$sha" >> "$GITHUB_OUTPUT"
+            echo "version=$version" >> "$GITHUB_OUTPUT"
+            if git show-ref --verify --quiet "refs/tags/v$version"; then
+              if [[ "$(git rev-parse "refs/tags/v${version}^{commit}^")" != "$sha" ]]; then
+                echo "::error::Existing tag v$version does not match this release"
+                exit 1
+              fi
+              echo "tagged=true" >> "$GITHUB_OUTPUT"
+            fi
+          fi
+
+      # The ancestry check also runs before the tag push and before publication.
       - name: Check that stable is merged
-        if: github.ref_name == 'develop'
+        if: github.ref_name == 'develop' && steps.history.outputs.finalized != 'true' && steps.recover.outputs.tagged != 'true'
         run: |
           if ! git merge-base --is-ancestor origin/stable HEAD; then
             echo "::error::stable has changes that develop does not have yet; merge the forward-merge pull request first"
             exit 1
           fi
 
-      - name: Create temporary branch
-        id: create-temp-branch
+      - name: Remove stale release preparation
+        if: steps.history.outputs.finalized != 'true' && steps.recover.outputs.sha == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          TEMP_BRANCH="release-prep-${GITHUB_RUN_ID:?}-${GITHUB_RUN_ATTEMPT:?}"
-          git checkout -b "${TEMP_BRANCH:?}"
-          echo "branch=${TEMP_BRANCH:?}" >> "$GITHUB_OUTPUT"
+          # GitHub allows reruns for 30 days. Keep branches with live artifacts or tags
+          # regardless of age, and keep legacy refs whose run ID cannot be established.
+          cutoff=$(date -u -d '30 days ago' +%Y-%m-%dT%H:%M:%SZ)
+          refs=$(git for-each-ref --format='%(refname) %(objectname)' 'refs/remotes/origin/release-prep-*')
+          while read -r ref sha; do
+            if [[ ! "$ref" =~ ^refs/remotes/origin/(release-prep-([0-9]+)-[0-9]+)$ ]]; then
+              continue
+            fi
+            branch="${BASH_REMATCH[1]}"
+            run_id="${BASH_REMATCH[2]}"
+            if [[ "$run_id" == "$GITHUB_RUN_ID" ]]; then
+              continue
+            fi
+            subject=$(git show -s --format=%s "$sha")
+            if [[ ! "$subject" =~ ${PREPARATION_SUBJECT:?} ]]; then
+              continue
+            fi
+            tag="v${BASH_REMATCH[1]}"
+            remote_tag=$(git ls-remote --refs origin "refs/tags/$tag")
+            if [[ -n "$remote_tag" ]]; then
+              continue
+            fi
+            run_api="repos/${GITHUB_REPOSITORY:?}/actions/runs/$run_id"
+            if ! run=$(gh api "$run_api"); then
+              echo "::warning::Keeping $branch because its workflow run could not be verified"
+              continue
+            fi
+            eligible=$(jq -r --arg cutoff "$cutoff" --arg parent "$(git rev-parse "${sha}^")" '
+              .path == ".github/workflows/release.yml" and .event == "workflow_dispatch" and
+              .head_sha == $parent and .status == "completed" and
+              (.updated_at | type == "string" and . < $cutoff)
+            ' <<< "$run")
+            if [[ "$eligible" != "true" ]]; then
+              continue
+            fi
+            live=$(gh api --paginate --slurp "$run_api/artifacts?per_page=100" |
+              jq -r 'any(.[].artifacts[]; .expired == false)')
+            if [[ "$live" == "true" ]]; then
+              continue
+            fi
+            # A release draft belongs to this preparation only if the workflow recorded both identities.
+            releases_api="repos/$GITHUB_REPOSITORY/releases"
+            marker="<!-- hl-release-run: $run_id $sha -->"
+            drafts=$(gh api --paginate --slurp "$releases_api?per_page=100" |
+              jq -r --arg tag "$tag" --arg marker "$marker" '
+                .[][] | select(.tag_name == $tag and (.body // "" | contains($marker))) | .id')
+            while read -r id; do
+              if [[ -z "$id" ]]; then
+                continue
+              fi
+              release=$(gh api "$releases_api/$id")
+              eligible=$(jq -r --arg tag "$tag" --arg marker "$marker" '
+                (.target_commitish // "") as $target |
+                .draft == true and .tag_name == $tag and .assets == [] and
+                ($target | test("^[0-9a-f]{40}$")) and
+                (.body // "" | contains($marker) and contains("<!-- hl-release-commit: " + $target + " -->"))
+              ' <<< "$release")
+              remote_refs=$(git ls-remote --refs origin "refs/heads/$branch" "refs/tags/$tag")
+              if [[ "$eligible" != "true" || "$remote_refs" != "$sha"$'\t'"refs/heads/$branch" ]]; then
+                continue 2
+              fi
+              gh api --method DELETE "$releases_api/$id"
+            done <<< "$drafts"
+            remote_tag=$(git ls-remote --refs origin "refs/tags/$tag")
+            if [[ -n "$remote_tag" ]]; then
+              continue
+            fi
+            git push --force-with-lease="refs/heads/$branch:$sha" origin ":refs/heads/$branch"
+          done <<< "$refs"
+
+      - name: Check for the staged release notes
+        id: notes
+        if: steps.recover.outputs.sha != '' && steps.recover.outputs.tagged != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --paginate --slurp "repos/${GITHUB_REPOSITORY:?}/actions/runs/${GITHUB_RUN_ID:?}/artifacts?name=release-notes&per_page=100" |
+            jq -r '"available=\(any(.[].artifacts[]; .name == "release-notes" and .expired == false))"' >> "$GITHUB_OUTPUT"
 
       - name: Prepare release
         id: prepare
+        if: steps.history.outputs.finalized != 'true' && (steps.recover.outputs.sha == '' || steps.notes.outputs.available == 'false')
         uses: ./.github/actions/prepare-release
         with:
           release-type: ${{ inputs.release-type }}
 
+      - name: Check regenerated preparation
+        if: steps.prepare.outcome == 'success' && steps.recover.outputs.sha != ''
+        env:
+          PREPARED_SHA: ${{ steps.recover.outputs.sha }}
+        run: |
+          if ! git diff --exit-code "${PREPARED_SHA:?}" --; then
+            echo "::error::Regenerated preparation differs from this run's prepared commit"
+            exit 1
+          fi
+
       - name: Stage release notes
+        if: steps.prepare.outcome == 'success'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-notes
@@ -94,19 +232,28 @@ jobs:
 
       - name: Commit version update
         id: commit
+        if: steps.prepare.outcome == 'success' && steps.recover.outputs.sha == ''
+        env:
+          VERSION: ${{ steps.prepare.outputs.version }}
+          TEMP_BRANCH: ${{ steps.recover.outputs.branch }}
         run: |
+          if git show-ref --verify --quiet "refs/tags/v${VERSION:?}"; then
+            echo "::error::Tag v$VERSION already exists"
+            exit 1
+          fi
           git config --local user.name "missionis[bot]"
           git config --local user.email "234988995+missionis[bot]@users.noreply.github.com"
           git add Cargo.toml Cargo.lock
           git add -u "*.toml" || true
           git add -u "*.schema.json" || true
-          git commit -m "chore(release): bump version to ${{ steps.prepare.outputs.version }}"
-          git push origin "refs/heads/${{ steps.create-temp-branch.outputs.branch }}"
+          git commit -m "chore(release): bump version to $VERSION"
+          git push origin "HEAD:refs/heads/${TEMP_BRANCH:?}"
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
   build:
     name: Build
     needs: prepare-release
+    if: needs.prepare-release.outputs.finalized != 'true' && needs.prepare-release.outputs.tagged != 'true'
     uses: ./.github/workflows/build.yml
     with:
       release: v${{ needs.prepare-release.outputs.version }}
@@ -117,12 +264,19 @@ jobs:
   finalize-release:
     name: Finalize
     permissions:
+      actions: read
       contents: write
     runs-on: ubuntu-24.04
     needs: [prepare-release, build]
+    if: >-
+      !cancelled() && needs.prepare-release.result == 'success' && needs.prepare-release.outputs.finalized != 'true' &&
+      (needs.build.result == 'success' || needs.prepare-release.outputs.tagged == 'true')
 
     steps:
+      - *retry-history
+
       - name: Generate GitHub App Token
+        if: steps.history.outputs.finalized != 'true'
         id: generate-token
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
@@ -132,6 +286,7 @@ jobs:
           repositories: ${{ github.event.repository.name }},action-hub
 
       - name: Checkout repository
+        if: steps.history.outputs.finalized != 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           token: ${{ steps.generate-token.outputs.token }}
@@ -140,18 +295,21 @@ jobs:
 
       # For the version of develop after the release.
       - name: Setup cargo-edit
-        if: github.ref_name == 'develop'
+        if: steps.history.outputs.finalized != 'true' && github.ref_name == 'develop'
         uses: ./.github/actions/setup-tool
         with:
           tool: cargo-edit
 
       - name: Install Nix
+        if: steps.history.outputs.finalized != 'true'
         uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
 
       - name: Setup uv
+        if: steps.history.outputs.finalized != 'true'
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
 
       - name: Download staged release archives
+        if: steps.history.outputs.finalized != 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: release-binary-*
@@ -159,12 +317,14 @@ jobs:
           path: ${{ runner.temp }}/release-binaries
 
       - name: Download staged release notes
+        if: steps.history.outputs.finalized != 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-notes
           path: ${{ runner.temp }}/release-notes
 
       - name: Verify staged assets and generate Nix binary hashes
+        if: steps.history.outputs.finalized != 'true'
         run: |
           HASHES=$(scripts/verify-release-assets.py stage "${VERSION:?}" \
             "${RUNNER_TEMP:?}/release-binaries" "$RUNNER_TEMP/release-asset-digests.json")
@@ -175,6 +335,7 @@ jobs:
           VERSION: ${{ needs.prepare-release.outputs.version }}
 
       - name: Push and verify the release tag
+        if: steps.history.outputs.finalized != 'true'
         id: tag
         run: |
           git config --local user.name "missionis[bot]"
@@ -219,40 +380,45 @@ jobs:
           TARGET_BRANCH: ${{ github.ref_name }}
 
       - name: Find or create the release for the verified tag
+        if: steps.history.outputs.finalized != 'true'
         id: draft
         run: |
           MARKER="<!-- hl-release-commit: ${TAG_SHA:?} -->"
           RELEASES=$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY:?}/releases?per_page=100")
-          RELEASE_ID=$(jq -r --arg tag "${RELEASE_TAG:?}" --arg marker "$MARKER" '
-            [flatten[] | select(.tag_name == $tag or (.body // "" | contains($marker)))]
-            | if length == 0 then empty
-              elif length != 1 then error("Multiple releases match " + $tag)
-              else .[0]
-              | if .tag_name != $tag or (.body // "" | contains($marker) | not)
-                then error("Release does not match the verified tag and commit")
-                else .id end
-              end' <<< "$RELEASES")
+          find_release() {
+            jq -r --arg tag "${RELEASE_TAG:?}" --arg marker "$MARKER" '
+              [flatten[] | select(.tag_name == $tag or (.body // "" | contains($marker)))]
+              | if length == 0 then empty
+                elif length != 1 then error("Multiple releases match " + $tag)
+                else .[0]
+                | if .tag_name != $tag or (.body // "" | contains($marker) | not)
+                  then error("Release does not match the verified tag and commit")
+                  else .id end
+                end'
+          }
+          RELEASE_ID=$(find_release <<< "$RELEASES")
           if [[ -z "$RELEASE_ID" ]]; then
-            PRERELEASE=false
+            FLAGS=()
             if [[ "$RELEASE_TAG" == *-* ]]; then
-              PRERELEASE=true
+              FLAGS+=(--prerelease)
             fi
             NOTES="${RUNNER_TEMP:?}/release-notes/RELEASE_NOTES.md"
             BODY="$RUNNER_TEMP/release-body.md"
             cat "$NOTES" > "$BODY"
-            printf '\n\n%s\n' "$MARKER" >> "$BODY"
-            RELEASE_ID=$(gh api --method POST "repos/$GITHUB_REPOSITORY/releases" \
-              -f tag_name="$RELEASE_TAG" -f target_commitish="$TAG_SHA" -f name="$RELEASE_TAG" \
-              -F "body=@$BODY" \
-              -F draft=true -F prerelease="$PRERELEASE" --jq .id)
+            printf '\n\n%s\n<!-- hl-release-run: %s %s -->\n' "$MARKER" "${GITHUB_RUN_ID:?}" "${PREPARED_SHA:?}" >> "$BODY"
+            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag \
+              --draft --latest=false --target "$TAG_SHA" --title "$RELEASE_TAG" --notes-file "$BODY" "${FLAGS[@]}"
+            RELEASE_ID=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" | find_release)
           fi
           echo "id=${RELEASE_ID:?}" >> "$GITHUB_OUTPUT"
         env:
           RELEASE_TAG: v${{ needs.prepare-release.outputs.version }}
           TAG_SHA: ${{ steps.tag.outputs.sha }}
+          PREPARED_SHA: ${{ needs.prepare-release.outputs.prepared-sha }}
           GH_TOKEN: ${{ steps.generate-token.outputs.token }}
 
       - name: Upload and verify the release archives
+        if: steps.history.outputs.finalized != 'true'
         run: |
           scripts/verify-release-assets.py sync "${GITHUB_REPOSITORY:?}" "${RELEASE_ID:?}" \
             "${RELEASE_TAG:?}" "${TAG_SHA:?}" \
@@ -264,6 +430,7 @@ jobs:
           GH_TOKEN: ${{ steps.generate-token.outputs.token }}
 
       - name: Publish release and advance release branches
+        if: steps.history.outputs.finalized != 'true'
         run: |
           RELEASE_TAG="v${VERSION:?}"
 
@@ -325,6 +492,7 @@ jobs:
           GH_TOKEN: ${{ steps.generate-token.outputs.token }}
 
       - name: Trigger publish workflow to distribute release
+        if: steps.history.outputs.finalized != 'true' && steps.history.outputs.dispatched != 'true'
         run: |
           IS_PRERELEASE=$(gh api "repos/${GITHUB_REPOSITORY:?}/releases/${RELEASE_ID:?}" --jq .prerelease)
 
@@ -337,10 +505,23 @@ jobs:
           RELEASE_ID: ${{ steps.draft.outputs.id }}
           GH_TOKEN: ${{ steps.generate-token.outputs.token }}
 
-      - name: Delete the temporary branch
-        run: |
-          if [[ -n "$(git ls-remote --heads origin "refs/heads/${TEMP_BRANCH:?}")" ]]; then
-            git push origin --delete "refs/heads/$TEMP_BRANCH"
-          fi
+  cleanup:
+    name: Clean Up
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    needs: [prepare-release, finalize-release]
+    if: >-
+      !cancelled() && needs.prepare-release.result == 'success' && needs.prepare-release.outputs.cleaned != 'true' &&
+      (needs.finalize-release.result == 'success' || needs.prepare-release.outputs.finalized == 'true')
+    steps:
+      - name: Delete this run's preparation branch if present
         env:
-          TEMP_BRANCH: ${{ needs.prepare-release.outputs.temp-branch }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ref="heads/release-prep-${GITHUB_RUN_ID:?}-1"
+          api="repos/${GITHUB_REPOSITORY:?}/git"
+          refs=$(gh api "$api/matching-refs/$ref")
+          if jq -e --arg ref "refs/$ref" 'any(.[]; .ref == $ref)' <<< "$refs" >/dev/null; then
+            gh api --method DELETE "$api/refs/$ref"
+          fi
