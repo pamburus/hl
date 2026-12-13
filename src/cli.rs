@@ -1,5 +1,5 @@
 // std imports
-use std::{num::NonZeroUsize, path::PathBuf};
+use std::{convert::Infallible, num::NonZeroUsize, path::PathBuf, str::FromStr};
 
 // third-party imports
 use clap::{
@@ -14,7 +14,9 @@ use styled_help::styled_help;
 // local imports
 use crate::{
     config,
+    datefmt::{DateTimeFormat, LinuxDateFormat},
     error::*,
+    eseq,
     level::{LevelValueParser, RelaxedLevel},
     output::OutputDelimiter,
     settings::{self, AsciiModeOpt, ExpansionMode, InputInfo},
@@ -295,12 +297,12 @@ pub struct Opt {
         short,
         long,
         env="HL_TIME_FORMAT",
-        default_value_t = config::global::get().time_format.clone(),
+        default_value = config::global::get().time_format.as_str(),
         overrides_with = "time_format",
         value_name = "FORMAT",
         help_heading = heading::OUTPUT
     )]
-    pub time_format: String,
+    pub time_format: TimeFormat,
 
     /// Time zone name, see column "TZ identifier" at <b>https://en.wikipedia.org/wiki/List_of_tz_database_time_zones</>
     ///
@@ -531,6 +533,17 @@ pub struct Opt {
     /// Files to process
     #[arg(name = "FILE")]
     pub files: Vec<PathBuf>,
+}
+
+#[derive(Clone)]
+pub struct TimeFormat(pub DateTimeFormat);
+
+impl FromStr for TimeFormat {
+    type Err = Infallible;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        Ok(Self(LinuxDateFormat::new(&eseq::strip(value)).compile()))
+    }
 }
 
 pub type ColorOption = clap::ColorChoice;
