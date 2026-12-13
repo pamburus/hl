@@ -128,6 +128,44 @@ fn test_nested_objects() {
     );
 }
 
+#[rstest]
+#[case::short_month("2024-05-01T00:00:00Z", "%-B 界", "May 界 ", 8)]
+#[case::sample_month("2024-06-01T00:00:00Z", "%-B 界", "June 界", 8)]
+#[case::long_month("2024-09-01T00:00:00Z", "%-B 界", "September 界", 13)]
+#[case::offset_input("2024-09-01T01:00:00+01:00", "%-B 界", "September 界", 13)]
+#[case::zero_width("2024-09-01T00:00:00Z", "\u{200b}", "\u{200b}", 1)]
+fn test_variable_width_timestamp_expansion(
+    #[case] timestamp: &str,
+    #[case] format: &str,
+    #[case] rendered: &str,
+    #[case] marker_column: usize,
+) {
+    let formatter = formatter()
+        .with_theme(Default::default())
+        .with_expansion(Expansion {
+            mode: ExpansionMode::Always,
+        })
+        .with_timestamp_formatter(DateTimeFormatter::new(
+            LinuxDateFormat::new(format).compile(),
+            Tz::IANA(chrono_tz::UTC),
+        ))
+        .build();
+    let rec = Record {
+        ts: Some(Timestamp::new(timestamp)),
+        level: Some(Level::Info),
+        fields: RecordFields::from_slice(&[("data", RawValue::from(RawObject::Json(json_raw_value(r#"{"n":1}"#))))]),
+        ..Default::default()
+    };
+
+    let output = formatter.format_to_string(&rec);
+    let (first, continuation) = output.split_once('\n').unwrap();
+    assert!(first.starts_with(&format!("{rendered} |INF|")), "{output}");
+    assert!(
+        continuation.starts_with(&format!("{}|", " ".repeat(marker_column))),
+        "{output}"
+    );
+}
+
 #[test]
 fn test_timestamp_none() {
     let rec = Record {

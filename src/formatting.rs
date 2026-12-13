@@ -9,6 +9,7 @@ use std::{
 use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, Offset, TimeZone};
 use enumset::{EnumSet, EnumSetType};
 use itertools::izip;
+use unicode_width::UnicodeWidthStr;
 
 // workspace imports
 use encstr::EncodedString;
@@ -546,31 +547,36 @@ impl RecordFormatter {
             return Err(());
         };
 
-        fs.ts_width = self.ts_width.chars;
         fs.add_element(|| {});
         s.element(Element::Time, |s| {
             s.batch(|buf| {
-                aligned_left(buf, self.ts_width.bytes, b' ', |mut buf| {
-                    if ts
-                        .as_rfc3339()
-                        .and_then(|ts| self.ts_formatter.reformat_rfc3339(&mut buf, ts))
-                        .is_some()
-                    {
-                        Ok(())
-                    } else if let Some(ts) = ts.parse() {
-                        self.ts_formatter.format(&mut buf, ts);
-                        Ok(())
-                    } else {
-                        Err(())
-                    }
-                })
+                let start = buf.len();
+                if ts
+                    .as_rfc3339()
+                    .and_then(|ts| self.ts_formatter.reformat_rfc3339(buf, ts))
+                    .is_none()
+                {
+                    self.ts_formatter.format(buf, ts.parse().ok_or(())?);
+                }
+                let len = buf.len() - start;
+                let padding = self.ts_width.bytes.saturating_sub(len);
+                let columns = if self.ts_width.bytes == self.ts_width.chars {
+                    len
+                } else {
+                    std::str::from_utf8(&buf[start..])
+                        .expect("formatted date is UTF-8")
+                        .width()
+                };
+                fs.ts_width = Some(columns + padding);
+                buf.resize(buf.len() + padding, b' ');
+                Ok(())
             })
         })
     }
 
     #[inline(always)]
     fn format_timestamp_stub<S: StylingPush<Buf>>(&self, fs: &mut FormattingStateWithRec, s: &mut S) {
-        fs.ts_width = self.ts_width.chars;
+        fs.ts_width = Some(self.ts_width.chars);
         fs.add_element(|| {});
         s.element(Element::Time, |s| {
             s.batch(|buf| {
@@ -725,11 +731,11 @@ impl RecordFormatter {
         });
 
         fs.dirty = false;
-        if fs.ts_width != 0 {
+        if let Some(width) = fs.ts_width {
             fs.dirty = true;
             s.element(Element::Time, |s| {
                 s.batch(|buf| {
-                    aligned_left(buf, fs.ts_width, b' ', |_| {});
+                    aligned_left(buf, width, b' ', |_| {});
                 })
             });
         }
@@ -864,7 +870,7 @@ struct FormattingState<'a> {
     prefix: Range<usize>,
     expansion_prefix: Option<Range<usize>>,
     dirty: bool,
-    ts_width: usize,
+    ts_width: Option<usize>,
     has_level: bool,
     depth: usize,
     first_line_used: bool,
