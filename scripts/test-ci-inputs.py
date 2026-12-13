@@ -442,7 +442,7 @@ def main() -> None:
             (None, set()),
             ("README.md", {"markdown", "spelling"}),
             ("Cargo.lock", RUST),
-            ("sample/cafe.log", RUST - {"rust-scan"}),
+            ("sample/cafe.log", RUST - {"rust-scan"} | {"inputs-test", "uv"}),
             ("scripts/perf-gate.py", {"inputs-test", "performance", "python", "python-scan", "spelling", "uv"}),
             ("src/new-line.rs" if sys.platform == "win32" else "src/new\nline.rs", RUST),
             ("benches/go/main.go", {"go", "spelling"}),
