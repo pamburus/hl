@@ -311,8 +311,9 @@ impl RecordFormatterBuilder {
             .punctuation
             .unwrap_or_else(|| cfg.punctuation.resolve(self.ascii).into());
         let ts_formatter = self.ts_formatter.unwrap_or_default();
-        let ts_width = ts_formatter.max_width();
-        let ts_stub = Self::make_ts_stub(&ts_formatter, ts_width.chars);
+        let (ts_width, ts_width_columns) = ts_formatter.max_width_and_columns();
+        let ts_stub = Self::make_ts_stub(&ts_formatter, ts_width_columns);
+        let ts_fixed_columns = ts_formatter.has_unix_timestamp();
 
         RecordFormatter {
             theme: self.theme.unwrap_or_default(),
@@ -320,6 +321,8 @@ impl RecordFormatterBuilder {
             prettify_field_keys: !self.raw_fields && cfg.prettify_field_keys.unwrap_or(true),
             ts_formatter,
             ts_width,
+            ts_width_columns,
+            ts_fixed_columns,
             ts_stub,
             hide_empty_fields: self.hide_empty_fields,
             flatten: self.flatten,
@@ -366,6 +369,10 @@ impl RecordFormatterBuilder {
             }
         }
 
+        let Some(padding) = width.checked_sub(result.width()) else {
+            return "#".repeat(width);
+        };
+        result.extend(std::iter::repeat_n(' ', padding));
         result
     }
 }
@@ -386,6 +393,8 @@ pub struct RecordFormatter {
     prettify_field_keys: bool,
     ts_formatter: DateTimeFormatter,
     ts_width: TextWidth,
+    ts_width_columns: usize,
+    ts_fixed_columns: bool,
     ts_stub: String,
     hide_empty_fields: bool,
     flatten: bool,
@@ -559,7 +568,6 @@ impl RecordFormatter {
                     self.ts_formatter.format(buf, ts.parse().ok_or(())?);
                 }
                 let len = buf.len() - start;
-                let padding = self.ts_width.bytes.saturating_sub(len);
                 let columns = if self.ts_width.bytes == self.ts_width.chars {
                     len
                 } else {
@@ -567,7 +575,12 @@ impl RecordFormatter {
                         .expect("formatted date is UTF-8")
                         .width()
                 };
-                fs.ts_width = Some(columns + padding);
+                let padding = if self.ts_fixed_columns {
+                    self.ts_width_columns.saturating_sub(columns)
+                } else {
+                    self.ts_width.bytes.saturating_sub(len)
+                };
+                fs.ts_columns = Some(columns + padding);
                 buf.resize(buf.len() + padding, b' ');
                 Ok(())
             })
@@ -576,7 +589,7 @@ impl RecordFormatter {
 
     #[inline(always)]
     fn format_timestamp_stub<S: StylingPush<Buf>>(&self, fs: &mut FormattingStateWithRec, s: &mut S) {
-        fs.ts_width = Some(self.ts_width.chars);
+        fs.ts_columns = Some(self.ts_width_columns);
         fs.add_element(|| {});
         s.element(Element::Time, |s| {
             s.batch(|buf| {
@@ -731,7 +744,7 @@ impl RecordFormatter {
         });
 
         fs.dirty = false;
-        if let Some(width) = fs.ts_width {
+        if let Some(width) = fs.ts_columns {
             fs.dirty = true;
             s.element(Element::Time, |s| {
                 s.batch(|buf| {
@@ -829,13 +842,13 @@ impl<'a> FormattingStateWithRec<'a> {
         let dirty = self.dirty;
         let depth = self.depth;
         let first_line_used = self.first_line_used;
-        let ts_width = self.ts_width;
+        let ts_columns = self.ts_columns;
         let result = s.transact(|s| f(self, s));
         if result.is_err() {
             self.dirty = dirty;
             self.depth = depth;
             self.first_line_used = first_line_used;
-            self.ts_width = ts_width;
+            self.ts_columns = ts_columns;
         }
         result
     }
@@ -870,7 +883,7 @@ struct FormattingState<'a> {
     prefix: Range<usize>,
     expansion_prefix: Option<Range<usize>>,
     dirty: bool,
-    ts_width: Option<usize>,
+    ts_columns: Option<usize>,
     has_level: bool,
     depth: usize,
     first_line_used: bool,

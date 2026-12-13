@@ -2,9 +2,10 @@
 use std::cmp::{PartialOrd, min};
 
 // third-party imports
-use chrono::{DateTime, Datelike, FixedOffset, NaiveDateTime, Offset, TimeZone, Timelike};
+use chrono::{DateTime, Datelike, FixedOffset, Offset, TimeZone, Timelike, Utc};
 use chrono_tz::OffsetName;
 use enumset::{EnumSet, EnumSetType, enum_set as mask};
+use unicode_width::UnicodeWidthStr;
 
 // workspace imports
 use enumset_ext::EnumSetExt;
@@ -15,6 +16,8 @@ use crate::timestamp::rfc3339;
 use crate::timezone::Tz;
 
 // ---
+
+const UNIX_TIMESTAMP_PADDING_WIDTH: usize = 10;
 
 pub struct TextWidth {
     pub bytes: usize,
@@ -67,19 +70,39 @@ impl DateTimeFormatter {
         let ts = DateTime::from_timestamp(1654041600, 999_999_999).unwrap().naive_utc();
         let ts = DateTime::from_naive_utc_and_offset(ts, self.tz.offset_from_utc_date(&ts.date()).fix());
         self.format(&mut counter, ts);
-        counter.result()
+        self.timestamp_width(counter.result())
     }
 
     pub fn max_width(&self) -> TextWidth {
+        self.max_width_and_columns().0
+    }
+
+    pub(crate) fn max_width_and_columns(&self) -> (TextWidth, usize) {
         let mut buf = Vec::new();
         let ts = DateTime::from_timestamp(1654041600, 999_999_999).unwrap().naive_utc();
         let ts = DateTime::from_naive_utc_and_offset(ts, self.tz.offset_from_utc_date(&ts.date()).fix());
 
         self.format(&mut buf, ts);
 
-        TextWidth {
-            bytes: buf.len(),
-            chars: std::str::from_utf8(&buf).unwrap().chars().count(),
+        let bytes = self.timestamp_width(buf.len());
+        let sample = std::str::from_utf8(&buf).unwrap();
+        let extra = bytes - sample.len();
+        let width = TextWidth {
+            bytes,
+            chars: sample.chars().count() + extra,
+        };
+        (width, sample.width() + extra)
+    }
+
+    pub(crate) fn has_unix_timestamp(&self) -> bool {
+        self.format.iter().any(|item| matches!(item, Item::UnixTimestamp(_)))
+    }
+
+    fn timestamp_width(&self, sample_width: usize) -> usize {
+        if self.has_unix_timestamp() {
+            self.format.iter().map(|item| item.max_width(self.tz)).sum()
+        } else {
+            sample_width
         }
     }
 }
@@ -147,6 +170,66 @@ pub enum Item {
     UnixTimestamp(Flags),
     TimeZoneOffset((Flags, Precision)),
     TimeZoneName((Flags, Width)),
+}
+
+impl Item {
+    fn max_width(&self, tz: Tz) -> usize {
+        match *self {
+            Self::Char(_) | Self::WeekdayNumeric(_) | Self::YearQuarter(_) => 1,
+            Self::Century(flags) => numeric_max_width(flags, 2, 5),
+            Self::Year(flags) => numeric_max_width(flags, 4, 5),
+            Self::IsoYear(flags) => numeric_max_width(flags, 4, 7),
+            Self::YearShort(flags) | Self::IsoYearShort(flags) => numeric_max_width(flags, 2, 3),
+            Self::MonthNumeric(_)
+            | Self::Day(_)
+            | Self::IsoWeek(_)
+            | Self::Hour(_)
+            | Self::Hour12(_)
+            | Self::Minute(_)
+            | Self::Second(_)
+            | Self::AmPm(_) => 2,
+            Self::MonthShort(_) | Self::WeekdayShort(_) | Self::YearDay(_) => 3,
+            Self::MonthLong(_) => MAX_MONTH_LONG_LEN,
+            Self::WeekdayLong(_) => MAX_WEEKDAY_LONG_LEN,
+            Self::Nanosecond((flags, precision)) => {
+                let width = if (1..=8).contains(&precision) {
+                    precision as usize
+                } else {
+                    9
+                };
+                // Chrono represents a leap second with at least one billion nanoseconds.
+                // The RFC 3339 path also honors a larger precision in directly constructed items.
+                numeric_max_width(flags, width, width + 1).max(precision as usize)
+            }
+            Self::UnixTimestamp(_) => {
+                let min = DateTime::<Utc>::MIN_UTC.timestamp().unsigned_abs().ilog10() + 2;
+                let max = DateTime::<Utc>::MAX_UTC.timestamp().unsigned_abs().ilog10() + 1;
+                min.max(max) as usize
+            }
+            Self::TimeZoneOffset((flags, precision)) => {
+                let components = if precision == 0 {
+                    3
+                } else {
+                    precision.clamp(1, 3) as usize
+                };
+                1 + 2 * components
+                    + if flags.contains(NoDelimiters) {
+                        0
+                    } else {
+                        components - 1
+                    }
+            }
+            Self::TimeZoneName((_, 0)) => match tz {
+                Tz::IANA(zone) if zone != chrono_tz::UTC => 6, // tzdb abbreviations use up to six characters.
+                _ => 3,
+            },
+            Self::TimeZoneName((_, width)) => width as usize,
+        }
+    }
+}
+
+fn numeric_max_width(flags: Flags, padded: usize, unpadded: usize) -> usize {
+    if flags.contains(NoPadding) { unpadded } else { padded }
 }
 
 impl AsRef<Item> for Item {
@@ -417,7 +500,21 @@ where
     T: AsRef<Item>,
     F: IntoIterator<Item = T>,
 {
-    let dt = dto.naive_local();
+    if let Some(local) = dto.naive_utc().checked_add_offset(dto.offset().fix()) {
+        format_date_items(buf, &dto, &local, format);
+    } else {
+        // DateTime can expose local calendar fields even when the offset crosses the naive range.
+        format_date_items(buf, &dto, &dto, format);
+    }
+}
+
+fn format_date_items<T, B, F, D>(buf: &mut B, dto: &DateTime<Tz>, dt: &D, format: F)
+where
+    B: Push<u8>,
+    T: AsRef<Item>,
+    F: IntoIterator<Item = T>,
+    D: Datelike + Timelike,
+{
     let mut f = Formatter::new(buf);
     for item in format {
         match *item.as_ref() {
@@ -449,7 +546,7 @@ where
                 f.numeric(dt.day(), 2, flags);
             }
             Item::WeekdayNumeric(flags) => {
-                f.weekday_numeric(&dt, flags);
+                f.weekday_numeric(dt, flags);
             }
             Item::WeekdayShort(flags) => {
                 f.weekday_short(dt.weekday().num_days_from_monday() as usize, flags);
@@ -458,10 +555,10 @@ where
                 f.weekday_long(dt.weekday().num_days_from_monday() as usize, flags);
             }
             Item::YearDay(flags) => {
-                f.year_day(&dt, flags);
+                f.year_day(dt, flags);
             }
             Item::IsoWeek(flags) => {
-                f.iso_week(&dt, flags);
+                f.iso_week(dt, flags);
             }
             Item::IsoYear(flags) => {
                 f.numeric(dt.iso_week().year(), 4, flags);
@@ -500,7 +597,7 @@ where
                 f.numeric(value, width, flags);
             }
             Item::UnixTimestamp(flags) => {
-                f.numeric(dt.and_utc().timestamp(), 10, flags);
+                f.unix_timestamp(dto.timestamp(), flags);
             }
             Item::TimeZoneOffset((flags, precision)) => {
                 let secs = dto.offset().fix().local_minus_utc();
@@ -557,7 +654,7 @@ where
         if let Some(dt) = dt_cache {
             dt
         } else {
-            let dt = DateTime::parse_from_rfc3339(tss).ok().map(|dt| dt.naive_local());
+            let dt = DateTime::parse_from_rfc3339(tss).ok();
             dt_cache = Some(dt);
             dt
         }
@@ -708,7 +805,7 @@ where
             }
             Item::UnixTimestamp(flags) => {
                 if let Some(dt) = dt() {
-                    f.numeric(dt.and_utc().timestamp(), 10, flags);
+                    f.unix_timestamp(dt.timestamp(), flags);
                 }
             }
             Item::TimeZoneOffset((flags, precision)) => {
@@ -769,7 +866,7 @@ where
 // ---
 
 #[inline]
-fn format_int<B, I>(buf: &mut B, value: I, width: usize, flags: Flags)
+fn format_int<const TRUNCATE: bool, B, I>(buf: &mut B, value: I, width: usize, flags: Flags)
 where
     B: Push<u8>,
     I: itoa::Integer + PartialOrd + Default,
@@ -785,7 +882,7 @@ where
     let negative = value < I::default();
     let mut b = ibuf.format(value).as_bytes();
     if let Some(pad) = pad {
-        if b.len() <= width {
+        if !TRUNCATE || b.len() <= width {
             let pad = if negative { b' ' } else { pad };
             for _ in b.len()..width {
                 buf.push(pad)
@@ -869,7 +966,7 @@ impl<'a, B: Push<u8>> Formatter<'a, B> {
     }
 
     #[inline]
-    fn weekday_numeric(&mut self, dt: &NaiveDateTime, flags: Flags) {
+    fn weekday_numeric(&mut self, dt: &impl Datelike, flags: Flags) {
         let value = if flags.contains(FromSunday) {
             if flags.contains(FromZero) {
                 dt.weekday().num_days_from_sunday()
@@ -892,7 +989,7 @@ impl<'a, B: Push<u8>> Formatter<'a, B> {
     }
 
     #[inline]
-    fn year_day(&mut self, dt: &NaiveDateTime, flags: Flags) {
+    fn year_day(&mut self, dt: &impl Datelike, flags: Flags) {
         let value = if flags.contains(FromZero) {
             dt.ordinal0()
         } else {
@@ -902,7 +999,7 @@ impl<'a, B: Push<u8>> Formatter<'a, B> {
     }
 
     #[inline]
-    fn iso_week(&mut self, dt: &NaiveDateTime, flags: Flags) {
+    fn iso_week(&mut self, dt: &impl Datelike, flags: Flags) {
         let value = if flags.contains(FromZero) {
             dt.iso_week().week0()
         } else {
@@ -917,7 +1014,12 @@ impl<'a, B: Push<u8>> Formatter<'a, B> {
         B: Push<u8>,
         I: itoa::Integer + PartialOrd + Default,
     {
-        format_int(self.buf, value, width, flags)
+        format_int::<true, _, _>(self.buf, value, width, flags)
+    }
+
+    #[inline]
+    fn unix_timestamp(&mut self, seconds: i64, flags: Flags) {
+        format_int::<false, _, _>(self.buf, seconds, UNIX_TIMESTAMP_PADDING_WIDTH, flags);
     }
 }
 
