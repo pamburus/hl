@@ -40,7 +40,25 @@ EXPECTED = {
     "6": (False, True),
 }
 # Lists every issue as open and labeled, as `gh issue list` with the script's `--jq` does.
-GH_STUB = "#!/bin/sh\n" + "".join(f"echo '{number} true'\n" for number in EXPECTED)
+GH_STUB = """#!/bin/sh
+if [ -n "$GH_TEST_LOG" ]; then
+    printf '%s\n' "$*" >> "$GH_TEST_LOG"
+fi
+case "$1 $2" in
+    'issue list')
+        printf '%s\n' '1 true' '2 true' '3 true' '4 true' '5 true' '6 true' '7 true'
+        ;;
+    'api --paginate')
+        case "$3" in
+            */2/timeline*) echo reopened ;;
+        esac
+        ;;
+    'issue close')
+        printf 'closed %s\n' "$3"
+        ;;
+    *) exit 1 ;;
+esac
+"""
 
 
 class Repo:
@@ -116,6 +134,58 @@ def build(repo: Repo) -> None:
     repo.git("update-ref", "refs/remotes/origin/release/0.1", "HEAD")
 
 
+def check_release_closure(repo: Repo) -> None:
+    """Check that preview and apply select only the surviving, never-closed issue."""
+    repo.git("tag", "previous", "origin/master")
+    repo.commit("fix: standing release fix\n\nCloses: #7")
+    repo.git("tag", "released")
+    later_reverted = repo.git("log", "-1", "--format=%H", "--grep=fix: both standing", "released")
+    repo.revert(later_reverted)
+    repo.commit("fix: replacement after release\n\nCloses: #5")
+    first = repo.git("log", "-1", "--format=%H", "--fixed-strings", "--grep=first of #1", "originals")
+    second = repo.git("log", "-1", "--format=%H", "--fixed-strings", "--grep=second of #1", "originals")
+    reverted_first = repo.git("log", "-1", "--format=%H", "--fixed-strings", f"--grep=This reverts commit {first}.")
+    repo.revert(second)
+    repo.revert(reverted_first)
+    repo.git("update-ref", "refs/remotes/origin/master", "HEAD")
+
+    for options, expected in (
+        ([], "  (dry run) gh issue close 7 --repo=o/r --reason=completed"),
+        (["--apply"], "closed 7"),
+    ):
+        result = subprocess.run(
+            [SCRIPT, "o/r", "--close-released", "previous", "released", *options],
+            cwd=repo.path,
+            env=repo.env,
+            check=True,
+            capture_output=True,
+            **UTF8,
+        )
+        lines = [
+            "Skipping #2: previously closed or reopened",
+            "1 open issues with closing commits in previous..released",
+        ]
+        if result.stdout.splitlines() != [*lines, expected]:
+            sys.exit(f"Unexpected output from release closure: {result.stdout}")
+
+
+def check_unreleased_range(repo: Repo) -> None:
+    """Reject apply against an unreleased target before invoking GitHub."""
+    repo.commit("fix: unreleased")
+    repo.git("tag", "unreleased")
+    calls = repo.path.parent / "unreleased-gh-calls"
+    result = subprocess.run(
+        [SCRIPT, "o/r", "--close-released", "previous", "unreleased", "--apply"],
+        cwd=repo.path,
+        env=repo.env | {"GH_TEST_LOG": str(calls)},
+        check=False,
+        capture_output=True,
+        **UTF8,
+    )
+    if result.returncode != 1 or "with both available on origin/master" not in result.stderr or calls.exists():
+        sys.exit(f"Unreleased range was not rejected before GitHub calls: {result.stdout}{result.stderr}")
+
+
 def main() -> int:
     """Run the cases and report those that fail."""
     tmp = Path(tempfile.mkdtemp())
@@ -132,6 +202,8 @@ def main() -> int:
             actual = repo.unlabeled(number)
             if actual != expected_reopened:
                 failures.append(f"#{number} reopened: expected {sorted(expected_reopened)}, got {sorted(actual)}")
+        check_release_closure(repo)
+        check_unreleased_range(repo)
     finally:
         shutil.rmtree(tmp)
     if failures:
