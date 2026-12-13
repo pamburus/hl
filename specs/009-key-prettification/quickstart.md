@@ -39,7 +39,7 @@ cargo clippy
 ### Key files
 
 | File | Purpose |
-|------|---------|
+| ------ | --------- |
 | `src/settings.rs` | `Formatting` struct with `prettify_field_keys` field |
 | `src/formatting.rs` | Conditional `key_prettify` application |
 | `src/formatting/tests.rs` | Unit tests |
@@ -49,7 +49,7 @@ cargo clippy
 
 ## Amendment 2026-10-21: Key Quoting (#1609)
 
-### Verify behavior
+### Verify key quoting
 
 ```bash
 printf '%s\n' '{"ts":"2026-10-21T10:00:00Z","level":"info","msg":"hello","user name":"alice smith","a=b":"x","":"empty","n":{"inner key":3}}' | hl -P --color never

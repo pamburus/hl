@@ -19,7 +19,7 @@
 Tasks reference US1–US6 labels which correspond to spec.md user stories as follows:
 
 | Tasks label | spec.md User Story |
-|-------------|--------------------|
+| ------------- | -------------------- |
 | US1 | User Story 5 — Configure Preferred Pager via Configuration File (P1) |
 | US2 | User Story 6 — Priority-Based Pager Fallback (P1) |
 | US3 | User Story 7 — Role-Specific Pager Arguments (P2) |
@@ -242,6 +242,7 @@ Tasks reference US1–US6 labels which correspond to spec.md user stories as fol
 - **Remaining**: 15 (integration tasks + pager closure tests)
 
 ### Completed Phases
+
 - Phase 1 (Setup): 5/5 ✅
 - Phase 2 (Foundational): 7/7 ✅
 - Phase 3 (US1 - Single Pager): 5/8 (core logic done, integration pending)
@@ -254,6 +255,7 @@ Tasks reference US1–US6 labels which correspond to spec.md user stories as fol
 - Phase 9 (Integration & Polish): 0/8
 
 ### Next Steps
+
 1. Complete integration tasks (T053, T054, T055) to wire selection into output.rs and main.rs
 2. Implement pager closure behavior (T048a-T048e) for follow mode graceful exit
 3. Documentation updates (T056, T057)
