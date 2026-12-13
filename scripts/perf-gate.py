@@ -35,7 +35,7 @@ import sys
 import tempfile
 from collections.abc import Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
-from contextlib import ExitStack
+from contextlib import ExitStack, nullcontext
 from pathlib import Path
 from typing import IO, override
 
@@ -45,6 +45,7 @@ from lib.cmd import SHOWN, UTF8, executable
 SAMPLES = ["kitchen-sink.log", "prometheus.log", "cafe.log"]
 # With the Python version that the script requires, so that it runs there without uv.
 IMAGE = "rust:1-trixie"
+DOCKER_TARGET = Path("/target/linux")
 
 # Arguments of each mode, and how it takes the input:
 #   file: the input file
@@ -211,7 +212,7 @@ def build_base(src: Path, sha: str, hl: Path, env: dict[str, str], git_dir: Path
 
     target, lock = None, None
     if git_dir:
-        top = Path("/target/linux")
+        top = DOCKER_TARGET
         top.mkdir(parents=True, exist_ok=True)
         target, lock = top / "base", top / "base.lock"
 
@@ -221,7 +222,8 @@ def build_base(src: Path, sha: str, hl: Path, env: dict[str, str], git_dir: Path
         shutil.copy2(build(src, target, env), tmp)
         tmp.replace(hl)
 
-    worktree.build(src, sha, build_and_keep, target=target, git_dir=git_dir, lock=lock)
+    with worktree.locked(lock) if lock else nullcontext():
+        worktree.build(src, sha, build_and_keep, target=target, git_dir=git_dir)
     return hl
 
 
@@ -235,27 +237,38 @@ def in_docker(opts: argparse.Namespace, workdir: Path) -> int:
     if opts.hl or opts.base_hl:
         sys.exit("Use --hl or --base-hl on Linux with Valgrind. Docker requires source builds.")
     opts.base = worktree.git("merge-base", "HEAD", opts.base)
-    base_src = worktree.checkout(opts.base)
-    cmd = ["docker", "run", "--rm", "-v", f"{worktree.ROOT}:/src:ro", "-v", f"{base_src}:/base"]
-    cmd += ["-v", f"{worktree.common_dir()}:/git:ro"]
-    cmd += ["-v", "hl-cargo-registry:/usr/local/cargo/registry", "-v", "hl-cargo-git:/usr/local/cargo/git"]
-    cmd += ["-v", "hl-rustup:/usr/local/rustup", "-v", "hl-perf-gate-target:/target"]
-    # Every source is mounted at /src, so Cargo needs a candidate target directory per host worktree.
-    candidate = hashlib.sha256(os.fsencode(worktree.ROOT)).hexdigest()
-    cmd += ["-v", f"hl-perf-gate-head-{candidate}:/candidate", "-e", "CARGO_TARGET_DIR=/candidate"]
-    if opts.markdown:
-        cmd += ["-v", f"{workdir.resolve()}:/report"]
-    cmd += ["-w", "/src", IMAGE]
-    script = "apt-get update -qq >/dev/null && apt-get install -y -qq valgrind >/dev/null"
-    script += " && exec python3 scripts/perf-gate.py"
-    cmd += ["bash", "-c", script + ' "$@"', "perf-gate.py", "--base-src=/base", "--base-git=/git"]
-    cmd += [f"--base={opts.base}"]
-    cmd += [f"--threshold={opts.threshold}", f"--repeat={opts.repeat}", f"--size={opts.size}"]
-    cmd += [f"--input={opts.input}", f"--mode={opts.mode}"]
-    cmd += ["--report-only"] if opts.report_only else []
-    if opts.markdown:
-        cmd += ["--markdown=/report/perf-gate.md", f"--report-head={worktree.git('rev-parse', 'HEAD')}"]
-    result = subprocess.run(cmd, check=False)
+    # The container shares the source with other comparisons from this clone for its entire run.
+    with worktree.checkout(opts.base) as base_src:
+        cidfile = workdir / "docker.cid"
+        cmd = ["docker", "run", "--rm", "--cidfile", str(cidfile)]
+        cmd += ["-v", f"{worktree.ROOT}:/src:ro", "-v", f"{base_src}:/base"]
+        cmd += ["-v", f"{worktree.common_dir()}:/git:ro"]
+        cmd += ["-v", "hl-cargo-registry:/usr/local/cargo/registry", "-v", "hl-cargo-git:/usr/local/cargo/git"]
+        cmd += ["-v", "hl-rustup:/usr/local/rustup", "-v", "hl-perf-gate-target:/target"]
+        # Every source is mounted at /src, so Cargo needs a candidate target directory per host worktree.
+        candidate = hashlib.sha256(os.fsencode(worktree.ROOT)).hexdigest()
+        cmd += ["-v", f"hl-perf-gate-head-{candidate}:/candidate", "-e", "CARGO_TARGET_DIR=/candidate"]
+        if opts.markdown:
+            cmd += ["-v", f"{workdir.resolve()}:/report"]
+        cmd += ["-w", "/src", IMAGE]
+        script = "apt-get update -qq >/dev/null && apt-get install -y -qq valgrind >/dev/null"
+        script += " && exec python3 scripts/perf-gate.py"
+        cmd += ["bash", "-c", script + ' "$@"', "perf-gate.py", "--base-src=/base", "--base-git=/git"]
+        cmd += [f"--base={opts.base}"]
+        cmd += [f"--threshold={opts.threshold}", f"--repeat={opts.repeat}", f"--size={opts.size}"]
+        cmd += [f"--input={opts.input}", f"--mode={opts.mode}"]
+        cmd += ["--report-only"] if opts.report_only else []
+        if opts.markdown:
+            cmd += ["--markdown=/report/perf-gate.md", f"--report-head={worktree.git('rev-parse', 'HEAD')}"]
+        try:
+            result = subprocess.run(cmd, check=False)
+        except KeyboardInterrupt:
+            # Docker writes the ID before starting the container. The client can exit while the container is alive.
+            container = cidfile.read_text(encoding="utf-8").strip() if cidfile.exists() else ""
+            if container:
+                # Force removal succeeds even if Docker already removed the container on exit.
+                subprocess.run(["docker", "container", "rm", "--force", container], check=True)
+            raise
     generated = workdir / "perf-gate.md"
     if opts.markdown and generated.is_file():
         shutil.copyfile(generated, opts.markdown)
@@ -373,16 +386,19 @@ def builds(opts: argparse.Namespace, workdir: Path) -> tuple[Path, Path]:
     env = build_environment()
     base_hl = opts.base_hl
     if base_hl is None:
-        if opts.base_src:
-            base_src = Path(opts.base_src)
-        else:
-            opts.base = worktree.git("merge-base", "HEAD", opts.base)
-            base_src = worktree.checkout(opts.base)
-        print(f"base: {opts.base}", flush=True)
-        base_git = Path(opts.base_git) if opts.base_git else None
-        # CI caches by base revision and build environment. Local runs let Cargo check what to reuse.
-        base_cache = opts.base_cache or workdir / "base-hl"
-        base_hl = build_base(base_src, opts.base, base_cache, env, base_git)
+        with ExitStack() as stack:
+            base_git = Path(opts.base_git) if opts.base_git else None
+            if opts.base_src:
+                base_src = Path(opts.base_src)
+                if base_git is None:
+                    stack.enter_context(worktree.locked(worktree.common_dir() / worktree.LOCK))
+            else:
+                opts.base = worktree.git("merge-base", "HEAD", opts.base)
+                base_src = stack.enter_context(worktree.checkout(opts.base))
+            print(f"base: {opts.base}", flush=True)
+            # CI caches by base revision and build environment. Local runs let Cargo check what to reuse.
+            base_cache = opts.base_cache or workdir / "base-hl"
+            base_hl = build_base(base_src, opts.base, base_cache, env, base_git)
     if opts.hl:
         return base_hl, opts.hl
     target = worktree.head_target_dir()

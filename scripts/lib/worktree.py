@@ -130,8 +130,9 @@ def expire(registered: list[Path], keep: Path) -> None:
             remove(path)
 
 
-def checkout(sha: str) -> Path:
-    """Return the worktree of the commit sha, with any local changes in it discarded."""
+@contextmanager
+def checkout(sha: str) -> Iterator[Path]:
+    """Prepare a clean base worktree and hold the clone lock while the caller uses it."""
     common = common_dir()
     path = home() / ".worktrees" / f"{PREFIX}{sha[:12]}"
     with locked(common / LOCK):
@@ -153,7 +154,7 @@ def checkout(sha: str) -> Path:
             git("worktree", "add", "-q", "--detach", str(path), sha)
         used(path).touch()
         expire(registered, path)
-    return path
+        yield path
 
 
 def changed(git_dir: Path, last: str | None, sha: str) -> list[str]:
@@ -172,36 +173,35 @@ def changed(git_dir: Path, last: str | None, sha: str) -> list[str]:
     return fields(subprocess.run(tree, check=True, capture_output=True, **UTF8, env=env()).stdout)
 
 
-def build[T](  # noqa: PLR0913 # perf-gate passes the directories of its container in place of those of this clone.
+def build[T](
     src: Path,
     sha: str,
     build_base: Callable[[Path, Path], T],
     *,
     target: Path | None = None,
     git_dir: Path | None = None,
-    lock: Path | None = None,
 ) -> T:
-    """Run build_base(src, target) for the worktree src of the commit sha under the lock and return its result.
+    """Run build_base(src, target) for the worktree src of the commit sha and return its result.
 
     Cargo checks the source files of a workspace crate by modification time only, relative to the package root. A base
     worktree whose files are older than the artifacts built from another one would silently reuse those artifacts, even
     where the content differs. So before a build of another revision, the files that differ from the revision built
     last are touched, and cargo rebuilds only the crates whose source changed and the crates that depend on them.
 
-    The target directory, the git directory to compare the revisions in and the lock default to those of this clone.
+    The caller must hold the locks that protect the source worktree and target directory. The target and Git
+    directories default to those of this clone.
     """
     target = target or target_dir()
     git_dir = git_dir or common_dir()
-    with locked(lock or git_dir / LOCK):
-        stamp = target / BUILT
-        last = stamp.read_text(encoding="utf-8").strip() if stamp.exists() else None
-        if last != sha:
-            if last or target.exists():
-                for name in changed(git_dir, last, sha):
-                    if (src / name).is_file():
-                        os.utime(src / name)
-            # Until the build completes, the target directory holds crates of both revisions.
-            stamp.unlink(missing_ok=True)
-        result = build_base(src, target)
-        stamp.write_text(sha, encoding="utf-8")
-        return result
+    stamp = target / BUILT
+    last = stamp.read_text(encoding="utf-8").strip() if stamp.exists() else None
+    if last != sha:
+        if last or target.exists():
+            for name in changed(git_dir, last, sha):
+                if (src / name).is_file():
+                    os.utime(src / name)
+        # Until the build completes, the target directory holds crates of both revisions.
+        stamp.unlink(missing_ok=True)
+    result = build_base(src, target)
+    stamp.write_text(sha, encoding="utf-8")
+    return result

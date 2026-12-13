@@ -13,7 +13,8 @@ import runpy
 import subprocess
 import sys
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from functools import partial
 from pathlib import Path
 from typing import Any
 from unittest.mock import Mock, patch
@@ -176,7 +177,7 @@ def check_performance_report(root: Path) -> None:
     """Exercise the actual comparator at and above the threshold, with and without acceptance."""
     script = runpy.run_path(str(SCRIPT.with_name("perf-gate.py")))
     check_performance_docker(script["builds"], root)
-    check_performance_docker_base(script["main"], root)
+    check_performance_docker_base(script, root)
     check_performance_options(script["main"])
     check_performance_supplied_base(script["builds"], root)
     counts = script["Counts"]
@@ -291,28 +292,141 @@ def check_performance_docker(builds: Callable[[argparse.Namespace, Path], tuple[
             checkout.assert_not_called()
 
 
-def check_performance_docker_base(cli_main: Callable[[], None], root: Path) -> None:
-    """Pass the resolved fork point and its checkout to the Docker comparison."""
-    base = "1" * 40
-    base_src = root / "base-source"
-    argv = ["perf-gate.py", "--base=origin/stable"]
+def check_performance_docker_base(script: dict[str, Any], root: Path) -> None:
+    """Pass the fork point to Docker and hold the clone lock while Docker uses its checkout."""
+    repo = root / "docker-base"
+    repo.mkdir()
+    run_git(repo, "init", "-q", "-b", "base")
+    base = commit(repo, "base", "--allow-empty")
+    run_git(repo, "checkout", "-qb", "topic")
+    commit(repo, "topic", "--allow-empty")
+    run_git(repo, "checkout", "-q", "base")
+    commit(repo, "advance base past the fork", "--allow-empty")
+    run_git(repo, "checkout", "-q", "topic")
+    worktree = script["worktree"]
     with (
-        patch.object(sys, "argv", argv),
+        patch.object(worktree, "ROOT", repo),
+        patch.object(worktree, "env", isolated_env),
+        patch.object(worktree, "git", partial(worktree.git, cwd=repo)),
+        patch.object(worktree, "run", partial(worktree.run, cwd=repo)),
+    ):
+        check_docker_worktree_lock(script, base, interrupt=False)
+        check_docker_worktree_lock(script, base, interrupt=True)
+        check_base_build_lock(script, root, base, in_container=False)
+        check_base_build_lock(script, root, base, in_container=True)
+
+
+def require_lock_held(script: dict[str, Any], path: Path) -> None:
+    """Check exclusion on the lock file via an independent open file description."""
+    flock = script["worktree"].fcntl
+    with path.open("a", encoding="utf-8") as lock:
+        try:
+            flock.flock(lock, flock.LOCK_EX | flock.LOCK_NB)
+        except BlockingIOError:
+            return
+    msg = f"A concurrent comparison could acquire {path}"
+    raise AssertionError(msg)
+
+
+def require_cli_exit(cli_main: Callable[[], None], expected: type[KeyboardInterrupt] | int) -> None:
+    """Check that the CLI propagates cancellation or the container's exit status."""
+    outcome: type[KeyboardInterrupt] | str | int | None = None
+    try:
+        cli_main()
+    except KeyboardInterrupt:
+        outcome = KeyboardInterrupt
+    except SystemExit as error:
+        outcome = error.code
+    if outcome != expected:
+        msg = f"Expected the comparison to terminate with {expected!r}, got {outcome!r}"
+        raise AssertionError(msg)
+
+
+def check_docker_worktree_lock(script: dict[str, Any], base: str, *, interrupt: bool) -> None:
+    """Keep the checkout lock continuously through Docker use and cancellation cleanup."""
+    worktree = script["worktree"]
+    base_src = worktree.ROOT.resolve() / ".worktrees" / f"base-{base[:12]}"
+    lock_path = worktree.common_dir() / worktree.LOCK
+    real_lock = worktree.locked
+    events: list[str] = []
+
+    @contextlib.contextmanager
+    def trace_lock(path: Path) -> Iterator[None]:
+        try:
+            with real_lock(path):
+                events.append("acquire")
+                yield
+        finally:
+            events.append("release")
+
+    def run_docker(command: list[str], **_kwargs: bool) -> subprocess.CompletedProcess[str]:
+        require_lock_held(script, lock_path)
+        if command == ["docker", "container", "rm", "--force", "test-container"]:
+            events.append("remove Docker container")
+            return subprocess.CompletedProcess(command, 0)
+        if command[:2] != ["docker", "run"] or f"{base_src}:/base" not in command or f"--base={base}" not in command:
+            msg = f"Expected Docker to compare against the merge base, got {command!r}"
+            raise AssertionError(msg)
+        events.append("run Docker container")
+        if interrupt:
+            Path(command[command.index("--cidfile") + 1]).write_text("test-container", encoding="utf-8")
+            raise KeyboardInterrupt
+        return subprocess.CompletedProcess(command, 23)
+
+    with (
+        patch.object(sys, "argv", ["perf-gate.py", "--base=base"]),
         patch.object(sys, "platform", "darwin"),
         patch("shutil.which", side_effect=lambda name: name if name == "docker" else None),
-        patch("lib.worktree.git", return_value=base) as git,
-        patch("lib.worktree.checkout", return_value=base_src) as checkout,
-        patch("lib.worktree.common_dir", return_value=root / "git"),
-        patch("subprocess.run", return_value=subprocess.CompletedProcess([], 0)) as run,
-        contextlib.suppress(SystemExit),
+        patch.object(worktree, "locked", trace_lock),
+        patch.dict(script["in_docker"].__globals__, subprocess=Mock(run=run_docker)),
     ):
-        cli_main()
-    git.assert_called_once_with("merge-base", "HEAD", "origin/stable")
-    checkout.assert_called_once_with(base)
-    run.assert_called_once()
-    command = run.call_args.args[0]
-    if command[:2] != ["docker", "run"] or f"{base_src}:/base" not in command or f"--base={base}" not in command:
-        msg = f"Expected Docker to compare against the merge base, got {command!r}"
+        require_cli_exit(script["main"], KeyboardInterrupt if interrupt else 23)
+    expected = ["acquire", "run Docker container"]
+    if interrupt:
+        expected.append("remove Docker container")
+    expected.append("release")
+    if events != expected:
+        msg = f"Expected one continuous lock interval during Docker use, got {events!r}"
+        raise AssertionError(msg)
+    flock = worktree.fcntl
+    with lock_path.open(encoding="utf-8") as lock:
+        flock.flock(lock, flock.LOCK_EX | flock.LOCK_NB)
+
+
+def check_base_build_lock(script: dict[str, Any], root: Path, base: str, *, in_container: bool) -> None:
+    """Hold the applicable build lock until the private baseline executable is ready."""
+    worktree = script["worktree"]
+    git_dir = worktree.common_dir()
+    docker_target = root / "docker-target"
+    base_src = worktree.ROOT.resolve() / ".worktrees" / f"base-{base[:12]}"
+    lock_path = docker_target / "base.lock" if in_container else git_dir / worktree.LOCK
+
+    def build_base(src: Path, target: Path, _env: dict[str, str]) -> Path:
+        if src != base_src:
+            msg = f"Expected the base build to use {base_src}, got {src}"
+            raise AssertionError(msg)
+        require_lock_held(script, lock_path)
+        target.mkdir(parents=True, exist_ok=True)
+        executable = target / "hl"
+        executable.touch()
+        return executable
+
+    opts = argparse.Namespace(
+        base=base if in_container else "base",
+        base_src=base_src if in_container else None,
+        base_git=git_dir if in_container else None,
+        base_hl=None,
+        base_cache=None,
+        hl=root / "candidate",
+    )
+    build_root = root / ("container-build" if in_container else "native-build")
+    with (
+        patch("shutil.which", return_value="valgrind"),
+        patch.dict(script["builds"].__globals__, build=build_base, build_environment=dict, DOCKER_TARGET=docker_target),
+    ):
+        executable, _ = script["builds"](opts, build_root)
+    if not executable.is_file():
+        msg = f"Expected the comparison to keep the built executable at {executable}"
         raise AssertionError(msg)
 
 
