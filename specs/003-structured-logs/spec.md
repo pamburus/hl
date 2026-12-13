@@ -325,7 +325,7 @@ hide = ["exact field names to hide"]
 - These configuration properties specify how missing and unknown values are displayed (e.g., with placeholders or special indicators)
 
 **Timestamp Output Format Consistency:**
-- All timestamp values in output (both parsed and unrecognized string literals) are constrained to the width of the output time format
+- Parsed timestamps show every formatted field and literal. If the result exceeds the usual timestamp column width, the column expands for that record. Continuation lines use the rendered timestamp column width in terminal cells.
 - The `--time-format` option determines:
   - The format of parsed timestamps in the output
   - The display width for unrecognized timestamp string literals
