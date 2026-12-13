@@ -456,7 +456,7 @@ jobs:
       - name: Test CI input selection
         if: ${{ !cancelled() && steps.uv.outcome == 'success' && steps.inputs.outputs.changed-inputs-test != 'false' }}
         timeout-minutes: 2
-        run: scripts/test-ci-inputs.py
+        run: scripts/test-ci-inputs.py --performance-shell
 
       - name: Test release asset verification
         if: ${{ !cancelled() && steps.uv.outcome == 'success' && steps.inputs.outputs.changed-release-assets-test != 'false' }}
