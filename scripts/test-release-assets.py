@@ -10,6 +10,7 @@ import gzip
 import hashlib
 import io
 import json
+import re
 import runpy
 import subprocess
 import sys
@@ -189,8 +190,8 @@ def release_response(assets: list[dict[str, Any]], *, draft: bool) -> str:
     return json.dumps({"tag_name": TAG, "body": MARKER, "draft": draft, "assets": assets})
 
 
-def test_tag_step(root: Path, shell: str) -> None:
-    """Run the tag step against a bare remote, including an externally moved tag."""
+def release_repository(root: Path) -> tuple[Path, str, str]:
+    """Create a prepared release with a bare origin."""
     repository = root / "repo"
     repository.mkdir()
     origin = root / "origin.git"
@@ -205,9 +206,90 @@ def test_tag_step(root: Path, shell: str) -> None:
     run_git(repository, "commit", "-m", "Base")
     base = run_git(repository, "rev-parse", "HEAD").strip()
     run_git(repository, "push", "origin", "HEAD:refs/heads/stable")
-    run_git(repository, "commit", "--allow-empty", "-m", "Prepare")
+    run_git(repository, "commit", "--allow-empty", "-m", f"chore(release): bump version to {VERSION}")
     prepared = run_git(repository, "rev-parse", "HEAD").strip()
+    return repository, base, prepared
 
+
+def test_recover_preparation(root: Path, recover: str, subject: str) -> None:
+    """Find the same prepared revision on a full rerun and refuse a conflicting tag."""
+    repository, base, prepared = release_repository(root)
+    branch = "release-prep-123-1"
+    recovery_output = root / "recovery-output"
+    recovery_env = isolated_env() | {
+        "PREPARATION_SUBJECT": subject,
+        "GITHUB_RUN_ID": "123",
+        "GITHUB_SHA": base,
+        "GITHUB_OUTPUT": str(recovery_output),
+    }
+    recovery_command = ["bash", "-euo", "pipefail", "-c", recover]
+    subprocess.run(recovery_command, cwd=repository, env=recovery_env, check=True, capture_output=True)
+    expect(recovery_output.read_text(encoding="utf-8"), f"branch={branch}\n")
+    run_git(repository, "push", "origin", f"HEAD:refs/heads/{branch}")
+    recovery_output.unlink()
+    subprocess.run(recovery_command, cwd=repository, env=recovery_env, check=True, capture_output=True)
+    preparation = f"branch={branch}\nsha={prepared}\nversion={VERSION}\n"
+    expect(recovery_output.read_text(encoding="utf-8"), preparation)
+
+    run_git(repository, "commit", "--allow-empty", "-m", "Record release hashes")
+    run_git(repository, "tag", TAG)
+    recovery_output.unlink()
+    subprocess.run(recovery_command, cwd=repository, env=recovery_env, check=True, capture_output=True)
+    expect(recovery_output.read_text(encoding="utf-8"), f"{preparation}tagged=true\n")
+
+    run_git(repository, "tag", "-f", TAG, prepared)
+    conflict = subprocess.run(
+        recovery_command,
+        cwd=repository,
+        env=recovery_env,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    expect(conflict.returncode, 1)
+    expect(conflict.stdout.strip(), f"::error::Existing tag {TAG} does not match this release")
+
+
+def test_regenerated_preparation(root: Path, available: str, verify: str) -> None:
+    """Recognize live notes and reject a rebuilt preparation that changes the tree."""
+    repository, base, _ = release_repository(root)
+    hashes = repository / "nix/binary-hashes.nix"
+    prepared_contents = "{ version = {}; }\n"
+    hashes.write_text(prepared_contents, encoding="utf-8")
+    run_git(repository, "commit", "--amend", "--no-edit", "-a")
+    prepared = run_git(repository, "rev-parse", "HEAD").strip()
+    run_git(repository, "checkout", "--detach", base)
+    env = isolated_env() | {
+        "GITHUB_OUTPUT": str(root / "notes-output"),
+        "GITHUB_REPOSITORY": REPOSITORY,
+        "GITHUB_RUN_ID": "123",
+        "PREPARED_SHA": prepared,
+    }
+    output = root / "notes-output"
+    stubs = 'gh() { printf "%s\\n" "$TEST_ARTIFACTS"; }\n'
+    notes = {"name": "release-notes", "expired": False}
+    for artifacts, expected in (([notes], "true"), ([dict(notes, expired=True)], "false"), ([], "false")):
+        output.unlink(missing_ok=True)
+        subprocess.run(
+            ["bash", "-euo", "pipefail", "-c", stubs + available],
+            env=env | {"TEST_ARTIFACTS": json.dumps([{"artifacts": artifacts}])},
+            check=True,
+            capture_output=True,
+        )
+        expect(output.read_text(encoding="utf-8"), f"available={expected}\n")
+    command = ["bash", "-euo", "pipefail", "-c", verify]
+    hashes.write_text(prepared_contents, encoding="utf-8")
+    subprocess.run(command, cwd=repository, env=env, check=True, capture_output=True)
+    hashes.write_text("# Unexpected change\n", encoding="utf-8")
+    result = subprocess.run(command, cwd=repository, env=env, check=False, capture_output=True, text=True)
+    expect(result.returncode, 1)
+    expect("Regenerated preparation differs" in result.stdout, expected=True)
+
+
+def test_tag_step(root: Path, shell: str) -> None:
+    """Run the tag step against a bare remote, including an externally moved tag."""
+    repository, base, prepared = release_repository(root)
+    hashes = repository / "nix/binary-hashes.nix"
     output = root / "tag-output"
     env = isolated_env() | {"GITHUB_OUTPUT": str(output), "RELEASE_TAG": TAG, "TARGET_BRANCH": "stable"}
     command = ["bash", "-euo", "pipefail", "-c", shell]
@@ -215,7 +297,6 @@ def test_tag_step(root: Path, shell: str) -> None:
     subprocess.run(command, cwd=repository, env=env, check=True, capture_output=True)
     tagged = run_git(repository, "rev-parse", TAG).strip()
     expect(output.read_text(encoding="utf-8"), f"sha={tagged}\n")
-
     run_git(repository, "checkout", "--detach", prepared)
     hashes.write_text("{ version = {}; }\n", encoding="utf-8")
     run_git(repository, "push", "--force", "origin", f"{prepared}:refs/tags/{TAG}")
@@ -280,6 +361,157 @@ def test_release_identity(root: Path, shell: str) -> None:
             expect(output.exists(), expected=False)
 
 
+def test_draft_creation(root: Path, shell: str) -> None:
+    """Start a fresh release only with an existing tag, then select its release ID."""
+    notes = root / "release-notes"
+    notes.mkdir()
+    (notes / "RELEASE_NOTES.md").write_text("Release notes\n", encoding="utf-8")
+    output = root / "create-draft-output"
+    stubs = r"""
+    gh() {
+        if [[ "$1 $2" == "api --paginate" ]]; then
+            if [[ -e "$RUNNER_TEMP/created" ]]; then
+                printf "%s\n" "$TEST_RELEASES"
+            else
+                echo '[[]]'
+            fi
+        elif [[ "$1 $2 $3" == "release create $RELEASE_TAG" &&
+                " $* " == *" --verify-tag --draft --latest=false "* &&
+                " $* " == *" --target $TAG_SHA "* ]]; then
+            grep -Fx "<!-- hl-release-commit: $TAG_SHA -->" "$RUNNER_TEMP/release-body.md" &&
+            grep -Fx "<!-- hl-release-run: $GITHUB_RUN_ID $PREPARED_SHA -->" "$RUNNER_TEMP/release-body.md" &&
+            touch "$RUNNER_TEMP/created"
+        else
+            return 99
+        fi
+    }
+    """
+    release = {"id": RELEASE_ID, "tag_name": TAG, "body": MARKER, "draft": True}
+    env = isolated_env() | {
+        "GITHUB_OUTPUT": str(output),
+        "GITHUB_REPOSITORY": REPOSITORY,
+        "RELEASE_TAG": TAG,
+        "TAG_SHA": COMMIT,
+        "RUNNER_TEMP": str(root),
+        "GITHUB_RUN_ID": "123",
+        "PREPARED_SHA": "b" * 40,
+        "TEST_RELEASES": json.dumps([[release]]),
+    }
+    command = ["bash", "-euo", "pipefail", "-c", stubs + shell]
+    subprocess.run(command, env=env, check=True, capture_output=True, text=True)
+    expect(output.read_text(encoding="utf-8"), f"id={RELEASE_ID}\n")
+
+
+def test_retry_history(root: Path, shell: str) -> None:
+    """Recognize prior dispatch, finalization and cleanup across job history pages."""
+    output = root / "history-output"
+    command = [
+        "bash",
+        "-euo",
+        "pipefail",
+        "-c",
+        'gh() { [[ "$2 $3" == "--paginate --slurp" ]] && printf "%s\\n" "$TEST_PAGES"; }\n' + shell,
+    ]
+    dispatch = {"name": "Trigger publish workflow to distribute release", "conclusion": "success"}
+    finalized = {"name": "Finalize", "conclusion": "success", "run_attempt": 1, "steps": [dispatch]}
+    cleanup = {"name": "Clean Up", "conclusion": "success", "run_attempt": 2}
+    for jobs, expected in (
+        ([dict(finalized, run_attempt=3), dict(cleanup, conclusion="failure")], ("false", "false", "false")),
+        ([dict(finalized, conclusion="failure")], ("false", "false", "true")),
+        ([finalized, cleanup], ("true", "true", "true")),
+    ):
+        output.unlink(missing_ok=True)
+        env = isolated_env() | {
+            "GITHUB_OUTPUT": str(output),
+            "GITHUB_REPOSITORY": REPOSITORY,
+            "GITHUB_RUN_ATTEMPT": "3",
+            "GITHUB_RUN_ID": "123",
+            "TEST_PAGES": json.dumps([{"jobs": []}, {"jobs": jobs}]),
+        }
+        subprocess.run(command, env=env, check=True, capture_output=True, text=True)
+        fields = ("finalized", "cleaned", "dispatched")
+        expect(
+            output.read_text(encoding="utf-8").splitlines(), [f"{k}={v}" for k, v in zip(fields, expected, strict=True)]
+        )
+
+
+def test_stale_cleanup(root: Path, shell: str, subject: str) -> None:
+    """Delete only an abandoned preparation and its own empty, untagged draft."""
+    repository, base, prepared = release_repository(root)
+    branch = "release-prep-321-1"
+    ref = f"refs/heads/{branch}"
+    events = root / "cleanup-events"
+    stubs = r"""
+    date() { echo 2026-11-01T00:00:00Z; }
+    gh() {
+        case "$*" in
+            "api repos/$GITHUB_REPOSITORY/actions/runs/321") echo "$TEST_RUN" ;;
+            "api --paginate --slurp repos/$GITHUB_REPOSITORY/actions/runs/321/artifacts?per_page=100")
+                printf '[{"artifacts":[{"expired":%s}]}]\n' "$TEST_EXPIRED"
+                ;;
+            "api --paginate --slurp repos/$GITHUB_REPOSITORY/releases?per_page=100") echo "$TEST_DRAFTS" ;;
+            "api repos/$GITHUB_REPOSITORY/releases/123") echo "$TEST_CURRENT_DRAFT" ;;
+            "api --method DELETE repos/$GITHUB_REPOSITORY/releases/123") echo 123 >> "$EVENTS" ;;
+            *) return 99 ;;
+        esac
+    }
+    """
+    draft = {
+        "id": RELEASE_ID,
+        "tag_name": TAG,
+        "draft": True,
+        "target_commitish": COMMIT,
+        "assets": [],
+        "body": f"{MARKER}\n<!-- hl-release-run: 321 {prepared} -->",
+    }
+    unrelated = [
+        dict(draft, id=456, body=MARKER),
+        dict(draft, id=789, body="Legacy release notes", target_commitish="master"),
+    ]
+    run = {
+        "path": ".github/workflows/release.yml",
+        "event": "workflow_dispatch",
+        "head_sha": base,
+        "updated_at": "2026-10-01T00:00:00Z",
+        "status": "completed",
+    }
+    for fields, expired, tagged, current, removed in (
+        ({}, True, False, {}, True),
+        ({}, False, False, {}, False),
+        ({}, True, True, {}, False),
+        ({}, True, False, {"assets": [{"name": "hl.tar.gz"}]}, False),
+        ({}, True, False, {"draft": False}, False),
+        ({}, True, False, {"target_commitish": "master"}, False),
+        ({}, True, False, {"body": MARKER}, False),
+        ({"status": "in_progress"}, True, False, {}, False),
+        ({"updated_at": "2026-11-30T00:00:00Z"}, True, False, {}, False),
+        ({"head_sha": COMMIT}, True, False, {}, False),
+    ):
+        run_git(repository, "push", "origin", f"HEAD:{ref}")
+        if tagged:
+            run_git(repository, "push", "origin", f"HEAD:refs/tags/{TAG}")
+        events.unlink(missing_ok=True)
+        env = isolated_env() | {
+            "EVENTS": str(events),
+            "GITHUB_REPOSITORY": REPOSITORY,
+            "GITHUB_RUN_ID": "123",
+            "PREPARATION_SUBJECT": subject,
+            "TEST_RUN": json.dumps(run | fields),
+            "TEST_EXPIRED": json.dumps(expired),
+            "TEST_DRAFTS": json.dumps([[draft, *unrelated]]),
+            "TEST_CURRENT_DRAFT": json.dumps(draft | current),
+        }
+        subprocess.run(
+            ["bash", "-euo", "pipefail", "-c", stubs + shell], cwd=repository, env=env, check=True, capture_output=True
+        )
+        expect(run_git(repository, "ls-remote", "origin", ref).strip(), "" if removed else f"{prepared}\t{ref}")
+        expect(events.exists(), removed)
+        if removed:
+            expect(events.read_text(encoding="utf-8"), f"{RELEASE_ID}\n")
+        if tagged:
+            run_git(repository, "push", "origin", "--delete", f"refs/tags/{TAG}")
+
+
 def test_publication(root: Path, shell: str) -> None:
     """Keep release branches and Latest behind their respective gates."""
     events = root / "release-events"
@@ -311,6 +543,7 @@ def test_publication(root: Path, shell: str) -> None:
                 case "$3" in
                     v*) return 1 ;;
                     origin/stable) return "$STABLE_DIVERGED" ;;
+                    refs/tags/latest) return "${OLDER_RELEASE:-0}" ;;
                 esac
                 ;;
             "push --dry-run") echo dry-run >> "$EVENTS" ;;
@@ -378,6 +611,24 @@ def test_publication(root: Path, shell: str) -> None:
     retry.check_returncode()
     expect(events.read_text(encoding="utf-8").splitlines(), ["dry-run", "push", "latest-refs", "promote"])
 
+    events.unlink()
+    subprocess.run(
+        command,
+        env=env
+        | {
+            "TARGET_BRANCH": "release/0.36",
+            "RELEASE": json.dumps(release),
+            "PUBLIC": "false",
+            "PUBLISH_STATUS": "0",
+            "PUSH_STATUS": "0",
+            "OLDER_RELEASE": "1",
+        },
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    expect(events.read_text(encoding="utf-8").splitlines(), ["dry-run", "publish", "push"])
+
     for draft in (True, False):
         events.unlink(missing_ok=True)
         result = subprocess.run(
@@ -398,10 +649,113 @@ def test_publication(root: Path, shell: str) -> None:
         expect(events.exists(), expected=False)
 
 
+def retry_gate(condition: str, context: dict[str, Any]) -> bool:
+    """Evaluate the workflow's comparisons and boolean operators using jq."""
+    expression = (
+        condition.replace("&&", "and")
+        .replace("||", "or")
+        .replace("!cancelled()", "(.cancelled | not)")
+        .replace("'", '"')
+    )
+    expression = re.sub(
+        r"\b(?:github|needs|steps)(?:\.[\w-]+)+",
+        lambda match: "." + "".join(f"[{json.dumps(key)}]" for key in match[0].split(".")),
+        expression,
+    )
+    result = subprocess.run(
+        ["jq", expression],
+        input=json.dumps(context),
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return json.loads(result.stdout) is True
+
+
+def test_retry_routing(jobs: dict[str, Any]) -> None:
+    """Route reruns according to the tagged, finalized, dispatched and cleaned outcomes."""
+    for tagged, finalized, cleaned, build_result, cancelled, expected in (
+        (False, False, False, "success", False, (True, True, True)),
+        (True, False, False, "skipped", False, (False, True, True)),
+        (False, False, False, "failure", False, (True, False, False)),
+        (False, True, False, "skipped", False, (False, False, True)),
+        (False, True, True, "skipped", False, (False, False, False)),
+        (True, False, False, "skipped", True, (False, False, False)),
+    ):
+        context = {
+            "cancelled": cancelled,
+            "needs": {
+                "prepare-release": {
+                    "result": "success",
+                    "outputs": {
+                        name: json.dumps(value)
+                        for name, value in (("tagged", tagged), ("finalized", finalized), ("cleaned", cleaned))
+                    },
+                },
+                "build": {"result": build_result},
+                "finalize-release": {"result": "success" if expected[1] else "skipped"},
+            },
+        }
+        expect(
+            tuple(retry_gate(jobs[name]["if"], context) for name in ("build", "finalize-release", "cleanup")), expected
+        )
+    prepare_history = next(step for step in jobs["prepare-release"]["steps"] if step.get("id") == "history")
+    finalize_history = next(step for step in jobs["finalize-release"]["steps"] if step.get("id") == "history")
+    expect(prepare_history, finalize_history)
+    finalization = jobs["finalize-release"]["steps"][1:]
+    for prior_finalized, dispatched in (("false", "false"), ("false", "true"), ("true", "true")):
+        context = {
+            "github": {"ref_name": "develop"},
+            "steps": {"history": {"outputs": {"finalized": prior_finalized, "dispatched": dispatched}}},
+        }
+        expect(
+            [retry_gate(step["if"], context) for step in finalization],
+            [prior_finalized == "false"] * (len(finalization) - 1)
+            + [prior_finalized == "false" and dispatched == "false"],
+        )
+
+
+def test_notes_routing(steps: list[dict[str, Any]]) -> None:
+    """Regenerate missing notes on an untagged retry without rewriting the branch."""
+    gates = {step["name"]: step.get("if", "") for step in steps}
+    names = (
+        "Check for the staged release notes",
+        "Prepare release",
+        "Check regenerated preparation",
+        "Stage release notes",
+        "Commit version update",
+    )
+    order = [list(gates).index(name) for name in names]
+    expect(order, sorted(order))
+    for sha, tagged, available, expected in (
+        ("", "", "", (False, True, False, True, True)),
+        (COMMIT, "", "true", (True, False, False, False, False)),
+        (COMMIT, "", "false", (True, True, True, True, False)),
+        (COMMIT, "true", "", (False, False, False, False, False)),
+    ):
+        context = {
+            "steps": {
+                "history": {"outputs": {"finalized": ""}},
+                "recover": {"outputs": {"sha": sha, "tagged": tagged}},
+                "notes": {"outputs": {"available": available}},
+                "prepare": {"outcome": "success" if expected[1] else "skipped"},
+            },
+        }
+        expect(tuple(retry_gate(gates[name], context) for name in names), expected)
+
+
 def test_workflow(root: Path) -> None:
     """Keep both release gates ahead of their respective remote writes."""
     workflow = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8"))
-    steps = workflow["jobs"]["finalize-release"]["steps"]
+    jobs = workflow["jobs"]
+    preparation = jobs["prepare-release"]
+    subject = preparation["env"]["PREPARATION_SUBJECT"]
+    test_retry_routing(jobs)
+    test_notes_routing(preparation["steps"])
+    steps = jobs["finalize-release"]["steps"]
+    stage_notes = next(step for step in preparation["steps"] if step["name"] == "Stage release notes")
+    download_notes = next(step for step in steps if step["name"] == "Download staged release notes")
+    expect(stage_notes["with"]["name"], download_notes["with"]["name"])
     names = [step["name"] for step in steps]
     gates = [
         "Verify staged assets and generate Nix binary hashes",
@@ -412,8 +766,22 @@ def test_workflow(root: Path) -> None:
     ]
     indices = [names.index(gate) for gate in gates]
     expect(indices, sorted(indices))
+    prepare = {step["id"]: step["run"] for step in preparation["steps"] if "run" in step and "id" in step}
+    recovery_root = root / "recover"
+    recovery_root.mkdir()
+    test_recover_preparation(recovery_root, prepare["recover"], subject)
+    regenerated_root = root / "regenerated"
+    regenerated_root.mkdir()
+    verify = next(step["run"] for step in preparation["steps"] if step["name"] == "Check regenerated preparation")
+    test_regenerated_preparation(regenerated_root, prepare["notes"], verify)
     test_tag_step(root, steps[indices[1]]["run"])
     test_release_identity(root, steps[indices[2]]["run"])
+    test_draft_creation(root, steps[indices[2]]["run"])
+    test_retry_history(root, prepare["history"])
+    cleanup_root = root / "cleanup"
+    cleanup_root.mkdir()
+    cleanup = next(step["run"] for step in preparation["steps"] if step["name"] == "Remove stale release preparation")
+    test_stale_cleanup(cleanup_root, cleanup, subject)
     test_publication(root, steps[indices[4]]["run"])
 
 
