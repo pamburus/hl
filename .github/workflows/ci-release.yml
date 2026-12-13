@@ -1,0 +1,50 @@
+name: Release Rehearsal
+
+on:
+  pull_request:
+    branches: [master, develop, stable, release/**]
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    name: Prepare release
+    runs-on: ubuntu-24.04
+    outputs:
+      release: v${{ steps.prepare.outputs.version }}
+      patch: ${{ steps.patch.outputs.patch }}
+
+    steps:
+      - name: Checkout candidate merge
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Prepare release
+        id: prepare
+        uses: ./.github/actions/prepare-release
+        with:
+          release-type: patch
+          # A CI-only change just after a release can have no release notes.
+          require-notes: "false"
+
+      - name: Pass the prepared files to the release matrix
+        id: patch
+        shell: bash
+        run: |
+          set -euo pipefail
+          patch=$(git diff --binary HEAD | base64 -w 0)
+          echo "patch=${patch:?}" >> "${GITHUB_OUTPUT}"
+
+  rehearse:
+    name: Rehearse
+    needs: prepare
+    permissions:
+      contents: read
+    uses: ./.github/workflows/build.yml
+    with:
+      release: ${{ needs.prepare.outputs.release }}
+      rehearsal: true
+      prepared-patch: ${{ needs.prepare.outputs.patch }}
