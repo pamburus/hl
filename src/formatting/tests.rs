@@ -182,6 +182,145 @@ fn test_variable_width_timestamp_expansion(
     );
 }
 
+#[rstest]
+#[case::utc_before_epoch("UTC", "1938-04-24T22:13:20Z", "-1000000000 20")]
+#[case::offset_before_epoch("Etc/GMT-1", "1938-04-24T22:13:20Z", "-1000000000 20")]
+#[case::utc_after_epoch("UTC", "2286-11-20T17:46:40Z", "10000000000 40")]
+#[case::offset_after_epoch("Etc/GMT-1", "2286-11-20T17:46:40Z", "10000000000 40")]
+#[case::utc_fraction_before_epoch("UTC", "1969-12-31T23:59:59.500Z", "        -1 59")]
+#[case::offset_fraction_before_epoch("America/New_York", "1969-12-31T23:59:59.500Z", "        -1 59")]
+fn test_record_format_preserves_all_unix_seconds_digits(
+    #[case] zone: &str,
+    #[case] timestamp: &str,
+    #[case] expected: &str,
+) {
+    let formatter = RecordFormatterBuilder::new()
+        .with_timestamp_formatter(DateTimeFormatter::new(
+            LinuxDateFormat::new("%s %S").compile(),
+            Tz::IANA(zone.parse().unwrap()),
+        ))
+        .build();
+    let record = Record {
+        ts: Some(Timestamp::new(timestamp)),
+        ..Default::default()
+    };
+    let output = formatter.format_to_string(&record);
+    assert_eq!(output.trim_end(), expected);
+    assert_eq!(output.len(), formatter.ts_width.bytes);
+}
+
+#[test]
+fn test_unix_seconds_at_supported_limits_fit_the_same_record_width() {
+    for (date_time, zone) in [
+        (DateTime::<Utc>::MIN_UTC, chrono_tz::UTC),
+        (DateTime::<Utc>::MIN_UTC, chrono_tz::America::New_York),
+        (DateTime::<Utc>::MAX_UTC, chrono_tz::UTC),
+        (DateTime::<Utc>::MAX_UTC, chrono_tz::Etc::GMTMinus1),
+    ] {
+        let formatter = RecordFormatterBuilder::new()
+            .with_timestamp_formatter(DateTimeFormatter::new(
+                LinuxDateFormat::new("%s %-d %-B %T").compile(),
+                Tz::IANA(zone),
+            ))
+            .build();
+        let seconds = date_time.timestamp().to_string();
+        let record = Record {
+            ts: Some(Timestamp::new(&seconds).with_unix_unit(Some(crate::app::UnixTimestampUnit::Seconds))),
+            ..Default::default()
+        };
+        let output = formatter.format_to_string(&record);
+        let local = date_time.with_timezone(&zone);
+        assert_eq!(output.trim_end(), format!("{seconds} {}", local.format("%-d %B %T")));
+        assert_eq!(output.len(), formatter.ts_width.bytes);
+    }
+}
+
+#[test]
+fn test_unix_seconds_column_accounts_for_variable_width_fields() {
+    let formatter = RecordFormatterBuilder::new()
+        .with_timestamp_formatter(DateTimeFormatter::new(
+            LinuxDateFormat::new("%s %Z %-d %-B %T").compile(),
+            Tz::IANA(chrono_tz::Europe::London),
+        ))
+        .build();
+
+    for (timestamp, expected) in [
+        ("1942-07-01T12:00:00Z", "-867931200 BDST 1 July 14:00:00"),
+        ("2024-09-28T00:00:00Z", "1727481600 BST 28 September 01:00:00"),
+    ] {
+        let record = Record {
+            ts: Some(Timestamp::new(timestamp)),
+            ..Default::default()
+        };
+        let output = formatter.format_to_string(&record);
+        assert_eq!(output.trim_end(), expected);
+        assert_eq!(output.len(), formatter.ts_width.bytes);
+    }
+}
+
+#[test]
+fn test_unix_seconds_keep_expanded_record_columns_aligned() {
+    let formatter = RecordFormatterBuilder::new()
+        .with_timestamp_formatter(DateTimeFormatter::new(
+            LinuxDateFormat::new("界 %s %1Z").compile(),
+            Tz::IANA(chrono_tz::Europe::London),
+        ))
+        .with_expansion(ExpansionMode::Always.into())
+        .build();
+    let record = Record {
+        ts: Some(Timestamp::new("2286-11-20T17:46:40Z")),
+        level: Some(Level::Info),
+        fields: RecordFields::from_slice(&[("data", RawObject::Json(json_raw_value(r#"{"n":1}"#)).into())]),
+        ..Default::default()
+    };
+    let output = formatter.format_to_string(&record);
+    let mut lines = output.lines();
+    let first = lines.next().unwrap();
+    let continuation = lines.next().unwrap();
+    assert!(first.starts_with("界 10000000000"));
+    assert_eq!(
+        first.split_once('|').unwrap().0.width(),
+        continuation.split_once('|').unwrap().0.width(),
+    );
+}
+
+#[rstest]
+#[case::wide_literal("%-s 界")]
+#[case::repeated_unix_seconds("%-s %-s")]
+#[case::zero_cell_literals(concat!("%s %-d", "A\u{200b}A\u{200b}A\u{200b}A\u{200b}", "A\u{200b}A\u{200b}A\u{200b}A\u{200b}"))]
+fn test_unix_seconds_keep_missing_timestamp_columns_aligned(#[case] format: &str) {
+    let formatter = RecordFormatterBuilder::new()
+        .with_timestamp_formatter(DateTimeFormatter::new(
+            LinuxDateFormat::new(format).compile(),
+            Tz::IANA(chrono_tz::UTC),
+        ))
+        .with_always_show_time(true)
+        .with_expansion(ExpansionMode::Always.into())
+        .build();
+    let earliest = DateTime::<Utc>::MIN_UTC.timestamp().to_string();
+    for ts in [
+        None,
+        Some(Timestamp::new("2024-02-29T00:15:06Z")),
+        Some(Timestamp::new(&earliest).with_unix_unit(Some(crate::app::UnixTimestampUnit::Seconds))),
+    ] {
+        let record = Record {
+            ts,
+            level: Some(Level::Info),
+            fields: RecordFields::from_slice(&[("data", RawObject::Json(json_raw_value(r#"{"n":1}"#)).into())]),
+            ..Default::default()
+        };
+        let output = formatter.format_to_string(&record);
+        assert!(output.contains('\n'), "{output}");
+        for line in output.lines() {
+            assert_eq!(
+                line.split_once('|').unwrap().0.width(),
+                formatter.ts_width_columns + 1,
+                "{output}"
+            );
+        }
+    }
+}
+
 #[test]
 fn test_timestamp_none() {
     let rec = Record {
