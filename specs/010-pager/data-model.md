@@ -38,6 +38,7 @@ impl PagerConfig {
 ```
 
 **Validation Rules**:
+
 - `candidates` may be empty (falls back to stdout)
 - `profiles` may be empty
 - Profile names in candidates are validated lazily at selection time
@@ -81,6 +82,7 @@ pub enum PagerCandidateKind {
 ```
 
 **Validation Rules**:
+
 - `kind` is flattened into the parent struct; only one of `env` or `profile` may be present
 - If both `env` and `profile` are specified, deserialization fails with a clear error
 - `if` is optional; when absent the candidate is always considered
@@ -88,6 +90,7 @@ pub enum PagerCandidateKind {
 - Empty strings are technically valid but will fail at runtime
 
 **Examples**:
+
 ```toml
 candidates = [
   # Structured form — profiles = true enables @profile references in HL_PAGER/HL_FOLLOW_PAGER
@@ -134,12 +137,14 @@ pub struct StructuredEnvReference {
 ```
 
 **Validation Rules**:
+
 - Simple form: string must not be empty (validated at runtime)
 - Structured form: all fields are optional
 - If structured form has all fields `None`, it's valid but will be skipped at runtime
 - Untagged enum: deserialization tries Simple first, then Structured
 
 **Resolution Logic**:
+
 - **Simple form**: Read env var, use for both view and follow modes (subject to follow-mode restrictions)
 - **Structured form**:
   - If `pager` is `None` or env var not set/empty: skip candidate
@@ -201,6 +206,7 @@ impl PagerProfile {
 ```
 
 **Validation Rules**:
+
 - `command` must not be empty for the profile to be usable
 - `command` must be a valid executable name or path
 - `env` keys must be valid environment variable names
@@ -252,6 +258,7 @@ pub struct ConditionalArgs {
 ```
 
 **Examples**:
+
 ```toml
 [[pager.profiles]]
 name = "less"
@@ -292,6 +299,7 @@ impl PagerRoleConfig {
 ```
 
 **Validation Rules**:
+
 - `enabled` defaults to `None` (treated as `false` for follow mode)
 - `args` may be empty
 
@@ -332,6 +340,7 @@ pub enum PagerOverride {
 ```
 
 **Resolution Logic**:
+
 - When `Value` contains a single element matching a profile name in config, use that profile
 - Otherwise, treat the entire `Value` as a direct command
 - `HL_PAGER=less` runs `less` command directly (with automatic `-R` flag added)
@@ -419,7 +428,7 @@ pub struct SystemExeChecker;
 
 ## Relationships
 
-```
+```text
 Settings
     │
     └── pager: PagerConfig
@@ -464,7 +473,7 @@ PagerSelector<E, C>
 
 ### Pager Selection Flow
 
-```
+```text
 ┌─────────────────┐
 │  Check CLI flag │
 │ (--paging=never)│
@@ -536,7 +545,7 @@ PagerSelector<E, C>
 
 ### Environment Variable Resolution
 
-```
+```text
 ┌─────────────────┐
 │ Get env var     │
 │ value           │
@@ -621,7 +630,7 @@ pub struct Settings {
 Located in `src/testing/assets/pagers/`:
 
 | File | Purpose |
-|------|---------|
+| ------ | --------- |
 | `basic.toml` | Basic configuration with one profile candidate |
 | `single-profile.toml` | Single profile for US1 deserialization tests |
 | `priority-list.toml` | Multiple profiles for US2 priority-based selection tests |

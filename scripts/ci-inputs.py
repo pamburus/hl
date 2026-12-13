@@ -52,6 +52,7 @@ CHECK_TESTS = {
         "scripts/lib/git.py",
         ".markdownlint*",
         ".gitignore",
+        "contrib/bin/setup.py",
     ),
     "nightly-test": ("build/ci/test-setup-nightly.sh", "contrib/bin/setup.py"),
     "release-assets-test": (

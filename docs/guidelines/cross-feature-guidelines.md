@@ -29,7 +29,7 @@ Cross-feature references are allowed but must be **intentional, minimal, and cle
 Use this table to decide how to handle cross-feature relationships:
 
 | Question | Guidance |
-|-----------|-----------|
+| ----------- | ----------- |
 | **Is the other feature required for this one to function?** | Describe the dependency explicitly and reference the other feature’s spec. |
 | **Is the other feature only loosely related or optional?** | Mention it briefly (if at all) and link out. Avoid defining behavior here. |
 | **Would understanding this spec require knowing details of the other feature?** | Link to the other spec; do not restate its logic. |
@@ -50,6 +50,7 @@ When referencing another feature, use a dedicated section near the end of your d
 ```
 
 This pattern:
+
 - Keeps references discoverable,
 - Makes dependencies explicit,
 - Prevents duplication or drift between specs.
@@ -59,6 +60,7 @@ This pattern:
 ## 5. When Cross-Feature Behavior *Belongs* Here
 
 You may define multi-feature logic inside a single spec **only if**:
+
 - The features are **conceptually inseparable** (e.g., “User Roles” and “Permissions”),
 - The spec represents a **shared subsystem** (e.g., unified search across modules),
 - The feature’s **primary value emerges from its interaction** with another.

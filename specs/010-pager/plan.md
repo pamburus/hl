@@ -24,7 +24,7 @@ Implement a configurable pager system that allows users to define named pager pr
 *GATE: Must pass before Phase 0 research. Re-check after Phase 1 design.*
 
 | Principle | Status | Notes |
-|-----------|--------|-------|
+| --- | --- | --- |
 | I. Performance First | ✅ Pass | Pager selection happens once at startup; PATH lookup is O(n) where n is PATH entries |
 | II. Composability & Modularity | ✅ Pass | New `pager` module with clear interfaces; `PagerConfig` separate from `Pager` execution |
 | III. User Experience & Intuitiveness | ✅ Pass | Sensible defaults; silent fallback; debug logging available |
@@ -174,7 +174,7 @@ schema/json/
 ### New Crates
 
 | Crate | Version | Purpose |
-|-------|---------|---------|
+| --- | --- | --- |
 | `which` | latest | PATH lookup for executable availability |
 
 ### Existing Crates (already in use)
@@ -187,7 +187,7 @@ schema/json/
 ## Risk Assessment
 
 | Risk | Likelihood | Impact | Mitigation |
-|------|------------|--------|------------|
+| --- | --- | --- | --- |
 | Breaking change: `HL_PAGER=""` behavior | Medium | Low | Document in CHANGELOG; behavior is more intuitive |
 | Performance: PATH lookup on every run | Low | Low | Single lookup per pager in priority list; early termination |
 | Complexity: Two precedence orders (view/follow) | Low | Medium | Clear separation in code; well-documented in spec |

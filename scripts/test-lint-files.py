@@ -11,11 +11,11 @@ index of the second, as a git hook can have it, and checks that the ignored file
 a repository with vendored spec-kit files, and checks that only the ones the repository maintains are in the list.
 """
 
-import json
 import os
+import shutil
+import subprocess
 import sys
 import tempfile
-from fnmatch import fnmatchcase
 from pathlib import Path
 
 from lib.git import env, isolated_env, own_files, run_git
@@ -48,19 +48,42 @@ def vendored() -> list[Path]:
         return own_files(root)
 
 
-def markdownlint_globs() -> list[str]:
-    """Return the globs of the files that markdownlint-cli2 lints, from its configuration, whose comments are lines."""
-    config = (ROOT / ".markdownlint-cli2.jsonc").read_text(encoding="utf-8")
-    globs: list[str] = json.loads(
-        "\n".join(line for line in config.splitlines() if not line.lstrip().startswith("//"))
-    )["globs"]
-    return globs
-
-
-def matches(name: str, glob: str) -> bool:
-    """Return whether a path matches a glob of markdownlint-cli2, in which `*` does not match `/`."""
-    parts, pattern = name.split("/"), glob.split("/")
-    return len(parts) == len(pattern) and all(fnmatchcase(part, p) for part, p in zip(parts, pattern, strict=True))
+def markdownlint() -> bool:
+    """Run the pinned Markdown linter on a worktree with tracked and untracked Markdown."""
+    with tempfile.TemporaryDirectory() as work:
+        root = Path(work)
+        config = ".markdownlint-cli2.mjs"
+        shutil.copyfile(ROOT / config, root / config)
+        linted = (".specify/memory/constitution.md", "docs/nested/with spaces.md")
+        excluded = (
+            ".specify/templates/plan.md",
+            ".agents/skills/speckit-plan/SKILL.md",
+            ".claude/skills/speckit-plan/SKILL.md",
+            ".github/agents/speckit.plan.agent.md",
+            ".github/prompts/speckit.plan.prompt.md",
+        )
+        untracked = "docs/draft.md"
+        deleted = "docs/deleted.md"
+        for name in (*linted, *excluded, untracked, deleted):
+            path = root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("# Example\n\n```\ntext\n```\n", encoding="utf-8")
+        run_git(root, "init", "-q")
+        run_git(root, "add", "-f", "--", *linted, *excluded, deleted)
+        (root / deleted).unlink()
+        result = subprocess.run(
+            [sys.executable, str(ROOT / "contrib/bin/setup.py"), "run", "markdownlint-cli2"],
+            cwd=root,
+            env=env(),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        errors = [line.split(":3 error MD040", 1)[0] for line in result.stderr.splitlines() if " error MD" in line]
+        if result.returncode != 1 or sorted(errors) != sorted(linted):
+            print(result.stdout, result.stderr, sep="", file=sys.stderr)
+            return False
+        return True
 
 
 def main() -> int:
@@ -70,13 +93,7 @@ def main() -> int:
         checked = [str(f) for f in files]
         print(f"❌ of the spec-kit files, the linters check {checked}, not {VENDORED[0]}", file=sys.stderr)
         return 1
-    globs = markdownlint_globs()
-    linted = [Path(n) for n in SPECKIT if n.endswith(".md") and any(matches(n, g) for g in globs)]
-    if linted != VENDORED:
-        print(
-            f"❌ of the spec-kit files, markdownlint checks {[str(f) for f in linted]}, not {VENDORED[0]}",
-            file=sys.stderr,
-        )
+    if not markdownlint():
         return 1
     print("✅ the linters and markdownlint check the vendored files that the repository maintains only")
     with tempfile.TemporaryDirectory() as work:
