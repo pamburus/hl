@@ -31,6 +31,7 @@ jobs:
 
     env:
       CARGO: cargo
+      CARGO_COMMAND: ${{ inputs.rehearsal && 'check' || 'build' }}
 
     strategy:
       fail-fast: ${{ !inputs.rehearsal }}
@@ -147,6 +148,7 @@ jobs:
         with:
           toolchain: stable
           rustflags: ""
+          cache-key: ${{ matrix.name }}-${{ env.CARGO_COMMAND }}
 
       - name: Install Cross
         if: matrix.cross
@@ -165,7 +167,6 @@ jobs:
       - name: Compile release profile
         shell: bash
         env:
-          CARGO_COMMAND: ${{ inputs.rehearsal && 'check' || 'build' }}
           HL_PENDING_SCHEMA_BASE: https://raw.githubusercontent.com/${{ github.repository }}/${{ inputs.release }}/schema/json/
         run: echo ${{ matrix.target }} | xargs -n 1 ${{ env.CARGO }} "$CARGO_COMMAND" --release --locked --verbose --target
 
