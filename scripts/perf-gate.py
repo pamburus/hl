@@ -9,10 +9,11 @@ Usage:
   perf-gate.py [--base REV] [--threshold RATIO] [--repeat N] [--report-only] [--input REGEX] [--mode REGEX]
   perf-gate.py --base-hl PATH --hl PATH [...]
 
-Without --hl, builds the working tree and the commit where it forked from the base revision (origin/stable by
-default) in release mode, the base in the worktree of that commit and the target directory of the bases, which the
-worktrees of the clone share (see lib/worktree.py). Each build runs on the same inputs in each mode under cachegrind,
-with one processing thread and an empty cache unless the mode sets otherwise, as many runs at a time as there are CPUs.
+Builds the working tree unless --hl supplies an executable. Builds the commit where HEAD forked from the base
+revision (origin/stable by default) unless --base-hl supplies an executable. The base build uses the worktree of
+that commit and the shared base target directory (see lib/worktree.py). Each build runs on the same inputs in each
+mode under cachegrind, with one processing thread and an empty cache unless the mode sets otherwise, as many runs at
+a time as there are CPUs.
 The counts repeat to within a fraction of a percent, so one run of each is enough by default.
 With more runs, the medians are compared.
 The check fails when the head exceeds the base by more than the threshold in any input and mode.
@@ -24,6 +25,7 @@ import argparse
 import gzip
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
@@ -43,6 +45,7 @@ from lib.cmd import SHOWN, UTF8, executable
 SAMPLES = ["kitchen-sink.log", "prometheus.log", "cafe.log"]
 # With the Python version that the script requires, so that it runs there without uv.
 IMAGE = "rust:1-trixie"
+RELEASE_HL = Path("release") / "hl"
 
 # Arguments of each mode, and how it takes the input:
 #   file: the input file
@@ -199,7 +202,7 @@ def build(src: Path, target: Path, env: dict[str, str]) -> Path:
     print(f"building {src}", flush=True)
     env = dict(env, CARGO_TARGET_DIR=str(target))
     subprocess.run(["cargo", "build", "--locked", "--release", "--bin=hl"], cwd=src, env=env, check=True)
-    return target / "release" / "hl"
+    return target / RELEASE_HL
 
 
 def build_base(src: Path, sha: str, hl: Path, env: dict[str, str], git_dir: Path | None) -> Path:
@@ -232,6 +235,7 @@ def in_docker(opts: argparse.Namespace, workdir: Path) -> int:
     """
     if opts.hl or opts.base_hl:
         sys.exit("Use --hl or --base-hl on Linux with Valgrind. Docker requires source builds.")
+    opts.base = worktree.git("merge-base", "HEAD", opts.base)
     base_src = worktree.checkout(opts.base)
     cmd = ["docker", "run", "--rm", "-v", f"{worktree.ROOT}:/src:ro", "-v", f"{base_src}:/base"]
     cmd += ["-v", f"{worktree.common_dir()}:/git:ro"]
@@ -333,8 +337,12 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--base-cache", type=Path, help=argparse.SUPPRESS)
     ap.add_argument("--base-src", help=argparse.SUPPRESS)
     ap.add_argument("--base-git", help=argparse.SUPPRESS)
-    ap.add_argument("--threshold", type=float, default=1.01, help="largest allowed ratio of head to base medians")
-    ap.add_argument("--repeat", type=int, default=1, help="runs of each input and mode on each build")
+    ap.add_argument(
+        "--threshold", type=float, default=1.01, help="largest allowed ratio of head to base medians (finite)"
+    )
+    ap.add_argument(
+        "--repeat", type=int, default=1, help="positive number of runs of each input and mode on each build"
+    )
     ap.add_argument("--size", type=int, default=2 << 20, help="size of each input in bytes")
     ap.add_argument("--input", default="", help="run only inputs whose name matches this regex")
     ap.add_argument("--mode", default="", help="run only modes whose name matches this regex")
@@ -342,6 +350,10 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--markdown", help="write the results as a markdown report to this file")
     ap.add_argument("--report-head", help=argparse.SUPPRESS)
     opts = ap.parse_args()
+    if not math.isfinite(opts.threshold):
+        ap.error("--threshold must be finite")
+    if opts.repeat < 1:
+        ap.error("--repeat must be positive")
     opts.formats = [name for name in FORMATS if re.search(opts.input, name)]
     opts.modes = [mode for mode in MODES if re.search(opts.mode, mode)]
     if not opts.formats or not opts.modes:
@@ -355,21 +367,23 @@ def builds(opts: argparse.Namespace, workdir: Path) -> tuple[Path, Path]:
         if not shutil.which("valgrind"):
             sys.exit("valgrind is not installed")
         return opts.base_hl, opts.hl
-    if not opts.base_src:
-        opts.base = worktree.git("merge-base", "HEAD", opts.base)
-        if not shutil.which("valgrind"):
-            if sys.platform != "linux" and shutil.which("docker"):
-                sys.exit(in_docker(opts, workdir))
-            sys.exit("valgrind is not installed")
-        base_src = worktree.checkout(opts.base)
-    else:
-        base_src = Path(opts.base_src)
-    print(f"base: {opts.base}", flush=True)
-    base_git = Path(opts.base_git) if opts.base_git else None
+    if not shutil.which("valgrind"):
+        if not opts.base_src and sys.platform != "linux" and shutil.which("docker"):
+            sys.exit(in_docker(opts, workdir))
+        sys.exit("valgrind is not installed")
     env = build_environment()
-    # CI supplies a cache entry keyed by base revision and build environment. Local runs let Cargo check what to reuse.
-    base_cache = opts.base_cache or workdir / "base-hl"
-    base_hl = opts.base_hl or build_base(base_src, opts.base, base_cache, env, base_git)
+    base_hl = opts.base_hl
+    if base_hl is None:
+        if opts.base_src:
+            base_src = Path(opts.base_src)
+        else:
+            opts.base = worktree.git("merge-base", "HEAD", opts.base)
+            base_src = worktree.checkout(opts.base)
+        print(f"base: {opts.base}", flush=True)
+        base_git = Path(opts.base_git) if opts.base_git else None
+        # CI caches by base revision and build environment. Local runs let Cargo check what to reuse.
+        base_cache = opts.base_cache or workdir / "base-hl"
+        base_hl = build_base(base_src, opts.base, base_cache, env, base_git)
     if opts.hl:
         return base_hl, opts.hl
     target = worktree.head_target_dir()
@@ -377,6 +391,10 @@ def builds(opts: argparse.Namespace, workdir: Path) -> tuple[Path, Path]:
     target.mkdir(parents=True, exist_ok=True)
     hl = workdir / "head-hl"
     with worktree.locked(target / "head.lock"):
+        output = target / RELEASE_HL
+        if opts.base_hl and output.exists() and output.samefile(base_hl):
+            # The supplied baseline can be the same file Cargo is about to rebuild.
+            base_hl = Path(shutil.copy2(base_hl, workdir / "base-hl"))
         shutil.copy2(build(worktree.ROOT, target, env), hl)
     return base_hl, hl
 
