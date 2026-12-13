@@ -49,6 +49,11 @@ CHECK_TESTS = {
         ".gitignore",
     ),
     "nightly-test": ("build/ci/test-setup-nightly.sh", "contrib/bin/setup.py"),
+    "release-assets-test": (
+        "scripts/*release-assets.py",
+        "nix/binary-assets.json",
+        *LINT_HELPERS,
+    ),
     "release-notes-test": ("scripts/test-release-notes*", "scripts/cliff-*.py", "scripts/lib/*", "cliff.toml"),
     "retarget-test": ("build/ci/*retarget-prs.sh",),
     "setup-test": ("scripts/test-setup-run.py", "scripts/lib/*", "contrib/bin/setup.py", "justfile", "Makefile"),
@@ -80,7 +85,7 @@ INPUTS = {
     ),
     "markdown": ("*.md", ".markdownlint*"),
     "msrv": (*RUST, "benches/bench/*"),
-    "nix": (*RUST, "benches/bench/*", "*.nix", "flake.lock", ".gitmodules", "extra"),
+    "nix": (*RUST, "benches/bench/*", "*.nix", "nix/binary-assets.json", "flake.lock", ".gitmodules", "extra"),
     "performance": (
         *RUST,
         ".build/*",

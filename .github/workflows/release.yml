@@ -14,6 +14,10 @@ on:
 
 permissions: {}
 
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 defaults:
   run:
     shell: bash -euxo pipefail {0}
@@ -28,7 +32,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.prepare.outputs.version }}
-      release-tag: ${{ steps.create-release.outputs.release-tag }}
+      prepared-sha: ${{ steps.commit.outputs.sha }}
       temp-branch: ${{ steps.create-temp-branch.outputs.branch }}
 
     steps:
@@ -70,7 +74,7 @@ jobs:
       - name: Create temporary branch
         id: create-temp-branch
         run: |
-          TEMP_BRANCH="release-prep-$(date +%s)"
+          TEMP_BRANCH="release-prep-${GITHUB_RUN_ID:?}-${GITHUB_RUN_ATTEMPT:?}"
           git checkout -b "${TEMP_BRANCH:?}"
           echo "branch=${TEMP_BRANCH:?}" >> "$GITHUB_OUTPUT"
 
@@ -80,28 +84,16 @@ jobs:
         with:
           release-type: ${{ inputs.release-type }}
 
-      - name: Create draft release
-        id: create-release
-        run: |
-          VERSION=${{ steps.prepare.outputs.version }}
-
-          # Check if version is a pre-release (contains hyphen)
-          if [[ "${VERSION}" == *-* ]]; then
-            PRERELEASE_FLAG="--prerelease"
-          else
-            PRERELEASE_FLAG=""
-          fi
-
-          gh release create "v${VERSION:?}" \
-            --title "v${VERSION:?}" \
-            --notes-file RELEASE_NOTES.md \
-            --draft \
-            ${PRERELEASE_FLAG}
-          echo "release-tag=v${VERSION:?}" >> "$GITHUB_OUTPUT"
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Stage release notes
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-notes
+          path: RELEASE_NOTES.md
+          if-no-files-found: error
+          overwrite: true
 
       - name: Commit version update
+        id: commit
         run: |
           git config --local user.name "missionis[bot]"
           git config --local user.email "234988995+missionis[bot]@users.noreply.github.com"
@@ -110,16 +102,17 @@ jobs:
           git add -u "*.schema.json" || true
           git commit -m "chore(release): bump version to ${{ steps.prepare.outputs.version }}"
           git push origin "refs/heads/${{ steps.create-temp-branch.outputs.branch }}"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
   build:
     name: Build
     needs: prepare-release
     uses: ./.github/workflows/build.yml
     with:
-      release: ${{ needs.prepare-release.outputs.release-tag }}
-      ref: ${{ needs.prepare-release.outputs.temp-branch }}
+      release: v${{ needs.prepare-release.outputs.version }}
+      ref: ${{ needs.prepare-release.outputs.prepared-sha }}
     permissions:
-      contents: write
+      contents: read
 
   finalize-release:
     name: Finalize
@@ -142,7 +135,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           token: ${{ steps.generate-token.outputs.token }}
-          ref: ${{ needs.prepare-release.outputs.temp-branch }}
+          ref: ${{ needs.prepare-release.outputs.prepared-sha }}
           fetch-depth: 0
 
       # For the version of develop after the release.
@@ -155,107 +148,185 @@ jobs:
       - name: Install Nix
         uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
 
-      - name: Generate Nix binary hashes file
-        run: |
-          VERSION=${{ needs.prepare-release.outputs.version }}
-          RELEASE_TAG=${{ needs.prepare-release.outputs.release-tag }}
+      - name: Setup uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
 
-          # Install nixfmt for pretty formatting
+      - name: Download staged release archives
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: release-binary-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/release-binaries
+
+      - name: Download staged release notes
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-notes
+          path: ${{ runner.temp }}/release-notes
+
+      - name: Verify staged assets and generate Nix binary hashes
+        run: |
+          HASHES=$(scripts/verify-release-assets.py stage "${VERSION:?}" \
+            "${RUNNER_TEMP:?}/release-binaries" "$RUNNER_TEMP/release-asset-digests.json")
           nix profile add nixpkgs#nixfmt
-
-          # Get filtered assets and convert hex hashes to SRI format
-          gh release view "${RELEASE_TAG:?}" --json assets --jq '.assets
-            | map(select(.name | test("^${{ github.event.repository.name }}-(linux-(x86_64|arm64)-musl|macos-(x86_64|arm64))\\.tar\\.gz$")))
-            | .[] | .name + ":" + (.digest | ltrimstr("sha256:"))' | \
-            while IFS=':' read -r name hex; do
-              echo "${name:?}:sha256-$(echo -n "${hex:?}" | xxd -r -p | base64)"
-            done > /tmp/assets-sri.txt
-
-          # Convert SRI hashes to JSON format
-          jq -R -s --arg version "${VERSION:?}" '
-            {($version): (
-              split("\n")
-              | map(select(length > 0) | split(":") | {key: .[0], value: .[1]})
-              | from_entries
-            )}' < /tmp/assets-sri.txt > /tmp/hashes.json
-
-          # Convert JSON to Nix and format
-          nix eval --impure --expr 'builtins.fromJSON (builtins.readFile "/tmp/hashes.json")' | \
-            nixfmt > nix/binary-hashes.nix
+          HASHES="$HASHES" nix eval --impure --expr 'builtins.fromJSON (builtins.getEnv "HASHES")' | \
+            nixfmt - > nix/binary-hashes.nix
         env:
-          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.prepare-release.outputs.version }}
 
-      - name: Commit hash updates and create final tag
+      - name: Push and verify the release tag
+        id: tag
         run: |
-          VERSION=${{ needs.prepare-release.outputs.version }}
-
           git config --local user.name "missionis[bot]"
           git config --local user.email "234988995+missionis[bot]@users.noreply.github.com"
-
           git add nix/binary-hashes.nix
-          git commit -m "build(nix): update binary hashes for v${VERSION:?}"
+          TREE=$(git write-tree)
 
-          # Push the commit to remote branch
-          git push origin "refs/heads/${{ needs.prepare-release.outputs.temp-branch }}"
+          TAG_REF="refs/tags/${RELEASE_TAG:?}"
+          if git show-ref --verify --quiet "$TAG_REF"; then
+            # A failed finalization can reuse only the same prepared commit and hashes.
+            TAG_SHA=$(git rev-parse "${TAG_REF}^{commit}")
+            if [[ "$(git rev-parse "${TAG_SHA}^")" != "$(git rev-parse HEAD)" ||
+                  "$(git rev-parse "${TAG_SHA}^{tree}")" != "$TREE" ]]; then
+              echo "::error::Existing tag $RELEASE_TAG does not match this release"
+              exit 1
+            fi
+            git restore --source=HEAD --staged --worktree nix/binary-hashes.nix
+          else
+            git fetch origin
+            if [[ "$TARGET_BRANCH" == "develop" ]] && ! git merge-base --is-ancestor origin/stable HEAD; then
+              echo "::error::stable has changes missing from this release; merge stable into develop and release again"
+              exit 1
+            fi
+            git commit -m "build(nix): update binary hashes for $RELEASE_TAG"
+            TAG_SHA=$(git rev-parse HEAD)
+            if ! git merge-tree --write-tree "origin/${TARGET_BRANCH:?}" "$TAG_SHA" >/dev/null; then
+              echo "::error::Release $RELEASE_TAG cannot be merged into $TARGET_BRANCH"
+              exit 1
+            fi
+            git tag "$RELEASE_TAG" "$TAG_SHA"
+            git push origin "$TAG_REF"
+          fi
 
-          # Create final tag pointing to commit with all changes
-          git tag "v${VERSION:?}"
+          REMOTE_TAG=$(git ls-remote --refs origin "$TAG_REF")
+          if [[ "$REMOTE_TAG" != "$TAG_SHA"$'\t'"$TAG_REF" ]]; then
+            echo "::error::Remote tag $RELEASE_TAG does not point to $TAG_SHA"
+            exit 1
+          fi
+          echo "sha=$TAG_SHA" >> "$GITHUB_OUTPUT"
+        env:
+          RELEASE_TAG: v${{ needs.prepare-release.outputs.version }}
+          TARGET_BRANCH: ${{ github.ref_name }}
 
-      - name: Merge into the target branch and publish release
+      - name: Find or create the release for the verified tag
+        id: draft
         run: |
-          VERSION=${{ needs.prepare-release.outputs.version }}
-          RELEASE_TAG=${{ needs.prepare-release.outputs.release-tag }}
-          TEMP_BRANCH=${{ needs.prepare-release.outputs.temp-branch }}
-          TARGET_BRANCH=${{ github.ref_name }}
+          MARKER="<!-- hl-release-commit: ${TAG_SHA:?} -->"
+          RELEASES=$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY:?}/releases?per_page=100")
+          RELEASE_ID=$(jq -r --arg tag "${RELEASE_TAG:?}" --arg marker "$MARKER" '
+            [flatten[] | select(.tag_name == $tag or (.body // "" | contains($marker)))]
+            | if length == 0 then empty
+              elif length != 1 then error("Multiple releases match " + $tag)
+              else .[0]
+              | if .tag_name != $tag or (.body // "" | contains($marker) | not)
+                then error("Release does not match the verified tag and commit")
+                else .id end
+              end' <<< "$RELEASES")
+          if [[ -z "$RELEASE_ID" ]]; then
+            PRERELEASE=false
+            if [[ "$RELEASE_TAG" == *-* ]]; then
+              PRERELEASE=true
+            fi
+            NOTES="${RUNNER_TEMP:?}/release-notes/RELEASE_NOTES.md"
+            BODY="$RUNNER_TEMP/release-body.md"
+            cat "$NOTES" > "$BODY"
+            printf '\n\n%s\n' "$MARKER" >> "$BODY"
+            RELEASE_ID=$(gh api --method POST "repos/$GITHUB_REPOSITORY/releases" \
+              -f tag_name="$RELEASE_TAG" -f target_commitish="$TAG_SHA" -f name="$RELEASE_TAG" \
+              -F "body=@$BODY" \
+              -F draft=true -F prerelease="$PRERELEASE" --jq .id)
+          fi
+          echo "id=${RELEASE_ID:?}" >> "$GITHUB_OUTPUT"
+        env:
+          RELEASE_TAG: v${{ needs.prepare-release.outputs.version }}
+          TAG_SHA: ${{ steps.tag.outputs.sha }}
+          GH_TOKEN: ${{ steps.generate-token.outputs.token }}
 
-          # Check if release is marked as pre-release and publish accordingly
-          IS_PRERELEASE=$(gh release view "${RELEASE_TAG:?}" --json isPrerelease --jq '.isPrerelease')
+      - name: Upload and verify the release archives
+        run: |
+          scripts/verify-release-assets.py sync "${GITHUB_REPOSITORY:?}" "${RELEASE_ID:?}" \
+            "${RELEASE_TAG:?}" "${TAG_SHA:?}" \
+            "${RUNNER_TEMP:?}/release-binaries" "$RUNNER_TEMP/release-asset-digests.json"
+        env:
+          RELEASE_ID: ${{ steps.draft.outputs.id }}
+          RELEASE_TAG: v${{ needs.prepare-release.outputs.version }}
+          TAG_SHA: ${{ steps.tag.outputs.sha }}
+          GH_TOKEN: ${{ steps.generate-token.outputs.token }}
 
-          # Merge the temporary branch into the target branch
+      - name: Publish release and advance release branches
+        run: |
+          RELEASE_TAG="v${VERSION:?}"
+
+          RELEASE_API="repos/${GITHUB_REPOSITORY:?}/releases/${RELEASE_ID:?}"
+          RELEASE=$(gh api "$RELEASE_API")
+          jq -e --arg tag "$RELEASE_TAG" --arg marker "<!-- hl-release-commit: ${TAG_SHA:?} -->" \
+            '.tag_name == $tag and (.body // "" | contains($marker))' <<< "$RELEASE" >/dev/null
+          IS_PRERELEASE=$(jq -r .prerelease <<< "$RELEASE")
+          IS_DRAFT=$(jq -r .draft <<< "$RELEASE")
+          git fetch origin
+
+          # Merge the verified release commit into the target branch.
           git checkout -B "${TARGET_BRANCH:?}" "origin/${TARGET_BRANCH:?}"
-          git merge "refs/heads/${TEMP_BRANCH:?}"
+          git merge "refs/tags/${RELEASE_TAG:?}"
           REFS=("refs/heads/${TARGET_BRANCH:?}" "refs/tags/v${VERSION:?}")
 
           # A release from develop becomes the base of the patch releases on stable, which is fast-forwarded to it, and
           # develop moves on to the next minor version, so that stable stays an older line that forward merges accept.
-          if [[ "${TARGET_BRANCH:?}" == "develop" && "${IS_PRERELEASE:?}" == "false" ]]; then
+          if [[ "${TARGET_BRANCH:?}" == "develop" && "${IS_PRERELEASE:?}" == "false" ]] &&
+             ! git merge-base --is-ancestor "$RELEASE_TAG" "origin/$TARGET_BRANCH"; then
             if ! git merge-base --is-ancestor origin/stable "v${VERSION:?}"; then
-              echo "::error::stable has changes that the release does not have; delete the draft release ${RELEASE_TAG:?} and the branch ${TEMP_BRANCH:?}, merge stable into develop and release again"
+              echo "::error::stable has changes missing from this release; see Recovering after the release refs change in docs/guidelines/branches-and-versioning.md"
               exit 1
             fi
             IFS=. read -r MAJOR MINOR _ <<< "${VERSION:?}"
             NEXT="${MAJOR:?}.$((MINOR + 1)).0-alpha.0"
-            cargo set-version --package ${{ github.event.repository.name }} "${NEXT:?}"
+            cargo set-version --package hl "${NEXT:?}"
             git add Cargo.toml Cargo.lock
             git commit -m "chore(release): start version ${NEXT:?}"
             REFS+=("$(git rev-parse "v${VERSION:?}^{commit}"):refs/heads/stable")
           fi
 
-          # All at once, so that a push to stable or the target branch during the release leaves everything as it was.
-          git push --atomic origin "${REFS[@]}"
-
-          # Update latest tag and master if the release is not a pre-release and is newer than the current latest one.
-          # Both point to the release commit rather than HEAD, because the target branch may have received other changes during the release.
-          # The push to master is a fast-forward, so it fails rather than dropping history if master is not an ancestor of the release.
-          if [[ "${IS_PRERELEASE:?}" == "false" ]] && [ "$(git tag -l latest --merged HEAD)" = latest ]; then
-            gh release edit "${RELEASE_TAG:?}" --tag "v${VERSION:?}" --draft=false --latest
-            git tag -f latest "v${VERSION:?}^{commit}"
-            git push -f origin refs/tags/latest
-            git push origin "$(git rev-parse "v${VERSION:?}^{commit}"):refs/heads/master"
-          else
-            gh release edit "${RELEASE_TAG:?}" --tag "v${VERSION:?}" --draft=false
+          MAKE_LATEST=false
+          if [[ "${IS_PRERELEASE:?}" == "false" ]] && git merge-base --is-ancestor refs/tags/latest "$RELEASE_TAG"; then
+            MAKE_LATEST=true
           fi
 
-          # Delete the temporary branch
-          git push origin --delete "refs/heads/${TEMP_BRANCH:?}" || true
+          # Check the ref update before publishing. Push the branches only when the binary URLs are public.
+          git push --dry-run --atomic origin "${REFS[@]}"
+          if [[ "$IS_DRAFT" == "true" ]]; then
+            gh api --method PATCH "$RELEASE_API" -f tag_name="$RELEASE_TAG" -F draft=false \
+              -f make_latest=false --silent
+          fi
+          if ! git push --atomic origin "${REFS[@]}"; then
+            echo "::error::Release $RELEASE_TAG is public, but its branches could not advance. See Recovering after the release refs change in docs/guidelines/branches-and-versioning.md"
+            exit 1
+          fi
+
+          if [[ "$MAKE_LATEST" == "true" ]]; then
+            git tag -f latest "$TAG_SHA"
+            git push --atomic origin +refs/tags/latest "$TAG_SHA:refs/heads/master"
+            gh api --method PATCH "$RELEASE_API" -f make_latest=true --silent
+          fi
         env:
+          VERSION: ${{ needs.prepare-release.outputs.version }}
+          TARGET_BRANCH: ${{ github.ref_name }}
+          RELEASE_ID: ${{ steps.draft.outputs.id }}
+          TAG_SHA: ${{ steps.tag.outputs.sha }}
           GH_TOKEN: ${{ steps.generate-token.outputs.token }}
 
       - name: Trigger publish workflow to distribute release
         run: |
-          RELEASE_TAG=${{ needs.prepare-release.outputs.release-tag }}
-
-          IS_PRERELEASE=$(gh release view "${RELEASE_TAG:?}" --json isPrerelease --jq '.isPrerelease')
+          IS_PRERELEASE=$(gh api "repos/${GITHUB_REPOSITORY:?}/releases/${RELEASE_ID:?}" --jq .prerelease)
 
           if [[ "${IS_PRERELEASE:?}" == "false" ]]; then
             gh workflow run publish.yml \
@@ -263,4 +334,13 @@ jobs:
               --field package="${{ github.event.repository.name }}"
           fi
         env:
+          RELEASE_ID: ${{ steps.draft.outputs.id }}
           GH_TOKEN: ${{ steps.generate-token.outputs.token }}
+
+      - name: Delete the temporary branch
+        run: |
+          if [[ -n "$(git ls-remote --heads origin "refs/heads/${TEMP_BRANCH:?}")" ]]; then
+            git push origin --delete "refs/heads/$TEMP_BRANCH"
+          fi
+        env:
+          TEMP_BRANCH: ${{ needs.prepare-release.outputs.temp-branch }}
