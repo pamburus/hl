@@ -102,6 +102,8 @@ just perf-gate v0.36.5 --mode sort
 ./scripts/perf-gate.py --base-hl path/to/base/hl
 ```
 
+When building the candidate against a supplied executable, the gate copies the baseline before running Cargo. This preserves the baseline for measurement even if Cargo replaces the executable at the supplied path.
+
 The base is checked out by [`lib/worktree.py`](lib/worktree.py), in the `.worktrees/base-<sha>` worktree of the main worktree of the clone, or of the git common directory where no worktree can find the main one, as in a bare clone, which every worktree of the clone comparing with the same commit shares. Local changes in it are discarded, and base worktrees unused for 14 days are removed. The `.worktrees/perf-gate-base` worktree of earlier versions is removed when found.
 
 All bases build in turns in `target/base` in the same directory, so that dependencies are built once, and each comparison keeps its own copy of its base binary while it runs. Local comparisons use the candidate's active Rust toolchain for both builds and let Cargo decide which build artifacts to reuse. Before a build of another base, the files that differ from the base built last are touched, so that cargo rebuilds only what they affect. The version of a base build may lack the `.dirty` mark and other git information, which the comparison does not depend on.

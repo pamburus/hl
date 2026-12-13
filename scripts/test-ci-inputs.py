@@ -229,16 +229,21 @@ def check_performance_options(cli_main: Callable[[], None]) -> None:
 def check_performance_supplied_base(
     builds: Callable[[argparse.Namespace, Path], tuple[Path, Path]], root: Path
 ) -> None:
-    """Build the candidate with a supplied base executable and no base revision."""
-    base_hl = root / "base-executable"
-    candidate = root / "built-candidate"
-    candidate.write_bytes(b"candidate executable")
-    candidate.chmod(0o755)
+    """Preserve a supplied baseline even when the candidate build replaces it."""
     target = root / "candidate-target"
+    base_hl = target / "release" / "hl"
+    base_hl.parent.mkdir(parents=True)
+    base_hl.write_bytes(b"base executable")
+    base_hl.chmod(0o755)
     opts = argparse.Namespace(
         hl=None, base_hl=base_hl, base_src=None, base="missing-base", base_cache=None, base_git=None
     )
-    build = Mock(return_value=candidate)
+
+    def rebuild(*_args: object) -> Path:
+        base_hl.write_bytes(b"candidate executable")
+        return base_hl
+
+    build = Mock(side_effect=rebuild)
     with (
         patch.object(sys, "platform", "linux"),
         patch("shutil.which", return_value="valgrind"),
@@ -249,11 +254,12 @@ def check_performance_supplied_base(
     ):
         result = builds(opts, root)
     build.assert_called_once_with(SCRIPT.parent.parent, target, {})
-    if result != (base_hl, root / "head-hl") or not os.access(result[1], os.X_OK):
-        msg = f"Expected the supplied base and an executable copy of the candidate build, got {result!r}"
+    baseline, candidate = result
+    if baseline.read_bytes() != b"base executable" or not os.access(baseline, os.X_OK):
+        msg = "The candidate rebuild did not preserve the supplied baseline"
         raise AssertionError(msg)
-    if result[1].read_bytes() != candidate.read_bytes():
-        msg = "The candidate executable copy did not preserve its contents"
+    if candidate.read_bytes() != b"candidate executable" or not os.access(candidate, os.X_OK):
+        msg = "The candidate executable copy did not preserve its contents and permissions"
         raise AssertionError(msg)
 
 
