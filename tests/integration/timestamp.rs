@@ -2,6 +2,13 @@
 
 use crate::support::hl::Hl;
 
+#[derive(Clone, Copy)]
+enum FormatSource {
+    Argument,
+    Config,
+    Environment,
+}
+
 #[rstest::rstest]
 #[case::reset("%s\x1b[0m", "%s")]
 #[case::hyperlink("\x1b]8;;https://example.org/%Y\x1b\\界 %s\x1b]8;;\x1b\\", "界 %s")]
@@ -13,7 +20,7 @@ use crate::support::hl::Hl;
 fn test_timestamp_format_ignores_ansi_escapes(
     #[case] escaped: &str,
     #[case] plain: &str,
-    #[values(false, true)] from_config: bool,
+    #[values(FormatSource::Argument, FormatSource::Config, FormatSource::Environment)] source: FormatSource,
 ) {
     let dir = tempfile::tempdir().unwrap();
     let input = dir.path().join("app.log");
@@ -24,30 +31,32 @@ fn test_timestamp_format_ignores_ansi_escapes(
     .unwrap();
 
     let config = dir.path().join("config.toml");
-    let render = |format: &str, color: &str| {
+    let render = |source, format: &str, color: &str| {
         let mut command = Hl::command();
         command.args(["--time-zone", "UTC", "--expansion", "always", "--color", color]);
-        if from_config {
-            let quoted = json::to_string(format).unwrap();
-            std::fs::write(&config, format!("time-format = {quoted}\n")).unwrap();
-            command.arg("--config").arg(&config);
-        } else {
-            command.args(["--time-format", format]);
-        }
+        match source {
+            FormatSource::Argument => command.args(["--time-format", format]),
+            FormatSource::Config => {
+                let quoted = json::to_string(format).unwrap();
+                std::fs::write(&config, format!("time-format = {quoted}\n")).unwrap();
+                command.arg("--config").arg(&config)
+            }
+            FormatSource::Environment => command.env("HL_TIME_FORMAT", format),
+        };
         let output = command.arg(&input).output().unwrap();
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
         output.stdout
     };
 
     for color in ["never", "always"] {
-        let expected = render(plain, color);
+        let expected = render(FormatSource::Argument, plain, color);
         assert_eq!(
-            String::from_utf8(render(escaped, color)).unwrap(),
+            String::from_utf8(render(source, escaped, color)).unwrap(),
             String::from_utf8(expected).unwrap(),
         );
     }
 
-    let output = render(escaped, "never");
+    let output = render(source, escaped, "never");
     let output = std::str::from_utf8(&output).unwrap();
     let (first, continuation) = output.split_once('\n').unwrap();
     let prefix = first.split_once("[INF]").unwrap().0;
@@ -55,5 +64,41 @@ fn test_timestamp_format_ignores_ansi_escapes(
     assert!(
         continuation.starts_with(&format!("{}[", " ".repeat(marker_column))),
         "{output:?}"
+    );
+}
+
+#[test]
+fn test_time_filters_use_the_sanitized_timestamp_format() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("app.log");
+    let records = [
+        ("2024-02-28", "before"),
+        ("2024-02-29", "inside"),
+        ("2024-03-01", "after"),
+    ]
+    .map(|(date, message)| {
+        json::json!({"ts": format!("{date}T00:00:01Z"), "level": "info", "msg": message}).to_string()
+    });
+    std::fs::write(&input, records.join("\n")).unwrap();
+
+    let output = Hl::command()
+        .args([
+            "--time-zone",
+            "UTC",
+            "--time-format",
+            "\x1b[31m%Y|%m|%d %T\x1b[0m",
+            "--since",
+            "2024|02|29 00:00:00",
+            "--until",
+            "2024|02|29 23:59:59",
+        ])
+        .arg(&input)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let rendered = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(
+        rendered.lines().collect::<Vec<_>>(),
+        ["2024|02|29 00:00:01 [INF] inside"]
     );
 }
