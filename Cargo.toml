@@ -50,6 +50,7 @@ members = [
 
 [workspace.dependencies]
 anstream = "~1.0"
+anstyle-parse = "~1.0"
 anyhow = "~1.0"
 assert_matches = "~1.5"
 base32 = "0.5"
@@ -155,7 +156,7 @@ wyhash = "0.6"
 yaml = { package = "yaml-peg", version = "~1.0" }
 
 [workspace.package]
-version = "0.37.0-alpha.78"
+version = "0.37.0-alpha.79"
 edition = "2024"
 repository = "https://github.com/pamburus/hl"
 license = "MIT"
@@ -183,6 +184,7 @@ name = "bench"
 
 [dependencies]
 anstream.workspace = true
+anstyle-parse.workspace = true
 bytefmt.workspace = true
 capnp.workspace = true
 chrono.workspace = true

@@ -33,6 +33,35 @@ Run the release workflow on `stable` for a patch release, on `develop` for a min
 
 A release from `develop` replaces the latest release, so it MUST include every change on `stable`: the workflow refuses to run until `stable` is merged into `develop`, and checks it again before it publishes anything. It then fast-forwards `stable` to the release, which becomes the base of the next patch releases, and sets the version of `develop` to the next minor, as `X.(Y+1).0-alpha.0`, so that `stable` stays an older line that forward merges accept. Before starting the release, review the [Renovate branch exceptions](dependency-updates.md) against the versions and tools it will promote.
 
+### Retrying a release run
+
+Rerun the original workflow run. A full rerun reuses the preparation branch and staged notes. Before a
+tag exists, it can regenerate missing notes from the original revision after verifying that preparation
+produces the same tracked files. After the run pushes its tag, it reuses the staged archives and verifies
+their digests before continuing publication. Later attempts skip package distribution if an earlier
+attempt recorded a successful dispatch. After finalization succeeds, a retry only needs to finish
+temporary branch cleanup.
+
+If the dispatch might have reached `action-hub` without the source step recording success, check the
+`Publish Package Updates` runs there before retrying. This includes failures without a clear response,
+cancellations, and interrupted runs. Match the downstream run to the dispatch attempt and verify its
+package input in the run details. If you confirm that `action-hub` accepted it, follow that run to
+completion and rerun any failed jobs there. Then verify that the release is public and the expected refs advanced. Once the original
+release run has stopped, remove only its temporary branch with a lease against the prepared SHA. Rerun
+the original release workflow only after confirming that `action-hub` did not accept its dispatch.
+
+A fresh release run can remove stale preparation branches for completed runs outside GitHub's rerun
+window when their artifacts have expired and the version tag is absent. It can also remove empty,
+untagged drafts with a marker that ties them to that exact run and preparation commit.
+
+Older runs used timestamp-based branch names and created drafts without recording the run. If a legacy
+draft blocks a new release for the same version, find the original run and confirm that it has stopped
+and needs no further recovery. Verify that the draft belongs to the failed run and has no uploaded assets.
+If the new run already pushed the version tag, confirm that the tag still points to the SHA printed by the
+new run's **Push and verify the release tag** step and preserve that tag. Delete the verified legacy draft
+by release ID and delete its preparation branch only if its tip is still the failed run's preparation
+commit. Then rerun the new run. Preserve any state whose ownership you cannot confirm.
+
 ### Recovering after the release refs change
 
 The workflow publishes the verified archives before advancing the release branches. It updates Latest and starts package distribution only after the branch push succeeds. If the push fails after publication, inspect the target refs and rerun the failed finalization job once the tagged release can be merged safely. It verifies the existing tag and assets before trying the ref update again.
