@@ -94,8 +94,8 @@ jobs:
 
       - name: Install latest nightly
         if: *run_rust
-        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
-        with:
+        uses: &setup_nightly dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with: &nightly_rustfmt
           toolchain: nightly
           components: rustfmt
 
@@ -259,6 +259,10 @@ jobs:
         uses: ./.github/actions/setup-tool
         with:
           tool: cargo-edit
+
+      - name: Install latest nightly
+        uses: *setup_nightly
+        with: *nightly_rustfmt
 
       - name: Rehearse forward merges
         run: uv run --script scripts/check-forward-merge.py "$PR_BASE" --revision "$PR_HEAD" --hosted

@@ -366,6 +366,15 @@ def test_workflow() -> None:
         step["run"] == 'uv run --script scripts/check-forward-merge.py "$PR_BASE" --revision "$PR_HEAD" --hosted',
         "The hosted job must invoke the shared driver in hosted mode.",
     )
+    require(
+        any(
+            setup.get("uses", "").startswith("dtolnay/rust-toolchain@")
+            and setup.get("with") == {"toolchain": "nightly", "components": "rustfmt"}
+            and "if" not in setup
+            for setup in job["steps"][: job["steps"].index(step)]
+        ),
+        "The hosted job must always install nightly with rustfmt before the rehearsal.",
+    )
     require(step["env"]["PR_BASE"] == "${{ github.base_ref }}", "Use the target of the PR for routing.")
     require(
         step["env"]["PR_HEAD"] == "${{ github.event.pull_request.head.sha }}",
