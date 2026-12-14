@@ -1377,11 +1377,24 @@ case " $* " in *"#fnv@"*) real update --quiet --package memchr --precise 2.7.0;;
     check(failures, "lowering update", "the update not taken", listed, "listed")
     repo.git("reset", "--quiet", "--hard", head)
 
-    repo.merged(case, "stable", "--into", "release/0.37")
+    # Model an older maintained release forwarding to the current stable line.
+    repo.git("switch", "--quiet", "--detach", head)
+    repo.edit("Cargo.toml", 'version = "0.37.0"', 'version = "0.38.0-alpha.0"')
+    repo.commit("build: start the next minor")
+    repo.git("remote", "add", "release-fixture", ".")
+    repo.git("update-ref", "refs/remotes/release-fixture/develop", "HEAD")
+    repo.git("update-ref", "refs/remotes/release-fixture/stable", head)
+    repo.git("update-ref", "refs/remotes/release-fixture/release/0.36", "stable")
+    source = repo.git("rev-parse", "release-fixture/release/0.36").strip()
+    repo.git("switch", "--quiet", "merge-release-0.37")
+
+    repo.merged(case, "release-fixture/release/0.36", "--into", "stable")
+    check(failures, case, "the merge parents", repo.git("log", "-1", "--format=%P").split(), [head, source])
     locked = repo.locked()
     for name, version in {"hl": "0.37.1-alpha.1", "common": "0.37.1-alpha.1", "sub": "0.1.2-alpha.1"}.items():
         check(failures, case, f"the version of {name}", locked.get(name), version)
     repo.git("switch", "--quiet", "develop")
+    repo.git("remote", "remove", "release-fixture")
 
 
 def merge_ci(repo: Repo, failures: list[str]) -> None:

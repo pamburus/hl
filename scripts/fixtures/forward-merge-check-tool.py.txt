@@ -1,0 +1,47 @@
+#!/usr/bin/env python3
+"""Stand in for merge preparation and destination checks during rehearsal tests."""
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+
+def git(*args: str) -> None:
+    subprocess.run(["git", *args], check=True)
+
+
+def main() -> int:
+    tool = Path(sys.argv[0]).name
+    failure = os.environ.get("HL_REHEARSAL_TEST_FAILURE")
+    if tool == "just":
+        if sys.argv[-2] == "check-forward-merge-step":
+            just = os.environ["HL_REHEARSAL_TEST_JUST"]
+            os.execv(just, [just, *sys.argv[1:]])
+        parents = []
+        if tree := os.environ.get("HL_REHEARSAL_TEST_TREE"):
+            if Path.cwd().resolve() != Path(tree).resolve() or not Path(sys.argv[2]).is_file():
+                print(f"expected the destination Justfile in {tree}, got {Path.cwd()}", file=sys.stderr)
+                return 5
+            parent = subprocess.check_output(["git", "rev-parse", "HEAD^"], text=True).strip()
+            parents.append(parent)
+        with Path(os.environ["HL_REHEARSAL_TEST_LOG"]).open("a", encoding="utf-8") as log:
+            print(tool, *sys.argv[1:], *parents, file=log)
+        return 9 if failure == "check" else 0
+
+    if Path(sys.argv[3]).name == "check-forward-merge.py":
+        os.execv(sys.executable, [sys.executable, os.environ["HL_REHEARSAL_TEST_DRIVER"], *sys.argv[4:]])
+    if failure == "prepare":
+        return 4
+    source = sys.argv[4]
+    subprocess.run(["git", "merge", "--no-commit", "--no-ff", source], check=False)
+    if failure == "conflict":
+        print("resolve and add these files: conflicted.txt", file=sys.stderr)
+        return 3
+    git("restore", "--source=HEAD", "--staged", "--worktree", "--", "Cargo.toml")
+    git("commit", "-qm", "forward merge")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
