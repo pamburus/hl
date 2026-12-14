@@ -34,9 +34,11 @@ CHECK_TESTS = {
     "audit-test": ("scripts/*audit-fix.py", "scripts/lib/*", "scripts/fixtures/*"),
     "inputs-test": (
         "scripts/*ci-inputs.py",
+        "scripts/bench-compare.py",
         "scripts/perf-gate.py",
         "scripts/lib/cmd.py",
         "scripts/lib/git.py",
+        "scripts/lib/jsonl.py",
         "scripts/lib/worktree.py",
     ),
     "issues-test": ("scripts/*check-pr-issues.py", "scripts/lib/*", "scripts/fixtures/*"),
