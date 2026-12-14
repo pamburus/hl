@@ -69,10 +69,17 @@ jobs:
           tool: tombi
 
       - name: Install uv
-        if: *run_rust
+        if: >-
+          steps.inputs.outputs.changed-rust != 'false' ||
+          (runner.os == 'Windows' && steps.inputs.outputs.changed-forward != 'false')
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: false
+
+      - name: Verify Windows worktree locking
+        if: runner.os == 'Windows' && steps.inputs.outputs.changed-forward != 'false'
+        timeout-minutes: 1
+        run: uv run --script scripts/test-forward-merge-check.py --lock-only
 
       - name: Install just
         if: *run_rust
@@ -87,8 +94,8 @@ jobs:
 
       - name: Install latest nightly
         if: *run_rust
-        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
-        with:
+        uses: &setup_nightly dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with: &nightly_rustfmt
           toolchain: nightly
           components: rustfmt
 
@@ -183,6 +190,12 @@ jobs:
           cache-dependency-glob: scripts/test-forward-merge-ci.py
           cache-python: true
 
+      - name: Setup just
+        if: *run_forward
+        uses: ./.github/actions/setup-tool
+        with:
+          tool: just
+
       - name: Cache cargo set-version
         if: *run_forward
         id: cargo-edit-cache
@@ -216,9 +229,46 @@ jobs:
       - name: Check forward merges
         if: *run_forward
         timeout-minutes: 5
-        run: uv run --script scripts/test-forward-merge-ci.py
+        run: |
+          uv run --script scripts/test-forward-merge-ci.py
+          uv run --script scripts/test-forward-merge-check.py
         env:
           FORWARD_MERGE_FIXTURE: ${{ runner.temp }}/forward-merge-fixture
+
+  forward-merge-rehearsal:
+    name: Forward merge / Compatibility
+    if: github.event_name == 'pull_request' && (github.base_ref == 'stable' || startsWith(github.base_ref, 'release/'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      - name: Setup just
+        uses: ./.github/actions/setup-tool
+        with:
+          tool: just
+
+      - name: Setup cargo-edit
+        uses: ./.github/actions/setup-tool
+        with:
+          tool: cargo-edit
+
+      - name: Install latest nightly
+        uses: *setup_nightly
+        with: *nightly_rustfmt
+
+      - name: Rehearse forward merges
+        run: uv run --script scripts/check-forward-merge.py "$PR_BASE" --revision "$PR_HEAD" --hosted
+        env:
+          PR_BASE: ${{ github.base_ref }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
 
   # Checks that the workspace builds with the minimum Rust version declared in Cargo.toml. The other jobs use the
   # toolchain from rust-toolchain.toml, which is newer.
