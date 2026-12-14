@@ -114,13 +114,11 @@ Comparisons from one clone wait for a running Docker comparison before preparing
 
 ## bench-compare.py
 
-The `bench-compare` recipe is currently available on `develop`. On branches without it, use the [contribution guide's benchmark procedure](../CONTRIBUTING.md#performance).
-
-Compares the wall-clock time of the working tree's benchmarks with those at the merge base with the supplied revision. The recipe defaults to `origin/develop`. For pull requests, set `base` using the [upstream target procedure](../CONTRIBUTING.md#performance). The comparison shows effects of caches, memory access and threads that instruction counts do not show. Timings on shared CI runners vary too much, so it runs locally only, on an otherwise idle machine.
+Compares the wall-clock time of the working tree's benchmarks with those at the merge base with the supplied revision. Run `just bench-compare` to use the recipe’s default base. For pull requests, set `base` using the [upstream target procedure](../CONTRIBUTING.md#performance). The comparison shows effects of caches, memory access and threads that instruction counts do not show. Timings on shared CI runners vary too much, so it runs locally only, on an otherwise idle machine.
 
 - **Base**: runs the benchmarks in the base worktree and saves them as a criterion baseline. The base worktree and its build are shared with `perf-gate` as described there, and the benchmarks of the base run under the same lock as the base builds.
 - **Head**: runs the benchmarks of the working tree with `--baseline-lenient`, so benchmarks the base does not have are measured without failing the run. Criterion decides whether a difference is beyond the noise.
-- **Benchmarks**: skips the reference benchmarks, which measure third-party code and language or library primitives, by setting `HL_BENCH_NO_REFERENCE`.
+- **Benchmarks**: sets `HL_BENCH_NO_REFERENCE` for both runs. Revisions that honor it skip the reference benchmarks, which measure third-party code and language or library primitives. Older baselines still run matching reference benchmarks. Use a filter that selects workspace benchmarks to skip those references.
 - **Results**: kept in the `criterion` directory of the target directory of the working tree; the baseline of an earlier run is removed first.
 - **Reuse**: each run of the base benchmarks is also stored in `hl-bench-compare` in the git common directory, keyed by the base commit, a hash of the benchmark executable, which covers the toolchain, the build flags and the features, and the criterion arguments. With `--reuse-base`, or with `HL_BENCH_REUSE_BASE` set, a stored run with the same key is used instead of running the base benchmarks again, and its age is shown. It saves time when the working tree changes and the base does not, but the base was measured under the conditions of the machine back then. Stored runs older than 14 days are removed.
 - **Concurrency**: one run at a time in the clone, under a lock in the git common directory; another run fails right away. Separate clones run independently.

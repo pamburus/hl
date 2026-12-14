@@ -318,6 +318,65 @@ def check_performance_docker_base(script: dict[str, Any], root: Path) -> None:
         check_docker_worktree_lock(script, base, 0)
         check_base_build_lock(script, root, base, in_container=False)
         check_base_build_lock(script, root, base, in_container=True)
+        check_bench_compare_lock(base)
+
+
+def check_bench_compare_lock(base: str) -> None:
+    """Hold the clone lock through the Criterion baseline and preserve it if checkout is refused."""
+    script = runpy.run_path(str(SCRIPT.with_name("bench-compare.py")))
+    worktree = script["worktree"]
+    common = worktree.common_dir()
+    lock_path = common / worktree.LOCK
+    criterion = worktree.ROOT / "bench-target" / "criterion"
+    baseline = criterion / "example" / script["BASELINE"]
+    baseline.mkdir(parents=True)
+    expired = common / script["STORE"] / "expired"
+    expired.mkdir(parents=True)
+    os.utime(expired, (1, 1))
+    calls: list[str] = []
+
+    def executable(src: Path, env: dict[str, str]) -> Path:
+        require_lock_held(script, lock_path)
+        calls.append("build baseline")
+        Path(env["CARGO_TARGET_DIR"]).mkdir(parents=True, exist_ok=True)
+        return src / ".git"
+
+    def bench(src: Path, _env: dict[str, str], *_args: str) -> None:
+        if src == worktree.ROOT:
+            flock = worktree.fcntl
+            with lock_path.open(encoding="utf-8") as lock:
+                flock.flock(lock, flock.LOCK_EX | flock.LOCK_NB)
+            calls.append("run candidate")
+        else:
+            require_lock_held(script, lock_path)
+            calls.append("run baseline")
+
+    cli_main = script["main"]
+    pending = common / worktree.PENDING_USE
+    with (
+        patch.object(sys, "argv", ["bench-compare.py", f"--base={base}"]),
+        patch.dict(os.environ, CARGO_TARGET_DIR=str(criterion.parent), HL_BENCH_REUSE_BASE=""),
+        patch.dict(cli_main.__globals__, executable=executable, bench=bench),
+    ):
+        pending.touch()
+        try:
+            cli_main()
+        except RuntimeError as error:
+            if "previous use is recorded" not in str(error):
+                raise
+        else:
+            msg = "Criterion accepted a checkout still reserved by Docker"
+            raise AssertionError(msg)
+        finally:
+            pending.unlink()
+        if not baseline.is_dir() or not expired.is_dir() or calls:
+            msg = "Criterion changed baseline data or ran benchmarks despite checkout refusal"
+            raise AssertionError(msg)
+
+        cli_main()
+    if calls != ["build baseline", "run baseline", "run candidate"] or baseline.exists() or expired.exists():
+        msg = f"Unexpected Criterion comparison phases or leftover baseline data: {calls}"
+        raise AssertionError(msg)
 
 
 def require_lock_held(script: dict[str, Any], path: Path) -> None:
@@ -677,6 +736,23 @@ def main(*, performance_shell: bool) -> None:
             ("Cargo.lock", RUST),
             ("sample/cafe.log", RUST - {"rust-scan"}),
             ("scripts/perf-gate.py", {"inputs-test", "performance", "python", "python-scan", "spelling", "uv"}),
+            ("scripts/bench-compare.py", {"inputs-test", "python", "python-scan", "spelling", "uv"}),
+            (
+                "scripts/lib/jsonl.py",
+                {
+                    "audit-test",
+                    "forward",
+                    "inputs-test",
+                    "issues-test",
+                    "labels-test",
+                    "python",
+                    "python-scan",
+                    "release-notes-test",
+                    "setup-test",
+                    "spelling",
+                    "uv",
+                },
+            ),
             ("src/new-line.rs" if sys.platform == "win32" else "src/new\nline.rs", RUST),
             ("benches/go/main.go", {"go", "spelling"}),
             ("nix/binary-assets.json", {"nix", "release-assets-test", "spelling", "uv"}),
