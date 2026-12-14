@@ -54,7 +54,7 @@ jobs:
 
       - name: Setup Rust cache
         if: &run_rust ${{ steps.inputs.outputs.changed-rust != 'false' }}
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        uses: &rust_cache Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: Setup taplo
         if: *run_rust
@@ -250,6 +250,19 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
 
+      - name: Setup Rust cache
+        uses: *rust_cache
+
+      - name: Setup taplo
+        uses: ./.github/actions/setup-tool
+        with:
+          tool: taplo
+
+      - name: Setup cargo-binstall
+        uses: ./.github/actions/setup-tool
+        with:
+          tool: cargo-binstall
+
       - name: Setup just
         uses: ./.github/actions/setup-tool
         with:
@@ -267,6 +280,8 @@ jobs:
       - name: Rehearse forward merges
         run: uv run --script scripts/check-forward-merge.py "$PR_BASE" --revision "$PR_HEAD" --hosted
         env:
+          # Use the cached target directory from every destination worktree.
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target
           PR_BASE: ${{ github.base_ref }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
 
