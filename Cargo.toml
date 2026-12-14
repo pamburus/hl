@@ -272,6 +272,10 @@ ureq = { version = "~3.5", default-features = false, features = ["gzip", "native
 [target.'cfg(not(all(target_os = "windows", target_arch = "aarch64")))'.build-dependencies]
 ureq = "~3.5"
 
+# Pin pest's stack helper to a Rust 1.86-compatible version. Pest does not use it on musl.
+[target.'cfg(not(target_env = "musl"))'.dependencies]
+psm = "=0.1.24"
+
 [target.'cfg(target_os = "macos")'.dependencies]
 kqueue.workspace = true
 
