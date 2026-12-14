@@ -500,6 +500,7 @@ def check_performance_reports(repo: Repo) -> None:
             RUNNER_TEMP=str(repo.path),
             FOUND="true",
             EXPECTED_MODE=mode or "",
+            EXISTING_COMMENT="12" if existing_mode else "",
         )
         require(comment.exists() == publishes, f"unexpected comment update for {mode=}, {labels=}, {live_head=}")
         require(
@@ -544,6 +545,7 @@ def check_performance_report_targets(repo: Repo) -> None:
             DIR=str(artifact),
             RUNNER_TEMP=str(repo.path),
             FOUND=found,
+            EXISTING_COMMENT="12",
         )
 
     for associated, live_base, matches, publishes in cases:
@@ -624,7 +626,7 @@ def check_performance_report_cleanup(repo: Repo) -> None:
 
 
 def mock_performance_report(args: list[str]) -> None:
-    """Simulate a downloaded report and record updates to an existing comment."""
+    """Simulate a downloaded report and verify how the reporter publishes it."""
     match args:
         case ["api", "repos/owner/test/actions/runs/1/artifacts", "-q", query]:
             result = subprocess.run(["jq", "-r", query, "artifacts.json"], check=True, capture_output=True, text=True)
@@ -652,8 +654,10 @@ def mock_performance_report(args: list[str]) -> None:
         case ["api", "-X", "DELETE", "repos/owner/test/issues/comments/12"]:
             Path("report-deleted").touch()
         case ["pr", "comment", "1", "--repo", "owner/test", "--body-file", body]:
+            require(not os.environ["EXISTING_COMMENT"], "the reporter must update an existing comment")
             record_performance_comment(body)
         case ["api", "-X", "PATCH", "repos/owner/test/issues/comments/12", "-F", body]:
+            require(os.environ["EXISTING_COMMENT"] == "12", "the reporter must create a missing comment")
             require(body.startswith("body=@"), "the report comment must read its body from the artifact")
             record_performance_comment(body.removeprefix("body=@"))
         case _:
