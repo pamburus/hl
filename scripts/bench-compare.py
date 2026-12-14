@@ -131,17 +131,13 @@ def main() -> None:
             sys.exit("another bench-compare is running in this clone")
 
         sha = worktree.git("merge-base", "HEAD", opts.base)
-        src = worktree.checkout(sha)
 
         # Both runs keep their results with those of the working tree, so that it is compared with the baseline the base
         # saved. The baseline of an earlier run is removed, so that benchmarks this run leaves out are not compared with
         # another base.
         criterion = worktree.head_target_dir() / "criterion"
-        for path in baselines(criterion):
-            shutil.rmtree(path)
         env = dict(git.env(), CRITERION_HOME=str(criterion), HL_BENCH_NO_REFERENCE="1")
         store = worktree.common_dir() / STORE
-        expire(store)
 
         # The benchmarks of the base run in the target directory the bases share, so under its lock, while no other
         # base builds there.
@@ -156,7 +152,11 @@ def main() -> None:
             bench(src, base_env, f"--save-baseline={BASELINE}", *opts.args)
             save(criterion, entry)
 
-        worktree.build(src, sha, run_base)
+        with worktree.checkout(sha) as (src, _):
+            for path in baselines(criterion):
+                shutil.rmtree(path)
+            expire(store)
+            worktree.build(src, sha, run_base)
         print("running the benchmarks of the working tree, compared with the base", flush=True)
         bench(worktree.ROOT, env, f"--baseline-lenient={BASELINE}", *opts.args)
 
