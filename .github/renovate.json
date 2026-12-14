@@ -75,6 +75,28 @@
   ],
   "packageRules": [
     {
+      "description": "Automerge compatible dependency updates after required checks and reviews",
+      "matchUpdateTypes": [
+        "minor",
+        "patch",
+        "digest",
+        "pin",
+        "pinDigest"
+      ],
+      "matchJsonata": [
+        "$not(isBreaking = true or (updateType = \"minor\" and $exists($match(currentVersion, /^v?0\\./))))"
+      ],
+      "matchDatasources": [
+        "!github-runners",
+        "!rust-version"
+      ],
+      "matchPackageNames": [
+        "!https://github.com/pamburus/rust-clap.git"
+      ],
+      "automerge": true,
+      "automergeStrategy": "squash"
+    },
+    {
       "description": "Run Cargo updates on Friday",
       "matchManagers": [
         "cargo"
@@ -167,7 +189,8 @@
       ],
       "matchPackageNames": [
         "!capnp",
-        "!capnpc"
+        "!capnpc",
+        "!https://github.com/pamburus/rust-clap.git"
       ],
       "matchJsonata": [
         "updateType in ['minor', 'patch', 'digest', 'lockfileUpdate'] and $not(isBreaking = true or (updateType = 'minor' and $exists($match(currentVersion, /^0\\./))))"
