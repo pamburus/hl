@@ -211,8 +211,6 @@ owo-colors.workspace = true
 pager.workspace = true
 pest.workspace = true
 pest_derive.workspace = true
-# Keep pest's transitive stack helper compatible with Rust 1.86.
-psm = "=0.1.24"
 regex.workspace = true
 rust-embed.workspace = true
 serde = { workspace = true, features = ["rc"] }
@@ -273,6 +271,10 @@ ureq = { version = "~3.5", default-features = false, features = ["gzip", "native
 
 [target.'cfg(not(all(target_os = "windows", target_arch = "aarch64")))'.build-dependencies]
 ureq = "~3.5"
+
+# Pin pest's stack helper to a Rust 1.86-compatible version. Pest does not use it on musl.
+[target.'cfg(not(target_env = "musl"))'.dependencies]
+psm = "=0.1.24"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 kqueue.workspace = true
