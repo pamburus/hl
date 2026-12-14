@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.12"
-# dependencies = ["pyyaml==6.0.3", "types-pyyaml==6.0.12.20250915"]
+# dependencies = ["pyyaml==6.0.4", "types-pyyaml==6.0.12.20250915"]
 # ///
 """Check staged release verification and retry behavior with local fixtures."""
 
