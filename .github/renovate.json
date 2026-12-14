@@ -110,6 +110,18 @@
       "rangeStrategy": "bump"
     },
     {
+      "description": "Keep compatible patches eligible when a pre-1.0 minor is available",
+      "matchManagers": [
+        "cargo",
+        "github-actions",
+        "pep723",
+        "custom.regex",
+        "custom.jsonata"
+      ],
+      "matchCurrentValue": "/^[~^=<> ]*v?0\\./",
+      "separateMinorPatch": true
+    },
+    {
       "description": "Refresh the shared Cargo lockfile once from the stable workspace root",
       "matchManagers": [
         "cargo"
@@ -142,20 +154,52 @@
         "capnpc"
       ],
       "groupName": "Cap'n Proto crates",
-      "groupSlug": "capnp"
+      "groupSlug": "capnp",
+      "separateMinorPatch": false
     },
     {
-      "description": "Keep Actions updates on a weekly Saturday schedule",
+      "description": "Batch compatible Cargo updates on develop",
+      "matchBaseBranches": [
+        "develop"
+      ],
+      "matchManagers": [
+        "cargo"
+      ],
+      "matchPackageNames": [
+        "!capnp",
+        "!capnpc"
+      ],
+      "matchJsonata": [
+        "updateType in ['minor', 'patch', 'digest', 'lockfileUpdate'] and $not(isBreaking = true or (updateType = 'minor' and $exists($match(currentVersion, /^0\\./))))"
+      ],
+      "groupName": "Rust dependencies",
+      "groupSlug": "rust-dependencies",
+      "separateMinorPatch": false,
+      "groupSingleUpdates": true
+    },
+    {
+      "description": "Schedule CI action and tool updates on Saturday",
+      "matchManagers": [
+        "github-actions",
+        "pep723",
+        "custom.regex",
+        "custom.jsonata"
+      ],
+      "matchDatasources": [
+        "!github-runners"
+      ],
+      "schedule": [
+        "* * * * 6"
+      ]
+    },
+    {
+      "description": "Label GitHub Actions updates",
       "matchManagers": [
         "github-actions"
       ],
       "addLabels": [
         "github-actions"
-      ],
-      "schedule": [
-        "* * * * 6"
-      ],
-      "separateMinorPatch": true
+      ]
     },
     {
       "description": "Keep every reference to CodeQL actions together",
@@ -189,13 +233,12 @@
       "enabled": false
     },
     {
-      "description": "Keep standalone tool updates in separate PRs on the hosted run cadence",
+      "description": "Keep references to the same standalone tool together",
       "matchManagers": [
         "pep723",
         "custom.regex",
         "custom.jsonata"
       ],
-      "separateMinorPatch": true,
       "groupName": "Tool {{depName}}"
     },
     {
@@ -272,11 +315,31 @@
       "enabled": true
     },
     {
+      "description": "Batch compatible CI action and tool updates on each target branch",
+      "matchManagers": [
+        "github-actions",
+        "pep723",
+        "custom.regex",
+        "custom.jsonata"
+      ],
+      "matchDatasources": [
+        "!github-runners"
+      ],
+      "matchJsonata": [
+        "updateType in ['minor', 'patch', 'digest', 'pin', 'pinDigest'] and $not(isBreaking = true or (updateType = 'minor' and $exists($match(currentVersion, /^v?0\\./))))"
+      ],
+      "groupName": "CI actions and tools",
+      "groupSlug": "ci-actions-and-tools",
+      "separateMinorPatch": false,
+      "groupSingleUpdates": true
+    },
+    {
       "description": "Update direct and matrix runner pins together within each image family",
       "matchDatasources": [
         "github-runners"
       ],
       "groupName": "{{depName}} GitHub runners",
+      "separateMinorPatch": true,
       "schedule": [
         "* * * * 6"
       ]
