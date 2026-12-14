@@ -1,5 +1,7 @@
 use std::io::Write;
 
+use anstyle_parse::state::{Action, State, state_change};
+
 // ---
 
 #[repr(u8)]
@@ -232,6 +234,35 @@ fn next(buf: &mut Vec<u8>) {
 #[inline]
 fn end(buf: &mut Vec<u8>) {
     buf.push(b'm');
+}
+
+pub(crate) fn strip(text: &str) -> String {
+    let mut plain = String::with_capacity(text.len());
+    let mut state = State::Ground;
+    for ch in text.chars() {
+        // Feed the ANSI state machine control characters and ASCII, never UTF-8 continuation bytes.
+        if ch > '\u{9f}' {
+            if state == State::Ground {
+                plain.push(ch);
+            }
+            continue;
+        }
+
+        let mut byte = ch as u8;
+        if byte >= 0x80 {
+            // C1 controls have a 7-bit ESC form that the state machine recognizes.
+            state = state_change(state, b'\x1b').0;
+            byte -= 0x40;
+        }
+        let (next, action) = state_change(state, byte);
+        if next != State::Anywhere {
+            state = next;
+        }
+        if (action == Action::Print && ch != '\u{7f}') || (action == Action::Execute && ch.is_ascii_whitespace()) {
+            plain.push(ch);
+        }
+    }
+    plain
 }
 
 #[cfg(test)]

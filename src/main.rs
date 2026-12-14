@@ -21,7 +21,6 @@ use utf8_supported::{Utf8Support, utf8_supported};
 // local imports
 use hl::{
     Delimiter, IncludeExcludeKeyFilter, KeyMatchOptions, app, cli, config,
-    datefmt::LinuxDateFormat,
     error::*,
     help,
     input::InputReference,
@@ -176,7 +175,7 @@ fn run() -> Result<()> {
     // Configure timezone.
     let tz = if opt.local { Tz::Local } else { Tz::IANA(opt.time_zone) };
     // Configure time format.
-    let time_format = LinuxDateFormat::new(&opt.time_format).compile();
+    let cli::TimeFormat(time_format) = opt.time_format;
     // Configure filter.
     let filter = hl::Filter {
         fields: hl::FieldFilterSet::new(&opt.filter)?,

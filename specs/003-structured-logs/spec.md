@@ -366,6 +366,7 @@ hide = ["exact field names to hide"]
     - `%s` displays whole seconds since the Unix epoch for the recorded instant, regardless of the display time zone. Fractional seconds round down, so an instant half a second before the epoch displays as `-1`
   - The display width for unrecognized timestamp string literals
   - The timestamp format for `--since` and `--until` filtering options
+- hl strips ANSI escape sequences from the timestamp format before interpreting it, in every color mode. The theme supplies timestamp styling, and escapes from the format contribute no width to the timestamp column.
 - `--time-format` does NOT affect how input timestamps are parsed; input parsing recognizes all supported formats regardless of this option
 - Unrecognized timestamp strings are truncated to fit the output width, ensuring consistent output alignment
 
