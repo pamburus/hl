@@ -30,6 +30,7 @@ import yaml
 from lib.cmd import SHOWN, UTF8, passes, succeeds, try_output, warn
 from lib.git import env, fields
 from lib.merge.pin import Pin, PinLine, resolve_pin_conflicts, whole_line
+from lib.merge.route import CONFLICT_EXIT, RELEASE, destinations, manifest_line
 from packaging.version import Version as PythonVersion
 from semver import Version as SemVer
 from yaml.nodes import MappingNode, Node, ScalarNode, SequenceNode
@@ -1286,6 +1287,41 @@ def line_name(source: str) -> str:
     return source
 
 
+def check_route(source: str, name: str, target: str) -> None:
+    """Enforce the next hop when forwarding an upstream release ref."""
+    full = git("rev-parse", "--symbolic-full-name", source)
+    if not full.startswith(REMOTE_REF) or (name != "stable" and not RELEASE.fullmatch(name)):
+        return
+    prefix = full.removesuffix(name)
+    refs = git("for-each-ref", "--format=%(refname)", prefix)
+    lines = [ref.removeprefix(prefix) for ref in refs.splitlines()]
+
+    def series(ref: str) -> tuple[int, int]:
+        return manifest_line(git("show", f"{ref}:{MANIFEST}"))
+
+    try:
+        hops = destinations(name, lines, lambda line: series(prefix + line))
+        if hops and hops[0] == target:
+            base = prefix + target
+            if succeeds("git", "merge-base", "--is-ancestor", base, "HEAD") and series("HEAD") == series(base):
+                return
+            msg = f"prepare this merge on a checkout based on {base} and on its release line"
+            raise MergeError(msg)
+    except (KeyError, ValueError) as error:
+        msg = f"cannot determine the forward-merge route of {name}: {error}"
+        raise MergeError(msg) from error
+    msg = f"{name} must be forwarded to {hops[0] if hops else 'no further release line'} before {target}"
+    raise MergeError(msg)
+
+
+def source_name(source: str, target: str, label: str | None, *, resume: bool) -> str:
+    """Name the source and check its route when it is an upstream ref."""
+    name = line_name(source)
+    if not resume:
+        check_route(source, name, target)
+    return label or name
+
+
 def git_path(name: str) -> Path:
     """Return the path of a file or a directory of git's own, which can be one of the main worktree."""
     # One for each call, since the path can have any character in it, such as a line separator.
@@ -1332,6 +1368,7 @@ def main() -> None:
     """Merge the source into the current branch."""
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n", 1)[0])
     parser.add_argument("source", help="the line to merge, such as release/X.Y or origin/release/X.Y")
+    parser.add_argument("--source-name", help="name to display when the source is a pinned revision")
     parser.add_argument("--into", required=True, help="the name of the target line, such as develop")
     parser.add_argument("--continue", dest="resume", action="store_true", help="finish a merge after manual resolution")
     args = parser.parse_args()
@@ -1349,7 +1386,7 @@ def main() -> None:
         # The paths that git reports, and those of the files the script edits, are relative to the top of the work
         # tree.
         os.chdir(git("rev-parse", "--show-toplevel"))
-        name = line_name(args.source)
+        name = source_name(args.source, args.into, args.source_name, resume=args.resume)
         started = None
         if args.resume:
             # The line may have moved on since the merge started, as after a fetch.
@@ -1378,7 +1415,7 @@ def main() -> None:
     except MergeError as error:
         # A merge that did not start leaves nothing to go on with.
         warn(f"error: {error}" + (f"\n{CONTINUE}" if merging() else ""))
-        sys.exit(3 if isinstance(error, MergeConflictError) else 1)
+        sys.exit(CONFLICT_EXIT if isinstance(error, MergeConflictError) else 1)
     except (Exception, KeyboardInterrupt):
         # An error that the script does not expect, as of a tool whose output it cannot read, or an interrupt, which
         # Python shows with its traceback, after the ways to go on with a merge it left.

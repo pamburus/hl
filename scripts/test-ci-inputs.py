@@ -781,6 +781,7 @@ def main(*, performance_shell: bool) -> None:
             ("nix/binary-assets.json", {"nix", "release-assets-test", "spelling", "uv"}),
             ("scripts/example.py", {"python", "python-scan", "spelling", "uv"}),
             ("build/ci/coverage.py", {"coverage", "forward", "python", "python-scan", "spelling", "uv"}),
+            ("justfile", {"coverage", "forward", "rust", "setup-test", "spelling", "uv"}),
             (
                 "contrib/bin/setup.py",
                 {
