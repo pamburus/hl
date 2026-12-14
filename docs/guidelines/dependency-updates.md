@@ -1,6 +1,6 @@
 # Automated dependency updates
 
-Renovate opens pull requests against `stable` and `develop`. Updates to shared tooling generally start on `stable` and reach `develop` through the normal forward merge. On Friday UTC, Renovate batches compatible Cargo updates on `develop` and runs lockfile maintenance on `stable`. On Saturday UTC, compatible Actions and standalone tool updates share a batch per target branch, and runner images have a separate batch per image family. The [hosted app’s run cadence](https://docs.renovatebot.com/mend-hosted/job-scheduling/) fits these full-day windows. Breaking upgrades, including 0.x minors, stay outside the routine batches. Renovate waits seven days for releases where it has release timestamps. For lockfile maintenance, Cargo determines which releases it can select. Required CI and human review apply to all updates.
+Renovate opens pull requests against `stable` and `develop`. Updates to shared tooling generally start on `stable` and reach `develop` through the normal forward merge. On Friday UTC, Renovate batches compatible Cargo updates on `develop` and runs lockfile maintenance on `stable`. On Saturday UTC, compatible Actions and standalone tool updates share a batch per target branch, and runner images have a separate batch per image family. The [hosted app’s run cadence](https://docs.renovatebot.com/mend-hosted/job-scheduling/) fits these full-day windows. Breaking upgrades, including 0.x minors, stay outside the routine batches. Renovate waits seven days for releases where it has release timestamps. For lockfile maintenance, Cargo determines which releases it can select. Required CI and the target branch’s review rules apply to all updates.
 
 | Update | Destination |
 | --- | --- |
@@ -25,6 +25,12 @@ When a PR advances an Action or tool on `develop` to a line whose patches `stabl
 A daily RustSec audit checks the `stable` lockfile at 17:00 UTC for advisories affecting direct or transitive crates. It proposes a PR against `stable` for fixes that update only the affected crate within its patch line, preserve manifests and pins, declare a compatible Rust version when one is published, and pass an Ubuntu check with the stable Rust version. The regular PR checks then verify the stable MSRV on Linux, macOS, and Windows. Fixes that require broader changes are reported for manual review. Security PRs require human review.
 
 The Actions manager preserves SHA pins and their version comments. The PEP 723 manager reads Python script metadata under `build/`, `contrib/` and `scripts/`. The JSONata manager reads the development tools that recipes and CI share from `.github/tool-versions.json`, as the [tooling guidelines](tooling.md#tools-in-ci-and-locally) require. For an entry with `bundled-by`, update the entry by hand in the same PR as the action, using the version the action actually bundles; `just check-tool-versions` fails until they match. For a tool that only a workflow installs, put a `# renovate: datasource=… depName=…` annotation in `.github/workflows/*.yml` or `.github/workflows/*.yaml`, immediately above a quoted version assignment with an uppercase variable name.
+
+## Auto-merge
+
+Renovate enables GitHub auto-merge with squash merging for eligible minor, patch, digest and pin updates. Every update in a batch must be eligible for the batch to auto-merge. Breaking updates, minor updates to 0.x dependencies, Cargo lockfile maintenance, runner labels, Rust toolchains and clap fork revisions stay on the manual merge path. Renovate proposes clap fork revisions separately from the routine Cargo batch. GitHub enforces the target branch's required checks and review rules before merging.
+
+After the auto-merge rule reaches `master`, trigger a hosted Renovate scan. While an eligible pull request still has required checks pending, run `gh pr view <PR> --json autoMergeRequest,statusCheckRollup`. Confirm that `autoMergeRequest.mergeMethod` is `SQUASH` and GitHub waits for the required checks before merging. When Renovate opens a pull request in a manual-merge category, confirm that its `autoMergeRequest` is null.
 
 ## Activation
 
