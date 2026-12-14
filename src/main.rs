@@ -21,7 +21,6 @@ use utf8_supported::{Utf8Support, utf8_supported};
 // local imports
 use hl::{
     Delimiter, IncludeExcludeKeyFilter, KeyMatchOptions, app, cli, config,
-    datefmt::LinuxDateFormat,
     error::*,
     help,
     input::{InputHolder, InputPath, InputReference},
@@ -199,18 +198,18 @@ fn run(stop: &Stop) -> Result<()> {
     // Configure timezone.
     let tz = if opt.local { Tz::Local } else { Tz::IANA(opt.time_zone) };
     // Configure time format.
-    let time_format = LinuxDateFormat::new(&opt.time_format).compile();
+    let cli::TimeFormat(time_format) = &opt.time_format;
     // Configure filter.
     let filter = hl::Filter {
         fields: hl::FieldFilterSet::new(&opt.filter)?,
         level: opt.level.map(|x| x.into()),
         since: if let Some(v) = &opt.since {
-            Some(parse_time(v, &tz, &time_format)?.with_timezone(&Utc))
+            Some(parse_time(v, &tz, time_format)?.with_timezone(&Utc))
         } else {
             None
         },
         until: if let Some(v) = &opt.until {
-            Some(parse_time(v, &tz, &time_format)?.with_timezone(&Utc))
+            Some(parse_time(v, &tz, time_format)?.with_timezone(&Utc))
         } else {
             None
         },
@@ -411,7 +410,7 @@ fn run(stop: &Stop) -> Result<()> {
         raw: opt.raw,
         raw_fields: opt.raw_fields,
         allow_prefix: opt.allow_prefix,
-        time_format,
+        time_format: opt.time_format.0,
         buffer_size,
         max_message_size,
         concurrency,

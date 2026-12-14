@@ -144,6 +144,7 @@ jobs:
 
       - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
         with:
+          # The repository pin is still Rust 1.95. Cargo stabilized build.warnings in 1.97.
           toolchain: stable
           rustflags: ""
           cache-key: ${{ matrix.name }}-${{ env.CARGO_COMMAND }}
@@ -197,6 +198,7 @@ jobs:
       - name: Compile release profile
         shell: bash
         env:
+          CARGO_BUILD_WARNINGS: deny
           HL_PENDING_SCHEMA_BASE: https://raw.githubusercontent.com/${{ github.repository }}/${{ inputs.release }}/schema/json/
         run: echo ${{ matrix.target }} | xargs -n 1 ${{ env.CARGO }} "$CARGO_COMMAND" --release --locked --verbose --target
 
