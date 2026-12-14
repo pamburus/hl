@@ -366,12 +366,30 @@ def test_workflow() -> None:
         step["run"] == 'uv run --script scripts/check-forward-merge.py "$PR_BASE" --revision "$PR_HEAD" --hosted',
         "The hosted job must invoke the shared driver in hosted mode.",
     )
+    setup_steps = job["steps"][: job["steps"].index(step)]
+    require(
+        any(setup.get("uses", "").startswith("Swatinem/rust-cache@") and "if" not in setup for setup in setup_steps),
+        "Restore the Rust cache before rehearsal.",
+    )
+    require(
+        step["env"].get("CARGO_TARGET_DIR") == "${{ github.workspace }}/target",
+        "Build in the cached target directory from each worktree.",
+    )
+    tools = {
+        setup["with"]["tool"]
+        for setup in setup_steps
+        if setup.get("uses") == "./.github/actions/setup-tool" and "if" not in setup
+    }
+    require(
+        {"taplo", "cargo-binstall"} <= tools,
+        "Use the existing tool action to avoid building Taplo and its installer from source.",
+    )
     require(
         any(
             setup.get("uses", "").startswith("dtolnay/rust-toolchain@")
             and setup.get("with") == {"toolchain": "nightly", "components": "rustfmt"}
             and "if" not in setup
-            for setup in job["steps"][: job["steps"].index(step)]
+            for setup in setup_steps
         ),
         "The hosted job must always install nightly with rustfmt before the rehearsal.",
     )
