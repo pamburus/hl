@@ -135,7 +135,9 @@ to fetch the PR base and destinations from that remote.
 For a release branch that predates the recipe, run
 `uv run --script /path/to/current-stable/scripts/check-forward-merge.py <pr-base>`
 from the older patch's worktree, with `just` and `cargo-edit` on PATH. Pass `--remote upstream`
-if needed. The hosted job becomes available on a release line when that line receives the workflow.
+if needed. To clean up from the older checkout, run
+`uv run --script /path/to/current-stable/scripts/check-forward-merge.py --cleanup`
+from the same worktree. The hosted job becomes available on a release line when that line receives the workflow.
 
 Older releases below `stable` visit each successively newer maintained release below `stable`,
 then `stable` and `develop`. Compare the major and minor versions numerically. A release newer
@@ -145,9 +147,13 @@ in [#2100](https://github.com/pamburus/hl/issues/2100).
 
 A failed check names the command and tested revision. If the failure's cause is unclear, compare
 the same check on the pinned destination revision printed by the recipe. Rework the patch to pass
-on both lines. A merge conflict prints a warning and skips checks on that destination and the
-remaining ones. Adjust the patch to avoid the conflict when practical, or plan to resolve it in
-the corresponding forward-merge PR.
+on both lines.
+
+A conflict with the fresh PR base stops the rehearsal before any destination checks run. Update
+the patch against its PR base and rerun the rehearsal. A conflict with a forward-merge destination
+prints a warning and skips checks on that destination and the remaining ones. Adjust the patch
+to avoid the destination conflict when practical, or plan to resolve it in the corresponding
+forward-merge PR.
 
 The rehearsal keeps a detached worktree under the main checkout's `.worktrees` directory and
 reuses its build artifacts. Rerunning discards changes in that worktree and starts from fresh refs.
