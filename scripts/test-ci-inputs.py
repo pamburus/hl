@@ -629,8 +629,30 @@ def check_performance_routing(workflow: dict[str, Any]) -> None:
         ),
         "Upload instruction count report": "!cancelled() && hashFiles('perf-gate-report/pr') != ''",
     }
+    scope = "PR {0} / base {1}"
+    scope_args = "github.event.pull_request.number, github.event.pull_request.base.sha"
+    verdict_key = "${{ format('{0} / accepted {1}', env.VERDICT_SCOPE, env.ACCEPTED) }}"
+    reuse = next(step for step in job["steps"] if step.get("id") == "verdict")
+    if job["env"]["VERDICT_SCOPE"] != f"${{{{ format('{scope}', {scope_args}) }}}}" or (
+        reuse["env"]["VERDICT_KEY"] != verdict_key
+    ):
+        msg = "Performance verdict lookup must use the same scope and acceptance as the markers"
+        raise AssertionError(msg)
+
+    fresh_verdict = "!cancelled() && github.event_name == 'pull_request' && steps.verdict.outputs.reuse != 'true'"
+    acceptance = (
+        "(steps.compare.outputs.mode == 'report-only' || (steps.compare.outputs.mode == '' && env.ACCEPTED == 'true'))"
+    )
+    markers = {
+        f"${{{{ format('{scope} / accepted {accepted}', {scope_args}) }}}}": f"{fresh_verdict} && {condition}"
+        for accepted, condition in (("true", acceptance), ("false", f"!{acceptance}"))
+    }
+    special_conditions.update(markers)
     for step in job["steps"]:
         condition = " ".join(step.get("if", "").split()).removeprefix("${{ ").removesuffix(" }}")
+        if step["name"] in markers and step.get("run") != "true":
+            msg = f"{step['name']} must record a successful verdict marker"
+            raise AssertionError(msg)
         expected_condition = special_conditions.pop(step.get("id", step["name"]), None)
         if expected_condition is not None:
             if condition != expected_condition:

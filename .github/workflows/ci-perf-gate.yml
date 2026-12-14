@@ -212,9 +212,20 @@ jobs:
           # Replaces the report of an earlier attempt when the job is re-run.
           overwrite: true
 
-      # Record the mode an evaluation actually used. A reused verdict never becomes a source.
+      # Keep the names evaluable even when the runner skips a marker. Only the successful
+      # marker can supply a verdict, and its name must match VERDICT_KEY on later runs.
       - name: >-
-          ${{ format('{0} / accepted {1}', env.VERDICT_SCOPE, steps.compare.outputs.mode == 'report-only'
-          || (steps.compare.outputs.mode == '' && env.ACCEPTED == 'true')) }}
-        if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.verdict.outputs.reuse != 'true' }}
+          ${{ format('PR {0} / base {1} / accepted true', github.event.pull_request.number,
+          github.event.pull_request.base.sha) }}
+        if: >-
+          !cancelled() && github.event_name == 'pull_request' && steps.verdict.outputs.reuse != 'true' &&
+          (steps.compare.outputs.mode == 'report-only' || (steps.compare.outputs.mode == '' && env.ACCEPTED == 'true'))
+        run: 'true'
+
+      - name: >-
+          ${{ format('PR {0} / base {1} / accepted false', github.event.pull_request.number,
+          github.event.pull_request.base.sha) }}
+        if: >-
+          !cancelled() && github.event_name == 'pull_request' && steps.verdict.outputs.reuse != 'true' &&
+          !(steps.compare.outputs.mode == 'report-only' || (steps.compare.outputs.mode == '' && env.ACCEPTED == 'true'))
         run: 'true'
