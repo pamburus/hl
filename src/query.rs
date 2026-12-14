@@ -228,7 +228,7 @@ fn field_expr_filter(pair: Pair<Rule>) -> Result<Query> {
     }
 
     Ok(Query::new(FieldFilter::new(
-        parse_field_name(lhs)?.borrowed(),
+        &parse_field_name(lhs)?.borrowed(),
         match_policy,
         flags,
     )))
@@ -243,7 +243,7 @@ fn field_exists_filter(pair: Pair<Rule>) -> Result<Query> {
     for arg in args {
         let field_name = parse_field_name(arg)?;
         let query = Query::new(FieldFilter::new(
-            field_name.borrowed(),
+            &field_name.borrowed(),
             ValueMatchPolicy::Any,
             FieldFilterFlags::empty(),
         ));

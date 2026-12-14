@@ -115,17 +115,18 @@ fn test_aligner_left() {
 
 #[test]
 fn test_aligner_wide() {
-    // A width above the size of the inline buffer is aligned with a buffer on the heap.
+    // Both the adjustment width and the payload exceed the inline capacity.
+    let payload: Vec<_> = (1..=67).collect();
     let mut buf = Vec::new();
     aligned(
         &mut buf,
         Some(Adjustment::new(Alignment::Right, Padding::new(0, 70))),
         |mut aligner| {
-            aligner.extend_from_slice(&[1, 2, 3]);
+            aligner.extend_from_slice(&payload);
         },
     );
-    let mut expected = vec![0; 67];
-    expected.extend([1, 2, 3]);
+    let mut expected = vec![0; 3];
+    expected.extend(payload);
     assert_eq!(buf, expected);
 }
 
