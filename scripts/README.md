@@ -82,7 +82,7 @@ Following a file is left out, because how much `hl` reads per wakeup depends on 
 
 In pull requests to `stable` and `develop`, the `Performance / Gate` job builds the tested merge commit and compares it with its first parent. Both builds use the same Rust toolchain and generated inputs. The job skips builds and measurements when the performance inputs are unchanged, while still reporting the check. Pushes cache the release build for pull requests with the same base and build environment.
 
-The job shows the counts in its summary and uploads a report for the `perf-gate-report` workflow to post on the pull request. The comment workflow takes effect when it reaches `master`. Adding or removing `perf-regression-accepted` reruns the gate. With the label, the gate reports regressions without failing the check.
+The job shows the counts in its summary and uploads a report for the `perf-gate-report` workflow to post on the pull request. If a run has no report, the reporter removes the previous comment when its head, base, or acceptance mode is stale. Comment updates and cleanup share a queue that preserves pending reports. A legacy passing comment on the same head and base is preserved when label history cannot establish its mode, such as when the comment update and label event share a timestamp. The comment workflow takes effect when it reaches `master`. Adding or removing `perf-regression-accepted` reruns the gate. With the label, the gate reports regressions without failing the check.
 
 ### Comparing builds
 
