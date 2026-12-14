@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.12"
-# dependencies = ["pyyaml==6.0.4", "types-pyyaml==6.0.12.20250915"]
+# dependencies = ["pyyaml==6.0.4", "types-pyyaml==6.0.12.20261206"]
 # ///
 """Exercise rehearsal against real Git refs and worktrees with lightweight check commands."""
 
