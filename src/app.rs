@@ -662,12 +662,12 @@ impl App {
             }
             drop(txi);
 
-            // spawn processing threads
+            // Each worker owns its channel endpoints, which close as it exits.
             let mut workers = Vec::with_capacity(n);
             for _ in 0..n {
                 let worker = scope.spawn(
                     closure!(ref bfo, ref parser, ref sfi, ref badges, clone rxi, clone txo, |_| {
-                        self.process_segments(parser, bfo, sfi, badges, rxi, txo);
+                        self.process_segments(parser, bfo, sfi, badges, &rxi, &txo);
                     }),
                 );
                 workers.push(worker);
@@ -700,8 +700,8 @@ impl App {
         bfo: &BufFactory,
         sfi: &SegmentBufFactory,
         badges: &FollowBadges,
-        rxi: Receiver<(usize, usize, Segment)>,
-        txo: Sender<(usize, Vec<u8>, TimestampIndex)>,
+        rxi: &Receiver<(usize, usize, Segment)>,
+        txo: &Sender<(usize, Vec<u8>, TimestampIndex)>,
     ) {
         let mut processor = self.new_segment_processor(parser);
         for (i, j, segment) in rxi.iter() {
@@ -727,6 +727,7 @@ impl App {
         }
     }
 
+    #[expect(clippy::needless_pass_by_value, reason = "drop the receiver when the merger returns")]
     fn merge_segments(
         &self,
         badges: &FollowBadges,
@@ -1341,8 +1342,8 @@ struct SyncIndicator {
 impl From<&SyncIndicatorPack> for SyncIndicator {
     fn from(si: &SyncIndicatorPack) -> Self {
         let width = max(si.synced.width, si.failed.width);
-        let synced = si.synced.value.to_owned() + &" ".repeat(width - si.synced.width);
-        let failed = si.failed.value.to_owned() + &" ".repeat(width - si.failed.width);
+        let synced = si.synced.value.clone() + &" ".repeat(width - si.synced.width);
+        let failed = si.failed.value.clone() + &" ".repeat(width - si.failed.width);
         let placeholder = " ".repeat(width);
 
         Self {

@@ -114,6 +114,23 @@ fn test_aligner_left() {
 }
 
 #[test]
+fn test_aligner_wide() {
+    // Both the adjustment width and the payload exceed the inline capacity.
+    let payload: Vec<_> = (1..=67).collect();
+    let mut buf = Vec::new();
+    aligned(
+        &mut buf,
+        Some(Adjustment::new(Alignment::Right, Padding::new(0, 70))),
+        |mut aligner| {
+            aligner.extend_from_slice(&payload);
+        },
+    );
+    let mut expected = vec![0; 3];
+    expected.extend(payload);
+    assert_eq!(buf, expected);
+}
+
+#[test]
 fn test_aligner_center() {
     let mut buf = Vec::new();
     aligned(

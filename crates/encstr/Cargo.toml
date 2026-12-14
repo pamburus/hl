@@ -9,3 +9,6 @@ workspace = "../.."
 
 [dependencies]
 memchr.workspace = true
+
+[lints]
+workspace = true

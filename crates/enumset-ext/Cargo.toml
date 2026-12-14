@@ -16,3 +16,6 @@ serde = { workspace = true, optional = true }
 [features]
 clap = ["dep:clap"]
 serde = ["dep:enumset-serde", "dep:serde"]
+
+[lints]
+workspace = true

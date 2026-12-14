@@ -1462,10 +1462,10 @@ pub struct FieldFilter {
 }
 
 impl FieldFilter {
-    pub(crate) fn new(key: FieldFilterKey<&str>, match_policy: ValueMatchPolicy, flags: FieldFilterFlags) -> Self {
+    pub(crate) fn new(key: &FieldFilterKey<&str>, match_policy: ValueMatchPolicy, flags: FieldFilterFlags) -> Self {
         Self {
             key: match key {
-                FieldFilterKey::Predefined(kind) => FieldFilterKey::Predefined(kind),
+                FieldFilterKey::Predefined(kind) => FieldFilterKey::Predefined(*kind),
                 FieldFilterKey::Custom(key) => FieldFilterKey::Custom(key.chars().map(KeyMatcher::norm).collect()),
             },
             match_policy,
@@ -1481,7 +1481,7 @@ impl FieldFilter {
         let parse = |key, value| {
             let (key, match_policy, flags) = Self::parse_mp_op(key, value)?;
             let key = FieldFilterKey::parse(key)?;
-            Ok(Self::new(key, match_policy, flags))
+            Ok(Self::new(&key, match_policy, flags))
         };
 
         if let Some(index) = text.find('=') {

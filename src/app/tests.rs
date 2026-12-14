@@ -21,6 +21,18 @@ use crate::{
     themecfg,
 };
 
+struct FailingWriter;
+
+impl Write for FailingWriter {
+    fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+        Err(std::io::ErrorKind::BrokenPipe.into())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 fn theme() -> Arc<Theme> {
     Sample::sample()
 }
@@ -1513,7 +1525,7 @@ fn test_process_segments() {
     txi.send((0, 0, segment)).unwrap();
     drop(txi);
 
-    app.process_segments(&parser, &bfo, &sfi, &badges, rxi, txo.clone());
+    app.process_segments(&parser, &bfo, &sfi, &badges, &rxi, &txo);
     drop(txo);
 
     let result = rxo.try_recv();
@@ -1554,7 +1566,7 @@ fn test_process_segments_incomplete() {
     txi.send((0, 0, segment)).unwrap();
     drop(txi);
 
-    app.process_segments(&parser, &bfo, &sfi, &badges, rxi, txo.clone());
+    app.process_segments(&parser, &bfo, &sfi, &badges, &rxi, &txo);
     drop(txo);
 
     assert!(rxo.try_recv().is_err(), "Incomplete segments should not produce output");
@@ -1591,7 +1603,7 @@ fn test_process_segments_receiver_dropped() {
     txi.send((0, 0, segment)).unwrap();
     drop(txi);
 
-    app.process_segments(&parser, &bfo, &sfi, &badges, rxi, txo);
+    app.process_segments(&parser, &bfo, &sfi, &badges, &rxi, &txo);
 }
 
 #[test]
@@ -2262,6 +2274,33 @@ fn test_merge_segments_flushes_window_when_inputs_close() {
         .expect("merge_segments did not return after inputs closed")
         .unwrap();
     assert_eq!(String::from_utf8(output).unwrap(), "SShello\n");
+}
+
+#[test]
+fn test_merge_segments_disconnects_workers_on_write_error() {
+    let app = App::new(options());
+    let badges = test_badges(2);
+    std::thread::scope(|scope| {
+        let (txo, rxo) = channel::bounded(1);
+        let segment = || (0, b"unparsed log line".to_vec(), TimestampIndex::new(0));
+        txo.send(segment()).unwrap();
+
+        let (txr, rxr) = channel::bounded(1);
+        scope.spawn(move || {
+            let result = app.merge_segments(&badges, rxo, &mut FailingWriter, 1);
+            txr.send(result).ok();
+        });
+
+        // A timeout drops the sender on unwind, letting the scoped merger exit.
+        let result = rxr
+            .recv_timeout(Duration::from_secs(10))
+            .expect("merger did not return after a write failure");
+        assert!(matches!(result, Err(Error::Io(source)) if source.kind() == std::io::ErrorKind::BrokenPipe));
+        assert!(matches!(
+            txo.try_send(segment()),
+            Err(channel::TrySendError::Disconnected(_))
+        ));
+    });
 }
 
 #[test]
