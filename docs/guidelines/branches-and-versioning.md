@@ -74,14 +74,22 @@ If a release from `develop` was published and `stable` advanced to a commit the 
 
 Choose the source line using [Branches](#branches), then follow the release route in [Rehearsing forward merges](#rehearsing-forward-merges).
 Use `uv run --script scripts/check-forward-merge.py <source-branch> --route` to list the hops
-from fresh refs. Before preparing an actual merge, run `git fetch --prune origin` and pass
-the upstream source ref, such as `origin/release/X.Y`, to `scripts/forward-merge.py`.
-The helper checks that the target is the next hop. Cherry-picks are only for backports, where a change made on a newer line is needed on an older one. Make them as described in [Issue references](commits.md#issue-references).
+from fresh refs. Use the remote for the upstream repository throughout. In a fork checkout
+with an `upstream` remote, add `--remote upstream` when listing the route.
+Before preparing an actual merge, run `git fetch --prune origin`, or `git fetch --prune upstream`
+in that fork checkout. Start from the destination ref on that remote and pass the source ref
+from the same remote, such as `origin/release/X.Y` or `upstream/release/X.Y`, to
+`scripts/forward-merge.py`. The helper uses that remote's tracking refs to check the next hop.
+If an older checkout predates this routing support, use the current scripts from a separate
+checkout. Run the route command with the absolute path to its driver. Run the merge helper
+by absolute path from the worktree based on the destination.
+Cherry-picks are only for backports, where a change made on a newer line is needed on an older one.
+Make them as described in [Issue references](commits.md#issue-references).
 
 A forward merge:
 
 * MUST land as a merge commit, never squashed or rebased. Otherwise the target loses the ancestry, the same conflicts come back on the next forward merge, and `master` can no longer be fast-forwarded.
-* MUST be resolved on a separate branch made from the target, for example `git switch -c merge/release-0.36-into-stable origin/stable && scripts/forward-merge.py origin/release/0.36 --into stable` when `stable` is the next hop. Do not use the "Resolve conflicts" button on a pull request whose head is the source branch, because it merges the target into the source.
+* MUST be resolved on a separate branch made from the target. When `stable` is the next hop, run `git switch -c merge/release-0.36-into-stable origin/stable` and then `uv run --script /path/to/current-checkout/scripts/forward-merge.py origin/release/0.36 --into stable`. Do not use the "Resolve conflicts" button on a pull request whose head is the source branch, because it merges the target into the source.
 * MUST bump the target's version as described in [Forward merges](#forward-merges) below, unless the version of the source is the same as at the merge base. Every change that can affect the built program bumps the version of its line, so such a merge brings none, and keeps the target's version, as a pull request with such changes would.
 * For `nix/binary-hashes.nix`, keeps the target's side on conflict. The file changes only in releases, so a conflict means an older line was released after the target's release.
 
