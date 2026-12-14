@@ -254,6 +254,11 @@ perf-gate base="origin/stable" *args:
 bench *args: (setup "build")
     cargo bench --workspace --locked {{ args }}
 
+[doc('Compare benchmarks of the working tree with where it forked from {{base}}, example: `just bench-compare origin/stable timestamp`')]
+[positional-arguments]
+bench-compare base="origin/stable" *args: (setup "build")
+    @base="$1"; shift; scripts/bench-compare.py --base "$base" -- "$@"
+
 [doc('Check that the actions that bundle a tool bundle the version of it that the recipes use')]
 check-tool-versions: check-uv
     @scripts/check-tool-versions.py
