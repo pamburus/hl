@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.12"
-# dependencies = ["packaging==26.4", "pyyaml==6.0.4", "semver==3.1.3", "types-pyyaml==6.0.12.20250915"]
+# dependencies = ["packaging==26.4", "pyyaml==6.0.4", "semver==3.1.3", "types-pyyaml==6.0.12.20261206"]
 # ///
 """Checks scripts/forward-merge.py on a repository with two release lines, `stable` and `develop`.
 
