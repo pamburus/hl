@@ -10,10 +10,12 @@ import contextlib
 import io
 import os
 import runpy
+import signal
 import subprocess
 import sys
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from functools import partial
 from pathlib import Path
 from typing import Any
 from unittest.mock import Mock, patch
@@ -176,7 +178,7 @@ def check_performance_report(root: Path) -> None:
     """Exercise the actual comparator at and above the threshold, with and without acceptance."""
     script = runpy.run_path(str(SCRIPT.with_name("perf-gate.py")))
     check_performance_docker(script["builds"], root)
-    check_performance_docker_base(script["main"], root)
+    check_performance_docker_base(script, root)
     check_performance_options(script["main"])
     check_performance_supplied_base(script["builds"], root)
     counts = script["Counts"]
@@ -291,28 +293,247 @@ def check_performance_docker(builds: Callable[[argparse.Namespace, Path], tuple[
             checkout.assert_not_called()
 
 
-def check_performance_docker_base(cli_main: Callable[[], None], root: Path) -> None:
-    """Pass the resolved fork point and its checkout to the Docker comparison."""
-    base = "1" * 40
-    base_src = root / "base-source"
-    argv = ["perf-gate.py", "--base=origin/stable"]
+def check_performance_docker_base(script: dict[str, Any], root: Path) -> None:
+    """Pass the fork point to Docker and hold the clone lock while Docker uses its checkout."""
+    repo = root / "docker-base"
+    repo.mkdir()
+    run_git(repo, "init", "-q", "-b", "base")
+    base = commit(repo, "base", "--allow-empty")
+    run_git(repo, "checkout", "-qb", "topic")
+    commit(repo, "topic", "--allow-empty")
+    run_git(repo, "checkout", "-q", "base")
+    commit(repo, "advance base past the fork", "--allow-empty")
+    run_git(repo, "checkout", "-q", "topic")
+    worktree = script["worktree"]
     with (
-        patch.object(sys, "argv", argv),
+        patch.object(worktree, "ROOT", repo),
+        patch.object(worktree, "env", isolated_env),
+        patch.object(worktree, "git", partial(worktree.git, cwd=repo)),
+        patch.object(worktree, "run", partial(worktree.run, cwd=repo)),
+    ):
+        for outcome in (0, -signal.SIGKILL, KeyboardInterrupt):
+            check_docker_worktree_lock(script, base, outcome)
+        check_docker_worktree_lock(script, base, 1, cleanup_status=125)
+        check_pending_docker_use(script, base)
+        check_docker_worktree_lock(script, base, 0)
+        check_base_build_lock(script, root, base, in_container=False)
+        check_base_build_lock(script, root, base, in_container=True)
+
+
+def require_lock_held(script: dict[str, Any], path: Path) -> None:
+    """Check exclusion on the lock file via an independent open file description."""
+    flock = script["worktree"].fcntl
+    with path.open("a", encoding="utf-8") as lock:
+        try:
+            flock.flock(lock, flock.LOCK_EX | flock.LOCK_NB)
+        except BlockingIOError:
+            return
+    msg = f"A concurrent comparison could acquire {path}"
+    raise AssertionError(msg)
+
+
+def require_cli_exit(
+    cli_main: Callable[[], None], expected: type[KeyboardInterrupt | subprocess.CalledProcessError] | int
+) -> None:
+    """Check that the CLI propagates cancellation or the container's exit status."""
+    outcome: type[KeyboardInterrupt | subprocess.CalledProcessError] | str | int | None = None
+    try:
+        cli_main()
+    except (KeyboardInterrupt, subprocess.CalledProcessError) as error:
+        outcome = type(error)
+    except SystemExit as error:
+        outcome = error.code
+    if outcome != expected:
+        msg = f"Expected the comparison to terminate with {expected!r}, got {outcome!r}"
+        raise AssertionError(msg)
+
+
+def docker_result(command: list[str], status: int, *, checked: bool) -> subprocess.CompletedProcess[str]:
+    """Model subprocess.run's checked Docker exit status."""
+    result = subprocess.CompletedProcess[str](command, status)
+    if checked:
+        result.check_returncode()
+    return result
+
+
+def check_pending_docker_use(script: dict[str, Any], base: str) -> None:
+    """Block checkout while the old container is unresolved, including from another Docker daemon."""
+    worktree = script["worktree"]
+    pending = worktree.common_dir() / worktree.PENDING_USE
+    if pending.read_text(encoding="utf-8") != "test-container":
+        msg = "Failed removal must keep the Docker container recorded"
+        raise AssertionError(msg)
+    base_src = worktree.ROOT / ".worktrees" / f"base-{base[:12]}"
+    sentinel = base_src / "build-in-progress"
+    sentinel.touch()
+    recover = script["remove_docker_container"]
+    unexpected_remove = Mock(side_effect=AssertionError("Attempted removal on the wrong Docker daemon"))
+    with patch.dict(
+        recover.__globals__,
+        docker_environment=dict,
+        docker_daemon_id=lambda _: "another-daemon",
+        subprocess=Mock(run=unexpected_remove),
+    ):
+        try:
+            with worktree.checkout(base, recover):
+                pass
+        except RuntimeError as error:
+            if "Select Docker daemon" not in str(error):
+                raise
+        else:
+            msg = "A checkout proceeded while the original Docker daemon was unavailable"
+            raise AssertionError(msg)
+    if not sentinel.exists():
+        msg = "Checkout modified the base worktree before pending container recovery"
+        raise AssertionError(msg)
+
+
+def require_docker_context(env: object) -> None:
+    """The selected context must stay pinned after another command changes the default."""
+    if not isinstance(env, dict) or env.get("DOCKER_CONTEXT") != "test-context":
+        msg = "Docker command did not use the context selected for the comparison"
+        raise AssertionError(msg)
+
+
+def docker_context_change() -> Callable[..., str]:
+    """Simulate a concurrent default-context change immediately after probing the daemon."""
+    context = "test-context"
+
+    def docker_output(command: list[str], **kwargs: object) -> str:
+        nonlocal context
+        if command == ["docker", "context", "show"]:
+            return context
+        if command != ["docker", "info", "--format", "{{.ID}}"]:
+            msg = f"Unexpected Docker command {command!r}"
+            raise AssertionError(msg)
+        require_docker_context(kwargs.get("env"))
+        context = "another-context"
+        return "test-daemon"
+
+    return docker_output
+
+
+def write_docker_fixture_report(command: list[str]) -> None:
+    """Write the report the container would leave in its mounted output directory."""
+    mount = next(arg.removesuffix(":/report") for arg in command if arg.endswith(":/report"))
+    (Path(mount) / "perf-gate.md").write_text("comparison result", encoding="utf-8")
+
+
+def check_docker_artifacts(pending: Path, report: Path, *, cleanup_failed: bool, interrupted: bool) -> None:
+    """Keep the pending-use files only when needed, and publish the result of a completed comparison."""
+    if pending.exists() != cleanup_failed or pending.with_suffix(".daemon").exists() != cleanup_failed:
+        msg = "The Docker container and daemon records must remain only after cleanup fails"
+        raise AssertionError(msg)
+    if not interrupted and (not report.is_file() or report.read_text(encoding="utf-8") != "comparison result"):
+        msg = "Expected the completed Docker comparison report on the host"
+        raise AssertionError(msg)
+
+
+def check_docker_worktree_lock(
+    script: dict[str, Any], base: str, outcome: type[KeyboardInterrupt] | int, *, cleanup_status: int = 0
+) -> None:
+    """Keep the checkout lock continuously through Docker use and failure cleanup."""
+    worktree = script["worktree"]
+    base_src = worktree.ROOT.resolve() / ".worktrees" / f"base-{base[:12]}"
+    lock_path = worktree.common_dir() / worktree.LOCK
+    pending = lock_path.with_name(worktree.PENDING_USE)
+    recovering = pending.exists()
+    real_lock = worktree.locked
+    events: list[str] = []
+    descriptors: list[int] = []
+    report = worktree.ROOT / "perf-gate.md"
+    report.unlink(missing_ok=True)
+
+    @contextlib.contextmanager
+    def trace_lock(path: Path) -> Iterator[int]:
+        try:
+            with real_lock(path) as descriptor:
+                events.append("acquire")
+                descriptors.append(descriptor)
+                yield descriptor
+        finally:
+            events.append("release")
+
+    def run_docker(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        require_lock_held(script, lock_path)
+        require_docker_context(kwargs.get("env"))
+        if command == ["docker", "container", "rm", "--force", "test-container"]:
+            events.append("remove Docker container")
+            return docker_result(command, cleanup_status, checked=kwargs.get("check") is True)
+        base_args = {f"{base_src}:/base", f"--base={base}"}
+        if command[:2] != ["docker", "run"] or not base_args.issubset(command):
+            msg = f"Expected Docker to compare against the merge base, got {command!r}"
+            raise AssertionError(msg)
+        events.append("run Docker container")
+        if kwargs.get("pass_fds") != tuple(descriptors):
+            msg = "The Docker client must inherit the held clone lock"
+            raise AssertionError(msg)
+        Path(command[command.index("--cidfile") + 1]).write_text("test-container", encoding="utf-8")
+        if not isinstance(outcome, int):
+            raise KeyboardInterrupt
+        write_docker_fixture_report(command)
+        return subprocess.CompletedProcess(command, outcome)
+
+    with (
+        patch.object(sys, "argv", ["perf-gate.py", "--base=base", f"--markdown={report}"]),
         patch.object(sys, "platform", "darwin"),
         patch("shutil.which", side_effect=lambda name: name if name == "docker" else None),
-        patch("lib.worktree.git", return_value=base) as git,
-        patch("lib.worktree.checkout", return_value=base_src) as checkout,
-        patch("lib.worktree.common_dir", return_value=root / "git"),
-        patch("subprocess.run", return_value=subprocess.CompletedProcess([], 0)) as run,
-        contextlib.suppress(SystemExit),
+        patch.object(worktree, "locked", trace_lock),
+        patch.dict(os.environ, DOCKER_CONTEXT="", DOCKER_HOST=""),
+        patch.dict(
+            script["in_docker"].__globals__, subprocess=Mock(run=run_docker, check_output=docker_context_change())
+        ),
     ):
-        cli_main()
-    git.assert_called_once_with("merge-base", "HEAD", "origin/stable")
-    checkout.assert_called_once_with(base)
-    run.assert_called_once()
-    command = run.call_args.args[0]
-    if command[:2] != ["docker", "run"] or f"{base_src}:/base" not in command or f"--base={base}" not in command:
-        msg = f"Expected Docker to compare against the merge base, got {command!r}"
+        require_cli_exit(script["main"], subprocess.CalledProcessError if cleanup_status else outcome)
+    expected = ["acquire"] + ["remove Docker container"] * recovering + ["run Docker container"]
+    if outcome != 0:
+        expected.append("remove Docker container")
+    expected.append("release")
+    if events != expected:
+        msg = f"Expected one continuous lock interval during Docker use, got {events!r}"
+        raise AssertionError(msg)
+    flock = worktree.fcntl
+    with lock_path.open(encoding="utf-8") as lock:
+        flock.flock(lock, flock.LOCK_EX | flock.LOCK_NB)
+    check_docker_artifacts(
+        pending, report, cleanup_failed=bool(cleanup_status), interrupted=outcome is KeyboardInterrupt
+    )
+
+
+def check_base_build_lock(script: dict[str, Any], root: Path, base: str, *, in_container: bool) -> None:
+    """Hold the applicable build lock until the private baseline executable is ready."""
+    worktree = script["worktree"]
+    git_dir = worktree.common_dir()
+    docker_target = root / "docker-target"
+    base_src = worktree.ROOT.resolve() / ".worktrees" / f"base-{base[:12]}"
+    lock_path = docker_target / "base.lock" if in_container else git_dir / worktree.LOCK
+
+    def build_base(src: Path, target: Path, _env: dict[str, str]) -> Path:
+        if src != base_src:
+            msg = f"Expected the base build to use {base_src}, got {src}"
+            raise AssertionError(msg)
+        require_lock_held(script, lock_path)
+        target.mkdir(parents=True, exist_ok=True)
+        executable = target / "hl"
+        executable.touch()
+        return executable
+
+    opts = argparse.Namespace(
+        base=base if in_container else "base",
+        base_src=base_src if in_container else None,
+        base_git=git_dir if in_container else None,
+        base_hl=None,
+        base_cache=None,
+        hl=root / "candidate",
+    )
+    build_root = root / ("container-build" if in_container else "native-build")
+    with (
+        patch("shutil.which", return_value="valgrind"),
+        patch.dict(script["builds"].__globals__, build=build_base, build_environment=dict, DOCKER_TARGET=docker_target),
+    ):
+        executable, _ = script["builds"](opts, build_root)
+    if not executable.is_file():
+        msg = f"Expected the comparison to keep the built executable at {executable}"
         raise AssertionError(msg)
 
 
