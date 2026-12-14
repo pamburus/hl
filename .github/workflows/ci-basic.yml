@@ -216,9 +216,42 @@ jobs:
       - name: Check forward merges
         if: *run_forward
         timeout-minutes: 5
-        run: uv run --script scripts/test-forward-merge-ci.py
+        run: |
+          uv run --script scripts/test-forward-merge-ci.py
+          uv run --script scripts/test-forward-merge-check.py
         env:
           FORWARD_MERGE_FIXTURE: ${{ runner.temp }}/forward-merge-fixture
+
+  forward-merge-rehearsal:
+    name: Test / Forward merge rehearsal
+    if: github.event_name == 'pull_request' && (github.base_ref == 'stable' || startsWith(github.base_ref, 'release/'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      - name: Setup just
+        uses: ./.github/actions/setup-tool
+        with:
+          tool: just
+
+      - name: Setup cargo-edit
+        uses: ./.github/actions/setup-tool
+        with:
+          tool: cargo-edit
+
+      - name: Rehearse forward merges
+        run: uv run --script scripts/check-forward-merge.py "$PR_BASE" --revision "$PR_HEAD" --hosted
+        env:
+          PR_BASE: ${{ github.base_ref }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
 
   # Checks that the workspace builds with the minimum Rust version declared in Cargo.toml. The other jobs use the
   # toolchain from rust-toolchain.toml, which is newer.

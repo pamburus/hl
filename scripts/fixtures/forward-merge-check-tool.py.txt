@@ -1,0 +1,42 @@
+#!/usr/bin/env python3
+"""Stand in for merge preparation and destination checks during rehearsal tests."""
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+
+def git(*args: str) -> None:
+    subprocess.run(["git", *args], check=True)
+
+
+def main() -> int:
+    tool = Path(sys.argv[0]).name
+    failure = os.environ.get("HL_REHEARSAL_TEST_FAILURE")
+    if tool == "just" and sys.argv[-1] == "--summary":
+        print("ci" if Path("legacy").is_file() else "ci lint-python")
+        return 0
+    if tool != "uv":
+        with Path(os.environ["HL_REHEARSAL_TEST_LOG"]).open("a", encoding="utf-8") as log:
+            print(tool, *sys.argv[1:], file=log)
+        return 9 if failure == "check" else 0
+
+    if failure == "prepare":
+        return 4
+    source = sys.argv[4]
+    subprocess.run(["git", "merge", "--no-commit", "--no-ff", source], check=False)
+    if failure == "conflict":
+        print("resolve and add these files: conflicted.txt", file=sys.stderr)
+        return 3
+    git("restore", "--source=HEAD", "--staged", "--worktree", "--", "Cargo.toml")
+    if Path("legacy").is_file() and subprocess.run(
+        ["git", "cat-file", "-e", "HEAD:legacy"], check=False, capture_output=True
+    ).returncode != 0:
+        git("rm", "-f", "legacy")
+    git("commit", "-qm", "forward merge")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

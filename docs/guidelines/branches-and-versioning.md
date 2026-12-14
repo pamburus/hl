@@ -72,12 +72,16 @@ If a release from `develop` was published and `stable` advanced to a commit the 
 
 ## Fixes for released lines
 
-Choose the source line using [Branches](#branches), then merge the change forward into each newer line, in the order `release/*` branches, `stable`, `develop`. Cherry-picks are only for backports, where a change made on a newer line is needed on an older one. Make them as described in [Issue references](commits.md#issue-references).
+Choose the source line using [Branches](#branches), then follow the release route in [Rehearsing forward merges](#rehearsing-forward-merges).
+Use `uv run --script scripts/check-forward-merge.py <source-branch> --route` to list the hops
+from fresh refs. Before preparing an actual merge, run `git fetch --prune origin` and pass
+the upstream source ref, such as `origin/release/X.Y`, to `scripts/forward-merge.py`.
+The helper checks that the target is the next hop. Cherry-picks are only for backports, where a change made on a newer line is needed on an older one. Make them as described in [Issue references](commits.md#issue-references).
 
 A forward merge:
 
 * MUST land as a merge commit, never squashed or rebased. Otherwise the target loses the ancestry, the same conflicts come back on the next forward merge, and `master` can no longer be fast-forwarded.
-* MUST be resolved on a separate branch made from the target, for example `git switch -c merge/release-0.36-into-develop origin/develop && git merge origin/release/0.36`. Do not use the "Resolve conflicts" button on a pull request whose head is the source branch, because it merges the target into the source.
+* MUST be resolved on a separate branch made from the target, for example `git switch -c merge/release-0.36-into-stable origin/stable && scripts/forward-merge.py origin/release/0.36 --into stable` when `stable` is the next hop. Do not use the "Resolve conflicts" button on a pull request whose head is the source branch, because it merges the target into the source.
 * MUST bump the target's version as described in [Forward merges](#forward-merges) below, unless the version of the source is the same as at the merge base. Every change that can affect the built program bumps the version of its line, so such a merge brings none, and keeps the target's version, as a pull request with such changes would.
 * For `nix/binary-hashes.nix`, keeps the target's side on conflict. The file changes only in releases, so a conflict means an older line was released after the target's release.
 
@@ -117,6 +121,30 @@ If the lease fails, fetch and inspect the new tip before trying again. Preserve 
 1. Mark the original draft ready for review. In the description, list the resolved files and explain which behavior the resolutions preserve or change. Include the applicable [issue declaration](commits.md#issue-references) for the resolution itself. Use `Issue: none` for a pure forward merge.
 2. Review the resolution and wait for CodeQL and CI, including `Test / Other` and `PR / Approve`. For this app-created PR, `PR / Approve` checks that the head is a merge commit with parents from the two release lines, that GitHub verifies the signature, and that the live auto-merge setting is off. CodeRabbit and `PR / Policy` skip app-authored PRs.
 3. Use **Create a merge commit** on the original PR. GitHub schedules approval rechecks asynchronously when auto-merge changes, so leave it disabled throughout review and landing.
+
+### Rehearsing forward merges
+
+Before landing a patch on `stable` or a maintained `release/*` branch, run
+`just check-forward-merge <pr-base>` from its worktree. Pass the upstream PR base and commit
+the patch first. The recipe fetches fresh upstream refs from `origin`, simulates landing the committed patch,
+then runs the destination's `just ci` after each clean merge. The PR check runs the same rehearsal
+with `cargo check --workspace --locked` at each hop and `just lint-python` where the destination provides that recipe.
+
+Older releases below `stable` visit each successively newer maintained release below `stable`,
+then `stable` and `develop`. Compare the major and minor versions numerically. A release newer
+than `stable` and older than `develop` goes directly to `develop`. The publisher currently
+automates the `stable` to `develop` hop. Use the same routing policy when extending it to releases
+in [#2100](https://github.com/pamburus/hl/issues/2100).
+
+A failed check names the command and tested revision. If the failure's cause is unclear, compare
+the same check on the pinned destination revision printed by the recipe. Rework the patch to pass
+on both lines. A merge conflict prints a warning and skips checks on that destination and the
+remaining ones. Adjust the patch to avoid the conflict when practical, or plan to resolve it in
+the corresponding forward-merge PR.
+
+The rehearsal keeps a detached worktree under the main checkout's `.worktrees` directory and
+reuses its build artifacts. Rerunning discards changes in that worktree and starts from fresh refs.
+Run `just cleanup-forward-merge-check` from the original checkout to remove it.
 
 ### Other manual forward merges
 

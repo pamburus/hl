@@ -193,9 +193,19 @@ test-cargo-audit-fix:
 test-release-notes: (setup "git-cliff")
     @scripts/test-release-notes.py
 
+[doc('Rehearse a committed patch through the upstream forward-merge destinations')]
+[positional-arguments]
+check-forward-merge pr-base: (setup "cargo-edit")
+    @uv run --script scripts/check-forward-merge.py "$1"
+
+[doc('Remove the forward-merge rehearsal worktree for this checkout')]
+cleanup-forward-merge-check: check-uv
+    @uv run --script scripts/check-forward-merge.py --cleanup
+
 [doc('Check the forward merges of release lines that scripts/forward-merge.py makes')]
 test-forward-merge: (setup "cargo-edit")
     @scripts/test-forward-merge-ci.py
+    @uv run --script scripts/test-forward-merge-check.py
 
 [doc('Check which issues scripts/label-resolved-issues.py takes the resolved label from')]
 test-label-resolved-issues: check-uv
