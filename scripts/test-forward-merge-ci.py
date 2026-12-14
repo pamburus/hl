@@ -26,7 +26,8 @@ CONFLICT_BRANCH = f"{CONFLICT_PREFIX}-10-1"
 CONFLICT_REF = f"refs/heads/{CONFLICT_BRANCH}"
 BOT_EMAIL = "bot@example.org"
 PERSON_EMAIL = "person@example.org"
-PERFORMANCE_REPORT = "<!-- perf-gate --> fixture report\n"
+PERFORMANCE_REPORT = "<!-- perf-gate -->\nFixture report\n"
+BOT_PERFORMANCE_COMMENT = {"id": 12, "user": {"login": "github-actions[bot]"}, "body": PERFORMANCE_REPORT}
 
 
 def require(condition: bool, message: str) -> None:  # noqa: FBT001 - the condition is the assertion under test
@@ -172,10 +173,13 @@ def check_release_ci_dispatch() -> None:
     )
     report = reporter["jobs"]["report"]
     require(
-        report["needs"] == "find-report" and report["if"] == "needs.find-report.outputs.found == 'true'",
-        "a run without a report must stay out of the comment queue",
+        report["needs"] == "find-report" and "if" not in report,
+        "a run without a report must be able to reconcile a stale comment",
     )
-    require(report["concurrency"].get("queue") == "max", "a late artifact must not evict a pending report")
+    require(
+        report["concurrency"].get("queue") == "max" and "cancel-in-progress" not in report["concurrency"],
+        "a run without a report must not evict a pending report",
+    )
 
 
 def check_coverage_routing() -> None:
@@ -442,13 +446,14 @@ def check_performance_reports(repo: Repo) -> None:
     )
     comparator.chmod(0o755)
 
-    for mode, labels, live_head, publishes in (
-        ("enforce", [], head, True),
-        ("report-only", ["Perf-Regression-Accepted"], head, True),
-        ("enforce", ["perf-regression-accepted"], head, False),
-        ("report-only", [], head, False),
-        ("enforce", [], "2" * 40, False),
-        (None, [], head, True),
+    for mode, labels, live_head, existing_mode, publishes, deletes in (
+        ("enforce", [], head, "enforce", True, False),
+        ("report-only", ["Perf-Regression-Accepted"], head, "enforce", True, False),
+        ("enforce", ["perf-regression-accepted"], head, "enforce", False, True),
+        ("enforce", ["perf-regression-accepted"], head, "report-only", False, False),
+        ("report-only", [], head, "report-only", False, True),
+        ("enforce", [], "2" * 40, "enforce", False, False),
+        (None, [], head, None, True, False),
     ):
         if mode is None:
             artifact.mkdir()
@@ -470,9 +475,13 @@ def check_performance_reports(repo: Repo) -> None:
                 "a current producer must record the evaluated base",
             )
         comment.unlink(missing_ok=True)
+        (repo.path / "report-deleted").unlink(missing_ok=True)
+        previous = f"<!-- perf-gate -->\n<!-- perf-gate: base {head} {existing_mode} -->"
+        repo.write("comments.json", [[dict(BOT_PERFORMANCE_COMMENT, body=previous)] if existing_mode else []])
         repo.write(
             "live-pr.json",
             {
+                "state": "open",
                 "head": {"sha": live_head, "repo": {"full_name": "owner/test"}, "ref": "topic"},
                 "base": {"sha": "base"},
                 "labels": [{"name": label} for label in labels],
@@ -486,11 +495,17 @@ def check_performance_reports(repo: Repo) -> None:
             HEAD_OWNER="owner",
             HEAD_BRANCH="topic",
             RUN_PRS="1",
-            EXISTING_COMMENT="12" if mode is not None else "",
             RUN_CREATED="2026-01-01T00:00:00Z",
             DIR=str(artifact),
+            RUNNER_TEMP=str(repo.path),
+            FOUND="true",
+            EXPECTED_MODE=mode or "",
+            EXISTING_COMMENT="12" if existing_mode else "",
         )
         require(comment.exists() == publishes, f"unexpected comment update for {mode=}, {labels=}, {live_head=}")
+        require(
+            repo.exists("report-deleted") == deletes, f"unexpected cleanup for {mode=}, {labels=}, {existing_mode=}"
+        )
         shutil.rmtree(artifact)
 
 
@@ -506,6 +521,8 @@ def check_performance_report_targets(repo: Repo) -> None:
     head_sha = "1" * 40
     head = {"sha": head_sha, "repo": {"full_name": "fork/test"}, "ref": "topic"}
     match = {"number": 1, "head": head, "created_at": "2025-12-01T00:00:00Z"}
+    prior = f"<!-- perf-gate -->\n<!-- perf-gate: base {head_sha} enforce -->"
+    repo.write("comments.json", [[dict(BOT_PERFORMANCE_COMMENT, body=prior)]])
     cases: tuple[tuple[str, str, list[dict[str, object]], bool], ...] = (
         ("1", "retargeted", [], False),
         ("2", "base", [], False),
@@ -514,10 +531,8 @@ def check_performance_report_targets(repo: Repo) -> None:
         ("", "base", [match, dict(match, number=2)], False),
         ("", "base", [dict(match, created_at="2026-02-01T00:00:00Z")], False),
     )
-    for associated, live_base, matches, publishes in cases:
-        comment.unlink(missing_ok=True)
-        repo.write("live-pr.json", {"head": head, "base": {"sha": live_base}, "labels": []})
-        repo.write("matching-prs.json", matches)
+
+    def run_report(found: str, associated: str) -> None:
         repo.bash(
             post,
             RUN_ID="1",
@@ -526,11 +541,88 @@ def check_performance_report_targets(repo: Repo) -> None:
             HEAD_OWNER="fork",
             HEAD_BRANCH="topic",
             RUN_PRS=associated,
-            EXISTING_COMMENT="12",
             RUN_CREATED="2026-01-01T00:00:00Z",
             DIR=str(artifact),
+            RUNNER_TEMP=str(repo.path),
+            FOUND=found,
+            EXISTING_COMMENT="12",
         )
+
+    for associated, live_base, matches, publishes in cases:
+        comment.unlink(missing_ok=True)
+        (repo.path / "report-deleted").unlink(missing_ok=True)
+        repo.write("live-pr.json", {"state": "open", "head": head, "base": {"sha": live_base}, "labels": []})
+        repo.write("matching-prs.json", matches)
+        run_report("true", associated)
         require(comment.exists() == publishes, f"unexpected comment update for {associated=}, {live_base=}, {matches=}")
+        require(repo.exists("report-deleted") == (live_base == "retargeted"), "stale base must clear its report")
+
+    # Forks may lack an associated PR in the workflow event even when cleanup is needed.
+    repo.write("live-pr.json", {"state": "open", "head": head, "base": {"sha": "next"}, "labels": []})
+    for matches, deletes in (([match], True), ([match, dict(match, number=2)], False)):
+        (repo.path / "report-deleted").unlink(missing_ok=True)
+        repo.write("matching-prs.json", matches)
+        run_report("", "")
+        require(repo.exists("report-deleted") == deletes, "only a unique fork PR may have its report cleared")
+
+
+def check_performance_report_cleanup(repo: Repo) -> None:
+    """Clear obsolete reports after a run without an artifact and preserve a current report."""
+    post = workflow_step("perf-gate-report", "report", "name", "Post the report")
+    head = "1" * 40
+    old_head = "2" * 40
+    enforce = f"<!-- perf-gate -->\n<!-- perf-gate: base {head} enforce -->"
+    accepted = f"<!-- perf-gate -->\n<!-- perf-gate: base {head} report-only -->"
+    legacy_regression = f"<!-- perf-gate -->\n❌ **Regression**\nBase base, head {head}."
+    passing = f"<!-- perf-gate -->\n✅ **Within threshold**\nBase base, head {head}."
+    for body, author, run_head, labels, label_second, deleted in (
+        (f"<!-- perf-gate -->\nBase base, head {old_head}.", "github-actions[bot]", head, [], None, True),
+        (legacy_regression, "github-actions[bot]", head, ["Perf-Regression-Accepted"], None, True),
+        (passing, "github-actions[bot]", head, ["perf-regression-accepted"], 1, True),
+        (passing, "github-actions[bot]", head, ["perf-regression-accepted"], 0, False),
+        (passing, "github-actions[bot]", head, ["perf-regression-accepted"], None, False),
+        (enforce, "github-actions[bot]", head, ["perf-regression-accepted"], None, True),
+        (accepted, "github-actions[bot]", head, [], None, False),
+        (passing, "github-actions[bot]", head, [], None, False),
+        (enforce, "contributor", head, ["perf-regression-accepted"], None, False),
+        (enforce, "github-actions[bot]", old_head, ["perf-regression-accepted"], None, False),
+    ):
+        (repo.path / "report-deleted").unlink(missing_ok=True)
+        (repo.path / "report-posted").unlink(missing_ok=True)
+        updated = "2026-01-01T00:00:00Z"
+        comment = dict(BOT_PERFORMANCE_COMMENT, body=body, user={"login": author}, updated_at=updated)
+        repo.write("comments.json", [[comment]])
+        label_event = {
+            "event": "labeled",
+            "label": {"name": "unrelated" if label_second is None else "perf-regression-accepted"},
+            "created_at": "2026-01-01T00:00:01Z",
+        }
+        events = [label_event]
+        if label_second == 0:
+            events.insert(0, dict(label_event, event="unlabeled", created_at=updated))
+        repo.write("report-events.json", [events])
+        repo.write(
+            "live-pr.json",
+            {
+                "state": "open",
+                "head": {"sha": head, "repo": {"full_name": "owner/test"}, "ref": "topic"},
+                "base": {"sha": "base"},
+                "labels": [{"name": label} for label in labels],
+            },
+        )
+        repo.bash(
+            post,
+            RUN_ID="1",
+            HEAD_SHA=run_head,
+            HEAD_REPO="owner/test",
+            HEAD_OWNER="owner",
+            HEAD_BRANCH="topic",
+            RUN_PRS="1",
+            FOUND="",
+            LABEL_DURING_COMMENTS="perf-regression-accepted" if body == accepted else "",
+        )
+        require(repo.exists("report-deleted") == deleted, f"unexpected cleanup for {body=}, {labels=}")
+        require(not repo.exists("report-posted"), "cleanup must not publish a report")
 
 
 def mock_performance_report(args: list[str]) -> None:
@@ -557,8 +649,10 @@ def mock_performance_report(args: list[str]) -> None:
             print(Path("matching-prs.json").read_text(encoding="utf-8"))
         case ["api", "repos/owner/test/pulls/1"]:
             print(Path("live-pr.json").read_text(encoding="utf-8"))
-        case ["api", "--paginate", "repos/owner/test/issues/1/comments", "-q", _]:
-            print(os.environ["EXISTING_COMMENT"])
+        case ["api", "--paginate", "--slurp", endpoint]:
+            performance_issue_data(endpoint)
+        case ["api", "-X", "DELETE", "repos/owner/test/issues/comments/12"]:
+            Path("report-deleted").touch()
         case ["pr", "comment", "1", "--repo", "owner/test", "--body-file", body]:
             require(not os.environ["EXISTING_COMMENT"], "the reporter must update an existing comment")
             record_performance_comment(body)
@@ -570,14 +664,35 @@ def mock_performance_report(args: list[str]) -> None:
             sys.exit(f"unexpected performance report command: {args}")
 
 
+def performance_issue_data(endpoint: str) -> None:
+    """Return paginated issue data and simulate a label changing during comment pagination."""
+    fixtures = {
+        "repos/owner/test/issues/1/comments": "comments.json",
+        "repos/owner/test/issues/1/events": "report-events.json",
+    }
+    print(Path(fixtures[endpoint]).read_text(encoding="utf-8"))
+    label = os.environ.get("LABEL_DURING_COMMENTS")
+    if label and endpoint.endswith("/comments"):
+        live = Path("live-pr.json")
+        pull = json.loads(live.read_text(encoding="utf-8"))
+        pull["labels"] = [{"name": label}]
+        live.write_text(json.dumps(pull), encoding="utf-8")
+
+
 def record_performance_comment(body: str) -> None:
     """Record a comment only after validating the report it submits."""
     report = Path(body)
-    require(
-        report == Path("perf-gate-report").resolve() / "perf-gate.md"
-        and report.read_text(encoding="utf-8") == PERFORMANCE_REPORT,
-        "the report comment must use the downloaded report contents",
-    )
+    contents = report.read_text(encoding="utf-8")
+    if report.name == "perf-gate-comment.md":
+        scope = contents.splitlines()[1]
+        require(
+            scope == f"<!-- perf-gate: base {'1' * 40} {os.environ['EXPECTED_MODE']} -->",
+            "the published report must record its evaluated scope",
+        )
+        contents = contents.replace(scope + "\n", "", 1)
+    else:
+        require(report == Path("perf-gate-report").resolve() / "perf-gate.md", "use the downloaded report")
+    require(contents == PERFORMANCE_REPORT, "the report comment must use the downloaded report contents")
     Path("report-posted").touch()
 
 
@@ -1849,6 +1964,7 @@ def main() -> None:
         repo = Repo(Path(scratch).resolve(), "performance-report")
         check_performance_reports(repo)
         check_performance_report_targets(repo)
+        check_performance_report_cleanup(repo)
     print("Running forward-merge repository scenarios", flush=True)
     result = subprocess.run(
         [str(ROOT / "scripts/test-forward-merge.py")], cwd=ROOT, capture_output=True, text=True, check=False
