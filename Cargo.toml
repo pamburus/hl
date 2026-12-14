@@ -211,6 +211,8 @@ owo-colors.workspace = true
 pager.workspace = true
 pest.workspace = true
 pest_derive.workspace = true
+# Keep pest's transitive stack helper compatible with Rust 1.86.
+psm = "=0.1.24"
 regex.workspace = true
 rust-embed.workspace = true
 serde = { workspace = true, features = ["rc"] }
