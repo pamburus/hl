@@ -28,6 +28,18 @@ use crate::{
     themecfg,
 };
 
+struct FailingWriter;
+
+impl Write for FailingWriter {
+    fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+        Err(std::io::ErrorKind::BrokenPipe.into())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 fn theme() -> Arc<Theme> {
     Sample::sample()
 }
@@ -3055,6 +3067,33 @@ fn test_merge_segments_flushes_output_before_waiting(#[case] record: bool, #[cas
 
     drop(txo);
     merger.join().unwrap().unwrap();
+}
+
+#[test]
+fn test_merge_segments_disconnects_workers_on_write_error() {
+    let app = App::new(options());
+    let badges = test_badges(2);
+    std::thread::scope(|scope| {
+        let (txo, rxo) = channel::bounded(1);
+        let segment = || (0, b"unparsed log line".to_vec().into(), TimestampIndex::new(0));
+        txo.send(segment()).unwrap();
+
+        let (txr, rxr) = channel::bounded(1);
+        scope.spawn(move || {
+            let result = app.merge_segments(&badges, rxo, &mut FailingWriter, 1, no_credits());
+            txr.send(result).ok();
+        });
+
+        // A timeout drops the sender on unwind, letting the scoped merger exit.
+        let result = rxr
+            .recv_timeout(Duration::from_secs(10))
+            .expect("merger did not return after a write failure");
+        assert!(matches!(result, Err(Error::Io(source)) if source.kind() == std::io::ErrorKind::BrokenPipe));
+        assert!(matches!(
+            txo.try_send(segment()),
+            Err(channel::TrySendError::Disconnected(_))
+        ));
+    });
 }
 
 #[test]
