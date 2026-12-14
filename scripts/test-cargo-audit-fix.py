@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.12"
-# dependencies = ["semver==3.1.0"]
+# dependencies = ["semver==3.1.3"]
 # ///
 """Exercise the stable security updater without a live advisory database or Cargo build."""
 
