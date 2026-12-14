@@ -147,15 +147,14 @@ def test_rehearsal(root: Path) -> None:  # noqa: PLR0915 - one fixture exercises
     environ = isolated_env()
     run(root, environ, "git", "init", "-q", "-b", "start", upstream)
     (upstream / "Cargo.toml").write_text('[workspace.package]\nversion = "0.1.0"\n', encoding="utf-8")
-    (upstream / "justfile").write_text("ci:\n    cargo check --locked\n", encoding="utf-8")
+    (upstream / "justfile").write_text(
+        "ci:\n    cargo check --locked\ncheck:\nlint:\nfmt-check-rust:\ncheck-schema:\n", encoding="utf-8"
+    )
     run(upstream, environ, "git", "add", "Cargo.toml", "justfile")
     run(upstream, environ, "git", "commit", "-qm", "start")
     for name, minor in (("release/0.2", 2), ("release/0.10", 10), ("stable", 12), ("develop", 15)):
         run(upstream, environ, "git", "switch", "-qc", name, "start")
         (upstream / "Cargo.toml").write_text(f'[workspace.package]\nversion = "0.{minor}.0"\n', encoding="utf-8")
-        if name == "release/0.10":
-            (upstream / "legacy").touch()
-            run(upstream, environ, "git", "add", "legacy")
         run(upstream, environ, "git", "commit", "-qam", name)
 
     run(root, environ, "git", "clone", "-q", "-b", "release/0.2", upstream, checkout)
@@ -170,7 +169,7 @@ def test_rehearsal(root: Path) -> None:  # noqa: PLR0915 - one fixture exercises
     test_marker_write_failure(checkout, root / "failed-worktree", environ)
 
     # The stand-in merge handles the version-only conflict by keeping the target's manifest.
-    for name in ("uv", "cargo", "just"):
+    for name in ("uv", "just"):
         shutil.copyfile(ROOT / "scripts/fixtures/forward-merge-check-tool.py.txt", tools / name)
         (tools / name).chmod(0o755)
     log = root / "checks"
@@ -220,6 +219,7 @@ def test_rehearsal(root: Path) -> None:  # noqa: PLR0915 - one fixture exercises
         PATH=f"{tools}{os.pathsep}{os.environ['PATH']}",
         HL_REHEARSAL_TEST_LOG=str(log),
         HL_REHEARSAL_TEST_DRIVER=str(SCRIPT),
+        HL_REHEARSAL_TEST_JUST=just,
     )
 
     def recipe(*args: str) -> str:
@@ -257,22 +257,31 @@ def test_rehearsal(root: Path) -> None:  # noqa: PLR0915 - one fixture exercises
     run(upstream, environ, "git", "add", "fresh")
     run(upstream, environ, "git", "commit", "-qm", "advance develop")
     latest = run(upstream, environ, "git", "rev-parse", "HEAD").strip()
+    destination_revisions = [
+        run(upstream, environ, "git", "rev-parse", name).strip() for name in ("release/0.10", "stable", "develop")
+    ]
+    hosted_checks = [f"{JUST} check lint fmt-check-rust check-schema {revision}" for revision in destination_revisions]
     log.unlink()
+    environ["HL_REHEARSAL_TEST_TREE"] = str(tree)
     run(checkout, environ, "git", "remote", "rename", "origin", "upstream")
     output = rehearse("release/0.2", "--remote", "upstream", "--hosted")
     run(checkout, environ, "git", "remote", "rename", "upstream", "origin")
-    require("release/0.10: skipped just lint-python" in output, "Report the older line without Python lint.")
     require(latest in output, "The hosted rerun must report the fresh destination commit.")
     require((tree / "fresh").exists(), "The reused worktree must contain the updated destination.")
     require((cache / "keep").exists(), "The hosted rerun must preserve ignored build artifacts.")
-    cargo_check = "cargo check --workspace --locked"
     require(
-        checked() == [cargo_check, cargo_check, f"{JUST} lint-python", cargo_check, f"{JUST} lint-python"],
-        "Hosted mode must run only its quick checks at each destination.",
+        checked() == hosted_checks,
+        "Hosted mode must check compilation, all linters, Rust formatting and schemas at each destination.",
     )
 
     log.unlink()
     environ["HL_REHEARSAL_TEST_FAILURE"] = "check"
+    output = rehearse("release/0.2", "--hosted", status=1)
+    require("check failed on release/0.10" in output, "A hosted check failure must name its destination.")
+    require(checked() == hosted_checks[:1], "A hosted check failure must stop the chain.")
+    del environ["HL_REHEARSAL_TEST_TREE"]
+
+    log.unlink()
     output = rehearse("release/0.2", status=1)
     require("check failed on release/0.10" in output, "The failure must name the first destination.")
     require(f"{JUST} ci (exit 9)" in output, "The failure must name the failing command and exit code.")
@@ -320,16 +329,24 @@ def test_rehearsal(root: Path) -> None:  # noqa: PLR0915 - one fixture exercises
 
 def test_missing_justfile(root: Path) -> None:
     """Ensure a destination without a justfile cannot use its parent's recipes."""
-    (root / "justfile").write_text("lint-python:\n    exit 1\n", encoding="utf-8")
+    (root / "justfile").write_text("lint:\n    exit 1\n", encoding="utf-8")
     tree = root / ".worktrees/older-release"
     tree.mkdir(parents=True)
     driver = runpy.run_path(str(SCRIPT))
-    checks = driver["destination_checks"](tree, "release/0.10", hosted=True)
-    require(checks == (("cargo", "check", "--workspace", "--locked"),), "Only the compile check is available.")
+    try:
+        driver["destination_check"](tree, "release/0.10", hosted=True)
+    except driver["RehearsalError"] as error:
+        require(
+            str(error) == "cannot run checks on release/0.10: the destination has no justfile",
+            "Name the missing file.",
+        )
+    else:
+        msg = "The destination must provide its own justfile."
+        raise AssertionError(msg)
 
 
 def test_workflow() -> None:
-    """Check that one hosted job drives the same rehearsal with quick checks."""
+    """Check that one hosted job drives the same rehearsal."""
     text = (ROOT / ".github/workflows/ci-basic.yml").read_text(encoding="utf-8")
     workflow = yaml.load(text, Loader=yaml.BaseLoader)
     jobs = [

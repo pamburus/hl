@@ -198,6 +198,12 @@ test-release-notes: (setup "git-cliff")
 check-forward-merge pr-base remote="origin": (setup "cargo-edit")
     @uv run --script scripts/check-forward-merge.py --remote "$2" "$1"
 
+# The hosted checks use the destination's versions of the selected recipes.
+[private]
+[positional-arguments]
+check-forward-merge-step destination-justfile:
+    @just --justfile "$1" --working-directory . check lint fmt-check-rust check-schema
+
 [doc('Remove the forward-merge rehearsal worktree for this checkout')]
 cleanup-forward-merge-check: check-uv
     @uv run --script scripts/check-forward-merge.py --cleanup

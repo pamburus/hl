@@ -14,12 +14,19 @@ def git(*args: str) -> None:
 def main() -> int:
     tool = Path(sys.argv[0]).name
     failure = os.environ.get("HL_REHEARSAL_TEST_FAILURE")
-    if tool == "just" and sys.argv[-1] == "--summary":
-        print("ci" if Path("legacy").is_file() else "ci lint-python")
-        return 0
-    if tool != "uv":
+    if tool == "just":
+        if sys.argv[-2] == "check-forward-merge-step":
+            just = os.environ["HL_REHEARSAL_TEST_JUST"]
+            os.execv(just, [just, *sys.argv[1:]])
+        parents = []
+        if tree := os.environ.get("HL_REHEARSAL_TEST_TREE"):
+            if Path.cwd().resolve() != Path(tree).resolve() or not Path(sys.argv[2]).is_file():
+                print(f"expected the destination Justfile in {tree}, got {Path.cwd()}", file=sys.stderr)
+                return 5
+            parent = subprocess.check_output(["git", "rev-parse", "HEAD^"], text=True).strip()
+            parents.append(parent)
         with Path(os.environ["HL_REHEARSAL_TEST_LOG"]).open("a", encoding="utf-8") as log:
-            print(tool, *sys.argv[1:], file=log)
+            print(tool, *sys.argv[1:], *parents, file=log)
         return 9 if failure == "check" else 0
 
     if Path(sys.argv[3]).name == "check-forward-merge.py":
@@ -32,10 +39,6 @@ def main() -> int:
         print("resolve and add these files: conflicted.txt", file=sys.stderr)
         return 3
     git("restore", "--source=HEAD", "--staged", "--worktree", "--", "Cargo.toml")
-    if Path("legacy").is_file() and subprocess.run(
-        ["git", "cat-file", "-e", "HEAD:legacy"], check=False, capture_output=True
-    ).returncode != 0:
-        git("rm", "-f", "legacy")
     git("commit", "-qm", "forward merge")
     return 0
 

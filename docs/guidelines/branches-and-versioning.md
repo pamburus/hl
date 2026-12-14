@@ -135,8 +135,9 @@ If the lease fails, fetch and inspect the new tip before trying again. Preserve 
 Before landing a patch on `stable` or a maintained `release/*` branch, run
 `just check-forward-merge <pr-base>` from its worktree. Pass the upstream PR base and commit
 the patch first. The recipe fetches fresh upstream refs from `origin`, simulates landing the committed patch,
-then runs the destination's `just ci` after each clean merge. The PR check runs the same rehearsal
-with `cargo check --workspace --locked` at each hop and `just lint-python` where the destination provides that recipe.
+then runs the destination's `just ci` after each clean merge. The **Forward merge / Compatibility**
+PR check runs the compilation, lint, Rust formatting and schema recipes from each simulated destination.
+The current tooling checkout's `check-forward-merge-step` recipe selects those checks.
 In a fork checkout with an `upstream` remote, run `just check-forward-merge <pr-base> upstream`
 to fetch the PR base and destinations from that remote.
 

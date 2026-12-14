@@ -24,7 +24,6 @@ from lib.worktree import locked
 
 SCRIPT = Path(__file__).resolve()
 MARKER = "hl-forward-merge-rehearsal"
-CARGO_CHECK = ("cargo", "check", "--workspace", "--locked")
 # Used solely for synthetic commits in the rehearsal worktree.
 GIT_OPTIONS = (
     ("core.hooksPath", os.devnull),
@@ -154,28 +153,18 @@ def land(tree: Path, base: str, revision: str) -> bool:
     raise RehearsalError(msg)
 
 
-def destination_checks(tree: Path, target: str, *, hosted: bool) -> tuple[tuple[str, ...], ...]:
-    """Select checks exposed by the destination's tooling."""
+def destination_check(tree: Path, target: str, *, hosted: bool) -> tuple[str, ...]:
+    """Select the hosted check or the full local suite."""
     # A rehearsal worktree lives below the main checkout. Do not let just search
     # upwards and run a recipe from that checkout when the destination has no justfile.
     justfile = next((name for name in ("justfile", "Justfile", ".justfile") if (tree / name).is_file()), None)
     if justfile is None:
-        if hosted:
-            print(f"{target}: skipped just lint-python because the destination has no justfile")
-            return (CARGO_CHECK,)
-        msg = f"cannot run just ci on {target}: the destination has no justfile"
+        msg = f"cannot run checks on {target}: the destination has no justfile"
         raise RehearsalError(msg)
-    just = ("just", "--justfile", justfile, "--working-directory", ".")
-    if not hosted:
-        return ((*just, "ci"),)
-    recipes = run(tree, *just, "--summary", capture=True)
-    if recipes.returncode:
-        msg = f"could not list {target}'s just recipes: {recipes.stderr.strip()}"
-        raise RehearsalError(msg)
-    if "lint-python" in recipes.stdout.split():
-        return CARGO_CHECK, (*just, "lint-python")
-    print(f"{target}: skipped just lint-python because the destination has no lint-python recipe")
-    return (CARGO_CHECK,)
+    if hosted:
+        tooling = SCRIPT.parent.parent / "justfile"
+        return "just", "--justfile", str(tooling), "--working-directory", ".", "check-forward-merge-step", justfile
+    return "just", "--justfile", justfile, "--working-directory", ".", "ci"
 
 
 def rehearse(tree: Path, base: str, hops: list[str], refs: dict[str, str], *, hosted: bool) -> None:
@@ -203,18 +192,18 @@ def rehearse(tree: Path, base: str, hops: list[str], refs: dict[str, str], *, ho
             msg = f"preparing {base} → {target} failed (forward-merge.py exited {result.returncode})"
             raise RehearsalError(msg)
         revision = git(tree, "rev-parse", "HEAD")
-        for command in destination_checks(tree, target, hosted=hosted):
-            command_text = shlex.join(command)
-            print(f"{target} ({revision}): {command_text}")
-            check = run(tree, *command)
-            if check.returncode:
-                msg = (
-                    f"check failed on {target} at {revision}: {command_text} (exit {check.returncode}).\n"
-                    f"Compare the same check on the pinned destination {refs[target]} if attribution is unclear. "
-                    f"Rework the patch to pass on its original base and {target}."
-                )
-                raise RehearsalError(msg)
-            print(f"{target} ({revision}): {command_text} passed")
+        command = destination_check(tree, target, hosted=hosted)
+        command_text = shlex.join(command)
+        print(f"{target} ({revision}): {command_text}")
+        check = run(tree, *command)
+        if check.returncode:
+            msg = (
+                f"check failed on {target} at {revision}: {command_text} (exit {check.returncode}).\n"
+                f"Compare the same check on the pinned destination {refs[target]} if attribution is unclear. "
+                f"Rework the patch to pass on its original base and {target}."
+            )
+            raise RehearsalError(msg)
+        print(f"{target} ({revision}): {command_text} passed")
         base = target
 
 
@@ -226,7 +215,7 @@ def main() -> int:
     parser.add_argument("--revision", default="HEAD", help="committed PR revision to rehearse")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--cleanup", action="store_true", help="remove this checkout's rehearsal worktree")
-    mode.add_argument("--hosted", action="store_true", help="run only the hosted quick checks")
+    mode.add_argument("--hosted", action="store_true", help="check compilation, linting, Rust formatting and schemas")
     mode.add_argument("--route", action="store_true", help="print the route from fresh upstream refs")
     args = parser.parse_args()
     if args.cleanup != (args.base is None):

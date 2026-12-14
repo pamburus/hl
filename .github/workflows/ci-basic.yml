@@ -236,10 +236,10 @@ jobs:
           FORWARD_MERGE_FIXTURE: ${{ runner.temp }}/forward-merge-fixture
 
   forward-merge-rehearsal:
-    name: Test / Forward merge rehearsal
+    name: Forward merge / Compatibility
     if: github.event_name == 'pull_request' && (github.base_ref == 'stable' || startsWith(github.base_ref, 'release/'))
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 45
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
