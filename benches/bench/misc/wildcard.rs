@@ -13,11 +13,9 @@ criterion_group!(benches, bench);
 const GROUP: &str = strcat!(super::GROUP, ND, "wildcard");
 
 fn bench(c: &mut Criterion) {
-    if !reference() {
-        return;
+    if reference() {
+        bench_with::<wildmatch::WildMatch>(c, "wildmatch");
     }
-
-    bench_with::<wildmatch::WildMatch>(c, "wildmatch");
     bench_with::<wildcard::Pattern>(c, "wildcard");
 }
 
