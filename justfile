@@ -195,8 +195,8 @@ test-release-notes: (setup "git-cliff")
 
 [doc('Rehearse a committed patch through the upstream forward-merge destinations')]
 [positional-arguments]
-check-forward-merge pr-base: (setup "cargo-edit")
-    @uv run --script scripts/check-forward-merge.py "$1"
+check-forward-merge pr-base remote="origin": (setup "cargo-edit")
+    @uv run --script scripts/check-forward-merge.py --remote "$2" "$1"
 
 [doc('Remove the forward-merge rehearsal worktree for this checkout')]
 cleanup-forward-merge-check: check-uv

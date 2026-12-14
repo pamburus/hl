@@ -22,6 +22,8 @@ def main() -> int:
             print(tool, *sys.argv[1:], file=log)
         return 9 if failure == "check" else 0
 
+    if Path(sys.argv[3]).name == "check-forward-merge.py":
+        os.execv(sys.executable, [sys.executable, os.environ["HL_REHEARSAL_TEST_DRIVER"], *sys.argv[4:]])
     if failure == "prepare":
         return 4
     source = sys.argv[4]

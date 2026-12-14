@@ -117,8 +117,14 @@ def prepare(root: Path, tree: Path, revision: str) -> None:
         tree.parent.mkdir(parents=True, exist_ok=True)
         tool = "coworktree" if shutil.which("git-coworktree") else "worktree"
         git(root, tool, "add", "--detach", "--", str(tree), revision)
-        marker = Path(git(tree, "rev-parse", "--absolute-git-dir")) / MARKER
-        marker.write_text(str(root), encoding="utf-8")
+        try:
+            marker = Path(git(tree, "rev-parse", "--absolute-git-dir")) / MARKER
+            marker.write_text(str(root), encoding="utf-8")
+        except (OSError, RehearsalError):
+            removal = run(root, "git", "worktree", "remove", "--force", str(tree), capture=True)
+            if removal.returncode:
+                warn(f"Could not remove the uninitialized worktree {tree}: {removal.stderr.strip()}")
+            raise
     reset(tree, revision)
 
 

@@ -13,7 +13,7 @@ Creating, preparing, building and removing the worktrees runs under a lock in th
 worktrees of one clone do not race on them.
 """
 
-import fcntl
+import errno
 import os
 import subprocess
 import sys
@@ -24,6 +24,11 @@ from pathlib import Path
 
 from lib.cmd import UTF8
 from lib.git import env, fields
+
+if sys.platform == "win32":
+    import msvcrt
+else:
+    import fcntl
 
 ROOT = Path(__file__).resolve().parents[2]
 PREFIX = "base-"
@@ -94,9 +99,29 @@ def target_dir() -> Path:
 @contextmanager
 def locked(path: Path) -> Iterator[int]:
     """Hold an exclusive lock on a file and yield its open file descriptor."""
-    with path.open("w", encoding="utf-8") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        yield lock.fileno()
+    with path.open("a+b") as lock:
+        descriptor = lock.fileno()
+        if sys.platform == "win32":
+            lock.seek(0)
+            # Native blocking mode times out after ten attempts. Retry only
+            # byte-range contention to match the blocking flock contract.
+            while True:
+                try:
+                    msvcrt.locking(descriptor, msvcrt.LK_NBLCK, 1)
+                except OSError as error:
+                    if error.errno != errno.EACCES:
+                        raise
+                    time.sleep(1)
+                else:
+                    break
+            try:
+                yield descriptor
+            finally:
+                lock.seek(0)
+                msvcrt.locking(descriptor, msvcrt.LK_UNLCK, 1)
+        else:
+            fcntl.flock(descriptor, fcntl.LOCK_EX)
+            yield descriptor
 
 
 def worktrees() -> list[Path]:

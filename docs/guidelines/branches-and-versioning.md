@@ -129,6 +129,13 @@ Before landing a patch on `stable` or a maintained `release/*` branch, run
 the patch first. The recipe fetches fresh upstream refs from `origin`, simulates landing the committed patch,
 then runs the destination's `just ci` after each clean merge. The PR check runs the same rehearsal
 with `cargo check --workspace --locked` at each hop and `just lint-python` where the destination provides that recipe.
+In a fork checkout with an `upstream` remote, run `just check-forward-merge <pr-base> upstream`
+to fetch the PR base and destinations from that remote.
+
+For a release branch that predates the recipe, run
+`uv run --script /path/to/current-stable/scripts/check-forward-merge.py <pr-base>`
+from the older patch's worktree, with `just` and `cargo-edit` on PATH. Pass `--remote upstream`
+if needed. The hosted job becomes available on a release line when that line receives the workflow.
 
 Older releases below `stable` visit each successively newer maintained release below `stable`,
 then `stable` and `develop`. Compare the major and minor versions numerically. A release newer

@@ -69,10 +69,17 @@ jobs:
           tool: tombi
 
       - name: Install uv
-        if: *run_rust
+        if: >-
+          steps.inputs.outputs.changed-rust != 'false' ||
+          (runner.os == 'Windows' && steps.inputs.outputs.changed-forward != 'false')
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: false
+
+      - name: Verify Windows worktree locking
+        if: runner.os == 'Windows' && steps.inputs.outputs.changed-forward != 'false'
+        timeout-minutes: 1
+        run: uv run --script scripts/test-forward-merge-check.py --lock-only
 
       - name: Install just
         if: *run_rust
@@ -182,6 +189,12 @@ jobs:
           enable-cache: true
           cache-dependency-glob: scripts/test-forward-merge-ci.py
           cache-python: true
+
+      - name: Setup just
+        if: *run_forward
+        uses: ./.github/actions/setup-tool
+        with:
+          tool: just
 
       - name: Cache cargo set-version
         if: *run_forward

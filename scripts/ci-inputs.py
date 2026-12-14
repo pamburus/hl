@@ -78,6 +78,7 @@ INPUTS = {
         "scripts/lib/*",
         "scripts/fixtures/forward-merge-*",
         "build/ci/*",
+        "justfile",
         "rust-toolchain*",
     ),
     "go": (

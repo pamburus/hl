@@ -12,10 +12,12 @@ import subprocess
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 import yaml
 from lib.git import isolated_env
 from lib.merge.route import destinations
+from lib.worktree import locked
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/check-forward-merge.py"
@@ -37,6 +39,41 @@ def run(root: Path, environ: dict[str, str], *args: str | Path, status: int = 0)
         msg = f"{args} returned {result.returncode}, expected {status}:\n{output}"
         raise AssertionError(msg)
     return output
+
+
+def test_native_lock(path: Path) -> None:
+    """Verify native exclusion and release with an independent contender."""
+    child = """
+import sys
+from pathlib import Path
+from lib.worktree import locked
+print("waiting", flush=True)
+with locked(Path(sys.argv[1])):
+    print("acquired", flush=True)
+"""
+    process: subprocess.Popen[str] | None = None
+    try:
+        with locked(path):
+            process = subprocess.Popen(
+                [sys.executable, "-c", child, str(path)], cwd=ROOT / "scripts", stdout=subprocess.PIPE, text=True
+            )
+            if process.stdout is None or process.stdout.readline().strip() != "waiting":
+                msg = "The contender could not start."
+                raise AssertionError(msg)
+            # Integration test: outlast the native CRT's blocking-mode deadline.
+            try:
+                process.wait(timeout=12)
+            except subprocess.TimeoutExpired:
+                pass
+            else:
+                msg = "The contender exited before the owner released the lock."
+                raise AssertionError(msg)
+        stdout, _ = process.communicate(timeout=10)
+        require(process.returncode == 0 and "acquired" in stdout, "The contender must acquire once released.")
+    finally:
+        if process is not None and process.poll() is None:
+            process.kill()
+            process.wait()
 
 
 def test_routes() -> None:
@@ -84,6 +121,23 @@ def test_landing_conflict(checkout: Path, upstream: Path, tree: Path, log: Path,
     require(not log.exists(), "A landing conflict must prevent destination checks.")
 
 
+def test_marker_write_failure(checkout: Path, tree: Path, environ: dict[str, str]) -> None:
+    """Roll back worktree creation if writing its ownership marker fails."""
+    driver = runpy.run_path(str(SCRIPT))
+    revision = run(checkout, environ, "git", "rev-parse", "HEAD").strip()
+    marker_error = OSError("fixture could not write the ownership marker")
+    with patch.object(Path, "write_text", side_effect=marker_error):
+        try:
+            driver["prepare"](checkout, tree, revision)
+        except OSError as error:
+            require(error is marker_error, "Report the original marker failure.")
+        else:
+            msg = "Expected the marker write to fail."
+            raise AssertionError(msg)
+    require(not tree.exists(), "Remove the checkout after marker initialization fails.")
+    require(str(tree) not in run(checkout, environ, "git", "worktree", "list"), "Unregister the failed worktree.")
+
+
 def test_rehearsal(root: Path) -> None:  # noqa: PLR0915 - one fixture exercises successive reruns
     """Check fresh refs, retained build artifacts and all rehearsal outcomes."""
     upstream = root / "upstream"
@@ -113,6 +167,7 @@ def test_rehearsal(root: Path) -> None:  # noqa: PLR0915 - one fixture exercises
     (checkout / ".git/info/exclude").write_text("/target/\n/.worktrees/\n", encoding="utf-8")
     original = run(checkout, environ, "git", "status", "--porcelain")
     original_head = run(checkout, environ, "git", "rev-parse", "HEAD")
+    test_marker_write_failure(checkout, root / "failed-worktree", environ)
 
     # The stand-in merge handles the version-only conflict by keeping the target's manifest.
     for name in ("uv", "cargo", "just"):
@@ -157,9 +212,36 @@ def test_rehearsal(root: Path) -> None:  # noqa: PLR0915 - one fixture exercises
     )
     require("checkout based on refs/remotes/origin/release/0.10" in wrong_head, "Reject a mislabeled destination.")
     run(checkout, environ, "git", "switch", "release/0.2")
-    environ.update(PATH=f"{tools}{os.pathsep}{os.environ['PATH']}", HL_REHEARSAL_TEST_LOG=str(log))
+    just = shutil.which("just")
+    if just is None:
+        msg = "The rehearsal test needs just on PATH."
+        raise RuntimeError(msg)
+    environ.update(
+        PATH=f"{tools}{os.pathsep}{os.environ['PATH']}",
+        HL_REHEARSAL_TEST_LOG=str(log),
+        HL_REHEARSAL_TEST_DRIVER=str(SCRIPT),
+    )
 
-    passed = rehearse("release/0.2")
+    def recipe(*args: str) -> str:
+        return run(
+            checkout,
+            environ,
+            just,
+            "--no-deps",
+            "--justfile",
+            ROOT / "justfile",
+            "--working-directory",
+            checkout,
+            "check-forward-merge",
+            "release/0.2",
+            *args,
+        )
+
+    run(checkout, environ, "git", "remote", "rename", "origin", "upstream")
+    require(recipe("upstream").count(f"{JUST} ci passed") == HOPS, "The Just recipe must use the selected remote.")
+    run(checkout, environ, "git", "remote", "rename", "upstream", "origin")
+    log.unlink()
+    passed = recipe()
     require(passed.count(f"{JUST} ci passed") == HOPS, "The local suite must pass once per destination.")
     require(checked() == [f"{JUST} ci"] * HOPS, "The local mode must run only just ci.")
     (tree,) = (checkout / ".worktrees").iterdir()
@@ -176,7 +258,9 @@ def test_rehearsal(root: Path) -> None:  # noqa: PLR0915 - one fixture exercises
     run(upstream, environ, "git", "commit", "-qm", "advance develop")
     latest = run(upstream, environ, "git", "rev-parse", "HEAD").strip()
     log.unlink()
-    output = rehearse("release/0.2", "--hosted")
+    run(checkout, environ, "git", "remote", "rename", "origin", "upstream")
+    output = rehearse("release/0.2", "--remote", "upstream", "--hosted")
+    run(checkout, environ, "git", "remote", "rename", "upstream", "origin")
     require("release/0.10: skipped just lint-python" in output, "Report the older line without Python lint.")
     require(latest in output, "The hosted rerun must report the fresh destination commit.")
     require((tree / "fresh").exists(), "The reused worktree must contain the updated destination.")
@@ -273,6 +357,10 @@ def test_workflow() -> None:
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--lock-only"]:
+        with TemporaryDirectory() as directory:
+            test_native_lock(Path(directory) / "rehearsal.lock")
+        sys.exit(0)
     test_routes()
     with TemporaryDirectory() as directory:
         test_rehearsal(Path(directory))
