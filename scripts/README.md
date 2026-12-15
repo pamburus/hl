@@ -118,6 +118,8 @@ The build compares the remote schema that each `#:schema` URL in `etc/defaults` 
 2. Touch a file that the build script watches, such as `etc/defaults/config.toml`. Cargo does not run the build script again when only the network changed, and it repeats the warnings of its last run.
 3. Run `cargo build` again, and repeat until it prints no `skipped update` warning.
 
+Run these steps with `HL_PENDING_SCHEMA_BASE` unset. The build skips the URLs under that base without a fetch or a warning, so the absence of a warning does not show that they are current.
+
 ## bench-compare.py
 
 Compares the wall-clock time of the working tree's benchmarks with those at the merge base with the supplied revision. Run `just bench-compare` to use the recipe’s default base. For pull requests, set `base` using the [upstream target procedure](../CONTRIBUTING.md#performance). The comparison shows effects of caches, memory access and threads that instruction counts do not show. Timings on shared CI runners vary too much, so it runs locally only, on an otherwise idle machine.
