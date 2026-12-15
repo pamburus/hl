@@ -34,7 +34,7 @@
   "ruff": {
     "datasource": "pypi",
     "package": "ruff",
-    "version": "0.17.6"
+    "version": "0.17.7"
   },
   "rustfilt": {
     "datasource": "crate",
@@ -55,7 +55,7 @@
   "tombi": {
     "datasource": "pypi",
     "package": "tombi",
-    "version": "1.11.4"
+    "version": "1.12.0"
   },
   "typos": {
     "datasource": "pypi",
