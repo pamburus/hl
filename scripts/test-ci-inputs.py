@@ -735,6 +735,18 @@ function scripts/perf-gate.py {
             raise AssertionError(msg)
 
 
+def commit_base_fixture(repo: Path) -> str:
+    """Commit the files shared by the merge fixtures."""
+    (repo / "src").mkdir()
+    source = repo / "src/lib.rs"
+    source.write_text("fn main() {}\n", encoding="utf-8")
+    (repo / "shell-script").write_text("#!/bin/bash\n", encoding="utf-8")
+    (repo / "build/ci").mkdir(parents=True)
+    (repo / "build/ci/check.sh").write_text("#!/bin/sh\n", encoding="utf-8")
+    run_git(repo, "add", "--", "src", "shell-script", "build/ci/check.sh")
+    return commit(repo, "base")
+
+
 def main(*, performance_shell: bool) -> None:
     """Exercise empty merges, independent groups, shared inputs and uncertain diffs."""
     with tempfile.TemporaryDirectory() as work:
@@ -744,12 +756,7 @@ def main(*, performance_shell: bool) -> None:
         run_git(root, "init", "-q", "--initial-branch=base", str(repo))
         # Stage a Git symlink without requiring OS symlink privileges.
         run_git(repo, "config", "core.symlinks", "false")
-        (repo / "src").mkdir()
-        source = repo / "src/lib.rs"
-        source.write_text("fn main() {}\n", encoding="utf-8")
-        (repo / "shell-script").write_text("#!/bin/bash\n", encoding="utf-8")
-        run_git(repo, "add", "--", "src", "shell-script")
-        base = commit(repo, "base")
+        base = commit_base_fixture(repo)
 
         for name, expected in (
             (None, set()),
@@ -796,6 +803,10 @@ def main(*, performance_shell: bool) -> None:
                 },
             ),
             ("scripts/test-check-toml.py", {"python", "python-scan", "rust", "spelling", "uv"}),
+            (".shellcheckrc", {"shell", "spelling", "uv"}),
+            ("shellcheckrc", {"shell", "spelling", "uv"}),
+            ("build/ci/.shellcheckrc", {"forward", "shell", "spelling", "uv"}),
+            ("build/shellcheckrc", {"shell", "spelling", "uv"}),
             ("tools/extensionless", {"shell", "spelling", "uv"}),
             ("tools/shebang-prefix", {"shell", "spelling", "uv"}),
             ("tools/shebang-invalid-utf8", {"shell", "spelling", "uv"}),
