@@ -1035,6 +1035,7 @@ impl<'a> FieldFormatter<'a> {
                 None
             };
 
+        let had_fields = fs.has_fields;
         let ffv = self.begin(s, key, value, fs);
 
         let result = if self.rf.unescape_fields {
@@ -1048,11 +1049,12 @@ impl<'a> FieldFormatter<'a> {
 
         self.end(fs, ffv);
 
-        // If object had no visible content, rollback buffer and state
+        // An object with no visible fields can also roll back the message delimiter.
         if let Some(pos) = rollback_pos
             && result == ValueFormatResult::Empty
         {
             s.batch(|buf| buf.truncate(pos));
+            fs.has_fields = had_fields;
             return FieldFormatResult::HiddenByPredefined;
         }
 

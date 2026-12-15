@@ -377,6 +377,11 @@ hide = ["exact field names to hide"]
 - `--time-format` does NOT affect how input timestamps are parsed; input parsing recognizes all supported formats regardless of this option
 - Unrecognized timestamp strings are truncated to fit the output width, ensuring consistent output alignment
 
+**Delimited Message Output:**
+
+- When a message and visible fields share a line in delimited message mode, the configured delimiter precedes the first visible field.
+- Given an object whose children are all hidden by `--hide-empty-fields`, any following visible field still receives the delimiter if it is the first visible field. If every field is hidden, the line ends without a field delimiter.
+
 **Caller Output Format:**
 
 - Caller components are rendered using configuration from `punctuation` section:
