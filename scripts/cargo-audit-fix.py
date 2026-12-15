@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.12"
-# dependencies = ["semver==3.1.3"]
+# dependencies = ["semver==3.2.1"]
 # ///
 """Apply RustSec fixes that change only patch versions in Cargo.lock."""
 

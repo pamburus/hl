@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.12"
-# dependencies = ["mypy==1.19.1", "pylint==4.0.5"]
+# dependencies = ["mypy==1.20.2", "pylint==4.1.5"]
 # ///
 """Lints, type checks or formats the Python files of the repository, as configured in pyproject.toml.
 
