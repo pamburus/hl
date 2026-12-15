@@ -223,9 +223,12 @@ def release_repository(root: Path) -> tuple[Path, str, str]:
     return repository, base, prepared
 
 
-def test_recover_preparation(root: Path, jobs: dict[str, Any], recover: str, subject: str) -> None:
+def test_recover_preparation(
+    root: Path, jobs: dict[str, Any], build_steps: list[dict[str, Any]], prepare: dict[str, str], subject: str
+) -> None:
     """Find the same prepared revision on a full rerun and refuse a conflicting tag."""
-    repository, base, prepared = release_repository(root)
+    repository, base, _ = release_repository(root)
+    run_git(repository, "checkout", "--detach", base)
     branch = "release-prep-123-1"
     recovery_output = root / "recovery-output"
     recovery_env = isolated_env() | {
@@ -234,14 +237,30 @@ def test_recover_preparation(root: Path, jobs: dict[str, Any], recover: str, sub
         "GITHUB_SHA": base,
         "GITHUB_OUTPUT": str(recovery_output),
     }
-    recovery_command = ["bash", "-euo", "pipefail", "-c", recover]
+    recovery_command = ["bash", "-euo", "pipefail", "-c", prepare["recover"]]
     subprocess.run(recovery_command, cwd=repository, env=recovery_env, check=True, capture_output=True)
-    expect(recovery_output.read_text(encoding="utf-8"), f"branch={branch}\n")
-    run_git(repository, "push", "origin", f"HEAD:refs/heads/{branch}")
+    fresh = recovery_output.read_text(encoding="utf-8")
+    expect(fresh, f"branch={branch}\n")
+
+    (repository / "Cargo.toml").write_text(f'[workspace.package]\nversion = "{VERSION}"\n', encoding="utf-8")
+    (repository / "Cargo.lock").touch()
+    commit_output = root / "commit-output"
+    subprocess.run(
+        ["bash", "-euo", "pipefail", "-c", prepare["commit"]],
+        cwd=repository,
+        env=recovery_env | {"VERSION": VERSION, "TEMP_BRANCH": branch, "GITHUB_OUTPUT": str(commit_output)},
+        check=True,
+        capture_output=True,
+    )
+    prepared = run_git(repository, "rev-parse", "HEAD").strip()
+    committed = dict(line.split("=", 1) for line in commit_output.read_text(encoding="utf-8").splitlines())
+    verify_prepared_checkout(jobs, build_steps, fresh, prepared, commit_outputs=committed)
     recovery_output.unlink()
     subprocess.run(recovery_command, cwd=repository, env=recovery_env, check=True, capture_output=True)
     preparation = f"branch={branch}\nsha={prepared}\nversion={VERSION}\n"
-    expect(recovery_output.read_text(encoding="utf-8"), preparation)
+    recovered = recovery_output.read_text(encoding="utf-8")
+    expect(recovered, preparation)
+    verify_prepared_checkout(jobs, build_steps, recovered, prepared, commit_outputs={})
 
     run_git(repository, "commit", "--allow-empty", "-m", "Record release hashes")
     run_git(repository, "push", "origin", "HEAD:refs/heads/release-stage-123")
@@ -879,6 +898,48 @@ def verify_staged_routing(jobs: dict[str, Any], recovery: str) -> None:
     expect(retry_gate(jobs["finalize-release"]["if"], context), expected=True)
 
 
+def resolve_ref(ref: str, context: dict[str, Any]) -> str:
+    """Resolve a literal ref or a workflow expression with dotted lookups and fallbacks."""
+    if not ref.startswith("${{ "):
+        return ref
+    for lookup in ref.removeprefix("${{ ").removesuffix(" }}").split(" || "):
+        value: Any = context
+        for key in lookup.split("."):
+            value = value.get(key, {})
+        if value:
+            return str(value)
+    return ""
+
+
+def verify_prepared_checkout(
+    jobs: dict[str, Any],
+    build_steps: list[dict[str, Any]],
+    recovery: str,
+    prepared: str,
+    *,
+    commit_outputs: dict[str, str],
+) -> None:
+    """Follow preparation outputs through the checkout refs used by Build and Finalize."""
+    recovered = dict(line.split("=", 1) for line in recovery.splitlines())
+    steps = {"recover": {"outputs": recovered}, "commit": {"outputs": commit_outputs}}
+    mapping = jobs["prepare-release"]["outputs"]["prepared-sha"]
+    sha = resolve_ref(mapping, {"steps": steps})
+    expect(sha, prepared)
+    context = {"needs": {"prepare-release": {"outputs": {"prepared-sha": sha}}}}
+
+    build_ref = resolve_ref(jobs["build"]["with"]["ref"], context)
+    expect(build_ref, prepared)
+    build_checkout = next(
+        step for step in reversed(build_steps) if step.get("uses", "").startswith("actions/checkout@")
+    )
+    build_context = {"inputs": {"ref": build_ref}, "github": {"sha": COMMIT}}
+    expect(resolve_ref(build_checkout["with"]["ref"], build_context), prepared)
+
+    finalize = jobs["finalize-release"]["steps"]
+    finalize_checkout = next(step for step in finalize if step.get("uses", "").startswith("actions/checkout@"))
+    expect(resolve_ref(finalize_checkout["with"]["ref"], context), prepared)
+
+
 def test_retry_routing(jobs: dict[str, Any]) -> None:
     """Route reruns according to the tagged, finalized, dispatched and cleaned outcomes."""
     for tagged, staged, finalized, cleaned, build_result, cancelled, expected in (
@@ -986,7 +1047,8 @@ def test_workflow(root: Path) -> None:
     prepare = {step["id"]: step["run"] for step in preparation["steps"] if "run" in step and "id" in step}
     recovery_root = root / "recover"
     recovery_root.mkdir()
-    test_recover_preparation(recovery_root, jobs, prepare["recover"], subject)
+    build = yaml.safe_load((ROOT / jobs["build"]["uses"]).read_text(encoding="utf-8"))
+    test_recover_preparation(recovery_root, jobs, build["jobs"]["build"]["steps"], prepare, subject)
     regenerated_root = root / "regenerated"
     regenerated_root.mkdir()
     verify = next(step["run"] for step in preparation["steps"] if step["name"] == "Check regenerated preparation")
