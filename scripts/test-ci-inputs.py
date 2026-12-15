@@ -91,20 +91,40 @@ def stage_symlink(repo: Path, name: str, target: str) -> None:
     run_git(repo, "update-index", "--add", "--cacheinfo", f"120000,{blob},{name}")
 
 
-def check_symlinks(repo: Path, base: str) -> None:
-    """Keep ShellCheck eligible for changes to a symlink or the file it aliases."""
+def check_alias(repo: Path, base: str, name: str, contents: tuple[str, str], groups: set[str]) -> None:
+    """Keep the linter eligible when the target of its tracked alias changes."""
     run_git(repo, "reset", "-q", "--hard", base)
-    (repo / "payload").write_text("echo hello\n", encoding="utf-8")
+    (repo / "payload").write_text(contents[0], encoding="utf-8")
     run_git(repo, "add", "--", "payload")
-    stage_symlink(repo, "alias.sh", "payload")
-    alias_base = commit(repo, "base with a shell alias")
+    common = commit(repo, "base with the lint input")
+    run_git(repo, "checkout", "-qB", "topic", common)
+    (repo / "payload").write_text(contents[1], encoding="utf-8")
+    run_git(repo, "add", "--", "payload")
+    if groups == {"shell", "yaml"}:
+        (repo / "changed.sh").write_text("echo hello\n", encoding="utf-8")
+        run_git(repo, "add", "--", "changed.sh")
+    head = commit(repo, "change the target of the lint input alias")
+    run_git(repo, "checkout", "-q", "base")
+    # Add the alias only on the base branch so the detector must inspect the tested merge tree.
+    stage_symlink(repo, name, "payload")
+    alias_base = commit(repo, "add a lint input alias on the base branch")
+    run_git(repo, "merge", "-q", "--no-ff", "--no-edit", head)
+    check(repo, alias_base, head, groups | {"spelling", "uv"})
+
+    run_git(repo, "reset", "-q", "--hard", alias_base)
     run_git(repo, "checkout", "-qB", "topic", alias_base)
-    (repo / "payload").write_text("echo changed\n", encoding="utf-8")
-    run_git(repo, "add", "--", "payload")
-    head = commit(repo, "change the target of the shell alias")
+    head = commit(repo, "empty topic with a lint input alias", "--allow-empty")
     run_git(repo, "checkout", "-q", "base")
     run_git(repo, "merge", "-q", "--no-ff", "--no-edit", head)
-    check(repo, alias_base, head, {"shell", "spelling", "uv"})
+    check(repo, alias_base, head, set())
+
+
+def check_symlinks(repo: Path, base: str) -> None:
+    """Keep linters eligible when Git paths do not describe all their inputs."""
+    check_alias(repo, base, "alias.sh", ("echo hello\n", "echo changed\n"), {"shell"})
+    for name in ("config.yaml", "config.yml", ".yamllint"):
+        check_alias(repo, base, name, ("rules: {}\n", "rules: [\n"), {"yaml"})
+    check_alias(repo, base, "config.yaml", ("rules: {}\n", "rules: [\n"), {"shell", "yaml"})
 
     run_git(repo, "reset", "-q", "--hard", base)
     stage_symlink(repo, "extensionless-alias", "shell-script")
