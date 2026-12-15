@@ -1394,6 +1394,24 @@ fn test_hide_empty_objects_no_flatten() {
     );
 }
 
+#[rstest]
+#[case::visible_field_follows(r#"{"message":"test","a":{"x":null},"b":1}"#, "test :: b=1")]
+#[case::all_fields_hidden(r#"{"message":"test","a":{"x":null}}"#, "test")]
+#[case::visible_fields_surround_hidden_object(r#"{"message":"test","p":0,"a":{"x":null},"b":1}"#, "test :: p=0 b=1")]
+fn delimited_message_with_hidden_empty_object(#[case] input: &str, #[case] expected: &str) {
+    let formatter = RecordFormatterBuilder {
+        flatten: false,
+        hide_empty_fields: true,
+        theme: Some(Default::default()),
+        expansion: Some(ExpansionMode::Never.into()),
+        ..formatter()
+    }
+    .with_message_format(new_message_format(MessageFormat::Delimited, "::"))
+    .build();
+
+    assert_eq!(format_json_line(&formatter, input), expected);
+}
+
 #[test]
 fn test_hide_deeply_nested_empty_objects() {
     let val = json_raw_value(r#"{"deep":{"level1":{"level2":{"empty":""}}}}"#);
