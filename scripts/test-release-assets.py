@@ -587,6 +587,9 @@ def test_publication(root: Path, steps: tuple[str, str], target: str, version: s
     stubs = r"""
     cargo() { printf "version = '0.37.0-alpha.0'\n" > Cargo.toml; }
     git() {
+        if [[ -n "${ADVANCED_SHA:-}" && "$1" == ls-remote && "${5:-}" == refs/heads/release-stage-123 ]]; then
+            command git --git-dir "$TEST_REMOTE" update-ref "$ADVANCED_REF" "$ADVANCED_SHA" "$TAG_SHA"
+        fi
         if [[ "${FAIL_CLEANUP_LOOKUP:-false}" == true &&
               "$*" == "ls-remote --refs origin refs/heads/release-stage-123" ]]; then
             return 91
@@ -726,6 +729,34 @@ def assert_post_push_verification(repository: Path, command: list[str], env: dic
     retry = subprocess.run(command, cwd=repository, env=env | {"PUBLISH_STATUS": "0"}, check=False, capture_output=True)
     expect(retry.returncode, 1)
     run_git(repository, "push", "origin", f"{commit}:{branch_ref}")
+    assert_snapshot_fast_forward(repository, command, env, branch_ref)
+
+
+def assert_snapshot_fast_forward(repository: Path, command: list[str], env: dict[str, str], branch_ref: str) -> None:
+    """The retry can verify an advertised commit that was absent at the earlier fetch."""
+    commit = env["TAG_SHA"]
+    remote = repository.parent / "origin.git"
+    tree = run_git(remote, "rev-parse", f"{commit}^{{tree}}").strip()
+    advanced = run_git(remote, "commit-tree", tree, "-p", commit, "-m", "Concurrent fast-forward").strip()
+    attempts = repository.parent / "concurrent-publication-attempts"
+    result = subprocess.run(
+        command,
+        cwd=repository,
+        env=env
+        | {
+            "ADVANCED_SHA": advanced,
+            "ADVANCED_REF": branch_ref,
+            "TEST_REMOTE": str(remote),
+            "ATTEMPTS": str(attempts),
+            "PUBLISH_STATUS": "87",
+        },
+        check=False,
+        capture_output=True,
+    )
+    expect(result.returncode, 87)
+    expect(attempts.read_text(encoding="utf-8"), "publish\n")
+    expect(run_git(repository, "ls-remote", "origin", branch_ref).split()[0], advanced)
+    run_git(repository, "push", "--force", "origin", f"{commit}:{branch_ref}")
 
 
 def assert_develop_transition(
@@ -746,6 +777,7 @@ def assert_develop_transition(
         expect(result.returncode, 1)
         expect("Release-line updates are missing" in result.stdout, expected=True)
         run_git(repository, "push", "origin", f"{accepted}:{ref}")
+    assert_snapshot_fast_forward(repository, command, env, "refs/heads/stable")
 
 
 def assert_publication_retry(

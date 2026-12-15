@@ -464,6 +464,12 @@ jobs:
             awk -v ref="$1" '$2 == ref { print $1 }'
           }
 
+          fetch_commit() {
+            if ! git cat-file -e "${1:?}^{commit}" 2>/dev/null; then
+              git fetch --no-tags origin "$1"
+            fi
+          }
+
           verify_updates() {
             local refs update
             refs=$(git ls-remote --refs origin "${@#*:}")
@@ -488,16 +494,21 @@ jobs:
             (.draft == false or .target_commitish == $sha)
           ' <<< "$RELEASE" >/dev/null
           IS_DRAFT=$(jq -r .draft <<< "$RELEASE")
-          git fetch --prune origin
           TARGET_REF="refs/heads/${TARGET_BRANCH:?}"
           REMOTE_REFS=$(git ls-remote --refs origin "$TAG_REF" "$STAGE_REF" "$TARGET_REF" refs/heads/stable)
           TAGGED=$(ref_sha "$TAG_REF" <<< "$REMOTE_REFS")
           TARGET_SHA=$(ref_sha "$TARGET_REF" <<< "$REMOTE_REFS")
           STABLE_SHA=$(ref_sha refs/heads/stable <<< "$REMOTE_REFS")
+          # A branch can advance independently of the earlier checkout or staging fetch.
+          fetch_commit "$TARGET_SHA"
 
           ADVANCE_STABLE=false
           if [[ "${TARGET_BRANCH:?}" == "develop" && "$IS_PRERELEASE" == "false" ]]; then
             ADVANCE_STABLE=true
+          fi
+
+          if [[ "$TARGET_BRANCH" == "develop" && ( -z "$TAGGED" || "$ADVANCE_STABLE" == "true" ) ]]; then
+            fetch_commit "$STABLE_SHA"
           fi
 
           if [[ -z "$TAGGED" ]]; then
@@ -560,6 +571,7 @@ jobs:
                 exit 1
               fi
               if git merge-base --is-ancestor "${LATEST}^{commit}" "$TAG_SHA"; then
+                fetch_commit "$MASTER"
                 if [[ "$LATEST" == "$TAG_SHA" ]]; then
                   git merge-base --is-ancestor "$TAG_SHA" "$MASTER"
                 else

@@ -58,10 +58,11 @@ their corresponding staging branches.
 Older runs used timestamp-based branch names and created drafts without recording the run. If a legacy
 draft blocks a new release for the same version, find the original run and confirm that it has stopped
 and needs no further recovery. Verify that the draft belongs to the failed run and has no uploaded assets.
-If the new run already pushed the version tag, confirm that the tag still points to the SHA printed by the
-new run's **Stage and verify the release commit** step and preserve that tag. Delete the verified legacy draft
-by release ID and delete its preparation branch only if its tip is still the failed run's preparation
-commit. Then rerun the new run. Preserve any state whose ownership you cannot confirm.
+If the version tag is absent, delete the verified legacy draft by release ID. Delete the preparation
+branch only if its tip is still the failed run's preparation commit, then rerun the new run. If the
+tag already exists, preserve it and follow the original run's recovery procedure. When that procedure
+cannot continue, escalate as described under [Recovering after the release refs change](#recovering-after-the-release-refs-change).
+Preserve any state whose ownership you cannot confirm.
 
 ### Recovering after the release refs change
 
@@ -83,7 +84,17 @@ A staged release needs the original archives because a rebuild can produce diffe
 original archive is unavailable, recover it before rerunning finalization. For an untagged release whose
 archives cannot be recovered, reset the preparation and start a fresh release for the same version.
 
-Use the same reset if a release from `develop` is missing changes that reached `stable` before the
+If the version tag already exists and Actions has lost an archive, rerunning Finalize alone cannot
+recover it. Keep the tag, release-line refs, staging and draft in place and escalate to a release
+maintainer. Use trusted copies or verified SHA-256 records from the original run to check every
+archive. Download intact draft assets by release ID when those records allow their bytes to be
+verified. If the original set can be recovered, the maintainer can complete finalization by checking
+the release ID, run and commit markers, uploaded asset digests, and remote refs before publishing
+the draft. Then complete any pending Latest promotion and package distribution. If the original
+bytes cannot be verified, leave the tagged release intact while maintainers arrange a replacement
+release from the affected line at a new version.
+
+Reset the untagged preparation if a release from `develop` is missing changes that reached `stable` before the
 atomic push. Merge those changes into `develop` before starting the new run.
 
 To reset, confirm that the run has stopped and its version tag is absent on the remote. Verify that
