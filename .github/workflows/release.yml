@@ -398,17 +398,19 @@ jobs:
           }
           RELEASE_ID=$(find_release <<< "$RELEASES")
           if [[ -z "$RELEASE_ID" ]]; then
-            FLAGS=()
+            PRERELEASE=false
             if [[ "$RELEASE_TAG" == *-* ]]; then
-              FLAGS+=(--prerelease)
+              PRERELEASE=true
             fi
             NOTES="${RUNNER_TEMP:?}/release-notes/RELEASE_NOTES.md"
             BODY="$RUNNER_TEMP/release-body.md"
             cat "$NOTES" > "$BODY"
             printf '\n\n%s\n<!-- hl-release-run: %s %s -->\n' "$MARKER" "${GITHUB_RUN_ID:?}" "${PREPARED_SHA:?}" >> "$BODY"
-            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag \
-              --draft --latest=false --target "$TAG_SHA" --title "$RELEASE_TAG" --notes-file "$BODY" "${FLAGS[@]}"
-            RELEASE_ID=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" | find_release)
+            # The preceding step already verified the remote tag. The release list can lag creation.
+            RELEASE=$(gh api "repos/$GITHUB_REPOSITORY/releases" \
+              -f tag_name="$RELEASE_TAG" -f target_commitish="$TAG_SHA" -f name="$RELEASE_TAG" \
+              -F draft=true -f make_latest=false -F prerelease="$PRERELEASE" -F body=@"$BODY")
+            RELEASE_ID=$(jq -er '.id | numbers | select(. > 0 and floor == .)' <<< "$RELEASE")
           fi
           echo "id=${RELEASE_ID:?}" >> "$GITHUB_OUTPUT"
         env:

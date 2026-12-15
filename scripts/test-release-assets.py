@@ -362,44 +362,61 @@ def test_release_identity(root: Path, shell: str) -> None:
 
 
 def test_draft_creation(root: Path, shell: str) -> None:
-    """Start a fresh release only with an existing tag, then select its release ID."""
+    """Use the creation response even while the release list omits the draft."""
     notes = root / "release-notes"
     notes.mkdir()
     (notes / "RELEASE_NOTES.md").write_text("Release notes\n", encoding="utf-8")
     output = root / "create-draft-output"
     stubs = r"""
     gh() {
-        if [[ "$1 $2" == "api --paginate" ]]; then
-            if [[ -e "$RUNNER_TEMP/created" ]]; then
-                printf "%s\n" "$TEST_RELEASES"
-            else
-                echo '[[]]'
-            fi
-        elif [[ "$1 $2 $3" == "release create $RELEASE_TAG" &&
-                " $* " == *" --verify-tag --draft --latest=false "* &&
-                " $* " == *" --target $TAG_SHA "* ]]; then
-            grep -Fx "<!-- hl-release-commit: $TAG_SHA -->" "$RUNNER_TEMP/release-body.md" &&
-            grep -Fx "<!-- hl-release-run: $GITHUB_RUN_ID $PREPARED_SHA -->" "$RUNNER_TEMP/release-body.md" &&
-            touch "$RUNNER_TEMP/created"
+        if [[ "$*" == "api --paginate --slurp repos/$GITHUB_REPOSITORY/releases?per_page=100" ]]; then
+            echo '[[]]'
+        elif [[ "$1 $2" == "api repos/$GITHUB_REPOSITORY/releases" ]]; then
+            shift 2
+            local body= fields=() expected=(
+                "-f tag_name=$RELEASE_TAG" "-f target_commitish=$TAG_SHA" "-f name=$RELEASE_TAG"
+                "-F draft=true" "-f make_latest=false" "-F prerelease=$TEST_PRERELEASE"
+            )
+            while (( $# )); do
+                if [[ "$1 $2" == "-F body=@"* && -z "$body" ]]; then
+                    body=${2#body=@}
+                else
+                    fields+=("$1 $2")
+                fi
+                shift 2
+            done
+            diff <(printf '%s\n' "${expected[@]}" | sort) <(printf '%s\n' "${fields[@]}" | sort) || return 99
+            cat "${body:?}" > "$RUNNER_TEMP/created-body"
+            printf '%s\n' "$TEST_CREATED_RELEASE"
         else
             return 99
         fi
     }
     """
-    release = {"id": RELEASE_ID, "tag_name": TAG, "body": MARKER, "draft": True}
     env = isolated_env() | {
         "GITHUB_OUTPUT": str(output),
         "GITHUB_REPOSITORY": REPOSITORY,
-        "RELEASE_TAG": TAG,
         "TAG_SHA": COMMIT,
         "RUNNER_TEMP": str(root),
         "GITHUB_RUN_ID": "123",
         "PREPARED_SHA": "b" * 40,
-        "TEST_RELEASES": json.dumps([[release]]),
+        "TEST_CREATED_RELEASE": json.dumps({"id": RELEASE_ID}),
     }
     command = ["bash", "-euo", "pipefail", "-c", stubs + shell]
-    subprocess.run(command, env=env, check=True, capture_output=True, text=True)
-    expect(output.read_text(encoding="utf-8"), f"id={RELEASE_ID}\n")
+    for tag, prerelease in ((TAG, "false"), (f"{TAG}-alpha.1", "true")):
+        output.unlink(missing_ok=True)
+        subprocess.run(
+            command,
+            env=env | {"RELEASE_TAG": tag, "TEST_PRERELEASE": prerelease},
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        expect(output.read_text(encoding="utf-8"), f"id={RELEASE_ID}\n")
+        expect(
+            (root / "created-body").read_text(encoding="utf-8"),
+            f"Release notes\n\n\n{MARKER}\n<!-- hl-release-run: 123 {env['PREPARED_SHA']} -->\n",
+        )
 
 
 def test_retry_history(root: Path, shell: str) -> None:
