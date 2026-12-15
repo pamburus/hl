@@ -193,10 +193,18 @@ def shell_shebang_changed(base: str, paths: list[str]) -> bool:
     return False
 
 
-def has_shell_alias() -> bool:
-    """An unchanged .sh symlink can cause the linter to read a changed file under a different name."""
+def lint_alias_groups() -> set[str]:
+    """Find tracked symlinks that can make linters read files under a different name."""
     tree = git("ls-tree", "-r", "-z", "HEAD")
-    return any(entry.startswith(b"120000 ") and entry.endswith(b".sh") for entry in tree.split(b"\0"))
+    groups = set()
+    for entry in tree.split(b"\0"):
+        if entry.startswith(b"120000 "):
+            path = entry.partition(b"\t")[2]
+            if path.endswith(b".sh"):
+                groups.add("shell")
+            if path.endswith((b".yaml", b".yml")) or path == b".yamllint":
+                groups.add("yaml")
+    return groups
 
 
 def changed_groups(base: str, head: str) -> set[str] | None:
@@ -208,12 +216,13 @@ def changed_groups(base: str, head: str) -> set[str] | None:
     if matches(paths, SHARED):
         return set(INPUTS)
     affected = {group for group, patterns in INPUTS.items() if matches(paths, patterns)}
-    # The linter follows checkout symlinks, whereas Git searches each symlink's literal target path.
-    if (
-        paths
-        and "shell" not in affected
-        and (symlinks_changed or has_shell_alias() or shell_shebang_changed(base, paths))
-    ):
+    # A tracked alias can hide the path the linter reads from the Git diff.
+    if paths and not {"shell", "yaml"} <= affected:
+        aliases = lint_alias_groups()
+        if aliases:
+            affected.update(aliases | {"uv"})
+    # The shell linter also checks extensionless paths with a shell shebang.
+    if paths and "shell" not in affected and (symlinks_changed or shell_shebang_changed(base, paths)):
         affected.update(("shell", "uv"))
     return affected
 
