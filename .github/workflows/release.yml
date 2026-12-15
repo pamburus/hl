@@ -36,6 +36,7 @@ jobs:
       version: ${{ steps.recover.outputs.version || steps.prepare.outputs.version }}
       prepared-sha: ${{ steps.recover.outputs.sha || steps.commit.outputs.sha }}
       tagged: ${{ steps.recover.outputs.tagged }}
+      staged: ${{ steps.recover.outputs.staged }}
       finalized: ${{ steps.history.outputs.finalized }}
       cleaned: ${{ steps.history.outputs.cleaned }}
 
@@ -102,6 +103,9 @@ jobs:
             version="${BASH_REMATCH[1]}"
             echo "sha=$sha" >> "$GITHUB_OUTPUT"
             echo "version=$version" >> "$GITHUB_OUTPUT"
+            if git show-ref --verify --quiet "refs/remotes/origin/release-stage-${GITHUB_RUN_ID:?}"; then
+              echo "staged=true" >> "$GITHUB_OUTPUT"
+            fi
             if git show-ref --verify --quiet "refs/tags/v$version"; then
               if [[ "$(git rev-parse "refs/tags/v${version}^{commit}^")" != "$sha" ]]; then
                 echo "::error::Existing tag v$version does not match this release"
@@ -111,7 +115,7 @@ jobs:
             fi
           fi
 
-      # The ancestry check also runs before the tag push and before publication.
+      # The ancestry check also runs before pushing the release refs.
       - name: Check that stable is merged
         if: github.ref_name == 'develop' && steps.history.outputs.finalized != 'true' && steps.recover.outputs.tagged != 'true'
         run: |
@@ -165,6 +169,11 @@ jobs:
             if [[ "$live" == "true" ]]; then
               continue
             fi
+            stage_ref="refs/heads/release-stage-$run_id"
+            stage_sha=$(git ls-remote --refs origin "$stage_ref" | cut -f1)
+            if [[ -n "$stage_sha" && "$(git rev-parse "${stage_sha}^")" != "$sha" ]]; then
+              continue
+            fi
             # A release draft belongs to this preparation only if the workflow recorded both identities.
             releases_api="repos/$GITHUB_REPOSITORY/releases"
             marker="<!-- hl-release-run: $run_id $sha -->"
@@ -176,10 +185,10 @@ jobs:
                 continue
               fi
               release=$(gh api "$releases_api/$id")
-              eligible=$(jq -r --arg tag "$tag" --arg marker "$marker" '
+              eligible=$(jq -r --arg tag "$tag" --arg marker "$marker" --arg staged "$stage_sha" '
                 (.target_commitish // "") as $target |
                 .draft == true and .tag_name == $tag and .assets == [] and
-                ($target | test("^[0-9a-f]{40}$")) and
+                ($target | test("^[0-9a-f]{40}$")) and ($staged == "" or $target == $staged) and
                 (.body // "" | contains($marker) and contains("<!-- hl-release-commit: " + $target + " -->"))
               ' <<< "$release")
               remote_refs=$(git ls-remote --refs origin "refs/heads/$branch" "refs/tags/$tag")
@@ -192,7 +201,13 @@ jobs:
             if [[ -n "$remote_tag" ]]; then
               continue
             fi
-            git push --force-with-lease="refs/heads/$branch:$sha" origin ":refs/heads/$branch"
+            leases=("--force-with-lease=refs/heads/$branch:$sha")
+            deletes=(":refs/heads/$branch")
+            if [[ -n "$stage_sha" ]]; then
+              leases+=("--force-with-lease=$stage_ref:$stage_sha")
+              deletes+=(":$stage_ref")
+            fi
+            git push --atomic "${leases[@]}" origin "${deletes[@]}"
           done <<< "$refs"
 
       - name: Check for the staged release notes
@@ -253,7 +268,9 @@ jobs:
   build:
     name: Build
     needs: prepare-release
-    if: needs.prepare-release.outputs.finalized != 'true' && needs.prepare-release.outputs.tagged != 'true'
+    if: >-
+      needs.prepare-release.outputs.finalized != 'true' && needs.prepare-release.outputs.tagged != 'true' &&
+      needs.prepare-release.outputs.staged != 'true'
     uses: ./.github/workflows/build.yml
     with:
       release: v${{ needs.prepare-release.outputs.version }}
@@ -270,7 +287,8 @@ jobs:
     needs: [prepare-release, build]
     if: >-
       !cancelled() && needs.prepare-release.result == 'success' && needs.prepare-release.outputs.finalized != 'true' &&
-      (needs.build.result == 'success' || needs.prepare-release.outputs.tagged == 'true')
+      (needs.build.result == 'success' || needs.prepare-release.outputs.tagged == 'true' ||
+       needs.prepare-release.outputs.staged == 'true')
 
     steps:
       - *retry-history
@@ -334,79 +352,81 @@ jobs:
         env:
           VERSION: ${{ needs.prepare-release.outputs.version }}
 
-      - name: Push and verify the release tag
+      - name: Stage and verify the release commit
         if: steps.history.outputs.finalized != 'true'
-        id: tag
+        id: stage
         run: |
           git config --local user.name "missionis[bot]"
           git config --local user.email "234988995+missionis[bot]@users.noreply.github.com"
+          PREPARED=$(git rev-parse HEAD)
           git add nix/binary-hashes.nix
           TREE=$(git write-tree)
 
+          STAGE_REF="refs/heads/release-stage-${GITHUB_RUN_ID:?}"
           TAG_REF="refs/tags/${RELEASE_TAG:?}"
-          if git show-ref --verify --quiet "$TAG_REF"; then
-            # A failed finalization can reuse only the same prepared commit and hashes.
-            TAG_SHA=$(git rev-parse "${TAG_REF}^{commit}")
-            if [[ "$(git rev-parse "${TAG_SHA}^")" != "$(git rev-parse HEAD)" ||
-                  "$(git rev-parse "${TAG_SHA}^{tree}")" != "$TREE" ]]; then
-              echo "::error::Existing tag $RELEASE_TAG does not match this release"
+          git fetch --prune origin
+          STAGED=$(git ls-remote --refs origin "$STAGE_REF" | cut -f1)
+          TAGGED=$(git ls-remote --refs origin "$TAG_REF" | cut -f1)
+          TAG_SHA=${TAGGED:-$STAGED}
+          if [[ -n "$TAG_SHA" ]]; then
+            if [[ "$(git rev-parse "${TAG_SHA}^")" != "$PREPARED" ||
+                  "$(git rev-parse "${TAG_SHA}^{tree}")" != "$TREE" ||
+                  ( -n "$STAGED" && "$STAGED" != "$TAG_SHA" ) ]]; then
+              echo "::error::Existing tag or staging ref does not match this release"
               exit 1
             fi
             git restore --source=HEAD --staged --worktree nix/binary-hashes.nix
           else
-            git fetch origin
-            if [[ "$TARGET_BRANCH" == "develop" ]] && ! git merge-base --is-ancestor origin/stable HEAD; then
-              echo "::error::stable has changes missing from this release; merge stable into develop and release again"
-              exit 1
-            fi
             git commit -m "build(nix): update binary hashes for $RELEASE_TAG"
             TAG_SHA=$(git rev-parse HEAD)
-            if ! git merge-tree --write-tree "origin/${TARGET_BRANCH:?}" "$TAG_SHA" >/dev/null; then
-              echo "::error::Release $RELEASE_TAG cannot be merged into $TARGET_BRANCH"
-              exit 1
-            fi
-            git tag "$RELEASE_TAG" "$TAG_SHA"
-            git push origin "$TAG_REF"
+            git push --force-with-lease="$STAGE_REF:" origin "$TAG_SHA:$STAGE_REF"
+            STAGED="$TAG_SHA"
           fi
-
-          REMOTE_TAG=$(git ls-remote --refs origin "$TAG_REF")
-          if [[ "$REMOTE_TAG" != "$TAG_SHA"$'\t'"$TAG_REF" ]]; then
-            echo "::error::Remote tag $RELEASE_TAG does not point to $TAG_SHA"
+          if [[ -n "$STAGED" && "$(git ls-remote --refs origin "$STAGE_REF")" != "$TAG_SHA"$'\t'"$STAGE_REF" ]]; then
+            echo "::error::Remote staging ref changed"
             exit 1
           fi
           echo "sha=$TAG_SHA" >> "$GITHUB_OUTPUT"
+          echo "tagged=$TAGGED" >> "$GITHUB_OUTPUT"
         env:
           RELEASE_TAG: v${{ needs.prepare-release.outputs.version }}
-          TARGET_BRANCH: ${{ github.ref_name }}
 
-      - name: Find or create the release for the verified tag
+      - name: Find or create the draft for the verified commit
         if: steps.history.outputs.finalized != 'true'
         id: draft
         run: |
           MARKER="<!-- hl-release-commit: ${TAG_SHA:?} -->"
+          RUN_MARKER="<!-- hl-release-run: ${GITHUB_RUN_ID:?} ${PREPARED_SHA:?} -->"
+          PRERELEASE=false
+          if [[ "$RELEASE_TAG" == *-* ]]; then
+            PRERELEASE=true
+          fi
           RELEASES=$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY:?}/releases?per_page=100")
           find_release() {
-            jq -r --arg tag "${RELEASE_TAG:?}" --arg marker "$MARKER" '
+            jq -r --arg tag "${RELEASE_TAG:?}" --arg marker "$MARKER" --arg run "$RUN_MARKER" \
+              --arg sha "$TAG_SHA" --arg tagged "$TAGGED" --argjson prerelease "$PRERELEASE" '
               [flatten[] | select(.tag_name == $tag or (.body // "" | contains($marker)))]
               | if length == 0 then empty
                 elif length != 1 then error("Multiple releases match " + $tag)
                 else .[0]
-                | if .tag_name != $tag or (.body // "" | contains($marker) | not)
-                  then error("Release does not match the verified tag and commit")
+                | if .tag_name != $tag or .prerelease != $prerelease or
+                    (.body // "" | contains($marker) and contains($run) | not) or
+                    (if .draft then .target_commitish != $sha else $tagged != $sha end)
+                  then error("Release does not match the verified run, tag and commit")
                   else .id end
                 end'
           }
           RELEASE_ID=$(find_release <<< "$RELEASES")
           if [[ -z "$RELEASE_ID" ]]; then
-            PRERELEASE=false
-            if [[ "$RELEASE_TAG" == *-* ]]; then
-              PRERELEASE=true
+            if [[ -n "$TAGGED" ]]; then
+              echo "::error::A tagged release must already have a matching draft or published release"
+              exit 1
             fi
             NOTES="${RUNNER_TEMP:?}/release-notes/RELEASE_NOTES.md"
             BODY="$RUNNER_TEMP/release-body.md"
             cat "$NOTES" > "$BODY"
-            printf '\n\n%s\n<!-- hl-release-run: %s %s -->\n' "$MARKER" "${GITHUB_RUN_ID:?}" "${PREPARED_SHA:?}" >> "$BODY"
-            # The preceding step already verified the remote tag. The release list can lag creation.
+            printf '\n\n%s\n%s\n' "$MARKER" "$RUN_MARKER" >> "$BODY"
+            # Use the returned ID because the release list can lag creation.
             RELEASE=$(gh api "repos/$GITHUB_REPOSITORY/releases" \
               -f tag_name="$RELEASE_TAG" -f target_commitish="$TAG_SHA" -f name="$RELEASE_TAG" \
               -F draft=true -f make_latest=false -F prerelease="$PRERELEASE" -F body=@"$BODY")
@@ -415,8 +435,9 @@ jobs:
           echo "id=${RELEASE_ID:?}" >> "$GITHUB_OUTPUT"
         env:
           RELEASE_TAG: v${{ needs.prepare-release.outputs.version }}
-          TAG_SHA: ${{ steps.tag.outputs.sha }}
+          TAG_SHA: ${{ steps.stage.outputs.sha }}
           PREPARED_SHA: ${{ needs.prepare-release.outputs.prepared-sha }}
+          TAGGED: ${{ steps.stage.outputs.tagged }}
           GH_TOKEN: ${{ steps.generate-token.outputs.token }}
 
       - name: Upload and verify the release archives
@@ -428,69 +449,152 @@ jobs:
         env:
           RELEASE_ID: ${{ steps.draft.outputs.id }}
           RELEASE_TAG: v${{ needs.prepare-release.outputs.version }}
-          TAG_SHA: ${{ steps.tag.outputs.sha }}
+          TAG_SHA: ${{ steps.stage.outputs.sha }}
           GH_TOKEN: ${{ steps.generate-token.outputs.token }}
 
-      - name: Publish release and advance release branches
+      - name: Advance and verify release refs before publishing
         if: steps.history.outputs.finalized != 'true'
         run: |
           RELEASE_TAG="v${VERSION:?}"
-
+          TAG_REF="refs/tags/$RELEASE_TAG"
+          STAGE_REF="refs/heads/release-stage-${GITHUB_RUN_ID:?}"
           RELEASE_API="repos/${GITHUB_REPOSITORY:?}/releases/${RELEASE_ID:?}"
+
+          ref_sha() {
+            awk -v ref="$1" '$2 == ref { print $1 }'
+          }
+
+          fetch_commit() {
+            if ! git cat-file -e "${1:?}^{commit}" 2>/dev/null; then
+              git fetch --no-tags origin "$1"
+            fi
+          }
+
+          verify_updates() {
+            local refs update
+            refs=$(git ls-remote --refs origin "${@#*:}")
+            for update in "$@"; do
+              if [[ "$(ref_sha "${update#*:}" <<< "$refs")" != "${update%%:*}" ]]; then
+                echo "::error::Remote ref ${update#*:} differs from the atomic push"
+                return 1
+              fi
+            done
+          }
+
           RELEASE=$(gh api "$RELEASE_API")
+          IS_PRERELEASE=false
+          if [[ "$RELEASE_TAG" == *-* ]]; then
+            IS_PRERELEASE=true
+          fi
           jq -e --arg tag "$RELEASE_TAG" --arg marker "<!-- hl-release-commit: ${TAG_SHA:?} -->" \
-            '.tag_name == $tag and (.body // "" | contains($marker))' <<< "$RELEASE" >/dev/null
-          IS_PRERELEASE=$(jq -r .prerelease <<< "$RELEASE")
+            --arg run "<!-- hl-release-run: ${GITHUB_RUN_ID:?} ${PREPARED_SHA:?} -->" \
+            --arg sha "$TAG_SHA" --argjson prerelease "$IS_PRERELEASE" '
+            .tag_name == $tag and .prerelease == $prerelease and
+            (.body // "" | contains($marker) and contains($run)) and
+            (.draft == false or .target_commitish == $sha)
+          ' <<< "$RELEASE" >/dev/null
           IS_DRAFT=$(jq -r .draft <<< "$RELEASE")
-          git fetch origin
+          TARGET_REF="refs/heads/${TARGET_BRANCH:?}"
+          REMOTE_REFS=$(git ls-remote --refs origin "$TAG_REF" "$STAGE_REF" "$TARGET_REF" refs/heads/stable)
+          TAGGED=$(ref_sha "$TAG_REF" <<< "$REMOTE_REFS")
+          TARGET_SHA=$(ref_sha "$TARGET_REF" <<< "$REMOTE_REFS")
+          STABLE_SHA=$(ref_sha refs/heads/stable <<< "$REMOTE_REFS")
+          # A branch can advance independently of the earlier checkout or staging fetch.
+          fetch_commit "$TARGET_SHA"
 
-          # Merge the verified release commit into the target branch.
-          git checkout -B "${TARGET_BRANCH:?}" "origin/${TARGET_BRANCH:?}"
-          git merge "refs/tags/${RELEASE_TAG:?}"
-          REFS=("refs/heads/${TARGET_BRANCH:?}" "refs/tags/v${VERSION:?}")
+          ADVANCE_STABLE=false
+          if [[ "${TARGET_BRANCH:?}" == "develop" && "$IS_PRERELEASE" == "false" ]]; then
+            ADVANCE_STABLE=true
+          fi
 
-          # A release from develop becomes the base of the patch releases on stable, which is fast-forwarded to it, and
-          # develop moves on to the next minor version, so that stable stays an older line that forward merges accept.
-          if [[ "${TARGET_BRANCH:?}" == "develop" && "${IS_PRERELEASE:?}" == "false" ]] &&
-             ! git merge-base --is-ancestor "$RELEASE_TAG" "origin/$TARGET_BRANCH"; then
-            if ! git merge-base --is-ancestor origin/stable "v${VERSION:?}"; then
+          if [[ "$TARGET_BRANCH" == "develop" && ( -z "$TAGGED" || "$ADVANCE_STABLE" == "true" ) ]]; then
+            fetch_commit "$STABLE_SHA"
+          fi
+
+          if [[ -z "$TAGGED" ]]; then
+            if [[ "$IS_DRAFT" != "true" || "$(ref_sha "$STAGE_REF" <<< "$REMOTE_REFS")" != "$TAG_SHA" ]]; then
+              echo "::error::Expected a draft backed by this run's staging ref"
+              exit 1
+            fi
+
+            git checkout --detach "${TARGET_SHA:?}"
+            git merge --no-edit "$TAG_SHA"
+
+            REFS=("$TAG_SHA:$TAG_REF")
+            LEASES=("--force-with-lease=$TAG_REF:")
+            if [[ "$TARGET_BRANCH" == "develop" ]] && ! git merge-base --is-ancestor "${STABLE_SHA:?}" "$TAG_SHA"; then
               echo "::error::stable has changes missing from this release; see Recovering after the release refs change in docs/guidelines/branches-and-versioning.md"
               exit 1
             fi
-            IFS=. read -r MAJOR MINOR _ <<< "${VERSION:?}"
-            NEXT="${MAJOR:?}.$((MINOR + 1)).0-alpha.0"
-            cargo set-version --package hl "${NEXT:?}"
-            git add Cargo.toml Cargo.lock
-            git commit -m "chore(release): start version ${NEXT:?}"
-            REFS+=("$(git rev-parse "v${VERSION:?}^{commit}"):refs/heads/stable")
+            if [[ "$ADVANCE_STABLE" == "true" ]]; then
+              IFS=. read -r MAJOR MINOR _ <<< "${VERSION:?}"
+              NEXT="${MAJOR:?}.$((MINOR + 1)).0-alpha.0"
+              cargo set-version --package hl "${NEXT:?}"
+              git add Cargo.toml Cargo.lock
+              git commit -m "chore(release): start version ${NEXT:?}" -m "Release-commit: $TAG_SHA"
+              REFS+=("$TAG_SHA:refs/heads/stable")
+              LEASES+=("--force-with-lease=refs/heads/stable:$STABLE_SHA")
+            fi
+            REFS+=("$(git rev-parse HEAD):$TARGET_REF")
+            LEASES+=("--force-with-lease=$TARGET_REF:$TARGET_SHA")
+
+            git push --atomic "${LEASES[@]}" origin "${REFS[@]}"
+            verify_updates "${REFS[@]}"
+          else
+            # A previous push may have succeeded even if its response or publication failed.
+            if [[ "$TAGGED" != "$TAG_SHA" ]] || ! git merge-base --is-ancestor "$TAG_SHA" "$TARGET_SHA"; then
+              echo "::error::Release tag or target branch differs from this run; see Recovering after the release refs change in docs/guidelines/branches-and-versioning.md"
+              exit 1
+            fi
+            if [[ "$ADVANCE_STABLE" == "true" ]]; then
+              TRANSITION=$(git log -1 --format=%H --ancestry-path --grep="^Release-commit: $TAG_SHA$" "$TAG_SHA..$TARGET_SHA")
+              if [[ -z "$TRANSITION" ]] || ! git merge-base --is-ancestor "$TAG_SHA" "$STABLE_SHA"; then
+                echo "::error::Release-line updates are missing; see Recovering after the release refs change in docs/guidelines/branches-and-versioning.md"
+                exit 1
+              fi
+            fi
           fi
 
-          MAKE_LATEST=false
-          if [[ "${IS_PRERELEASE:?}" == "false" ]] && git merge-base --is-ancestor refs/tags/latest "$RELEASE_TAG"; then
-            MAKE_LATEST=true
-          fi
-
-          # Check the ref update before publishing. Push the branches only when the binary URLs are public.
-          git push --dry-run --atomic origin "${REFS[@]}"
           if [[ "$IS_DRAFT" == "true" ]]; then
-            gh api --method PATCH "$RELEASE_API" -f tag_name="$RELEASE_TAG" -F draft=false \
-              -f make_latest=false --silent
-          fi
-          if ! git push --atomic origin "${REFS[@]}"; then
-            echo "::error::Release $RELEASE_TAG is public, but its branches could not advance. See Recovering after the release refs change in docs/guidelines/branches-and-versioning.md"
-            exit 1
+            gh api --method PATCH "$RELEASE_API" -F draft=false -f make_latest=false --silent
           fi
 
-          if [[ "$MAKE_LATEST" == "true" ]]; then
-            git tag -f latest "$TAG_SHA"
-            git push --atomic origin +refs/tags/latest "$TAG_SHA:refs/heads/master"
-            gh api --method PATCH "$RELEASE_API" -f make_latest=true --silent
+          # The default branch exposes binary downloads. Advance it only once the draft is public.
+          if [[ "$IS_PRERELEASE" == "false" ]]; then
+            PROMOTION_REFS=$(git ls-remote --refs origin refs/tags/latest refs/heads/master)
+            LATEST=$(ref_sha refs/tags/latest <<< "$PROMOTION_REFS")
+            MASTER=$(ref_sha refs/heads/master <<< "$PROMOTION_REFS")
+            if [[ -n "$LATEST" ]]; then
+              git fetch origin refs/tags/latest
+              if [[ "$(git rev-parse FETCH_HEAD)" != "$LATEST" ]]; then
+                echo "::error::Latest changed during release promotion"
+                exit 1
+              fi
+              if git merge-base --is-ancestor "${LATEST}^{commit}" "$TAG_SHA"; then
+                fetch_commit "$MASTER"
+                if [[ "$LATEST" == "$TAG_SHA" ]]; then
+                  git merge-base --is-ancestor "$TAG_SHA" "$MASTER"
+                else
+                  git merge-base --is-ancestor "$MASTER" "$TAG_SHA"
+                  git push --atomic "--force-with-lease=refs/tags/latest:$LATEST" \
+                    "--force-with-lease=refs/heads/master:$MASTER" origin "$TAG_SHA:refs/tags/latest" "$TAG_SHA:refs/heads/master"
+                  verify_updates "$TAG_SHA:refs/tags/latest" "$TAG_SHA:refs/heads/master"
+                fi
+                gh api --method PATCH "$RELEASE_API" -f make_latest=true --silent
+              fi
+            fi
+          fi
+
+          STAGED=$(git ls-remote --refs origin "$STAGE_REF" | ref_sha "$STAGE_REF")
+          if [[ "$STAGED" == "$TAG_SHA" ]]; then
+            git push --force-with-lease="$STAGE_REF:$TAG_SHA" origin ":$STAGE_REF"
           fi
         env:
           VERSION: ${{ needs.prepare-release.outputs.version }}
           TARGET_BRANCH: ${{ github.ref_name }}
           RELEASE_ID: ${{ steps.draft.outputs.id }}
-          TAG_SHA: ${{ steps.tag.outputs.sha }}
+          TAG_SHA: ${{ steps.stage.outputs.sha }}
+          PREPARED_SHA: ${{ needs.prepare-release.outputs.prepared-sha }}
           GH_TOKEN: ${{ steps.generate-token.outputs.token }}
 
       - name: Trigger publish workflow to distribute release
