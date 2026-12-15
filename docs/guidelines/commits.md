@@ -17,14 +17,41 @@ After completing each speckit step, create a commit using the conventional commi
 
 ## Commit types
 
-Follow [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/). Commit types determine how changes are grouped in the generated release notes. Before choosing `feat` or `fix`, name the new capability or corrected problem that a user of hl will see in the release. If the effect is limited to developing, building, testing, or releasing hl, use the corresponding internal type.
+Follow [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/). Apply the same type rules to commit subjects, pull request titles, and squash-merge subjects.
 
-* Use `feat` only when the change gives hl users a new capability. Adding a CI job is `ci`.
-* Use `fix` only when the change corrects a problem users experience with hl or its distributed packages. Repairing an internal build script is `build`, restoring a CI job is `ci`, and correcting a test is `test`.
-* Use `docs` for documentation, `perf` for performance improvements, `refactor` for restructuring that preserves behavior, `style` for source formatting, and `chore` for other maintenance.
-* Use `revert` to undo an earlier commit. Preserve the Git-generated lines described under [Issue references](#issue-references).
+Reserve `feat`, `fix`, and `perf` for effects users experience in the shipped program or its distributed packages. Before choosing one, identify the new capability, corrected behavior, or performance gain a user will experience. When the effect is confined to development, builds, testing, CI, or release automation, choose the type for that workflow.
 
-Release notes intentionally split `feat` entries between **Added** and **Changed**. Subjects in the form `feat: add …` or `feat(scope): add …` go under **Added**. Other `feat` subjects, including those marked with `!`, go under **Changed**. See the [release notes configuration](../../cliff.toml).
+| Type | Use it for | Example | Usual release-note group |
+| --- | --- | --- | --- |
+| `feat` | A new capability for hl users. | `feat(output): add JSON output` | Added or Changed |
+| `fix` | A problem corrected for users of hl or its distributed packages. | `fix(nix): restore the v0.36.5 binary downloads` | Fixed |
+| `perf` | An improvement in runtime or resource use that users experience. | `perf(follow): reduce memory use for oversized records` | Performance |
+| `docs` | Documentation, specifications, or contributor guidance. | `docs: clarify commit type selection` | Documentation |
+| `build` | Dependencies, local development tooling, compilation, packaging, or release machinery. | `build(release): verify draft assets before advancing release refs` | Other or Dependencies |
+| `ci` | Hosted checks, runners, or workflow orchestration. | `ci: reuse CI tool setup for forward merge rehearsal` | Other |
+| `test` | Standalone changes to coverage, assertions, or how tests exercise existing behavior. | `test(config): cover discovery and explicit overrides` | Other |
+| `refactor` | Restructuring code while preserving behavior. | `refactor(parser): centralize timestamp validation` | Changed |
+| `style` | Changes limited to source formatting or layout. | `style: format the parser tests` | Other |
+| `chore` | Repository maintenance outside the more specific types. | `chore: make the pull request watcher resume reliably` | Other or Dependencies |
+| `revert` | Undoing a previous commit. Keep the Git-generated lines described under [Issue references](#issue-references). | `revert(formatting): roll back nested level field tracking` | Other |
+
+### Choosing between types
+
+* Use `build(deps)` for routine dependency upgrades, pins, and lockfile-only maintenance, including updates to hosted CI action versions. If the update corrects a specific problem users experience, use `fix` and name that problem.
+* Use `build` when changing how a local command builds or packages hl. Use `ci` when changing when or how a hosted job runs that command. Fixing an internal build command is `build`, and restoring a failed hosted check is `ci`.
+* Use `build(release)` for changes to release preparation or publishing machinery and `ci(release)` for hosted release rehearsals or orchestration. A repair that restores broken binary downloads is `fix` even when it changes release automation.
+* Use `perf` when the intended result is a user-visible performance gain, such as lower memory use while following a log. Use `refactor` when the intended result is simpler code with the same behavior. Use `ci` for a faster hosted check.
+* Reformatting source files is `style`. Correcting column alignment in hl's output is `fix`.
+
+Use the type of the primary effect when a change includes supporting work. A regression test, documentation update, or small refactor needed to deliver a fix belongs with that `fix`. Split independently useful changes with distinct effects into separate commits. Use separate pull requests when those effects need separate release-note entries, since an ordinary pull request lands as one squash commit.
+
+### Release notes and automated subjects
+
+* Use `feat: add …` or `feat(scope): add …` for an **Added** entry. The classifier matches the prefix `add` after the colon and space, so a subject starting with `address` also matches. Other `feat` subjects, including those marked with `!`, go under **Changed**.
+* Renovate uses `build(deps)` for dependency and lockfile updates. The release notes group `build(deps)`, `chore(deps)`, and `build(nix): update flake …` under **Dependencies**.
+* Release automation uses `chore(release)` for version bumps and for starting the next version. The release notes skip those commits. It uses `build(nix): update binary hashes for …` for binary hash updates, which go under **Other**.
+* Forward merges can use generated subjects such as `build: merge stable into develop`. The release notes skip the merge commit and list the commits it brought in.
+* Historical patterns in the [release notes configuration](../../cliff.toml) also match new subjects. For example, `test: add examples of malformed logs` goes under **Documentation** because the normalized subject matches the rule for added examples.
 
 ## Breaking changes
 
@@ -34,15 +61,15 @@ Mark a change that breaks compatibility for hl users with `!` before the colon, 
 
 See [Commit types](#commit-types) for how to choose a type.
 
-Describe the effect of the change in terms readers can recognize, such as a command-line flag, configuration option, or output format. For internal changes, briefly describe the effect on the workflow or component. Omit implementation details such as function names and line numbers. Leave out how the change was tested or verified, and statistics about it, such as the number of commits, files, lines or tests. Measurements that a performance change is about, such as timings and input sizes, belong in it. Format lists and references as [Lists and references](#lists-and-references) describes.
+The generated release notes derive entry text from commit subjects. Make the subject stand on its own. For a user-facing change, say exactly what users can do, what now works, or what improved. Name the relevant command-line flag, configuration option, input, or output when it helps the reader recognize the change. For example, `fix(parser): accept timestamps with microsecond precision` tells readers which input now works. For an internal change, describe the concrete effect on the workflow or component.
 
-For example, `fix(parser): accept timestamps with microsecond precision` tells readers which input now works.
+Keep implementation details such as function names and line numbers out of the subject. A separate body paragraph can give technical context when it helps explain the change. Keep the body focused on the observable behavior or workflow effect. Leave out verification steps and statistics such as the number of commits, files, lines, or tests. Measurements that a performance change is about, such as timings and input sizes, belong in the message. Format lists and references as [Lists and references](#lists-and-references) describes.
 
 ## Lists and references
 
 These rules apply to commit messages, pull request descriptions, issues and comments:
 
-* In the body of a message, description, issue or comment, write several items as a bullet list with one item per line, and nest the parts of an item under it. Do not list them inline in a sentence, in parentheses or as a run of comma-separated references. A subject or title is one line, and may name a few items inline, since the release notes show only the subject of a commit.
+* In the body of a message, description, issue or comment, write several items as a bullet list with one item per line, and nest the parts of an item under it. Do not list them inline in a sentence, in parentheses or as a run of comma-separated references. A subject or title is one line and may name a few items inline.
 * In text that GitHub renders, such as pull request descriptions, issues and comments, list pull requests and issues as bare references, one per line. GitHub shows the title of each, so a title written next to the reference appears twice:
 
   ```markdown
