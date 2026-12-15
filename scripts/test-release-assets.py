@@ -159,6 +159,18 @@ def test_uploads(directory: Path, manifest: Path, digests: dict[str, str]) -> No
         ],
     )
 
+    upload_error = subprocess.CalledProcessError(1, "gh api")
+    failed_upload = Mock(side_effect=[release_response(assets[1:], draft=True), upload_error])
+    with patch.dict(sync.__globals__, api=failed_upload):
+        try:
+            sync(*args)
+        except subprocess.CalledProcessError as error:
+            expect(error, upload_error)
+        else:
+            message = "A failed upload passed asset verification"
+            raise AssertionError(message)
+    expect(failed_upload.call_count, 2)
+
     published = Mock(return_value=release_response(assets, draft=False))
     with patch.dict(sync.__globals__, api=published):
         sync(*args)
@@ -193,7 +205,7 @@ def release_response(assets: list[dict[str, Any]], *, draft: bool) -> str:
 def release_repository(root: Path) -> tuple[Path, str, str]:
     """Create a prepared release with a bare origin."""
     repository = root / "repo"
-    repository.mkdir()
+    repository.mkdir(parents=True)
     origin = root / "origin.git"
     run_git(root, "init", "--bare", str(origin))
     run_git(repository, "init")
@@ -211,7 +223,7 @@ def release_repository(root: Path) -> tuple[Path, str, str]:
     return repository, base, prepared
 
 
-def test_recover_preparation(root: Path, recover: str, subject: str) -> None:
+def test_recover_preparation(root: Path, jobs: dict[str, Any], recover: str, subject: str) -> None:
     """Find the same prepared revision on a full rerun and refuse a conflicting tag."""
     repository, base, prepared = release_repository(root)
     branch = "release-prep-123-1"
@@ -232,10 +244,16 @@ def test_recover_preparation(root: Path, recover: str, subject: str) -> None:
     expect(recovery_output.read_text(encoding="utf-8"), preparation)
 
     run_git(repository, "commit", "--allow-empty", "-m", "Record release hashes")
+    run_git(repository, "push", "origin", "HEAD:refs/heads/release-stage-123")
+    recovery_output.unlink()
+    subprocess.run(recovery_command, cwd=repository, env=recovery_env, check=True, capture_output=True)
+    recovered = recovery_output.read_text(encoding="utf-8")
+    expect(recovered, f"{preparation}staged=true\n")
+    verify_staged_routing(jobs, recovered)
     run_git(repository, "tag", TAG)
     recovery_output.unlink()
     subprocess.run(recovery_command, cwd=repository, env=recovery_env, check=True, capture_output=True)
-    expect(recovery_output.read_text(encoding="utf-8"), f"{preparation}tagged=true\n")
+    expect(recovery_output.read_text(encoding="utf-8"), f"{preparation}staged=true\ntagged=true\n")
 
     run_git(repository, "tag", "-f", TAG, prepared)
     conflict = subprocess.run(
@@ -286,45 +304,33 @@ def test_regenerated_preparation(root: Path, available: str, verify: str) -> Non
     expect("Regenerated preparation differs" in result.stdout, expected=True)
 
 
-def test_tag_step(root: Path, shell: str) -> None:
-    """Run the tag step against a bare remote, including an externally moved tag."""
-    repository, base, prepared = release_repository(root)
+def test_stage_commit(root: Path, shell: str) -> None:
+    """Reuse the same staged commit and refuse a conflicting public tag."""
+    repository, _, prepared = release_repository(root)
     hashes = repository / "nix/binary-hashes.nix"
     output = root / "tag-output"
-    env = isolated_env() | {"GITHUB_OUTPUT": str(output), "RELEASE_TAG": TAG, "TARGET_BRANCH": "stable"}
+    env = isolated_env() | {"GITHUB_OUTPUT": str(output), "GITHUB_RUN_ID": "123", "RELEASE_TAG": TAG}
     command = ["bash", "-euo", "pipefail", "-c", shell]
+    staged_ref = "refs/heads/release-stage-123"
     hashes.write_text("{ version = {}; }\n", encoding="utf-8")
     subprocess.run(command, cwd=repository, env=env, check=True, capture_output=True)
-    tagged = run_git(repository, "rev-parse", TAG).strip()
-    expect(output.read_text(encoding="utf-8"), f"sha={tagged}\n")
+    staged = run_git(repository, "ls-remote", "origin", staged_ref).split()[0]
+    expect(output.read_text(encoding="utf-8"), f"sha={staged}\ntagged=\n")
+    expect(run_git(repository, "ls-remote", "--tags", "origin", TAG), "")
+
     run_git(repository, "checkout", "--detach", prepared)
     hashes.write_text("{ version = {}; }\n", encoding="utf-8")
-    run_git(repository, "push", "--force", "origin", f"{prepared}:refs/tags/{TAG}")
+    output.unlink()
+    subprocess.run(command, cwd=repository, env=env, check=True, capture_output=True)
+    expect(output.read_text(encoding="utf-8"), f"sha={staged}\ntagged=\n")
+    expect(run_git(repository, "ls-remote", "origin", staged_ref).strip(), f"{staged}\t{staged_ref}")
+
+    run_git(repository, "push", "origin", f"{prepared}:refs/tags/{TAG}")
+    hashes.write_text("{ version = {}; }\n", encoding="utf-8")
     output.unlink()
     mismatch = subprocess.run(command, cwd=repository, env=env, check=False, capture_output=True, text=True)
     expect(mismatch.returncode, 1)
-    expect(mismatch.stdout.strip(), f"::error::Remote tag {TAG} does not point to {tagged}")
-    expect(output.exists(), expected=False)
-
-    run_git(repository, "restore", "--staged", "--worktree", "nix/binary-hashes.nix")
-    run_git(repository, "checkout", "--detach", base)
-    hashes.write_text("{ other_version = {}; }\n", encoding="utf-8")
-    run_git(repository, "commit", "-am", "Conflicting stable update")
-    run_git(repository, "push", "origin", "HEAD:refs/heads/stable")
-    run_git(repository, "checkout", "--detach", prepared)
-    hashes.write_text("{ version = {}; }\n", encoding="utf-8")
-    new_tag = "v0.36.8"
-    conflict = subprocess.run(
-        command,
-        cwd=repository,
-        env=env | {"RELEASE_TAG": new_tag},
-        check=False,
-        capture_output=True,
-        text=True,
-    )
-    expect(conflict.returncode, 1)
-    expect(conflict.stdout.splitlines()[-1], f"::error::Release {new_tag} cannot be merged into stable")
-    expect(run_git(repository, "ls-remote", "--tags", "origin", new_tag), "")
+    expect(mismatch.stdout.strip(), "::error::Existing tag or staging ref does not match this release")
     expect(output.exists(), expected=False)
 
 
@@ -336,13 +342,26 @@ def test_release_identity(root: Path, shell: str) -> None:
         "GITHUB_REPOSITORY": REPOSITORY,
         "RELEASE_TAG": TAG,
         "TAG_SHA": COMMIT,
+        "TAGGED": "",
+        "GITHUB_RUN_ID": "123",
+        "PREPARED_SHA": "b" * 40,
     }
-    release = {"id": RELEASE_ID, "tag_name": TAG, "body": MARKER, "draft": True}
+    release = {
+        "id": RELEASE_ID,
+        "tag_name": TAG,
+        "body": f"{MARKER}\n<!-- hl-release-run: 123 {env['PREPARED_SHA']} -->",
+        "draft": True,
+        "prerelease": False,
+        "target_commitish": COMMIT,
+    }
     for candidate in (
         release,
         dict(release, body=""),
         dict(release, tag_name="v0.36.8"),
-        dict(release, tag_name="v0.36.8", draft=False),
+        dict(release, body=MARKER),
+        dict(release, target_commitish="master"),
+        dict(release, prerelease=True),
+        dict(release, draft=False),
     ):
         output.unlink(missing_ok=True)
         stub = 'gh() { [[ "$2" == --paginate ]] && printf "%s\n" "$TEST_RELEASES"; }\n'
@@ -401,6 +420,7 @@ def test_draft_creation(root: Path, shell: str) -> None:
         "GITHUB_RUN_ID": "123",
         "PREPARED_SHA": "b" * 40,
         "TEST_CREATED_RELEASE": json.dumps({"id": RELEASE_ID}),
+        "TAGGED": "",
     }
     command = ["bash", "-euo", "pipefail", "-c", stubs + shell]
     for tag, prerelease in ((TAG, "false"), (f"{TAG}-alpha.1", "true")):
@@ -457,6 +477,9 @@ def test_stale_cleanup(root: Path, shell: str, subject: str) -> None:
     repository, base, prepared = release_repository(root)
     branch = "release-prep-321-1"
     ref = f"refs/heads/{branch}"
+    stage_ref = "refs/heads/release-stage-321"
+    run_git(repository, "commit", "--allow-empty", "-m", "Release hashes")
+    staged = run_git(repository, "rev-parse", "HEAD").strip()
     events = root / "cleanup-events"
     stubs = r"""
     date() { echo 2026-11-01T00:00:00Z; }
@@ -477,9 +500,9 @@ def test_stale_cleanup(root: Path, shell: str, subject: str) -> None:
         "id": RELEASE_ID,
         "tag_name": TAG,
         "draft": True,
-        "target_commitish": COMMIT,
+        "target_commitish": staged,
         "assets": [],
-        "body": f"{MARKER}\n<!-- hl-release-run: 321 {prepared} -->",
+        "body": f"<!-- hl-release-commit: {staged} -->\n<!-- hl-release-run: 321 {prepared} -->",
     }
     unrelated = [
         dict(draft, id=456, body=MARKER),
@@ -504,7 +527,7 @@ def test_stale_cleanup(root: Path, shell: str, subject: str) -> None:
         ({"updated_at": "2026-11-30T00:00:00Z"}, True, False, {}, False),
         ({"head_sha": COMMIT}, True, False, {}, False),
     ):
-        run_git(repository, "push", "origin", f"HEAD:{ref}")
+        run_git(repository, "push", "origin", f"{prepared}:{ref}", f"{staged}:{stage_ref}")
         if tagged:
             run_git(repository, "push", "origin", f"HEAD:refs/tags/{TAG}")
         events.unlink(missing_ok=True)
@@ -522,6 +545,9 @@ def test_stale_cleanup(root: Path, shell: str, subject: str) -> None:
             ["bash", "-euo", "pipefail", "-c", stubs + shell], cwd=repository, env=env, check=True, capture_output=True
         )
         expect(run_git(repository, "ls-remote", "origin", ref).strip(), "" if removed else f"{prepared}\t{ref}")
+        expect(
+            run_git(repository, "ls-remote", "origin", stage_ref).strip(), "" if removed else f"{staged}\t{stage_ref}"
+        )
         expect(events.exists(), removed)
         if removed:
             expect(events.read_text(encoding="utf-8"), f"{RELEASE_ID}\n")
@@ -529,141 +555,257 @@ def test_stale_cleanup(root: Path, shell: str, subject: str) -> None:
             run_git(repository, "push", "origin", "--delete", f"refs/tags/{TAG}")
 
 
-def test_publication(root: Path, shell: str) -> None:
-    """Keep release branches and Latest behind their respective gates."""
-    events = root / "release-events"
+def publication_repository(root: Path, target: str, stage_ref: str) -> tuple[Path, str, str, str, str]:
+    """Set up release-line refs, the published Latest refs, and a staged commit."""
+    repository, base, prepared = release_repository(root)
+    run_git(repository, "push", "origin", f"{base}:refs/heads/{target}")
+    latest = base
+    if target.startswith("release/"):
+        run_git(repository, "checkout", "--detach", base)
+        run_git(repository, "commit", "--allow-empty", "-m", "Release from a newer line")
+        latest = run_git(repository, "rev-parse", "HEAD").strip()
+        run_git(repository, "checkout", "--detach", prepared)
+    run_git(repository, "push", "origin", f"{latest}:refs/heads/master", f"{latest}:refs/tags/latest")
+    (repository / "Cargo.toml").write_text("version = '0.36.7'\n", encoding="utf-8")
+    (repository / "Cargo.lock").touch()
+    run_git(repository, "add", ".")
+    run_git(repository, "commit", "-m", "Release hashes")
+    commit = run_git(repository, "rev-parse", "HEAD").strip()
+    run_git(repository, "push", "origin", f"{commit}:{stage_ref}")
+    return repository, base, prepared, commit, latest
+
+
+def test_publication(root: Path, steps: tuple[str, str], target: str, version: str, *, promote: bool) -> None:
+    """Exercise atomic rejection and recovery after the pushed branches advance."""
+    stage_ref = "refs/heads/release-stage-123"
+    repository, base, prepared, commit, latest = publication_repository(root, target, stage_ref)
+    tag = f"v{version}"
+    tag_ref = f"refs/tags/{tag}"
+    prerelease = "-" in version
+    branch_ref = f"refs/heads/{target}"
+    attempts = root / "publication-attempts"
     stubs = r"""
+    cargo() { printf "version = '0.37.0-alpha.0'\n" > Cargo.toml; }
+    git() {
+        if [[ "${FAIL_CLEANUP_LOOKUP:-false}" == true &&
+              "$*" == "ls-remote --refs origin refs/heads/release-stage-123" ]]; then
+            return 91
+        fi
+        command git "$@"
+    }
     gh() {
-        if [[ "$2" == --method ]]; then
-            [[ "$3" == PATCH && "$4" == "$TEST_ENDPOINT" ]] || return 99
-            case " $* " in
-                *" -f make_latest=false "*)
-                    [[ " $* " == *" -F draft=false "* ]] || return 94
-                    echo publish >> "$EVENTS"
-                    if [[ "$PUBLISH_STATUS" == 0 ]]; then PUBLIC=true; fi
-                    return "$PUBLISH_STATUS"
-                    ;;
-                *" -f make_latest=true "*)
-                    [[ "$PUBLIC" == true ]] || return 98
-                    echo promote >> "$EVENTS"
-                    ;;
-                *) return 97 ;;
-            esac
-        else
-            [[ "$2" == "$TEST_ENDPOINT" ]] || return 96
+        if [[ "$*" == "api $TEST_ENDPOINT" ]]; then
             printf '%s\n' "$RELEASE"
+        elif [[ "$*" == "api --method PATCH $TEST_ENDPOINT -F draft=false -f make_latest=false --silent" ]]; then
+            [[ "$(git ls-remote --refs origin "refs/tags/v$VERSION")" == "$TAG_SHA"$'\t'"refs/tags/v$VERSION" ]]
+            echo publish >> "$ATTEMPTS"
+            return "$PUBLISH_STATUS"
+        elif [[ "$*" == "api --method PATCH $TEST_ENDPOINT -f make_latest=true --silent" ]]; then
+            [[ "$TEST_LATEST" == true && "$(git ls-remote --refs origin refs/tags/latest | cut -f1)" == "$TAG_SHA" ]]
+            echo promote >> "$ATTEMPTS"
+            return "$PROMOTE_STATUS"
+        else
+            return 99
         fi
     }
-    git() {
-        case "$1 $2" in
-            "merge-base --is-ancestor")
-                case "$3" in
-                    v*) return 1 ;;
-                    origin/stable) return "$STABLE_DIVERGED" ;;
-                    refs/tags/latest) return "${OLDER_RELEASE:-0}" ;;
-                esac
-                ;;
-            "push --dry-run") echo dry-run >> "$EVENTS" ;;
-            "push --atomic")
-                [[ "$PUBLIC" == true ]] || return 95
-                if [[ "$4" == +refs/tags/latest ]]; then
-                    echo latest-refs >> "$EVENTS"
-                else
-                    echo push >> "$EVENTS"
-                    return "$PUSH_STATUS"
-                fi
-                ;;
-        esac
-    }
     """
-    release = {"tag_name": TAG, "body": MARKER, "prerelease": False, "draft": True}
+    release = {
+        "tag_name": tag,
+        "body": f"<!-- hl-release-commit: {commit} -->\n<!-- hl-release-run: 123 {prepared} -->",
+        "target_commitish": commit,
+        "prerelease": prerelease,
+        "draft": True,
+    }
     env = isolated_env() | {
-        "EVENTS": str(events),
-        "VERSION": VERSION,
-        "TAG_SHA": COMMIT,
+        "ATTEMPTS": str(attempts),
+        "VERSION": version,
+        "TAG_SHA": commit,
         "RELEASE_ID": str(RELEASE_ID),
         "GITHUB_REPOSITORY": REPOSITORY,
+        "GITHUB_RUN_ID": "123",
+        "PREPARED_SHA": prepared,
+        "TARGET_BRANCH": target,
         "TEST_ENDPOINT": RELEASE,
+        "TEST_LATEST": json.dumps(promote),
+        "RELEASE": json.dumps(release),
     }
-    command = ["bash", "-euo", "pipefail", "-c", stubs + shell]
-    for publish_status, push_status, expected in (
-        (1, 0, ["dry-run", "publish"]),
-        (0, 1, ["dry-run", "publish", "push"]),
-        (0, 0, ["dry-run", "publish", "push", "latest-refs", "promote"]),
+    upload, publish = steps
+    command = ["bash", "-euo", "pipefail", "-c", stubs + publish]
+    if target == "stable":
+        assert_upload_gate(repository, upload, command, env, base)
+    hook = root / "origin.git/hooks/update"
+    hook.write_text(f'#!/bin/sh\n[ "$1" != "{branch_ref}" ]\n', encoding="utf-8")
+    hook.chmod(0o755)
+    rejected = subprocess.run(
+        command, cwd=repository, env=env | {"PUBLISH_STATUS": "0"}, check=False, capture_output=True, text=True
+    )
+    expect(rejected.returncode, 1)
+    expect("hook declined" in rejected.stderr, expected=True)
+    expect(attempts.exists(), expected=False)
+    expect(run_git(repository, "ls-remote", "origin", tag_ref), "")
+    for ref, sha in (
+        (branch_ref, base),
+        ("refs/heads/stable", base),
+        ("refs/heads/master", latest),
+        ("refs/tags/latest", latest),
     ):
-        events.unlink(missing_ok=True)
-        result = subprocess.run(
-            command,
-            env=env
-            | {
-                "TARGET_BRANCH": "stable",
-                "RELEASE": json.dumps(release),
-                "PUBLIC": "false",
-                "PUBLISH_STATUS": str(publish_status),
-                "PUSH_STATUS": str(push_status),
-            },
-            check=False,
-            capture_output=True,
-            text=True,
-        )
-        expect(result.returncode, publish_status or push_status)
-        expect(events.read_text(encoding="utf-8").splitlines(), expected)
-        if push_status:
-            expect("Recovering after the release refs change" in result.stdout, expected=True)
+        expect(run_git(repository, "ls-remote", "origin", ref).split()[0], sha)
 
-    events.unlink()
-    retry = subprocess.run(
-        command,
+    hook.unlink()
+    if target == "stable":
+        assert_post_push_verification(repository, command, env, base)
+        expect(attempts.exists(), expected=False)
+    unpublished = subprocess.run(
+        command, cwd=repository, env=env | {"PUBLISH_STATUS": "1"}, check=False, capture_output=True
+    )
+    expect(unpublished.returncode, 1)
+    expect(attempts.read_text(encoding="utf-8"), "publish\n")
+    advance_stable = target == "stable" or (target == "develop" and not prerelease)
+    expected_refs = {
+        tag_ref: commit,
+        stage_ref: commit,
+        "refs/heads/stable": commit if advance_stable else base,
+        "refs/heads/master": latest,
+        "refs/tags/latest": latest,
+    }
+    for ref, sha in expected_refs.items():
+        expect(run_git(repository, "ls-remote", "origin", ref).split()[0], sha)
+    if target == "develop" and not prerelease:
+        assert_develop_transition(repository, command, env, commit, branch_ref)
+        expect(attempts.read_text(encoding="utf-8"), "publish\n")
+    assert_publication_retry(repository, command, env, stage_ref, promote=promote)
+
+
+def assert_upload_gate(repository: Path, upload: str, command: list[str], env: dict[str, str], base: str) -> None:
+    """The real upload step must block all public ref writes on verification failure."""
+    verifier = repository / "scripts/verify-release-assets.py"
+    verifier.parent.mkdir()
+    verifier.write_text(
+        r"""#!/bin/sh
+expected="sync $GITHUB_REPOSITORY $RELEASE_ID $RELEASE_TAG $TAG_SHA"
+[ "$*" = "$expected $RUNNER_TEMP/release-binaries $RUNNER_TEMP/release-asset-digests.json" ] || exit 99
+exit 87
+""",
+        encoding="utf-8",
+    )
+    verifier.chmod(0o755)
+    failed = subprocess.run(
+        [*command[:-1], f"(\n{upload}\n)\n{command[-1]}"],
+        cwd=repository,
         env=env
         | {
-            "TARGET_BRANCH": "stable",
-            "RELEASE": json.dumps(dict(release, draft=False)),
-            "PUBLIC": "true",
-            "PUSH_STATUS": "0",
+            "RELEASE_TAG": f"v{env['VERSION']}",
+            "RUNNER_TEMP": str(repository.parent),
+            "PUBLISH_STATUS": "0",
+            "PROMOTE_STATUS": "0",
         },
         check=False,
         capture_output=True,
-        text=True,
     )
-    retry.check_returncode()
-    expect(events.read_text(encoding="utf-8").splitlines(), ["dry-run", "push", "latest-refs", "promote"])
+    expect(run_git(repository, "ls-remote", "origin", f"refs/tags/v{env['VERSION']}"), "")
+    expect(run_git(repository, "ls-remote", "origin", "refs/heads/stable").split()[0], base)
+    expect(Path(env["ATTEMPTS"]).exists(), expected=False)
+    expect(failed.returncode, 87)
 
-    events.unlink()
-    subprocess.run(
-        command,
-        env=env
-        | {
-            "TARGET_BRANCH": "release/0.36",
-            "RELEASE": json.dumps(release),
-            "PUBLIC": "false",
-            "PUBLISH_STATUS": "0",
-            "PUSH_STATUS": "0",
-            "OLDER_RELEASE": "1",
-        },
-        check=True,
-        capture_output=True,
-        text=True,
+
+def assert_post_push_verification(repository: Path, command: list[str], env: dict[str, str], base: str) -> None:
+    """A Git hook can change a branch after accepting the atomic push."""
+    commit = env["TAG_SHA"]
+    tag_ref = f"refs/tags/v{env['VERSION']}"
+    branch_ref = f"refs/heads/{env['TARGET_BRANCH']}"
+    hook = repository.parent / "origin.git/hooks/post-receive"
+    hook.write_text(f"#!/bin/sh\ngit update-ref {branch_ref} {base} {commit}\n", encoding="utf-8")
+    hook.chmod(0o755)
+    result = subprocess.run(
+        command, cwd=repository, env=env | {"PUBLISH_STATUS": "0"}, check=False, capture_output=True, text=True
     )
-    expect(events.read_text(encoding="utf-8").splitlines(), ["dry-run", "publish", "push"])
+    hook.unlink()
+    expect(result.returncode, 1)
+    expect(f"Remote ref {branch_ref} differs from the atomic push" in result.stdout, expected=True)
+    expect(run_git(repository, "ls-remote", "origin", tag_ref).split()[0], commit)
+    retry = subprocess.run(command, cwd=repository, env=env | {"PUBLISH_STATUS": "0"}, check=False, capture_output=True)
+    expect(retry.returncode, 1)
+    run_git(repository, "push", "origin", f"{commit}:{branch_ref}")
 
-    for draft in (True, False):
-        events.unlink(missing_ok=True)
+
+def assert_develop_transition(
+    repository: Path, command: list[str], env: dict[str, str], commit: str, branch_ref: str
+) -> None:
+    """Preserving the version tag alone cannot replace the next-minor transition."""
+    transition = run_git(repository, "rev-parse", "HEAD").strip()
+    expect(run_git(repository, "log", "-1", "--format=%s").strip(), "chore(release): start version 0.37.0-alpha.0")
+    prior_stable = run_git(repository, "rev-parse", f"{env['PREPARED_SHA']}^").strip()
+    for ref, accepted, rewind in (
+        (branch_ref, transition, commit),
+        ("refs/heads/stable", commit, prior_stable),
+    ):
+        run_git(repository, "push", "--force", "origin", f"{rewind}:{ref}")
         result = subprocess.run(
-            command,
-            env=env
-            | {
-                "TARGET_BRANCH": "develop",
-                "RELEASE": json.dumps(dict(release, draft=draft)),
-                "PUBLIC": str(not draft).lower(),
-                "STABLE_DIVERGED": "1",
-            },
-            check=False,
-            capture_output=True,
-            text=True,
+            command, cwd=repository, env=env | {"PUBLISH_STATUS": "0"}, check=False, capture_output=True, text=True
         )
         expect(result.returncode, 1)
-        expect("Recovering after the release refs change" in result.stdout, expected=True)
-        expect(events.exists(), expected=False)
+        expect("Release-line updates are missing" in result.stdout, expected=True)
+        run_git(repository, "push", "origin", f"{accepted}:{ref}")
+
+
+def assert_publication_retry(
+    repository: Path, command: list[str], env: dict[str, str], stage_ref: str, *, promote: bool
+) -> None:
+    """Accept later fast-forwards and clean up matching staging refs after publication."""
+    attempts = Path(env["ATTEMPTS"])
+    branch_ref = f"refs/heads/{env['TARGET_BRANCH']}"
+    run_git(repository, "commit", "--allow-empty", "-m", "Subsequent branch update")
+    run_git(repository, "push", "origin", f"HEAD:{branch_ref}")
+    before_retry = run_git(repository, "ls-remote", "--refs", "origin")
+    retry = subprocess.run(
+        command,
+        cwd=repository,
+        env=env | {"PUBLISH_STATUS": "0", "PROMOTE_STATUS": "1"},
+        check=False,
+        capture_output=True,
+    )
+    expect(retry.returncode, 1 if promote else 0)
+    expected_attempts = "publish\npublish\n"
+    expected = {ref: sha for sha, ref in map(str.split, before_retry.splitlines())}
+    published = env | {"RELEASE": json.dumps(json.loads(env["RELEASE"]) | {"draft": False})}
+    if promote:
+        expected["refs/heads/master"] = env["TAG_SHA"]
+        expected["refs/tags/latest"] = env["TAG_SHA"]
+        expect(attempts.read_text(encoding="utf-8"), expected_attempts + "promote\n")
+        expect(
+            run_git(repository, "ls-remote", "--refs", "origin").splitlines(),
+            [f"{sha}\t{ref}" for ref, sha in sorted(expected.items())],
+        )
+        subprocess.run(
+            command, cwd=repository, env=published | {"PROMOTE_STATUS": "0"}, check=True, capture_output=True
+        )
+        expected_attempts += "promote\npromote\n"
+    expect(attempts.read_text(encoding="utf-8"), expected_attempts)
+    del expected[stage_ref]
+    expect(
+        run_git(repository, "ls-remote", "--refs", "origin").splitlines(),
+        [f"{sha}\t{ref}" for ref, sha in sorted(expected.items())],
+    )
+
+    if not promote:
+        assert_cleanup_lookup_failure(repository, command, published, stage_ref)
+        for sha in (expected[branch_ref], env["TAG_SHA"]):
+            run_git(repository, "push", "--force", "origin", f"{sha}:{stage_ref}")
+            subprocess.run(command, cwd=repository, env=published, check=True, capture_output=True)
+            expected_stage = "" if sha == env["TAG_SHA"] else f"{sha}\t{stage_ref}"
+            expect(run_git(repository, "ls-remote", "origin", stage_ref).strip(), expected_stage)
+        expect(attempts.read_text(encoding="utf-8"), expected_attempts)
+
+
+def assert_cleanup_lookup_failure(repository: Path, command: list[str], env: dict[str, str], stage_ref: str) -> None:
+    """Retry a failed remote lookup instead of treating it as an absent staging branch."""
+    commit = env["TAG_SHA"]
+    run_git(repository, "push", "origin", f"{commit}:{stage_ref}")
+    result = subprocess.run(
+        command, cwd=repository, env=env | {"FAIL_CLEANUP_LOOKUP": "true"}, check=False, capture_output=True
+    )
+    expect(result.returncode, 91)
+    expect(run_git(repository, "ls-remote", "origin", stage_ref).strip(), f"{commit}\t{stage_ref}")
 
 
 def retry_gate(condition: str, context: dict[str, Any]) -> bool:
@@ -689,15 +831,32 @@ def retry_gate(condition: str, context: dict[str, Any]) -> bool:
     return json.loads(result.stdout) is True
 
 
+def verify_staged_routing(jobs: dict[str, Any], recovery: str) -> None:
+    """Follow the real workflow mapping from recovery output to job conditions."""
+    values = dict(line.split("=", 1) for line in recovery.splitlines())
+    mapping = jobs["prepare-release"]["outputs"]["staged"]
+    output_name = mapping.removeprefix("${{ steps.recover.outputs.").removesuffix(" }}")
+    context = {
+        "cancelled": False,
+        "needs": {
+            "prepare-release": {"result": "success", "outputs": {"staged": values[output_name]}},
+            "build": {"result": "skipped"},
+        },
+    }
+    expect(retry_gate(jobs["build"]["if"], context), expected=False)
+    expect(retry_gate(jobs["finalize-release"]["if"], context), expected=True)
+
+
 def test_retry_routing(jobs: dict[str, Any]) -> None:
     """Route reruns according to the tagged, finalized, dispatched and cleaned outcomes."""
-    for tagged, finalized, cleaned, build_result, cancelled, expected in (
-        (False, False, False, "success", False, (True, True, True)),
-        (True, False, False, "skipped", False, (False, True, True)),
-        (False, False, False, "failure", False, (True, False, False)),
-        (False, True, False, "skipped", False, (False, False, True)),
-        (False, True, True, "skipped", False, (False, False, False)),
-        (True, False, False, "skipped", True, (False, False, False)),
+    for tagged, staged, finalized, cleaned, build_result, cancelled, expected in (
+        (False, False, False, False, "success", False, (True, True, True)),
+        (False, True, False, False, "skipped", False, (False, True, True)),
+        (True, False, False, False, "skipped", False, (False, True, True)),
+        (False, False, False, False, "failure", False, (True, False, False)),
+        (False, False, True, False, "skipped", False, (False, False, True)),
+        (False, False, True, True, "skipped", False, (False, False, False)),
+        (True, True, False, False, "skipped", True, (False, False, False)),
     ):
         context = {
             "cancelled": cancelled,
@@ -706,7 +865,12 @@ def test_retry_routing(jobs: dict[str, Any]) -> None:
                     "result": "success",
                     "outputs": {
                         name: json.dumps(value)
-                        for name, value in (("tagged", tagged), ("finalized", finalized), ("cleaned", cleaned))
+                        for name, value in (
+                            ("tagged", tagged),
+                            ("staged", staged),
+                            ("finalized", finalized),
+                            ("cleaned", cleaned),
+                        )
                     },
                 },
                 "build": {"result": build_result},
@@ -780,22 +944,22 @@ def test_workflow(root: Path) -> None:
     names = [step["name"] for step in steps]
     gates = [
         "Verify staged assets and generate Nix binary hashes",
-        "Push and verify the release tag",
-        "Find or create the release for the verified tag",
+        "Stage and verify the release commit",
+        "Find or create the draft for the verified commit",
         "Upload and verify the release archives",
-        "Publish release and advance release branches",
+        "Advance and verify release refs before publishing",
     ]
     indices = [names.index(gate) for gate in gates]
     expect(indices, sorted(indices))
     prepare = {step["id"]: step["run"] for step in preparation["steps"] if "run" in step and "id" in step}
     recovery_root = root / "recover"
     recovery_root.mkdir()
-    test_recover_preparation(recovery_root, prepare["recover"], subject)
+    test_recover_preparation(recovery_root, jobs, prepare["recover"], subject)
     regenerated_root = root / "regenerated"
     regenerated_root.mkdir()
     verify = next(step["run"] for step in preparation["steps"] if step["name"] == "Check regenerated preparation")
     test_regenerated_preparation(regenerated_root, prepare["notes"], verify)
-    test_tag_step(root, steps[indices[1]]["run"])
+    test_stage_commit(root, steps[indices[1]]["run"])
     test_release_identity(root, steps[indices[2]]["run"])
     test_draft_creation(root, steps[indices[2]]["run"])
     test_retry_history(root, prepare["history"])
@@ -803,7 +967,11 @@ def test_workflow(root: Path) -> None:
     cleanup_root.mkdir()
     cleanup = next(step["run"] for step in preparation["steps"] if step["name"] == "Remove stale release preparation")
     test_stale_cleanup(cleanup_root, cleanup, subject)
-    test_publication(root, steps[indices[4]]["run"])
+    publication = (steps[indices[3]]["run"], steps[indices[4]]["run"])
+    test_publication(root / "stable-publication", publication, "stable", VERSION, promote=True)
+    test_publication(root / "develop-publication", publication, "develop", VERSION, promote=True)
+    test_publication(root / "prerelease-publication", publication, "develop", f"{VERSION}-alpha.1", promote=False)
+    test_publication(root / "older-publication", publication, "release/0.36", VERSION, promote=False)
 
 
 def main() -> None:

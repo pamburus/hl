@@ -37,38 +37,61 @@ A release from `develop` replaces the latest release, so it MUST include every c
 
 Rerun the original workflow run. A full rerun reuses the preparation branch and staged notes. Before a
 tag exists, it can regenerate missing notes from the original revision after verifying that preparation
-produces the same tracked files. After the run pushes its tag, it reuses the staged archives and verifies
-their digests before continuing publication. Later attempts skip package distribution if an earlier
-attempt recorded a successful dispatch. After finalization succeeds, a retry only needs to finish
-temporary branch cleanup.
+produces the same tracked files. Once the run stages the final release commit on
+`release-stage-<run-id>`, it reuses the staged archives and verifies their digests before continuing.
+Later attempts skip package distribution if an earlier attempt recorded a successful dispatch. After
+finalization succeeds, a retry only needs to finish preparation branch cleanup.
 
 If the dispatch might have reached `action-hub` without the source step recording success, check the
 `Publish Package Updates` runs there before retrying. This includes failures without a clear response,
 cancellations, and interrupted runs. Match the downstream run to the dispatch attempt and verify its
 package input in the run details. If you confirm that `action-hub` accepted it, follow that run to
 completion and rerun any failed jobs there. Then verify that the release is public and the expected refs advanced. Once the original
-release run has stopped, remove only its temporary branch with a lease against the prepared SHA. Rerun
+release run has stopped, remove its preparation branch with a lease against the prepared SHA. Rerun
 the original release workflow only after confirming that `action-hub` did not accept its dispatch.
 
 A fresh release run can remove stale preparation branches for completed runs outside GitHub's rerun
 window when their artifacts have expired and the version tag is absent. It can also remove empty,
-untagged drafts with a marker that ties them to that exact run and preparation commit.
+untagged drafts with a marker that ties them to that exact run and preparation commit, along with
+their corresponding staging branches.
 
 Older runs used timestamp-based branch names and created drafts without recording the run. If a legacy
 draft blocks a new release for the same version, find the original run and confirm that it has stopped
 and needs no further recovery. Verify that the draft belongs to the failed run and has no uploaded assets.
 If the new run already pushed the version tag, confirm that the tag still points to the SHA printed by the
-new run's **Push and verify the release tag** step and preserve that tag. Delete the verified legacy draft
+new run's **Stage and verify the release commit** step and preserve that tag. Delete the verified legacy draft
 by release ID and delete its preparation branch only if its tip is still the failed run's preparation
 commit. Then rerun the new run. Preserve any state whose ownership you cannot confirm.
 
 ### Recovering after the release refs change
 
-The workflow publishes the verified archives before advancing the release branches. It updates Latest and starts package distribution only after the branch push succeeds. If the push fails after publication, inspect the target refs and rerun the failed finalization job once the tagged release can be merged safely. It verifies the existing tag and assets before trying the ref update again.
+The workflow uploads and verifies the archives on a draft, then pushes the version tag and applicable
+release-line branches in one atomic update. It verifies the remote refs before publishing the draft by
+release ID. For releases that qualify as Latest, it moves `master` and the `latest` tag together after
+publication, then marks the release as Latest. It removes the staging branch with a lease before starting
+package distribution for a stable release.
 
-If a release from `develop` stops before publication because `stable` advanced beyond the tag, first check that the release is still a draft and its tag matches the failed run's commit. After the run has stopped, delete that unpublished draft and its matching tag. Merge `stable` into `develop` before starting a fresh run for the same version.
+If the atomic push is rejected, rerun finalization once the candidate can advance the target refs.
+If the push succeeded and publication failed, rerun finalization to verify the tag, branch ancestry,
+draft and archive digests before publishing. Versioned download URLs on the updated release lines remain
+unavailable until publication succeeds. Retry any binary installs or checks that tried to use those URLs
+during the gap. Later fast-forwards of the release lines are allowed.
+If a tag points elsewhere or a required release branch no longer contains the tagged commit, investigate
+the ref change before continuing.
 
-If a release from `develop` was published and `stable` advanced to a commit the release tag does not contain, that tag cannot replace `stable`. Keep the published release and its immutable tag as a historical release. Merge `stable` into `develop`, then use a pull request to advance the development version to the next unused patch version in pre-release form. For example, after an unpromoted `v0.37.0`, set `0.37.1-alpha.1` with `cargo set-version --package hl 0.37.1-alpha.1`. Once that pull request lands, run a patch release from `develop`. The replacement tag includes the intervening stable changes and can become Latest.
+A staged release needs the original archives because a rebuild can produce different bytes. If an
+original archive is unavailable, recover it before rerunning finalization. For an untagged release whose
+archives cannot be recovered, reset the preparation and start a fresh release for the same version.
+
+Use the same reset if a release from `develop` is missing changes that reached `stable` before the
+atomic push. Merge those changes into `develop` before starting the new run.
+
+To reset, confirm that the run has stopped and its version tag is absent on the remote. Verify that
+`release-prep-<run-id>-1` points to the expected preparation commit and that any
+`release-stage-<run-id>` points to its release commit. If a draft exists, check its tag, draft status,
+run marker and target commit against those refs, then delete the matching draft by release ID.
+Delete the verified temporary branches with leases against their observed tips before starting the
+new run.
 
 ## Fixes for released lines
 
