@@ -112,6 +112,12 @@ Requires uv and valgrind, which runs on Linux only. Elsewhere, the script runs i
 
 Comparisons from one clone wait for a running Docker comparison before preparing another base checkout, even if its host process exits while Docker is launching. If Docker cannot remove an unfinished container, the next comparison retries cleanup on the original Docker daemon before preparing the checkout. Docker mounts the candidate worktree read-only. Run `cargo build` before the Docker comparison after changing a schema so that the generated schema references and theme versions are current.
 
+The build compares the remote schema that each `#:schema` URL in `etc/defaults` names with the local schema, and points the file at the local schema when they differ. When it cannot fetch a URL, it keeps the URL, and `cargo build` still succeeds with a warning such as `failed to fetch schema for etc/defaults/config.toml: …, skipped update`. The regeneration is then unfinished: if the Docker build can fetch the URL, it tries to rewrite the file on the read-only mount, and the comparison fails. Before the Docker comparison, finish it on the host:
+
+1. Make the URL reachable, for example by setting `HTTPS_PROXY`, which the build uses for the fetch.
+2. Touch a file that the build script watches, such as `etc/defaults/config.toml`. Cargo does not run the build script again when only the network changed, and it repeats the warnings of its last run.
+3. Run `cargo build` again, and repeat until it prints no `skipped update` warning.
+
 ## bench-compare.py
 
 Compares the wall-clock time of the working tree's benchmarks with those at the merge base with the supplied revision. Run `just bench-compare` to use the recipe’s default base. For pull requests, set `base` using the [upstream target procedure](../CONTRIBUTING.md#performance). The comparison shows effects of caches, memory access and threads that instruction counts do not show. Timings on shared CI runners vary too much, so it runs locally only, on an otherwise idle machine.
