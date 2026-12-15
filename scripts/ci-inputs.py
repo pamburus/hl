@@ -29,7 +29,16 @@ PYTHON = ("*.py", "*.pyi", "pyproject.toml", "*requirements*.txt", "uv.lock")
 PYTHON_LINT = (*PYTHON, "ruff.toml", ".ruff.toml", "mypy.ini")
 LINT_HELPERS = ("scripts/lib/cmd.py", "scripts/lib/git.py")
 YAML = ("*.yaml", "*.yml", ".yamllint", "scripts/lint-yaml.py", *LINT_HELPERS)
-SHELL = ("*.sh", ".shellcheckrc", ".github/actionlint.yaml", "scripts/lint-shell.py", *LINT_HELPERS)
+SHELL = (
+    "*.sh",
+    ".shellcheckrc",
+    "*/.shellcheckrc",
+    "shellcheckrc",
+    "*/shellcheckrc",
+    ".github/actionlint.yaml",
+    "scripts/lint-shell.py",
+    *LINT_HELPERS,
+)
 CHECK_TESTS = {
     "audit-test": ("scripts/*audit-fix.py", "scripts/lib/*", "scripts/fixtures/*"),
     "inputs-test": (
