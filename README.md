@@ -763,7 +763,7 @@ For complete theme configuration reference, see __[Theme Configuration Guide](do
   <img src="docs/assets/help-dark.svg" alt="Terminal preview of the hl command-line options and flags">
 </picture>
 
-[Read or copy the plain-text help](docs/assets/help.txt).
+Complete set of [options and flags](docs/assets/help.txt).
 
 ## Performance
 

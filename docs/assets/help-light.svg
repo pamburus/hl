@@ -1,257 +1,302 @@
-<svg height="1220.8" width="899.2" xmlns="http://www.w3.org/2000/svg">
+<svg height="1436.8" width="726.4" xmlns="http://www.w3.org/2000/svg">
 <g transform="translate(8,8)">
-<filter filterUnits="userSpaceOnUse" height="1276.8" id="shadow" width="955.2" x="-32" y="-24">
+<filter filterUnits="userSpaceOnUse" height="1492.8" id="shadow" width="782.4" x="-32" y="-24">
 <feGaussianBlur stdDeviation="3"/>
 </filter>
-<mask height="1276.8" id="shadow-mask" maskUnits="userSpaceOnUse" width="955.2" x="-32" y="-24">
-<rect fill="white" height="1276.8" width="955.2" x="-32" y="-24"/>
-<rect fill="black" height="1204.8" rx="6" ry="6" width="883.2"/>
+<mask height="1492.8" id="shadow-mask" maskUnits="userSpaceOnUse" width="782.4" x="-32" y="-24">
+<rect fill="white" height="1492.8" width="782.4" x="-32" y="-24"/>
+<rect fill="black" height="1420.8" rx="6" ry="6" width="710.4"/>
 </mask>
-<rect fill="#00000080" filter="url(#shadow)" height="1204.8" mask="url(#shadow-mask)" rx="6" ry="6" width="883.2" x="1" y="1"/>
-<rect fill="#fafafa" fill-opacity="0.8" height="1204.8" rx="6" ry="6" width="883.2"/>
+<rect fill="#00000080" filter="url(#shadow)" height="1420.8" mask="url(#shadow-mask)" rx="6" ry="6" width="710.4" x="1" y="1"/>
+<rect fill="#fafafa" fill-opacity="0.8" height="1420.8" rx="6" ry="6" width="710.4"/>
 <clipPath id="header">
-<rect height="24" width="883.2"/>
+<rect height="24" width="710.4"/>
 </clipPath>
-<rect clip-path="url(#header)" fill="#e0e0e0" height="48" rx="6" ry="6" width="883.2"/>
-<line stroke="#40404040" stroke-width="0.5" x1="0" x2="883.2" y1="24" y2="24"/><text dominant-baseline="central" fill="#586068" font-family="system-ui, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica Neue, Arial, sans-serif" font-size="13" font-weight="bold" text-anchor="middle" x="441.6" y="12">./target/debug/hl --config - -P --help</text>
+<rect clip-path="url(#header)" fill="#e0e0e0" height="48" rx="6" ry="6" width="710.4"/>
+<line stroke="#40404040" stroke-width="0.5" x1="0" x2="710.4" y1="24" y2="24"/><text dominant-baseline="central" fill="#586068" font-family="system-ui, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica Neue, Arial, sans-serif" font-size="13" font-weight="bold" text-anchor="middle" x="355.2" y="12">hl --help</text>
 <g>
-<path d="M863.2,8 871.2,16 M863.2,16 871.2,8" fill="none" stroke="#586068" stroke-linecap="round" stroke-width="1.5"/>
-<path d="M847.2,8 L851.2,8 Q853.2,8,853.2,10 L853.2,14 Q853.2,16,851.2,16 L847.2,16 Q845.2,16,845.2,14 L845.2,10 Q845.2,8,847.2,8" fill="none" stroke="#586068" stroke-linecap="round" stroke-width="1.5"/>
-<path d="M827.2,12 835.2,12" fill="none" stroke="#586068" stroke-linecap="round" stroke-width="1.5"/>
+<path d="M690.4,8 698.4,16 M690.4,16 698.4,8" fill="none" stroke="#586068" stroke-linecap="round" stroke-width="1.5"/>
+<path d="M674.4,8 L678.4,8 Q680.4,8,680.4,10 L680.4,14 Q680.4,16,678.4,16 L674.4,16 Q672.4,16,672.4,14 L672.4,10 Q672.4,8,674.4,8" fill="none" stroke="#586068" stroke-linecap="round" stroke-width="1.5"/>
+<path d="M654.4,12 662.4,12" fill="none" stroke="#586068" stroke-linecap="round" stroke-width="1.5"/>
 </g>
-<svg class="terminal" font-family="JetBrains Mono, Fira Code, Source Code Pro, Cascadia Code, Consolas, Menlo, Monaco, DejaVu Sans Mono, monospace, Symbols Nerd Font Mono, Cascadia Mono" font-size="12" height="1180.8" width="883.2" y="24">
+<svg class="terminal" font-family="JetBrains Mono, Fira Code, Source Code Pro, Cascadia Code, Consolas, Menlo, Monaco, DejaVu Sans Mono, monospace, Symbols Nerd Font Mono, Cascadia Mono" font-size="12" height="1396.8" width="710.4" y="24">
 <svg fill="#383a42" x="9.6" y="7.2">
 <g>
-<svg height="1166.4" viewBox="0 0 72 97.2" width="864">
+<svg height="1382.4" viewBox="0 0 57.6 115.2" width="691.2">
 <g stroke-width="0.025"/>
 </svg>
-<svg height="14.4" overflow="hidden" width="864" y="0">
+<svg height="14.4" overflow="hidden" width="691.2" y="0">
 <text xml:space="preserve" y="0.96em"><tspan fill="#383a42">JSON </tspan><tspan fill="#383a42">and </tspan><tspan fill="#383a42">logfmt </tspan><tspan fill="#383a42">log </tspan><tspan fill="#383a42">converter </tspan><tspan fill="#383a42">to </tspan><tspan fill="#383a42">human </tspan><tspan fill="#383a42">readable </tspan><tspan fill="#383a42">representation </tspan></text>
 </svg>
-<svg height="14.4" overflow="hidden" width="864" y="28.8">
+<svg height="14.4" overflow="hidden" width="691.2" y="28.8">
 <text xml:space="preserve" y="0.96em"><tspan fill="#50a14f" font-weight="bold">Usage:</tspan><tspan> </tspan><tspan fill="#0997b3" font-weight="bold">hl</tspan><tspan> </tspan><tspan fill="#0997b3">[OPTIONS]</tspan><tspan> </tspan><tspan fill="#0997b3">[FILE]...</tspan></text>
 </svg>
-<svg height="14.4" overflow="hidden" width="864" y="57.6">
+<svg height="14.4" overflow="hidden" width="691.2" y="57.6">
 <text xml:space="preserve" y="0.96em"><tspan fill="#50a14f" font-weight="bold">Arguments:</tspan></text>
 </svg>
-<svg height="14.4" overflow="hidden" width="864" y="72">
+<svg height="14.4" overflow="hidden" width="691.2" y="72">
 <text xml:space="preserve" y="0.96em"><tspan>  </tspan><tspan fill="#0997b3">[FILE]...</tspan><tspan>  </tspan><tspan fill="#383a42">Files </tspan><tspan fill="#383a42">to </tspan><tspan fill="#383a42">process </tspan></text>
 </svg>
-<svg height="14.4" overflow="hidden" width="864" y="100.8">
+<svg height="14.4" overflow="hidden" width="691.2" y="100.8">
 <text xml:space="preserve" y="0.96em"><tspan fill="#50a14f" font-weight="bold">Options:</tspan></text>
 </svg>
-<svg height="14.4" overflow="hidden" width="864" y="115.2">
-<text xml:space="preserve" y="0.96em"><tspan>      </tspan><tspan fill="#0997b3" font-weight="bold">--config</tspan><tspan> </tspan><tspan fill="#0997b3">&lt;FILE&gt;</tspan><tspan>                    </tspan><tspan fill="#383a42">Configuration </tspan><tspan fill="#383a42">file </tspan><tspan fill="#383a42">path </tspan><tspan fill="#0997b3" opacity="0.5">[env: </tspan><tspan fill="#0997b3">HL_CONFIG=</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan></text>
+<svg height="14.4" overflow="hidden" width="691.2" y="115.2">
+<text xml:space="preserve" y="0.96em"><tspan>      </tspan><tspan fill="#0997b3" font-weight="bold">--config</tspan><tspan> </tspan><tspan fill="#0997b3">&lt;FILE&gt;</tspan></text>
 </svg>
-<svg height="14.4" overflow="hidden" width="864" y="129.6">
-<text xml:space="preserve" y="0.96em"><tspan>  </tspan><tspan fill="#0997b3" font-weight="bold">-s</tspan><tspan fill="#383a42">, </tspan><tspan fill="#0997b3" font-weight="bold">--sort</tspan><tspan>                             </tspan><tspan fill="#383a42">Sort </tspan><tspan fill="#383a42">entries </tspan><tspan fill="#383a42">chronologically </tspan></text>
+<svg height="14.4" overflow="hidden" width="691.2" y="129.6">
+<text xml:space="preserve" y="0.96em"><tspan>          </tspan><tspan fill="#383a42">Configuration </tspan><tspan fill="#383a42">file </tspan><tspan fill="#383a42">path </tspan><tspan fill="#0997b3" opacity="0.5">[env: </tspan><tspan fill="#0997b3">HL_CONFIG=</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan></text>
 </svg>
-<svg height="14.4" overflow="hidden" width="864" y="144">
-<text xml:space="preserve" y="0.96em"><tspan>  </tspan><tspan fill="#0997b3" font-weight="bold">-F</tspan><tspan fill="#383a42">, </tspan><tspan fill="#0997b3" font-weight="bold">--follow</tspan><tspan>                           </tspan><tspan fill="#383a42">Follow </tspan><tspan fill="#383a42">input </tspan><tspan fill="#383a42">streams </tspan><tspan fill="#383a42">and </tspan><tspan fill="#383a42">sort </tspan><tspan fill="#383a42">entries </tspan><tspan fill="#383a42">chronologically </tspan><tspan fill="#383a42">within </tspan><tspan fill="#383a42">time </tspan><tspan fill="#383a42">frame </tspan><tspan fill="#383a42">set </tspan><tspan fill="#383a42">by </tspan></text>
+<svg height="14.4" overflow="hidden" width="691.2" y="144">
+<text xml:space="preserve" y="0.96em"><tspan>  </tspan><tspan fill="#0997b3" font-weight="bold">-s</tspan><tspan fill="#383a42">, </tspan><tspan fill="#0997b3" font-weight="bold">--sort</tspan></text>
 </svg>
-<svg height="14.4" overflow="hidden" width="864" y="158.4">
-<text xml:space="preserve" y="0.96em"><tspan>                                         </tspan><tspan fill="#0997b3">--sync-interval-ms</tspan><tspan> </tspan><tspan fill="#383a42">option </tspan></text>
+<svg height="14.4" overflow="hidden" width="691.2" y="158.4">
+<text xml:space="preserve" y="0.96em"><tspan>          </tspan><tspan fill="#383a42">Sort </tspan><tspan fill="#383a42">entries </tspan><tspan fill="#383a42">chronologically </tspan></text>
 </svg>
-<svg height="14.4" overflow="hidden" width="864" y="172.8">
-<text xml:space="preserve" y="0.96em"><tspan>      </tspan><tspan fill="#0997b3" font-weight="bold">--tail</tspan><tspan> </tspan><tspan fill="#0997b3">&lt;N&gt;</tspan><tspan>                         </tspan><tspan fill="#383a42">Number </tspan><tspan fill="#383a42">of </tspan><tspan fill="#383a42">last </tspan><tspan fill="#383a42">entries </tspan><tspan fill="#383a42">to </tspan><tspan fill="#383a42">preload </tspan><tspan fill="#383a42">from </tspan><tspan fill="#383a42">each </tspan><tspan fill="#383a42">file </tspan><tspan fill="#383a42">in </tspan><tspan fill="#0997b3">--follow</tspan><tspan> </tspan><tspan fill="#383a42">mode </tspan><tspan fill="#0997b3" opacity="0.5">[default: </tspan><tspan fill="#0997b3">10</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan></text>
+<svg height="14.4" overflow="hidden" width="691.2" y="172.8">
+<text xml:space="preserve" y="0.96em"><tspan>  </tspan><tspan fill="#0997b3" font-weight="bold">-F</tspan><tspan fill="#383a42">, </tspan><tspan fill="#0997b3" font-weight="bold">--follow</tspan></text>
 </svg>
-<svg height="14.4" overflow="hidden" width="864" y="187.2">
-<text xml:space="preserve" y="0.96em"><tspan>      </tspan><tspan fill="#0997b3" font-weight="bold">--sync-interval-ms</tspan><tspan> </tspan><tspan fill="#0997b3">&lt;MILLISECONDS&gt;</tspan><tspan>  </tspan><tspan fill="#383a42">Synchronization </tspan><tspan fill="#383a42">interval </tspan><tspan fill="#383a42">for </tspan><tspan fill="#383a42">live </tspan><tspan fill="#383a42">streaming </tspan><tspan fill="#383a42">mode </tspan><tspan fill="#383a42">enabled </tspan><tspan fill="#383a42">by </tspan><tspan fill="#0997b3">--follow</tspan><tspan> </tspan><tspan fill="#383a42">option </tspan></text>
+<svg height="14.4" overflow="hidden" width="691.2" y="187.2">
+<text xml:space="preserve" y="0.96em"><tspan>          </tspan><tspan fill="#383a42">Follow </tspan><tspan fill="#383a42">input </tspan><tspan fill="#383a42">streams </tspan><tspan fill="#383a42">and </tspan><tspan fill="#383a42">sort </tspan><tspan fill="#383a42">entries </tspan><tspan fill="#383a42">chronologically </tspan><tspan fill="#383a42">within </tspan><tspan fill="#383a42">time </tspan><tspan fill="#383a42">frame </tspan><tspan fill="#383a42">set </tspan><tspan fill="#383a42">by </tspan></text>
 </svg>
-<svg height="14.4" overflow="hidden" width="864" y="201.6">
-<text xml:space="preserve" y="0.96em"><tspan>                                         </tspan><tspan fill="#0997b3" opacity="0.5">[default: </tspan><tspan fill="#0997b3">100</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan></text>
+<svg height="14.4" overflow="hidden" width="691.2" y="201.6">
+<text xml:space="preserve" y="0.96em"><tspan>          </tspan><tspan fill="#0997b3">--sync-interval-ms</tspan><tspan> </tspan><tspan fill="#383a42">option </tspan></text>
 </svg>
-<svg height="14.4" overflow="hidden" width="864" y="216">
-<text xml:space="preserve" y="0.96em"><tspan>      </tspan><tspan fill="#0997b3" font-weight="bold">--paging</tspan><tspan> </tspan><tspan fill="#0997b3">&lt;WHEN&gt;</tspan><tspan>                    </tspan><tspan fill="#383a42">Control </tspan><tspan fill="#383a42">pager </tspan><tspan fill="#383a42">usage </tspan><tspan fill="#383a42">(HL_PAGER </tspan><tspan fill="#383a42">or </tspan><tspan fill="#383a42">PAGER) </tspan><tspan fill="#0997b3" opacity="0.5">[env: </tspan><tspan fill="#0997b3">HL_PAGING=</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan><tspan> </tspan><tspan fill="#0997b3" opacity="0.5">[default: </tspan><tspan fill="#0997b3">auto</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan></text>
+<svg height="14.4" overflow="hidden" width="691.2" y="216">
+<text xml:space="preserve" y="0.96em"><tspan>      </tspan><tspan fill="#0997b3" font-weight="bold">--tail</tspan><tspan> </tspan><tspan fill="#0997b3">&lt;N&gt;</tspan></text>
 </svg>
-<svg height="14.4" overflow="hidden" width="864" y="230.4">
-<text xml:space="preserve" y="0.96em"><tspan>                                         </tspan><tspan fill="#0997b3" opacity="0.5">[possible </tspan><tspan fill="#0997b3" opacity="0.5">values: </tspan><tspan fill="#0997b3">auto</tspan><tspan fill="#0997b3" opacity="0.5">, </tspan><tspan fill="#0997b3">always</tspan><tspan fill="#0997b3" opacity="0.5">, </tspan><tspan fill="#0997b3">never</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan></text>
+<svg height="14.4" overflow="hidden" width="691.2" y="230.4">
+<text xml:space="preserve" y="0.96em"><tspan>          </tspan><tspan fill="#383a42">Number </tspan><tspan fill="#383a42">of </tspan><tspan fill="#383a42">last </tspan><tspan fill="#383a42">entries </tspan><tspan fill="#383a42">to </tspan><tspan fill="#383a42">preload </tspan><tspan fill="#383a42">from </tspan><tspan fill="#383a42">each </tspan><tspan fill="#383a42">file </tspan><tspan fill="#383a42">in </tspan><tspan fill="#0997b3">--follow</tspan><tspan> </tspan><tspan fill="#383a42">mode </tspan><tspan fill="#0997b3" opacity="0.5">[default: </tspan><tspan fill="#0997b3">10</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan></text>
 </svg>
-<svg height="14.4" overflow="hidden" width="864" y="244.8">
-<text xml:space="preserve" y="0.96em"><tspan>  </tspan><tspan fill="#0997b3" font-weight="bold">-P</tspan><tspan>                                     </tspan><tspan fill="#383a42">Handful </tspan><tspan fill="#383a42">alias </tspan><tspan fill="#383a42">for </tspan><tspan fill="#0997b3">--paging=never</tspan><tspan fill="#383a42">, </tspan><tspan fill="#383a42">overrides </tspan><tspan fill="#0997b3">--paging</tspan><tspan> </tspan><tspan fill="#383a42">option </tspan></text>
+<svg height="14.4" overflow="hidden" width="691.2" y="244.8">
+<text xml:space="preserve" y="0.96em"><tspan>      </tspan><tspan fill="#0997b3" font-weight="bold">--sync-interval-ms</tspan><tspan> </tspan><tspan fill="#0997b3">&lt;MILLISECONDS&gt;</tspan></text>
 </svg>
-<svg height="14.4" overflow="hidden" width="864" y="259.2">
-<text xml:space="preserve" y="0.96em"><tspan>      </tspan><tspan fill="#0997b3" font-weight="bold">--help</tspan><tspan fill="#0997b3">[=&lt;VERBOSITY&gt;]</tspan><tspan>               </tspan><tspan fill="#383a42">Print </tspan><tspan fill="#383a42">help </tspan><tspan fill="#0997b3" opacity="0.5">[possible </tspan><tspan fill="#0997b3" opacity="0.5">values: </tspan><tspan fill="#0997b3">short</tspan><tspan fill="#0997b3" opacity="0.5">, </tspan><tspan fill="#0997b3">long</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan></text>
+<svg height="14.4" overflow="hidden" width="691.2" y="259.2">
+<text xml:space="preserve" y="0.96em"><tspan>          </tspan><tspan fill="#383a42">Synchronization </tspan><tspan fill="#383a42">interval </tspan><tspan fill="#383a42">for </tspan><tspan fill="#383a42">live </tspan><tspan fill="#383a42">streaming </tspan><tspan fill="#383a42">mode </tspan><tspan fill="#383a42">enabled </tspan><tspan fill="#383a42">by </tspan><tspan fill="#0997b3">--follow</tspan><tspan> </tspan><tspan fill="#383a42">option </tspan><tspan fill="#0997b3" opacity="0.5">[default:</tspan></text>
 </svg>
-<svg height="14.4" overflow="hidden" width="864" y="273.6">
-<text xml:space="preserve" y="0.96em"><tspan>  </tspan><tspan fill="#0997b3" font-weight="bold">-V</tspan><tspan fill="#383a42">, </tspan><tspan fill="#0997b3" font-weight="bold">--version</tspan><tspan>                          </tspan><tspan fill="#383a42">Print </tspan><tspan fill="#383a42">version </tspan></text>
+<svg height="14.4" overflow="hidden" width="691.2" y="273.6">
+<text xml:space="preserve" y="0.96em"><tspan>          </tspan><tspan fill="#0997b3">100</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan></text>
 </svg>
-<svg height="14.4" overflow="hidden" width="864" y="302.4">
+<svg height="14.4" overflow="hidden" width="691.2" y="288">
+<text xml:space="preserve" y="0.96em"><tspan>      </tspan><tspan fill="#0997b3" font-weight="bold">--paging</tspan><tspan> </tspan><tspan fill="#0997b3">&lt;WHEN&gt;</tspan></text>
+</svg>
+<svg height="14.4" overflow="hidden" width="691.2" y="302.4">
+<text xml:space="preserve" y="0.96em"><tspan>          </tspan><tspan fill="#383a42">Control </tspan><tspan fill="#383a42">pager </tspan><tspan fill="#383a42">usage </tspan><tspan fill="#383a42">(HL_PAGER </tspan><tspan fill="#383a42">or </tspan><tspan fill="#383a42">PAGER) </tspan><tspan fill="#0997b3" opacity="0.5">[env: </tspan><tspan fill="#0997b3">HL_PAGING=</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan><tspan> </tspan><tspan fill="#0997b3" opacity="0.5">[default: </tspan><tspan fill="#0997b3">auto</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan><tspan> </tspan><tspan fill="#0997b3" opacity="0.5">[possible</tspan></text>
+</svg>
+<svg height="14.4" overflow="hidden" width="691.2" y="316.8">
+<text xml:space="preserve" y="0.96em"><tspan>          </tspan><tspan fill="#0997b3" opacity="0.5">values: </tspan><tspan fill="#0997b3">auto</tspan><tspan fill="#0997b3" opacity="0.5">, </tspan><tspan fill="#0997b3">always</tspan><tspan fill="#0997b3" opacity="0.5">, </tspan><tspan fill="#0997b3">never</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan></text>
+</svg>
+<svg height="14.4" overflow="hidden" width="691.2" y="331.2">
+<text xml:space="preserve" y="0.96em"><tspan>  </tspan><tspan fill="#0997b3" font-weight="bold">-P</tspan></text>
+</svg>
+<svg height="14.4" overflow="hidden" width="691.2" y="345.6">
+<text xml:space="preserve" y="0.96em"><tspan>          </tspan><tspan fill="#383a42">Handful </tspan><tspan fill="#383a42">alias </tspan><tspan fill="#383a42">for </tspan><tspan fill="#0997b3">--paging=never</tspan><tspan fill="#383a42">, </tspan><tspan fill="#383a42">overrides </tspan><tspan fill="#0997b3">--paging</tspan><tspan> </tspan><tspan fill="#383a42">option </tspan></text>
+</svg>
+<svg height="14.4" overflow="hidden" width="691.2" y="360">
+<text xml:space="preserve" y="0.96em"><tspan>      </tspan><tspan fill="#0997b3" font-weight="bold">--help</tspan><tspan fill="#0997b3">[=&lt;VERBOSITY&gt;]</tspan></text>
+</svg>
+<svg height="14.4" overflow="hidden" width="691.2" y="374.4">
+<text xml:space="preserve" y="0.96em"><tspan>          </tspan><tspan fill="#383a42">Print </tspan><tspan fill="#383a42">help </tspan><tspan fill="#0997b3" opacity="0.5">[possible </tspan><tspan fill="#0997b3" opacity="0.5">values: </tspan><tspan fill="#0997b3">short</tspan><tspan fill="#0997b3" opacity="0.5">, </tspan><tspan fill="#0997b3">long</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan></text>
+</svg>
+<svg height="14.4" overflow="hidden" width="691.2" y="388.8">
+<text xml:space="preserve" y="0.96em"><tspan>  </tspan><tspan fill="#0997b3" font-weight="bold">-V</tspan><tspan fill="#383a42">, </tspan><tspan fill="#0997b3" font-weight="bold">--version</tspan></text>
+</svg>
+<svg height="14.4" overflow="hidden" width="691.2" y="403.2">
+<text xml:space="preserve" y="0.96em"><tspan>          </tspan><tspan fill="#383a42">Print </tspan><tspan fill="#383a42">version </tspan></text>
+</svg>
+<svg height="14.4" overflow="hidden" width="691.2" y="432">
 <text xml:space="preserve" y="0.96em"><tspan fill="#50a14f" font-weight="bold">Filtering </tspan><tspan fill="#50a14f" font-weight="bold">Options:</tspan></text>
 </svg>
-<svg height="14.4" overflow="hidden" width="864" y="316.8">
+<svg height="14.4" overflow="hidden" width="691.2" y="446.4">
 <text xml:space="preserve" y="0.96em"><tspan>  </tspan><tspan fill="#0997b3" font-weight="bold">-l</tspan><tspan fill="#383a42">, </tspan><tspan fill="#0997b3" font-weight="bold">--level</tspan><tspan> </tspan><tspan fill="#0997b3">&lt;LEVEL&gt;</tspan><tspan>    </tspan><tspan fill="#383a42">Display </tspan><tspan fill="#383a42">entries </tspan><tspan fill="#383a42">with </tspan><tspan fill="#383a42">level </tspan><tspan fill="#383a42" font-weight="bold">&gt;=</tspan><tspan> </tspan><tspan fill="#0997b3">&lt;LEVEL&gt;</tspan><tspan> </tspan><tspan fill="#0997b3" opacity="0.5">[env: </tspan><tspan fill="#0997b3">HL_LEVEL=</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan></text>
 </svg>
-<svg height="14.4" overflow="hidden" width="864" y="331.2">
+<svg height="14.4" overflow="hidden" width="691.2" y="460.8">
 <text xml:space="preserve" y="0.96em"><tspan>      </tspan><tspan fill="#0997b3" font-weight="bold">--since</tspan><tspan> </tspan><tspan fill="#0997b3">&lt;TIME&gt;</tspan><tspan>     </tspan><tspan fill="#383a42">Display </tspan><tspan fill="#383a42">entries </tspan><tspan fill="#383a42">with </tspan><tspan fill="#383a42">timestamp </tspan><tspan fill="#383a42" font-weight="bold">&gt;=</tspan><tspan> </tspan><tspan fill="#0997b3">&lt;TIME&gt;</tspan></text>
 </svg>
-<svg height="14.4" overflow="hidden" width="864" y="345.6">
+<svg height="14.4" overflow="hidden" width="691.2" y="475.2">
 <text xml:space="preserve" y="0.96em"><tspan>      </tspan><tspan fill="#0997b3" font-weight="bold">--until</tspan><tspan> </tspan><tspan fill="#0997b3">&lt;TIME&gt;</tspan><tspan>     </tspan><tspan fill="#383a42">Display </tspan><tspan fill="#383a42">entries </tspan><tspan fill="#383a42">with </tspan><tspan fill="#383a42">timestamp </tspan><tspan fill="#383a42" font-weight="bold">&lt;=</tspan><tspan> </tspan><tspan fill="#0997b3">&lt;TIME&gt;</tspan></text>
 </svg>
-<svg height="14.4" overflow="hidden" width="864" y="360">
-<text xml:space="preserve" y="0.96em"><tspan>  </tspan><tspan fill="#0997b3" font-weight="bold">-f</tspan><tspan fill="#383a42">, </tspan><tspan fill="#0997b3" font-weight="bold">--filter</tspan><tspan> </tspan><tspan fill="#0997b3">&lt;FILTER&gt;</tspan><tspan>  </tspan><tspan fill="#383a42">Filter </tspan><tspan fill="#383a42">entries </tspan><tspan fill="#383a42">by </tspan><tspan fill="#383a42">matching </tspan><tspan fill="#383a42">field </tspan><tspan fill="#383a42">values </tspan><tspan fill="#0997b3" opacity="0.5">[</tspan><tspan fill="#0997b3">k=v</tspan><tspan fill="#0997b3" opacity="0.5">, </tspan><tspan fill="#0997b3">k~=v</tspan><tspan fill="#0997b3" opacity="0.5">, </tspan><tspan fill="#0997b3">k~~=v</tspan><tspan fill="#0997b3" opacity="0.5">, </tspan><tspan fill="#0997b3">'k!=v'</tspan><tspan fill="#0997b3" opacity="0.5">, </tspan><tspan fill="#0997b3">'k?!=v'</tspan><tspan fill="#0997b3" opacity="0.5">, </tspan><tspan fill="#0997b3" opacity="0.5">etc]</tspan></text>
+<svg height="14.4" overflow="hidden" width="691.2" y="489.6">
+<text xml:space="preserve" y="0.96em"><tspan>  </tspan><tspan fill="#0997b3" font-weight="bold">-f</tspan><tspan fill="#383a42">, </tspan><tspan fill="#0997b3" font-weight="bold">--filter</tspan><tspan> </tspan><tspan fill="#0997b3">&lt;FILTER&gt;</tspan><tspan>  </tspan><tspan fill="#383a42">Filter </tspan><tspan fill="#383a42">entries </tspan><tspan fill="#383a42">by </tspan><tspan fill="#383a42">matching </tspan><tspan fill="#383a42">field </tspan><tspan fill="#383a42">values </tspan><tspan fill="#0997b3" opacity="0.5">[</tspan><tspan fill="#0997b3">k=v</tspan><tspan fill="#0997b3" opacity="0.5">, </tspan><tspan fill="#0997b3">k~=v</tspan><tspan fill="#0997b3" opacity="0.5">, </tspan><tspan fill="#0997b3">k~~=v</tspan><tspan fill="#0997b3" opacity="0.5">, </tspan><tspan fill="#0997b3">'k!=v'</tspan><tspan fill="#0997b3" opacity="0.5">,</tspan></text>
 </svg>
-<svg height="14.4" overflow="hidden" width="864" y="374.4">
-<text xml:space="preserve" y="0.96em"><tspan>  </tspan><tspan fill="#0997b3" font-weight="bold">-q</tspan><tspan fill="#383a42">, </tspan><tspan fill="#0997b3" font-weight="bold">--query</tspan><tspan> </tspan><tspan fill="#0997b3">&lt;QUERY&gt;</tspan><tspan>    </tspan><tspan fill="#383a42">Filter </tspan><tspan fill="#383a42">entries </tspan><tspan fill="#383a42">using </tspan><tspan fill="#383a42">a </tspan><tspan fill="#383a42">query </tspan><tspan fill="#383a42">expression </tspan><tspan fill="#0997b3" opacity="0.5">[</tspan><tspan fill="#0997b3">'status&gt;=400 </tspan><tspan fill="#0997b3">or </tspan><tspan fill="#0997b3">duration&gt;=15'</tspan><tspan fill="#0997b3" opacity="0.5">, </tspan><tspan fill="#0997b3" opacity="0.5">etc]</tspan></text>
+<svg height="14.4" overflow="hidden" width="691.2" y="504">
+<text xml:space="preserve" y="0.96em"><tspan>                         </tspan><tspan fill="#0997b3">'k?!=v'</tspan><tspan fill="#0997b3" opacity="0.5">, </tspan><tspan fill="#0997b3" opacity="0.5">etc]</tspan></text>
 </svg>
-<svg height="14.4" overflow="hidden" width="864" y="403.2">
+<svg height="14.4" overflow="hidden" width="691.2" y="518.4">
+<text xml:space="preserve" y="0.96em"><tspan>  </tspan><tspan fill="#0997b3" font-weight="bold">-q</tspan><tspan fill="#383a42">, </tspan><tspan fill="#0997b3" font-weight="bold">--query</tspan><tspan> </tspan><tspan fill="#0997b3">&lt;QUERY&gt;</tspan><tspan>    </tspan><tspan fill="#383a42">Filter </tspan><tspan fill="#383a42">entries </tspan><tspan fill="#383a42">using </tspan><tspan fill="#383a42">a </tspan><tspan fill="#383a42">query </tspan><tspan fill="#383a42">expression </tspan><tspan fill="#0997b3" opacity="0.5">[</tspan><tspan fill="#0997b3">'status&gt;=400 </tspan><tspan fill="#0997b3">or </tspan><tspan fill="#0997b3">duration&gt;=15'</tspan><tspan fill="#0997b3" opacity="0.5">,</tspan></text>
+</svg>
+<svg height="14.4" overflow="hidden" width="691.2" y="532.8">
+<text xml:space="preserve" y="0.96em"><tspan>                         </tspan><tspan fill="#0997b3" opacity="0.5">etc]</tspan></text>
+</svg>
+<svg height="14.4" overflow="hidden" width="691.2" y="561.6">
 <text xml:space="preserve" y="0.96em"><tspan fill="#50a14f" font-weight="bold">Output </tspan><tspan fill="#50a14f" font-weight="bold">Options:</tspan></text>
 </svg>
-<svg height="14.4" overflow="hidden" width="864" y="417.6">
-<text xml:space="preserve" y="0.96em"><tspan>      </tspan><tspan fill="#0997b3" font-weight="bold">--color</tspan><tspan> </tspan><tspan fill="#0997b3">[&lt;WHEN&gt;]</tspan><tspan>        </tspan><tspan fill="#383a42">Whether </tspan><tspan fill="#383a42">to </tspan><tspan fill="#383a42">use </tspan><tspan fill="#383a42">ANSI </tspan><tspan fill="#383a42">colors </tspan><tspan fill="#383a42">and </tspan><tspan fill="#383a42">styles </tspan><tspan fill="#0997b3" opacity="0.5">[env: </tspan><tspan fill="#0997b3">HL_COLOR=</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan><tspan> </tspan><tspan fill="#0997b3" opacity="0.5">[default: </tspan><tspan fill="#0997b3">auto</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan><tspan> </tspan><tspan fill="#0997b3" opacity="0.5">[possible </tspan><tspan fill="#0997b3" opacity="0.5">values:</tspan></text>
+<svg height="14.4" overflow="hidden" width="691.2" y="576">
+<text xml:space="preserve" y="0.96em"><tspan>      </tspan><tspan fill="#0997b3" font-weight="bold">--color</tspan><tspan> </tspan><tspan fill="#0997b3">[&lt;WHEN&gt;]</tspan><tspan>        </tspan><tspan fill="#383a42">Whether </tspan><tspan fill="#383a42">to </tspan><tspan fill="#383a42">use </tspan><tspan fill="#383a42">ANSI </tspan><tspan fill="#383a42">colors </tspan><tspan fill="#383a42">and </tspan><tspan fill="#383a42">styles </tspan><tspan fill="#0997b3" opacity="0.5">[env: </tspan><tspan fill="#0997b3">HL_COLOR=</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan><tspan> </tspan><tspan fill="#0997b3" opacity="0.5">[default:</tspan></text>
 </svg>
-<svg height="14.4" overflow="hidden" width="864" y="432">
-<text xml:space="preserve" y="0.96em"><tspan>                              </tspan><tspan fill="#0997b3">auto</tspan><tspan fill="#0997b3" opacity="0.5">, </tspan><tspan fill="#0997b3">always</tspan><tspan fill="#0997b3" opacity="0.5">, </tspan><tspan fill="#0997b3">never</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan></text>
+<svg height="14.4" overflow="hidden" width="691.2" y="590.4">
+<text xml:space="preserve" y="0.96em"><tspan>                              </tspan><tspan fill="#0997b3">auto</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan><tspan> </tspan><tspan fill="#0997b3" opacity="0.5">[possible </tspan><tspan fill="#0997b3" opacity="0.5">values: </tspan><tspan fill="#0997b3">auto</tspan><tspan fill="#0997b3" opacity="0.5">, </tspan><tspan fill="#0997b3">always</tspan><tspan fill="#0997b3" opacity="0.5">, </tspan><tspan fill="#0997b3">never</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan></text>
 </svg>
-<svg height="14.4" overflow="hidden" width="864" y="446.4">
+<svg height="14.4" overflow="hidden" width="691.2" y="604.8">
 <text xml:space="preserve" y="0.96em"><tspan>  </tspan><tspan fill="#0997b3" font-weight="bold">-c</tspan><tspan>                          </tspan><tspan fill="#383a42">Handful </tspan><tspan fill="#383a42">alias </tspan><tspan fill="#383a42">for </tspan><tspan fill="#0997b3">--color=always</tspan><tspan fill="#383a42">, </tspan><tspan fill="#383a42">overrides </tspan><tspan fill="#0997b3">--color</tspan><tspan> </tspan><tspan fill="#383a42">option </tspan></text>
 </svg>
-<svg height="14.4" overflow="hidden" width="864" y="460.8">
+<svg height="14.4" overflow="hidden" width="691.2" y="619.2">
 <text xml:space="preserve" y="0.96em"><tspan>      </tspan><tspan fill="#0997b3" font-weight="bold">--theme</tspan><tspan> </tspan><tspan fill="#0997b3">&lt;THEME&gt;</tspan><tspan>         </tspan><tspan fill="#383a42">Color </tspan><tspan fill="#383a42">theme </tspan><tspan fill="#0997b3" opacity="0.5">[env: </tspan><tspan fill="#0997b3">HL_THEME=</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan><tspan> </tspan><tspan fill="#0997b3" opacity="0.5">[default: </tspan><tspan fill="#0997b3">uni</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan></text>
 </svg>
-<svg height="14.4" overflow="hidden" width="864" y="475.2">
+<svg height="14.4" overflow="hidden" width="691.2" y="633.6">
 <text xml:space="preserve" y="0.96em"><tspan>  </tspan><tspan fill="#0997b3" font-weight="bold">-r</tspan><tspan fill="#383a42">, </tspan><tspan fill="#0997b3" font-weight="bold">--raw</tspan><tspan>                   </tspan><tspan fill="#383a42">Output </tspan><tspan fill="#383a42">raw </tspan><tspan fill="#383a42">source </tspan><tspan fill="#383a42">entries </tspan><tspan fill="#383a42">instead </tspan><tspan fill="#383a42">of </tspan><tspan fill="#383a42">formatted </tspan><tspan fill="#383a42">entries </tspan></text>
 </svg>
-<svg height="14.4" overflow="hidden" width="864" y="489.6">
+<svg height="14.4" overflow="hidden" width="691.2" y="648">
 <text xml:space="preserve" y="0.96em"><tspan>      </tspan><tspan fill="#0997b3" font-weight="bold">--no-raw</tspan><tspan>                </tspan><tspan fill="#383a42">Disable </tspan><tspan fill="#383a42">raw </tspan><tspan fill="#383a42">source </tspan><tspan fill="#383a42">entries </tspan><tspan fill="#383a42">output, </tspan><tspan fill="#383a42">overrides </tspan><tspan fill="#0997b3">--raw</tspan><tspan> </tspan><tspan fill="#383a42">option </tspan></text>
 </svg>
-<svg height="14.4" overflow="hidden" width="864" y="504">
+<svg height="14.4" overflow="hidden" width="691.2" y="662.4">
 <text xml:space="preserve" y="0.96em"><tspan>      </tspan><tspan fill="#0997b3" font-weight="bold">--raw-fields</tspan><tspan>            </tspan><tspan fill="#383a42">Output </tspan><tspan fill="#383a42">field </tspan><tspan fill="#383a42">values </tspan><tspan fill="#383a42">as </tspan><tspan fill="#383a42">is, </tspan><tspan fill="#383a42">without </tspan><tspan fill="#383a42">unescaping </tspan><tspan fill="#383a42">or </tspan><tspan fill="#383a42">prettifying </tspan></text>
 </svg>
-<svg height="14.4" overflow="hidden" width="864" y="518.4">
-<text xml:space="preserve" y="0.96em"><tspan>  </tspan><tspan fill="#0997b3" font-weight="bold">-h</tspan><tspan fill="#383a42">, </tspan><tspan fill="#0997b3" font-weight="bold">--hide</tspan><tspan> </tspan><tspan fill="#0997b3">&lt;KEY&gt;</tspan><tspan>            </tspan><tspan fill="#383a42">Hide </tspan><tspan fill="#383a42">or </tspan><tspan fill="#383a42">reveal </tspan><tspan fill="#383a42">fields </tspan><tspan fill="#383a42">with </tspan><tspan fill="#383a42">the </tspan><tspan fill="#383a42">specified </tspan><tspan fill="#383a42">keys, </tspan><tspan fill="#383a42">prefix </tspan><tspan fill="#383a42">with </tspan><tspan fill="#0997b3">!</tspan><tspan> </tspan><tspan fill="#383a42">to </tspan><tspan fill="#383a42">reveal, </tspan><tspan fill="#383a42">provide </tspan><tspan fill="#0997b3">'!*'</tspan><tspan> </tspan><tspan fill="#383a42">to </tspan></text>
+<svg height="14.4" overflow="hidden" width="691.2" y="676.8">
+<text xml:space="preserve" y="0.96em"><tspan>  </tspan><tspan fill="#0997b3" font-weight="bold">-h</tspan><tspan fill="#383a42">, </tspan><tspan fill="#0997b3" font-weight="bold">--hide</tspan><tspan> </tspan><tspan fill="#0997b3">&lt;KEY&gt;</tspan><tspan>            </tspan><tspan fill="#383a42">Hide </tspan><tspan fill="#383a42">or </tspan><tspan fill="#383a42">reveal </tspan><tspan fill="#383a42">fields </tspan><tspan fill="#383a42">with </tspan><tspan fill="#383a42">the </tspan><tspan fill="#383a42">specified </tspan><tspan fill="#383a42">keys, </tspan><tspan fill="#383a42">prefix </tspan><tspan fill="#383a42">with </tspan><tspan fill="#0997b3">!</tspan><tspan> </tspan><tspan fill="#383a42">to </tspan></text>
 </svg>
-<svg height="14.4" overflow="hidden" width="864" y="532.8">
-<text xml:space="preserve" y="0.96em"><tspan>                              </tspan><tspan fill="#383a42">reveal </tspan><tspan fill="#383a42">all </tspan></text>
+<svg height="14.4" overflow="hidden" width="691.2" y="691.2">
+<text xml:space="preserve" y="0.96em"><tspan>                              </tspan><tspan fill="#383a42">reveal, </tspan><tspan fill="#383a42">provide </tspan><tspan fill="#0997b3">'!*'</tspan><tspan> </tspan><tspan fill="#383a42">to </tspan><tspan fill="#383a42">reveal </tspan><tspan fill="#383a42">all </tspan></text>
 </svg>
-<svg height="14.4" overflow="hidden" width="864" y="547.2">
-<text xml:space="preserve" y="0.96em"><tspan>      </tspan><tspan fill="#0997b3" font-weight="bold">--flatten</tspan><tspan> </tspan><tspan fill="#0997b3">&lt;WHEN&gt;</tspan><tspan>        </tspan><tspan fill="#383a42">Whether </tspan><tspan fill="#383a42">to </tspan><tspan fill="#383a42">flatten </tspan><tspan fill="#383a42">objects </tspan><tspan fill="#0997b3" opacity="0.5">[env: </tspan><tspan fill="#0997b3">HL_FLATTEN=</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan><tspan> </tspan><tspan fill="#0997b3" opacity="0.5">[default: </tspan><tspan fill="#0997b3">always</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan><tspan> </tspan><tspan fill="#0997b3" opacity="0.5">[possible </tspan><tspan fill="#0997b3" opacity="0.5">values: </tspan><tspan fill="#0997b3">never</tspan><tspan fill="#0997b3" opacity="0.5">,</tspan></text>
+<svg height="14.4" overflow="hidden" width="691.2" y="705.6">
+<text xml:space="preserve" y="0.96em"><tspan>      </tspan><tspan fill="#0997b3" font-weight="bold">--flatten</tspan><tspan> </tspan><tspan fill="#0997b3">&lt;WHEN&gt;</tspan><tspan>        </tspan><tspan fill="#383a42">Whether </tspan><tspan fill="#383a42">to </tspan><tspan fill="#383a42">flatten </tspan><tspan fill="#383a42">objects </tspan><tspan fill="#0997b3" opacity="0.5">[env: </tspan><tspan fill="#0997b3">HL_FLATTEN=</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan><tspan> </tspan><tspan fill="#0997b3" opacity="0.5">[default: </tspan><tspan fill="#0997b3">always</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan></text>
 </svg>
-<svg height="14.4" overflow="hidden" width="864" y="561.6">
-<text xml:space="preserve" y="0.96em"><tspan>                              </tspan><tspan fill="#0997b3">always</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan></text>
+<svg height="14.4" overflow="hidden" width="691.2" y="720">
+<text xml:space="preserve" y="0.96em"><tspan>                              </tspan><tspan fill="#0997b3" opacity="0.5">[possible </tspan><tspan fill="#0997b3" opacity="0.5">values: </tspan><tspan fill="#0997b3">never</tspan><tspan fill="#0997b3" opacity="0.5">, </tspan><tspan fill="#0997b3">always</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan></text>
 </svg>
-<svg height="14.4" overflow="hidden" width="864" y="576">
-<text xml:space="preserve" y="0.96em"><tspan>  </tspan><tspan fill="#0997b3" font-weight="bold">-t</tspan><tspan fill="#383a42">, </tspan><tspan fill="#0997b3" font-weight="bold">--time-format</tspan><tspan> </tspan><tspan fill="#0997b3">&lt;FORMAT&gt;</tspan><tspan>  </tspan><tspan fill="#383a42">Time </tspan><tspan fill="#383a42">format, </tspan><tspan fill="#383a42">see </tspan><tspan fill="#0184bc">https://man7.org/linux/man-pages/man1/date.1.html</tspan><tspan> </tspan><tspan fill="#0997b3" opacity="0.5">[env: </tspan><tspan fill="#0997b3">HL_TIME_FORMAT=</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan></text>
+<svg height="14.4" overflow="hidden" width="691.2" y="734.4">
+<text xml:space="preserve" y="0.96em"><tspan>  </tspan><tspan fill="#0997b3" font-weight="bold">-t</tspan><tspan fill="#383a42">, </tspan><tspan fill="#0997b3" font-weight="bold">--time-format</tspan><tspan> </tspan><tspan fill="#0997b3">&lt;FORMAT&gt;</tspan><tspan>  </tspan><tspan fill="#383a42">Time </tspan><tspan fill="#383a42">format, </tspan><tspan fill="#383a42">see </tspan><tspan fill="#0184bc">https://man7.org/linux/man-pages/man1/date.1.html</tspan></text>
 </svg>
-<svg height="14.4" overflow="hidden" width="864" y="590.4">
-<text xml:space="preserve" y="0.96em"><tspan>                              </tspan><tspan fill="#0997b3" opacity="0.5">[default: </tspan><tspan fill="#0997b3">"%Y-%m-%d </tspan><tspan fill="#0997b3">%T.%3N"</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan></text>
+<svg height="14.4" overflow="hidden" width="691.2" y="748.8">
+<text xml:space="preserve" y="0.96em"><tspan>                              </tspan><tspan fill="#0997b3" opacity="0.5">[env: </tspan><tspan fill="#0997b3">HL_TIME_FORMAT=</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan><tspan> </tspan><tspan fill="#0997b3" opacity="0.5">[default: </tspan><tspan fill="#0997b3">"%Y-%m-%d </tspan><tspan fill="#0997b3">%T.%3N"</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan></text>
 </svg>
-<svg height="14.4" overflow="hidden" width="864" y="604.8">
+<svg height="14.4" overflow="hidden" width="691.2" y="763.2">
 <text xml:space="preserve" y="0.96em"><tspan>  </tspan><tspan fill="#0997b3" font-weight="bold">-Z</tspan><tspan fill="#383a42">, </tspan><tspan fill="#0997b3" font-weight="bold">--time-zone</tspan><tspan> </tspan><tspan fill="#0997b3">&lt;TZ&gt;</tspan><tspan>        </tspan><tspan fill="#383a42">Time </tspan><tspan fill="#383a42">zone </tspan><tspan fill="#383a42">name, </tspan><tspan fill="#383a42">see </tspan><tspan fill="#383a42">column </tspan><tspan fill="#383a42">"TZ </tspan><tspan fill="#383a42">identifier" </tspan><tspan fill="#383a42">at </tspan></text>
 </svg>
-<svg height="14.4" overflow="hidden" width="864" y="619.2">
-<text xml:space="preserve" y="0.96em"><tspan>                              </tspan><tspan fill="#0184bc">https://en.wikipedia.org/wiki/List_of_tz_database_time_zones</tspan><tspan> </tspan><tspan fill="#0997b3" opacity="0.5">[env: </tspan><tspan fill="#0997b3">HL_TIME_ZONE=</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan></text>
+<svg height="14.4" overflow="hidden" width="691.2" y="777.6">
+<text xml:space="preserve" y="0.96em"><tspan>                              </tspan><tspan fill="#0184bc">https://en.wikipedia.org/wiki/List_of_tz_database_time_zones</tspan><tspan> </tspan><tspan fill="#0997b3" opacity="0.5">[env:</tspan></text>
 </svg>
-<svg height="14.4" overflow="hidden" width="864" y="633.6">
-<text xml:space="preserve" y="0.96em"><tspan>                              </tspan><tspan fill="#0997b3" opacity="0.5">[default: </tspan><tspan fill="#0997b3">UTC</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan></text>
+<svg height="14.4" overflow="hidden" width="691.2" y="792">
+<text xml:space="preserve" y="0.96em"><tspan>                              </tspan><tspan fill="#0997b3">HL_TIME_ZONE=</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan><tspan> </tspan><tspan fill="#0997b3" opacity="0.5">[default: </tspan><tspan fill="#0997b3">UTC</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan></text>
 </svg>
-<svg height="14.4" overflow="hidden" width="864" y="648">
+<svg height="14.4" overflow="hidden" width="691.2" y="806.4">
 <text xml:space="preserve" y="0.96em"><tspan>  </tspan><tspan fill="#0997b3" font-weight="bold">-L</tspan><tspan fill="#383a42">, </tspan><tspan fill="#0997b3" font-weight="bold">--local</tspan><tspan>                 </tspan><tspan fill="#383a42">Use </tspan><tspan fill="#383a42">local </tspan><tspan fill="#383a42">time </tspan><tspan fill="#383a42">zone, </tspan><tspan fill="#383a42">overrides </tspan><tspan fill="#0997b3">--time-zone</tspan><tspan> </tspan><tspan fill="#383a42">option </tspan></text>
 </svg>
-<svg height="14.4" overflow="hidden" width="864" y="662.4">
+<svg height="14.4" overflow="hidden" width="691.2" y="820.8">
 <text xml:space="preserve" y="0.96em"><tspan>      </tspan><tspan fill="#0997b3" font-weight="bold">--no-local</tspan><tspan>              </tspan><tspan fill="#383a42">Disable </tspan><tspan fill="#383a42">local </tspan><tspan fill="#383a42">time </tspan><tspan fill="#383a42">zone, </tspan><tspan fill="#383a42">overrides </tspan><tspan fill="#0997b3">--local</tspan><tspan> </tspan><tspan fill="#383a42">option </tspan></text>
 </svg>
-<svg height="14.4" overflow="hidden" width="864" y="676.8">
-<text xml:space="preserve" y="0.96em"><tspan>  </tspan><tspan fill="#0997b3" font-weight="bold">-e</tspan><tspan fill="#383a42">, </tspan><tspan fill="#0997b3" font-weight="bold">--hide-empty-fields</tspan><tspan>     </tspan><tspan fill="#383a42">Hide </tspan><tspan fill="#383a42">empty </tspan><tspan fill="#383a42">fields, </tspan><tspan fill="#383a42">applies </tspan><tspan fill="#383a42">for </tspan><tspan fill="#383a42">null, </tspan><tspan fill="#383a42">string, </tspan><tspan fill="#383a42">object </tspan><tspan fill="#383a42">and </tspan><tspan fill="#383a42">array </tspan><tspan fill="#383a42">fields </tspan><tspan fill="#383a42">only </tspan><tspan fill="#0997b3" opacity="0.5">[env:</tspan></text>
+<svg height="14.4" overflow="hidden" width="691.2" y="835.2">
+<text xml:space="preserve" y="0.96em"><tspan>  </tspan><tspan fill="#0997b3" font-weight="bold">-e</tspan><tspan fill="#383a42">, </tspan><tspan fill="#0997b3" font-weight="bold">--hide-empty-fields</tspan><tspan>     </tspan><tspan fill="#383a42">Hide </tspan><tspan fill="#383a42">empty </tspan><tspan fill="#383a42">fields, </tspan><tspan fill="#383a42">applies </tspan><tspan fill="#383a42">for </tspan><tspan fill="#383a42">null, </tspan><tspan fill="#383a42">string, </tspan><tspan fill="#383a42">object </tspan><tspan fill="#383a42">and </tspan><tspan fill="#383a42">array </tspan></text>
 </svg>
-<svg height="14.4" overflow="hidden" width="864" y="691.2">
-<text xml:space="preserve" y="0.96em"><tspan>                              </tspan><tspan fill="#0997b3">HL_HIDE_EMPTY_FIELDS=</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan></text>
+<svg height="14.4" overflow="hidden" width="691.2" y="849.6">
+<text xml:space="preserve" y="0.96em"><tspan>                              </tspan><tspan fill="#383a42">fields </tspan><tspan fill="#383a42">only </tspan><tspan fill="#0997b3" opacity="0.5">[env: </tspan><tspan fill="#0997b3">HL_HIDE_EMPTY_FIELDS=</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan></text>
 </svg>
-<svg height="14.4" overflow="hidden" width="864" y="705.6">
-<text xml:space="preserve" y="0.96em"><tspan>  </tspan><tspan fill="#0997b3" font-weight="bold">-E</tspan><tspan fill="#383a42">, </tspan><tspan fill="#0997b3" font-weight="bold">--show-empty-fields</tspan><tspan>     </tspan><tspan fill="#383a42">Show </tspan><tspan fill="#383a42">empty </tspan><tspan fill="#383a42">fields, </tspan><tspan fill="#383a42">overrides </tspan><tspan fill="#0997b3">--hide-empty-fields</tspan><tspan> </tspan><tspan fill="#383a42">option </tspan><tspan fill="#0997b3" opacity="0.5">[env: </tspan><tspan fill="#0997b3">HL_SHOW_EMPTY_FIELDS=</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan></text>
+<svg height="14.4" overflow="hidden" width="691.2" y="864">
+<text xml:space="preserve" y="0.96em"><tspan>  </tspan><tspan fill="#0997b3" font-weight="bold">-E</tspan><tspan fill="#383a42">, </tspan><tspan fill="#0997b3" font-weight="bold">--show-empty-fields</tspan><tspan>     </tspan><tspan fill="#383a42">Show </tspan><tspan fill="#383a42">empty </tspan><tspan fill="#383a42">fields, </tspan><tspan fill="#383a42">overrides </tspan><tspan fill="#0997b3">--hide-empty-fields</tspan><tspan> </tspan><tspan fill="#383a42">option </tspan><tspan fill="#0997b3" opacity="0.5">[env:</tspan></text>
 </svg>
-<svg height="14.4" overflow="hidden" width="864" y="720">
-<text xml:space="preserve" y="0.96em"><tspan>      </tspan><tspan fill="#0997b3" font-weight="bold">--input-info</tspan><tspan> </tspan><tspan fill="#0997b3">&lt;LAYOUTS&gt;</tspan><tspan>  </tspan><tspan fill="#383a42">Input </tspan><tspan fill="#383a42">number </tspan><tspan fill="#383a42">and </tspan><tspan fill="#383a42">filename </tspan><tspan fill="#383a42">layouts </tspan><tspan fill="#0997b3" opacity="0.5">[default: </tspan><tspan fill="#0997b3">auto</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan><tspan> </tspan><tspan fill="#0997b3" opacity="0.5">[possible </tspan><tspan fill="#0997b3" opacity="0.5">values: </tspan><tspan fill="#0997b3">auto</tspan><tspan fill="#0997b3" opacity="0.5">, </tspan><tspan fill="#0997b3">none</tspan><tspan fill="#0997b3" opacity="0.5">, </tspan><tspan fill="#0997b3">minimal</tspan><tspan fill="#0997b3" opacity="0.5">,</tspan></text>
+<svg height="14.4" overflow="hidden" width="691.2" y="878.4">
+<text xml:space="preserve" y="0.96em"><tspan>                              </tspan><tspan fill="#0997b3">HL_SHOW_EMPTY_FIELDS=</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan></text>
 </svg>
-<svg height="14.4" overflow="hidden" width="864" y="734.4">
-<text xml:space="preserve" y="0.96em"><tspan>                              </tspan><tspan fill="#0997b3">compact</tspan><tspan fill="#0997b3" opacity="0.5">, </tspan><tspan fill="#0997b3">full</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan></text>
+<svg height="14.4" overflow="hidden" width="691.2" y="892.8">
+<text xml:space="preserve" y="0.96em"><tspan>      </tspan><tspan fill="#0997b3" font-weight="bold">--input-info</tspan><tspan> </tspan><tspan fill="#0997b3">&lt;LAYOUTS&gt;</tspan><tspan>  </tspan><tspan fill="#383a42">Input </tspan><tspan fill="#383a42">number </tspan><tspan fill="#383a42">and </tspan><tspan fill="#383a42">filename </tspan><tspan fill="#383a42">layouts </tspan><tspan fill="#0997b3" opacity="0.5">[default: </tspan><tspan fill="#0997b3">auto</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan><tspan> </tspan><tspan fill="#0997b3" opacity="0.5">[possible</tspan></text>
 </svg>
-<svg height="14.4" overflow="hidden" width="864" y="748.8">
-<text xml:space="preserve" y="0.96em"><tspan>      </tspan><tspan fill="#0997b3" font-weight="bold">--ascii</tspan><tspan> </tspan><tspan fill="#0997b3">[&lt;WHEN&gt;]</tspan><tspan>        </tspan><tspan fill="#383a42">Whether </tspan><tspan fill="#383a42">to </tspan><tspan fill="#383a42">restrict </tspan><tspan fill="#383a42">punctuation </tspan><tspan fill="#383a42">to </tspan><tspan fill="#383a42">ASCII </tspan><tspan fill="#383a42">characters </tspan><tspan fill="#383a42">only </tspan><tspan fill="#0997b3" opacity="0.5">[env: </tspan><tspan fill="#0997b3">HL_ASCII=</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan><tspan> </tspan><tspan fill="#0997b3" opacity="0.5">[default: </tspan><tspan fill="#0997b3">auto</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan></text>
+<svg height="14.4" overflow="hidden" width="691.2" y="907.2">
+<text xml:space="preserve" y="0.96em"><tspan>                              </tspan><tspan fill="#0997b3" opacity="0.5">values: </tspan><tspan fill="#0997b3">auto</tspan><tspan fill="#0997b3" opacity="0.5">, </tspan><tspan fill="#0997b3">none</tspan><tspan fill="#0997b3" opacity="0.5">, </tspan><tspan fill="#0997b3">minimal</tspan><tspan fill="#0997b3" opacity="0.5">, </tspan><tspan fill="#0997b3">compact</tspan><tspan fill="#0997b3" opacity="0.5">, </tspan><tspan fill="#0997b3">full</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan></text>
 </svg>
-<svg height="14.4" overflow="hidden" width="864" y="763.2">
-<text xml:space="preserve" y="0.96em"><tspan>                              </tspan><tspan fill="#0997b3" opacity="0.5">[possible </tspan><tspan fill="#0997b3" opacity="0.5">values: </tspan><tspan fill="#0997b3">auto</tspan><tspan fill="#0997b3" opacity="0.5">, </tspan><tspan fill="#0997b3">never</tspan><tspan fill="#0997b3" opacity="0.5">, </tspan><tspan fill="#0997b3">always</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan></text>
+<svg height="14.4" overflow="hidden" width="691.2" y="921.6">
+<text xml:space="preserve" y="0.96em"><tspan>      </tspan><tspan fill="#0997b3" font-weight="bold">--ascii</tspan><tspan> </tspan><tspan fill="#0997b3">[&lt;WHEN&gt;]</tspan><tspan>        </tspan><tspan fill="#383a42">Whether </tspan><tspan fill="#383a42">to </tspan><tspan fill="#383a42">restrict </tspan><tspan fill="#383a42">punctuation </tspan><tspan fill="#383a42">to </tspan><tspan fill="#383a42">ASCII </tspan><tspan fill="#383a42">characters </tspan><tspan fill="#383a42">only </tspan><tspan fill="#0997b3" opacity="0.5">[env:</tspan></text>
 </svg>
-<svg height="14.4" overflow="hidden" width="864" y="777.6">
-<text xml:space="preserve" y="0.96em"><tspan>  </tspan><tspan fill="#0997b3" font-weight="bold">-x</tspan><tspan fill="#383a42">, </tspan><tspan fill="#0997b3" font-weight="bold">--expansion</tspan><tspan> </tspan><tspan fill="#0997b3">[&lt;MODE&gt;]</tspan><tspan>    </tspan><tspan fill="#383a42">Whether </tspan><tspan fill="#383a42">to </tspan><tspan fill="#383a42">expand </tspan><tspan fill="#383a42">fields </tspan><tspan fill="#383a42">and </tspan><tspan fill="#383a42">messages </tspan><tspan fill="#0997b3" opacity="0.5">[env: </tspan><tspan fill="#0997b3">HL_EXPANSION=</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan><tspan> </tspan><tspan fill="#0997b3" opacity="0.5">[default: </tspan><tspan fill="#0997b3">auto</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan><tspan> </tspan><tspan fill="#0997b3" opacity="0.5">[possible</tspan></text>
+<svg height="14.4" overflow="hidden" width="691.2" y="936">
+<text xml:space="preserve" y="0.96em"><tspan>                              </tspan><tspan fill="#0997b3">HL_ASCII=</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan><tspan> </tspan><tspan fill="#0997b3" opacity="0.5">[default: </tspan><tspan fill="#0997b3">auto</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan><tspan> </tspan><tspan fill="#0997b3" opacity="0.5">[possible </tspan><tspan fill="#0997b3" opacity="0.5">values: </tspan><tspan fill="#0997b3">auto</tspan><tspan fill="#0997b3" opacity="0.5">, </tspan><tspan fill="#0997b3">never</tspan><tspan fill="#0997b3" opacity="0.5">, </tspan><tspan fill="#0997b3">always</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan></text>
 </svg>
-<svg height="14.4" overflow="hidden" width="864" y="792">
-<text xml:space="preserve" y="0.96em"><tspan>                              </tspan><tspan fill="#0997b3" opacity="0.5">values: </tspan><tspan fill="#0997b3">never</tspan><tspan fill="#0997b3" opacity="0.5">, </tspan><tspan fill="#0997b3">inline</tspan><tspan fill="#0997b3" opacity="0.5">, </tspan><tspan fill="#0997b3">auto</tspan><tspan fill="#0997b3" opacity="0.5">, </tspan><tspan fill="#0997b3">always</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan></text>
+<svg height="14.4" overflow="hidden" width="691.2" y="950.4">
+<text xml:space="preserve" y="0.96em"><tspan>  </tspan><tspan fill="#0997b3" font-weight="bold">-x</tspan><tspan fill="#383a42">, </tspan><tspan fill="#0997b3" font-weight="bold">--expansion</tspan><tspan> </tspan><tspan fill="#0997b3">[&lt;MODE&gt;]</tspan><tspan>    </tspan><tspan fill="#383a42">Whether </tspan><tspan fill="#383a42">to </tspan><tspan fill="#383a42">expand </tspan><tspan fill="#383a42">fields </tspan><tspan fill="#383a42">and </tspan><tspan fill="#383a42">messages </tspan><tspan fill="#0997b3" opacity="0.5">[env: </tspan><tspan fill="#0997b3">HL_EXPANSION=</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan></text>
 </svg>
-<svg height="14.4" overflow="hidden" width="864" y="806.4">
+<svg height="14.4" overflow="hidden" width="691.2" y="964.8">
+<text xml:space="preserve" y="0.96em"><tspan>                              </tspan><tspan fill="#0997b3" opacity="0.5">[default: </tspan><tspan fill="#0997b3">auto</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan><tspan> </tspan><tspan fill="#0997b3" opacity="0.5">[possible </tspan><tspan fill="#0997b3" opacity="0.5">values: </tspan><tspan fill="#0997b3">never</tspan><tspan fill="#0997b3" opacity="0.5">, </tspan><tspan fill="#0997b3">inline</tspan><tspan fill="#0997b3" opacity="0.5">, </tspan><tspan fill="#0997b3">auto</tspan><tspan fill="#0997b3" opacity="0.5">, </tspan><tspan fill="#0997b3">always</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan></text>
+</svg>
+<svg height="14.4" overflow="hidden" width="691.2" y="979.2">
 <text xml:space="preserve" y="0.96em"><tspan>  </tspan><tspan fill="#0997b3" font-weight="bold">-o</tspan><tspan fill="#383a42">, </tspan><tspan fill="#0997b3" font-weight="bold">--output</tspan><tspan> </tspan><tspan fill="#0997b3">&lt;FILE&gt;</tspan><tspan>         </tspan><tspan fill="#383a42">Output </tspan><tspan fill="#383a42">file </tspan></text>
 </svg>
-<svg height="14.4" overflow="hidden" width="864" y="820.8">
-<text xml:space="preserve" y="0.96em"><tspan>      </tspan><tspan fill="#0997b3" font-weight="bold">--output-delimiter</tspan><tspan> </tspan><tspan fill="#0997b3">&lt;D&gt;</tspan><tspan>  </tspan><tspan fill="#383a42">Output </tspan><tspan fill="#383a42">entry </tspan><tspan fill="#383a42">delimiter </tspan><tspan fill="#0997b3" opacity="0.5">[env: </tspan><tspan fill="#0997b3">HL_OUTPUT_DELIMITER=</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan><tspan> </tspan><tspan fill="#0997b3" opacity="0.5">[default: </tspan><tspan fill="#0997b3">newline</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan><tspan> </tspan><tspan fill="#0997b3" opacity="0.5">[possible </tspan><tspan fill="#0997b3" opacity="0.5">values:</tspan></text>
+<svg height="14.4" overflow="hidden" width="691.2" y="993.6">
+<text xml:space="preserve" y="0.96em"><tspan>      </tspan><tspan fill="#0997b3" font-weight="bold">--output-delimiter</tspan><tspan> </tspan><tspan fill="#0997b3">&lt;D&gt;</tspan><tspan>  </tspan><tspan fill="#383a42">Output </tspan><tspan fill="#383a42">entry </tspan><tspan fill="#383a42">delimiter </tspan><tspan fill="#0997b3" opacity="0.5">[env: </tspan><tspan fill="#0997b3">HL_OUTPUT_DELIMITER=</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan><tspan> </tspan><tspan fill="#0997b3" opacity="0.5">[default:</tspan></text>
 </svg>
-<svg height="14.4" overflow="hidden" width="864" y="835.2">
-<text xml:space="preserve" y="0.96em"><tspan>                              </tspan><tspan fill="#0997b3">newline</tspan><tspan fill="#0997b3" opacity="0.5">, </tspan><tspan fill="#0997b3">nul</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan></text>
+<svg height="14.4" overflow="hidden" width="691.2" y="1008">
+<text xml:space="preserve" y="0.96em"><tspan>                              </tspan><tspan fill="#0997b3">newline</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan><tspan> </tspan><tspan fill="#0997b3" opacity="0.5">[possible </tspan><tspan fill="#0997b3" opacity="0.5">values: </tspan><tspan fill="#0997b3">newline</tspan><tspan fill="#0997b3" opacity="0.5">, </tspan><tspan fill="#0997b3">nul</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan></text>
 </svg>
-<svg height="14.4" overflow="hidden" width="864" y="864">
+<svg height="14.4" overflow="hidden" width="691.2" y="1036.8">
 <text xml:space="preserve" y="0.96em"><tspan fill="#50a14f" font-weight="bold">Input </tspan><tspan fill="#50a14f" font-weight="bold">Options:</tspan></text>
 </svg>
-<svg height="14.4" overflow="hidden" width="864" y="878.4">
-<text xml:space="preserve" y="0.96em"><tspan>      </tspan><tspan fill="#0997b3" font-weight="bold">--input-format</tspan><tspan> </tspan><tspan fill="#0997b3">&lt;FORMAT&gt;</tspan><tspan>       </tspan><tspan fill="#383a42">Input </tspan><tspan fill="#383a42">format </tspan><tspan fill="#0997b3" opacity="0.5">[env: </tspan><tspan fill="#0997b3">HL_INPUT_FORMAT=</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan><tspan> </tspan><tspan fill="#0997b3" opacity="0.5">[default: </tspan><tspan fill="#0997b3">auto</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan><tspan> </tspan><tspan fill="#0997b3" opacity="0.5">[possible </tspan><tspan fill="#0997b3" opacity="0.5">values: </tspan><tspan fill="#0997b3">auto</tspan><tspan fill="#0997b3" opacity="0.5">, </tspan><tspan fill="#0997b3">json</tspan><tspan fill="#0997b3" opacity="0.5">,</tspan></text>
+<svg height="14.4" overflow="hidden" width="691.2" y="1051.2">
+<text xml:space="preserve" y="0.96em"><tspan>      </tspan><tspan fill="#0997b3" font-weight="bold">--input-format</tspan><tspan> </tspan><tspan fill="#0997b3">&lt;FORMAT&gt;</tspan><tspan>       </tspan><tspan fill="#383a42">Input </tspan><tspan fill="#383a42">format </tspan><tspan fill="#0997b3" opacity="0.5">[env: </tspan><tspan fill="#0997b3">HL_INPUT_FORMAT=</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan><tspan> </tspan><tspan fill="#0997b3" opacity="0.5">[default: </tspan><tspan fill="#0997b3">auto</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan></text>
 </svg>
-<svg height="14.4" overflow="hidden" width="864" y="892.8">
-<text xml:space="preserve" y="0.96em"><tspan>                                    </tspan><tspan fill="#0997b3">logfmt</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan></text>
+<svg height="14.4" overflow="hidden" width="691.2" y="1065.6">
+<text xml:space="preserve" y="0.96em"><tspan>                                    </tspan><tspan fill="#0997b3" opacity="0.5">[possible </tspan><tspan fill="#0997b3" opacity="0.5">values: </tspan><tspan fill="#0997b3">auto</tspan><tspan fill="#0997b3" opacity="0.5">, </tspan><tspan fill="#0997b3">json</tspan><tspan fill="#0997b3" opacity="0.5">, </tspan><tspan fill="#0997b3">logfmt</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan></text>
 </svg>
-<svg height="14.4" overflow="hidden" width="864" y="907.2">
-<text xml:space="preserve" y="0.96em"><tspan>      </tspan><tspan fill="#0997b3" font-weight="bold">--unix-timestamp-unit</tspan><tspan> </tspan><tspan fill="#0997b3">&lt;UNIT&gt;</tspan><tspan>  </tspan><tspan fill="#383a42">Unix </tspan><tspan fill="#383a42">timestamp </tspan><tspan fill="#383a42">unit </tspan><tspan fill="#0997b3" opacity="0.5">[env: </tspan><tspan fill="#0997b3">HL_UNIX_TIMESTAMP_UNIT=</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan><tspan> </tspan><tspan fill="#0997b3" opacity="0.5">[default: </tspan><tspan fill="#0997b3">auto</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan><tspan> </tspan><tspan fill="#0997b3" opacity="0.5">[possible </tspan><tspan fill="#0997b3" opacity="0.5">values:</tspan></text>
+<svg height="14.4" overflow="hidden" width="691.2" y="1080">
+<text xml:space="preserve" y="0.96em"><tspan>      </tspan><tspan fill="#0997b3" font-weight="bold">--unix-timestamp-unit</tspan><tspan> </tspan><tspan fill="#0997b3">&lt;UNIT&gt;</tspan><tspan>  </tspan><tspan fill="#383a42">Unix </tspan><tspan fill="#383a42">timestamp </tspan><tspan fill="#383a42">unit </tspan><tspan fill="#0997b3" opacity="0.5">[env: </tspan><tspan fill="#0997b3">HL_UNIX_TIMESTAMP_UNIT=</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan><tspan> </tspan><tspan fill="#0997b3" opacity="0.5">[default:</tspan></text>
 </svg>
-<svg height="14.4" overflow="hidden" width="864" y="921.6">
-<text xml:space="preserve" y="0.96em"><tspan>                                    </tspan><tspan fill="#0997b3">auto</tspan><tspan fill="#0997b3" opacity="0.5">, </tspan><tspan fill="#0997b3">s</tspan><tspan fill="#0997b3" opacity="0.5">, </tspan><tspan fill="#0997b3">ms</tspan><tspan fill="#0997b3" opacity="0.5">, </tspan><tspan fill="#0997b3">us</tspan><tspan fill="#0997b3" opacity="0.5">, </tspan><tspan fill="#0997b3">ns</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan></text>
+<svg height="14.4" overflow="hidden" width="691.2" y="1094.4">
+<text xml:space="preserve" y="0.96em"><tspan>                                    </tspan><tspan fill="#0997b3">auto</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan><tspan> </tspan><tspan fill="#0997b3" opacity="0.5">[possible </tspan><tspan fill="#0997b3" opacity="0.5">values: </tspan><tspan fill="#0997b3">auto</tspan><tspan fill="#0997b3" opacity="0.5">, </tspan><tspan fill="#0997b3">s</tspan><tspan fill="#0997b3" opacity="0.5">, </tspan><tspan fill="#0997b3">ms</tspan><tspan fill="#0997b3" opacity="0.5">, </tspan><tspan fill="#0997b3">us</tspan><tspan fill="#0997b3" opacity="0.5">, </tspan><tspan fill="#0997b3">ns</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan></text>
 </svg>
-<svg height="14.4" overflow="hidden" width="864" y="936">
-<text xml:space="preserve" y="0.96em"><tspan>      </tspan><tspan fill="#0997b3" font-weight="bold">--allow-prefix</tspan><tspan>                </tspan><tspan fill="#383a42">Allow </tspan><tspan fill="#383a42">non-JSON </tspan><tspan fill="#383a42">prefixes </tspan><tspan fill="#383a42">before </tspan><tspan fill="#383a42">JSON </tspan><tspan fill="#383a42">log </tspan><tspan fill="#383a42">entries </tspan><tspan fill="#0997b3" opacity="0.5">[env: </tspan><tspan fill="#0997b3">HL_ALLOW_PREFIX=</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan></text>
+<svg height="14.4" overflow="hidden" width="691.2" y="1108.8">
+<text xml:space="preserve" y="0.96em"><tspan>      </tspan><tspan fill="#0997b3" font-weight="bold">--allow-prefix</tspan><tspan>                </tspan><tspan fill="#383a42">Allow </tspan><tspan fill="#383a42">non-JSON </tspan><tspan fill="#383a42">prefixes </tspan><tspan fill="#383a42">before </tspan><tspan fill="#383a42">JSON </tspan><tspan fill="#383a42">log </tspan><tspan fill="#383a42">entries </tspan><tspan fill="#0997b3" opacity="0.5">[env:</tspan></text>
 </svg>
-<svg height="14.4" overflow="hidden" width="864" y="950.4">
-<text xml:space="preserve" y="0.96em"><tspan>      </tspan><tspan fill="#0997b3" font-weight="bold">--delimiter</tspan><tspan> </tspan><tspan fill="#0997b3">&lt;DELIMITER&gt;</tspan><tspan>       </tspan><tspan fill="#383a42">Log </tspan><tspan fill="#383a42">entry </tspan><tspan fill="#383a42">delimiter </tspan><tspan fill="#0997b3" opacity="0.5">[env: </tspan><tspan fill="#0997b3">HL_DELIMITER=</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan><tspan> </tspan><tspan fill="#0997b3" opacity="0.5">[default: </tspan><tspan fill="#0997b3">auto</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan><tspan> </tspan><tspan fill="#0997b3" opacity="0.5">[possible </tspan><tspan fill="#0997b3" opacity="0.5">values: </tspan><tspan fill="#0997b3">auto</tspan><tspan fill="#0997b3" opacity="0.5">, </tspan><tspan fill="#0997b3">cr</tspan><tspan fill="#0997b3" opacity="0.5">,</tspan></text>
+<svg height="14.4" overflow="hidden" width="691.2" y="1123.2">
+<text xml:space="preserve" y="0.96em"><tspan>                                    </tspan><tspan fill="#0997b3">HL_ALLOW_PREFIX=</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan></text>
 </svg>
-<svg height="14.4" overflow="hidden" width="864" y="964.8">
-<text xml:space="preserve" y="0.96em"><tspan>                                    </tspan><tspan fill="#0997b3">lf</tspan><tspan fill="#0997b3" opacity="0.5">, </tspan><tspan fill="#0997b3">crlf</tspan><tspan fill="#0997b3" opacity="0.5">, </tspan><tspan fill="#0997b3">newline</tspan><tspan fill="#0997b3" opacity="0.5">, </tspan><tspan fill="#0997b3">nul</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan></text>
+<svg height="14.4" overflow="hidden" width="691.2" y="1137.6">
+<text xml:space="preserve" y="0.96em"><tspan>      </tspan><tspan fill="#0997b3" font-weight="bold">--delimiter</tspan><tspan> </tspan><tspan fill="#0997b3">&lt;DELIMITER&gt;</tspan><tspan>       </tspan><tspan fill="#383a42">Log </tspan><tspan fill="#383a42">entry </tspan><tspan fill="#383a42">delimiter </tspan><tspan fill="#0997b3" opacity="0.5">[env: </tspan><tspan fill="#0997b3">HL_DELIMITER=</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan><tspan> </tspan><tspan fill="#0997b3" opacity="0.5">[default: </tspan><tspan fill="#0997b3">auto</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan></text>
 </svg>
-<svg height="14.4" overflow="hidden" width="864" y="993.6">
+<svg height="14.4" overflow="hidden" width="691.2" y="1152">
+<text xml:space="preserve" y="0.96em"><tspan>                                    </tspan><tspan fill="#0997b3" opacity="0.5">[possible </tspan><tspan fill="#0997b3" opacity="0.5">values: </tspan><tspan fill="#0997b3">auto</tspan><tspan fill="#0997b3" opacity="0.5">, </tspan><tspan fill="#0997b3">cr</tspan><tspan fill="#0997b3" opacity="0.5">, </tspan><tspan fill="#0997b3">lf</tspan><tspan fill="#0997b3" opacity="0.5">, </tspan><tspan fill="#0997b3">crlf</tspan><tspan fill="#0997b3" opacity="0.5">, </tspan><tspan fill="#0997b3">newline</tspan><tspan fill="#0997b3" opacity="0.5">, </tspan><tspan fill="#0997b3">nul</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan></text>
+</svg>
+<svg height="14.4" overflow="hidden" width="691.2" y="1180.8">
 <text xml:space="preserve" y="0.96em"><tspan fill="#50a14f" font-weight="bold">Advanced </tspan><tspan fill="#50a14f" font-weight="bold">Options:</tspan></text>
 </svg>
-<svg height="14.4" overflow="hidden" width="864" y="1008">
+<svg height="14.4" overflow="hidden" width="691.2" y="1195.2">
 <text xml:space="preserve" y="0.96em"><tspan>      </tspan><tspan fill="#0997b3" font-weight="bold">--interrupt-ignore-count</tspan><tspan> </tspan><tspan fill="#0997b3">&lt;N&gt;</tspan><tspan>  </tspan><tspan fill="#383a42">Number </tspan><tspan fill="#383a42">of </tspan><tspan fill="#383a42">interrupts </tspan><tspan fill="#383a42">to </tspan><tspan fill="#383a42">ignore, </tspan><tspan fill="#383a42">i.e. </tspan><tspan fill="#383a42">Ctrl-C </tspan><tspan fill="#383a42">(SIGINT) </tspan><tspan fill="#0997b3" opacity="0.5">[env:</tspan></text>
 </svg>
-<svg height="14.4" overflow="hidden" width="864" y="1022.4">
+<svg height="14.4" overflow="hidden" width="691.2" y="1209.6">
 <text xml:space="preserve" y="0.96em"><tspan>                                    </tspan><tspan fill="#0997b3">HL_INTERRUPT_IGNORE_COUNT=</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan><tspan> </tspan><tspan fill="#0997b3" opacity="0.5">[default: </tspan><tspan fill="#0997b3">3</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan></text>
 </svg>
-<svg height="14.4" overflow="hidden" width="864" y="1036.8">
+<svg height="14.4" overflow="hidden" width="691.2" y="1224">
 <text xml:space="preserve" y="0.96em"><tspan>      </tspan><tspan fill="#0997b3" font-weight="bold">--buffer-size</tspan><tspan> </tspan><tspan fill="#0997b3">&lt;SIZE&gt;</tspan><tspan>          </tspan><tspan fill="#383a42">Buffer </tspan><tspan fill="#383a42">size </tspan><tspan fill="#0997b3" opacity="0.5">[env: </tspan><tspan fill="#0997b3">HL_BUFFER_SIZE=</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan><tspan> </tspan><tspan fill="#0997b3" opacity="0.5">[default: </tspan><tspan fill="#0997b3">"256 </tspan><tspan fill="#0997b3">KiB"</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan></text>
 </svg>
-<svg height="14.4" overflow="hidden" width="864" y="1051.2">
-<text xml:space="preserve" y="0.96em"><tspan>      </tspan><tspan fill="#0997b3" font-weight="bold">--max-message-size</tspan><tspan> </tspan><tspan fill="#0997b3">&lt;SIZE&gt;</tspan><tspan>     </tspan><tspan fill="#383a42">Maximum </tspan><tspan fill="#383a42">log </tspan><tspan fill="#383a42">entry </tspan><tspan fill="#383a42">size </tspan><tspan fill="#0997b3" opacity="0.5">[env: </tspan><tspan fill="#0997b3">HL_MAX_MESSAGE_SIZE=</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan><tspan> </tspan><tspan fill="#0997b3" opacity="0.5">[default: </tspan><tspan fill="#0997b3">"64 </tspan><tspan fill="#0997b3">MiB"</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan></text>
+<svg height="14.4" overflow="hidden" width="691.2" y="1238.4">
+<text xml:space="preserve" y="0.96em"><tspan>      </tspan><tspan fill="#0997b3" font-weight="bold">--max-message-size</tspan><tspan> </tspan><tspan fill="#0997b3">&lt;SIZE&gt;</tspan><tspan>     </tspan><tspan fill="#383a42">Maximum </tspan><tspan fill="#383a42">log </tspan><tspan fill="#383a42">entry </tspan><tspan fill="#383a42">size </tspan><tspan fill="#0997b3" opacity="0.5">[env: </tspan><tspan fill="#0997b3">HL_MAX_MESSAGE_SIZE=</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan><tspan> </tspan><tspan fill="#0997b3" opacity="0.5">[default:</tspan></text>
 </svg>
-<svg height="14.4" overflow="hidden" width="864" y="1065.6">
+<svg height="14.4" overflow="hidden" width="691.2" y="1252.8">
+<text xml:space="preserve" y="0.96em"><tspan>                                    </tspan><tspan fill="#0997b3">"64 </tspan><tspan fill="#0997b3">MiB"</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan></text>
+</svg>
+<svg height="14.4" overflow="hidden" width="691.2" y="1267.2">
 <text xml:space="preserve" y="0.96em"><tspan>  </tspan><tspan fill="#0997b3" font-weight="bold">-C</tspan><tspan fill="#383a42">, </tspan><tspan fill="#0997b3" font-weight="bold">--concurrency</tspan><tspan> </tspan><tspan fill="#0997b3">&lt;N&gt;</tspan><tspan>             </tspan><tspan fill="#383a42">Number </tspan><tspan fill="#383a42">of </tspan><tspan fill="#383a42">processing </tspan><tspan fill="#383a42">threads </tspan><tspan fill="#0997b3" opacity="0.5">[env: </tspan><tspan fill="#0997b3">HL_CONCURRENCY=</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan></text>
 </svg>
-<svg height="14.4" overflow="hidden" width="864" y="1080">
-<text xml:space="preserve" y="0.96em"><tspan>      </tspan><tspan fill="#0997b3" font-weight="bold">--shell-completions</tspan><tspan> </tspan><tspan fill="#0997b3">&lt;SHELL&gt;</tspan><tspan>   </tspan><tspan fill="#383a42">Print </tspan><tspan fill="#383a42">shell </tspan><tspan fill="#383a42">auto-completion </tspan><tspan fill="#383a42">script </tspan><tspan fill="#383a42">and </tspan><tspan fill="#383a42">exit </tspan><tspan fill="#0997b3" opacity="0.5">[possible </tspan><tspan fill="#0997b3" opacity="0.5">values: </tspan><tspan fill="#0997b3">bash</tspan><tspan fill="#0997b3" opacity="0.5">, </tspan><tspan fill="#0997b3">elvish</tspan><tspan fill="#0997b3" opacity="0.5">, </tspan><tspan fill="#0997b3">fish</tspan><tspan fill="#0997b3" opacity="0.5">,</tspan></text>
+<svg height="14.4" overflow="hidden" width="691.2" y="1281.6">
+<text xml:space="preserve" y="0.96em"><tspan>      </tspan><tspan fill="#0997b3" font-weight="bold">--shell-completions</tspan><tspan> </tspan><tspan fill="#0997b3">&lt;SHELL&gt;</tspan><tspan>   </tspan><tspan fill="#383a42">Print </tspan><tspan fill="#383a42">shell </tspan><tspan fill="#383a42">auto-completion </tspan><tspan fill="#383a42">script </tspan><tspan fill="#383a42">and </tspan><tspan fill="#383a42">exit </tspan><tspan fill="#0997b3" opacity="0.5">[possible</tspan></text>
 </svg>
-<svg height="14.4" overflow="hidden" width="864" y="1094.4">
-<text xml:space="preserve" y="0.96em"><tspan>                                    </tspan><tspan fill="#0997b3">powershell</tspan><tspan fill="#0997b3" opacity="0.5">, </tspan><tspan fill="#0997b3">zsh</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan></text>
+<svg height="14.4" overflow="hidden" width="691.2" y="1296">
+<text xml:space="preserve" y="0.96em"><tspan>                                    </tspan><tspan fill="#0997b3" opacity="0.5">values: </tspan><tspan fill="#0997b3">bash</tspan><tspan fill="#0997b3" opacity="0.5">, </tspan><tspan fill="#0997b3">elvish</tspan><tspan fill="#0997b3" opacity="0.5">, </tspan><tspan fill="#0997b3">fish</tspan><tspan fill="#0997b3" opacity="0.5">, </tspan><tspan fill="#0997b3">powershell</tspan><tspan fill="#0997b3" opacity="0.5">, </tspan><tspan fill="#0997b3">zsh</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan></text>
 </svg>
-<svg height="14.4" overflow="hidden" width="864" y="1108.8">
+<svg height="14.4" overflow="hidden" width="691.2" y="1310.4">
 <text xml:space="preserve" y="0.96em"><tspan>      </tspan><tspan fill="#0997b3" font-weight="bold">--man-page</tspan><tspan>                    </tspan><tspan fill="#383a42">Print </tspan><tspan fill="#383a42">man </tspan><tspan fill="#383a42">page </tspan><tspan fill="#383a42">and </tspan><tspan fill="#383a42">exit </tspan></text>
 </svg>
-<svg height="14.4" overflow="hidden" width="864" y="1123.2">
-<text xml:space="preserve" y="0.96em"><tspan>      </tspan><tspan fill="#0997b3" font-weight="bold">--list-themes</tspan><tspan fill="#0997b3">[=&lt;TAGS&gt;]</tspan><tspan>        </tspan><tspan fill="#383a42">Print </tspan><tspan fill="#383a42">available </tspan><tspan fill="#383a42">themes </tspan><tspan fill="#383a42">optionally </tspan><tspan fill="#383a42">filtered </tspan><tspan fill="#383a42">by </tspan><tspan fill="#383a42">tags </tspan><tspan fill="#0997b3" opacity="0.5">[possible </tspan><tspan fill="#0997b3" opacity="0.5">values: </tspan><tspan fill="#0997b3">dark</tspan><tspan fill="#0997b3" opacity="0.5">, </tspan><tspan fill="#0997b3">light</tspan><tspan fill="#0997b3" opacity="0.5">,</tspan></text>
+<svg height="14.4" overflow="hidden" width="691.2" y="1324.8">
+<text xml:space="preserve" y="0.96em"><tspan>      </tspan><tspan fill="#0997b3" font-weight="bold">--list-themes</tspan><tspan fill="#0997b3">[=&lt;TAGS&gt;]</tspan><tspan>        </tspan><tspan fill="#383a42">Print </tspan><tspan fill="#383a42">available </tspan><tspan fill="#383a42">themes </tspan><tspan fill="#383a42">optionally </tspan><tspan fill="#383a42">filtered </tspan><tspan fill="#383a42">by </tspan><tspan fill="#383a42">tags </tspan><tspan fill="#0997b3" opacity="0.5">[possible</tspan></text>
 </svg>
-<svg height="14.4" overflow="hidden" width="864" y="1137.6">
-<text xml:space="preserve" y="0.96em"><tspan>                                    </tspan><tspan fill="#0997b3">16color</tspan><tspan fill="#0997b3" opacity="0.5">, </tspan><tspan fill="#0997b3">256color</tspan><tspan fill="#0997b3" opacity="0.5">, </tspan><tspan fill="#0997b3">truecolor</tspan><tspan fill="#0997b3" opacity="0.5">, </tspan><tspan fill="#0997b3">overlay</tspan><tspan fill="#0997b3" opacity="0.5">, </tspan><tspan fill="#0997b3">base</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan></text>
+<svg height="14.4" overflow="hidden" width="691.2" y="1339.2">
+<text xml:space="preserve" y="0.96em"><tspan>                                    </tspan><tspan fill="#0997b3" opacity="0.5">values: </tspan><tspan fill="#0997b3">dark</tspan><tspan fill="#0997b3" opacity="0.5">, </tspan><tspan fill="#0997b3">light</tspan><tspan fill="#0997b3" opacity="0.5">, </tspan><tspan fill="#0997b3">16color</tspan><tspan fill="#0997b3" opacity="0.5">, </tspan><tspan fill="#0997b3">256color</tspan><tspan fill="#0997b3" opacity="0.5">, </tspan><tspan fill="#0997b3">truecolor</tspan><tspan fill="#0997b3" opacity="0.5">, </tspan><tspan fill="#0997b3">overlay</tspan><tspan fill="#0997b3" opacity="0.5">,</tspan></text>
 </svg>
-<svg height="14.4" overflow="hidden" width="864" y="1152">
+<svg height="14.4" overflow="hidden" width="691.2" y="1353.6">
+<text xml:space="preserve" y="0.96em"><tspan>                                    </tspan><tspan fill="#0997b3">base</tspan><tspan fill="#0997b3" opacity="0.5">]</tspan></text>
+</svg>
+<svg height="14.4" overflow="hidden" width="691.2" y="1368">
 <text xml:space="preserve" y="0.96em"><tspan>      </tspan><tspan fill="#0997b3" font-weight="bold">--dump-index</tspan><tspan>                  </tspan><tspan fill="#383a42">Print </tspan><tspan fill="#383a42">debug </tspan><tspan fill="#383a42">index </tspan><tspan fill="#383a42">metadata </tspan><tspan fill="#383a42">(in </tspan><tspan fill="#0997b3">--sort</tspan><tspan> </tspan><tspan fill="#383a42">mode) </tspan><tspan fill="#383a42">and </tspan><tspan fill="#383a42">exit </tspan></text>
 </svg>
 </g>
 </svg>
 </svg>
-<rect fill="none" height="1204.8" rx="6" ry="6" stroke="#545c6380" stroke-width="0.5" width="883.2"/>
-<rect fill="none" height="1203.8" rx="5.5" ry="5.5" stroke="#ffffff80" stroke-width="0.5" width="882.2" x="0.5" y="0.5"/>
+<rect fill="none" height="1420.8" rx="6" ry="6" stroke="#545c6380" stroke-width="0.5" width="710.4"/>
+<rect fill="none" height="1419.8" rx="5.5" ry="5.5" stroke="#ffffff80" stroke-width="0.5" width="709.4" x="0.5" y="0.5"/>
 </g>
 <style>
 @font-face {
