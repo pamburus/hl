@@ -755,15 +755,13 @@ For complete theme configuration reference, see __[Theme Configuration Guide](do
 * [Light](https://gist.github.com/pamburus/e27ebf60aa17d126f5c879f06112edd6/a1e66d34a65b883f1cb8ec28820cc0c53233e3aa#file-alacritty-yml-L875)
   * Note: It is recommended to use `draw_bold_text_with_bright_colors: false` setting
 
-### Complete set of options and flags
+### Complete set of [options and flags](docs/assets/help.txt)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/help-dark.svg">
   <source media="(prefers-color-scheme: light)" srcset="docs/assets/help-light.svg">
   <img src="docs/assets/help-dark.svg" alt="Terminal preview of the hl command-line options and flags">
 </picture>
-
-Complete set of [options and flags](docs/assets/help.txt).
 
 ## Performance
 
