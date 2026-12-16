@@ -6,10 +6,11 @@
 """Generate or check README help using hl from the current checkout."""
 
 import argparse
-import os
 import subprocess
 import sys
 from pathlib import Path
+
+from lib.git import env as git_env
 
 ROOT = Path(__file__).resolve().parent.parent
 ASSETS = Path("docs/assets")
@@ -19,7 +20,7 @@ PREVIEW_COLUMNS = 112
 def cli_help(color: str, columns: int) -> bytes:
     """Capture help with a fixed wrap width and without a terminal or user settings."""
     # Clap can display values of environment-backed arguments in the help.
-    env = {key: value for key, value in os.environ.items() if not key.startswith("HL_")}
+    env = {key: value for key, value in git_env().items() if not key.startswith("HL_")}
     env["COLUMNS"] = str(columns)
     result = subprocess.run(
         [
@@ -50,7 +51,7 @@ def cli_help(color: str, columns: int) -> bytes:
 def render_assets() -> dict[Path, bytes]:
     """Render both previews from the same ANSI help and capture a plain-text copy."""
     # termframe also loads configuration when the setup helper probes its version.
-    env = os.environ | {"TERMFRAME_CONFIG": "-"}
+    env = git_env() | {"TERMFRAME_CONFIG": "-"}
     subprocess.run([sys.executable, "contrib/bin/setup.py", "screenshots"], cwd=ROOT, env=env, check=True)
     plain = cli_help("never", 100)
     colored = cli_help("always", PREVIEW_COLUMNS)
@@ -80,7 +81,7 @@ def render_assets() -> dict[Path, bytes]:
 
 def check_assets(assets: dict[Path, bytes]) -> bool:
     """Report absent, untracked, and stale assets without writing them."""
-    tracked = subprocess.check_output(["git", "ls-files", "-z", "--", *assets], cwd=ROOT)
+    tracked = subprocess.check_output(["git", "ls-files", "-z", "--", *assets], cwd=ROOT, env=git_env())
     tracked_names = set(tracked.decode("utf-8").split("\0"))
     clean = True
     for path, expected in assets.items():

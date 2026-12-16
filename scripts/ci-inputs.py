@@ -59,6 +59,7 @@ CHECK_TESTS = {
     ),
     "lint-files-test": (
         "scripts/test-lint-files.py",
+        "scripts/readme-help.py",
         "scripts/lib/cmd.py",
         "scripts/lib/git.py",
         ".markdownlint*",
@@ -123,6 +124,7 @@ INPUTS = {
         "build/readme-help*.toml",
         "justfile",
         "contrib/bin/setup.py",
+        *LINT_HELPERS,
     ),
     "rust": (
         *RUST,

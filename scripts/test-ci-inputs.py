@@ -800,7 +800,10 @@ def main(*, performance_shell: bool) -> None:
             ("docs/assets/help.txt", {"readme-help", "spelling"}),
             ("build/readme-help.toml", {"readme-help", "rust", "spelling"}),
             ("build/readme-help-theme.toml", {"readme-help", "rust", "spelling"}),
-            ("scripts/readme-help.py", {"python", "python-scan", "readme-help", "spelling", "uv"}),
+            (
+                "scripts/readme-help.py",
+                {"lint-files-test", "python", "python-scan", "readme-help", "spelling", "uv"},
+            ),
             ("docs/nested/example.md", {"markdown", "spelling"}),
             ("Cargo.lock", RUST),
             ("sample/cafe.log", RUST - {"rust-scan"}),
