@@ -381,7 +381,7 @@ readme-help: build (readme-help-image "dark") (readme-help-image "light")
 
 [private]
 readme-help-image mode: build
-    termframe --title "hl --help" --background-opacity 0.8 --window-style compact -W 96 -H auto --embed-fonts true --mode {{ mode }} -o docs/assets/help-{{ mode }}.svg -- ./target/debug/hl --config - -P --help
+    termframe --title "hl --help" --background-opacity 0.8 --window-style compact -W 112 -H auto --embed-fonts true --mode {{ mode }} -o docs/assets/help-{{ mode }}.svg -- ./target/debug/hl --config - -P --help
 
 [doc('Convert all Mermaid (.mmd) files to SVG')]
 mmd2svg:
