@@ -3,12 +3,8 @@
 <filter filterUnits="userSpaceOnUse" height="1305.6" id="shadow" width="897.6" x="-32" y="-24">
 <feGaussianBlur stdDeviation="3"/>
 </filter>
-<mask height="1305.6" id="shadow-mask" maskUnits="userSpaceOnUse" width="897.6" x="-32" y="-24">
-<rect fill="white" height="1305.6" width="897.6" x="-32" y="-24"/>
-<rect fill="black" height="1233.6" rx="6" ry="6" width="825.6"/>
-</mask>
-<rect fill="#00000080" filter="url(#shadow)" height="1233.6" mask="url(#shadow-mask)" rx="6" ry="6" width="825.6" x="1" y="1"/>
-<rect fill="#282c34" fill-opacity="0.8" height="1233.6" rx="6" ry="6" width="825.6"/>
+<rect fill="#00000080" filter="url(#shadow)" height="1233.6" rx="6" ry="6" width="825.6" x="1" y="1"/>
+<rect fill="#282c34cc" height="1233.6" rx="6" ry="6" width="825.6"/>
 <clipPath id="header">
 <rect height="24" width="825.6"/>
 </clipPath>
@@ -19,7 +15,7 @@
 <path d="M789.6,8 L793.6,8 Q795.6,8,795.6,10 L795.6,14 Q795.6,16,793.6,16 L789.6,16 Q787.6,16,787.6,14 L787.6,10 Q787.6,8,789.6,8" fill="none" stroke="#b0c0c0" stroke-linecap="round" stroke-width="1.5"/>
 <path d="M769.6,12 777.6,12" fill="none" stroke="#b0c0c0" stroke-linecap="round" stroke-width="1.5"/>
 </g>
-<svg class="terminal" font-family="JetBrains Mono, Fira Code, Source Code Pro, Cascadia Code, Consolas, Menlo, Monaco, DejaVu Sans Mono, monospace, Symbols Nerd Font Mono, Cascadia Mono" font-size="12" height="1209.6" width="825.6" y="24">
+<svg class="terminal" font-family="JetBrains Mono, monospace" font-size="12" height="1209.6" width="825.6" y="24">
 <svg fill="#dcdfe4" x="9.6" y="7.2">
 <g>
 <svg height="1195.2" viewBox="0 0 67.2 99.6" width="806.4">

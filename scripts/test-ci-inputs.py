@@ -68,6 +68,7 @@ GROUPS = {
     "performance",
     "python",
     "python-scan",
+    "readme-help",
     "release-assets-test",
     "release-notes-test",
     "retarget-test",
@@ -80,7 +81,7 @@ GROUPS = {
     "versions-test",
     "yaml",
 }
-RUST = {"coverage", "msrv", "nix", "performance", "rust", "rust-scan", "spelling"}
+RUST = {"coverage", "msrv", "nix", "performance", "readme-help", "rust", "rust-scan", "spelling"}
 
 
 def stage_symlink(repo: Path, name: str, target: str) -> None:
@@ -154,12 +155,25 @@ def check_workflow_outputs(root: Path) -> None:
         message = "The Ubuntu CI input selection step must run the performance shell test"
         raise AssertionError(message)
 
+    help_check = next(
+        step for step in basic["jobs"]["readme-help"]["steps"] if step["name"] == "Check generated help assets"
+    )
+    if help_check["run"].strip() != "just check-readme-help":
+        message = "The README help job must check the assets for drift"
+        raise AssertionError(message)
+
     evaluate = "steps.verdict.outputs.reuse != 'true' && steps.inputs.outputs.changed-performance != 'false'"
     run_performance = (
         "steps.verdict.outputs.reuse != 'true' && github.event_name == 'pull_request' "
         "&& steps.inputs.outputs.changed-performance != 'false'"
     )
     for file, job, step, condition in (
+        (
+            "ci-basic.yml",
+            "readme-help",
+            "Check generated help assets",
+            "steps.inputs.outputs.changed-readme-help != 'false'",
+        ),
         ("ci-basic.yml", "test", "Run tests", "steps.inputs.outputs.changed-rust != 'false'"),
         (
             "ci-perf-gate.yml",
@@ -780,7 +794,13 @@ def main(*, performance_shell: bool) -> None:
 
         for name, expected in (
             (None, set()),
-            ("README.md", {"markdown", "spelling"}),
+            ("README.md", {"markdown", "readme-help", "spelling"}),
+            ("docs/assets/help-dark.svg", {"readme-help", "spelling"}),
+            ("docs/assets/help-light.svg", {"readme-help", "spelling"}),
+            ("docs/assets/help.txt", {"readme-help", "spelling"}),
+            ("build/readme-help.toml", {"readme-help", "rust", "spelling"}),
+            ("build/readme-help-theme.toml", {"readme-help", "rust", "spelling"}),
+            ("scripts/readme-help.py", {"python", "python-scan", "readme-help", "spelling", "uv"}),
             ("docs/nested/example.md", {"markdown", "spelling"}),
             ("Cargo.lock", RUST),
             ("sample/cafe.log", RUST - {"rust-scan"}),
@@ -807,7 +827,7 @@ def main(*, performance_shell: bool) -> None:
             ("nix/binary-assets.json", {"nix", "release-assets-test", "spelling", "uv"}),
             ("scripts/example.py", {"python", "python-scan", "spelling", "uv"}),
             ("build/ci/coverage.py", {"coverage", "forward", "python", "python-scan", "spelling", "uv"}),
-            ("justfile", {"coverage", "forward", "rust", "setup-test", "spelling", "uv"}),
+            ("justfile", {"coverage", "forward", "readme-help", "rust", "setup-test", "spelling", "uv"}),
             (
                 "contrib/bin/setup.py",
                 {
@@ -816,6 +836,7 @@ def main(*, performance_shell: bool) -> None:
                     "nightly-test",
                     "python",
                     "python-scan",
+                    "readme-help",
                     "rust",
                     "setup-test",
                     "spelling",

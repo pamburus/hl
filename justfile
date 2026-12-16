@@ -375,13 +375,13 @@ usage *args: build
 usage-long *args: build
     @./target/debug/hl --config - --help=long {{ args }}
 
-[doc('Generate the README help previews and plain-text help (requires termframe)')]
-readme-help: build (readme-help-image "dark") (readme-help-image "light")
-    help_text=$(./target/debug/hl --config - -P --help) && printf '%s\n' "$help_text" | sed 's/[[:blank:]]*$//' > docs/assets/help.txt
+[doc('Generate the README help previews and plain-text help')]
+readme-help: (setup "build")
+    uv run --script scripts/readme-help.py
 
-[private]
-readme-help-image mode: build
-    termframe --title "hl --help" --background-opacity 0.8 --window-style compact -W 112 -H auto --embed-fonts true --mode {{ mode }} -o docs/assets/help-{{ mode }}.svg -- ./target/debug/hl --config - -P --help
+[doc('Check that the README help assets match the current CLI')]
+check-readme-help: (setup "build")
+    uv run --script scripts/readme-help.py --check
 
 [doc('Convert all Mermaid (.mmd) files to SVG')]
 mmd2svg:

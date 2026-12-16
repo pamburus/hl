@@ -115,6 +115,15 @@ INPUTS = {
     ),
     "python": PYTHON_LINT,
     "python-scan": (*PYTHON, ".github/codeql/*"),
+    "readme-help": (
+        *RUST,
+        "README.md",
+        "docs/assets/help*",
+        "scripts/readme-help.py",
+        "build/readme-help*.toml",
+        "justfile",
+        "contrib/bin/setup.py",
+    ),
     "rust": (
         *RUST,
         "benches/bench/*",

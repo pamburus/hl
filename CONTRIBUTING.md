@@ -252,6 +252,11 @@ just test
 just test test-name -- --nocapture
 ```
 
+### Updating the README help
+
+After changing CLI help, run `just readme-help` and commit the updated previews and plain text in `docs/assets/`.
+Run `just check-readme-help` to verify the assets the same way CI does.
+
 ### Running Benchmarks
 
 ```bash
