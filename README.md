@@ -757,69 +757,13 @@ For complete theme configuration reference, see __[Theme Configuration Guide](do
 
 ### Complete set of options and flags
 
-```text
-JSON and logfmt log converter to human readable representation
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/help-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/help-light.svg">
+  <img src="docs/assets/help-dark.svg" alt="Terminal preview of the hl command-line options and flags">
+</picture>
 
-Usage: hl [OPTIONS] [FILE]...
-
-Arguments:
-  [FILE]...  Files to process
-
-Options:
-      --config <FILE>                    Configuration file path [env: HL_CONFIG=]
-  -s, --sort                             Sort entries chronologically
-  -F, --follow                           Follow input streams and sort entries chronologically within time frame set by --sync-interval-ms option
-      --tail <N>                         Number of last entries to preload from each file in --follow mode [default: 10]
-      --sync-interval-ms <MILLISECONDS>  Synchronization interval for live streaming mode enabled by --follow option [default: 100]
-      --paging <WHEN>                    Control pager usage (HL_PAGER or PAGER) [env: HL_PAGING=] [default: auto] [possible values: auto, always, never]
-  -P                                     Handful alias for --paging=never, overrides --paging option
-      --help[=<VERBOSITY>]               Print help [possible values: short, long]
-  -V, --version                          Print version
-
-Filtering Options:
-  -l, --level <LEVEL>    Display entries with level >= <LEVEL> [env: HL_LEVEL=]
-      --since <TIME>     Display entries with timestamp >= <TIME>
-      --until <TIME>     Display entries with timestamp <= <TIME>
-  -f, --filter <FILTER>  Filter entries by matching field values [k=v, k~=v, k~~=v, 'k!=v', 'k?!=v', etc]
-  -q, --query <QUERY>    Filter entries using a query expression ['status>=400 or duration>=15', etc]
-
-Output Options:
-      --color [<WHEN>]        Whether to use ANSI colors and styles [env: HL_COLOR=] [default: auto] [possible values: auto, always, never]
-  -c                          Handful alias for --color=always, overrides --color option
-      --theme <THEME>         Color theme [env: HL_THEME=] [default: uni]
-  -r, --raw                   Output raw source entries instead of formatted entries
-      --no-raw                Disable raw source entries output, overrides --raw option
-      --raw-fields            Output field values as is, without unescaping or prettifying
-  -h, --hide <KEY>            Hide or reveal fields with the specified keys, prefix with ! to reveal, provide '!*' to reveal all
-      --flatten <WHEN>        Whether to flatten objects [env: HL_FLATTEN=] [default: always] [possible values: never, always]
-  -t, --time-format <FORMAT>  Time format, see https://man7.org/linux/man-pages/man1/date.1.html [env: HL_TIME_FORMAT=] [default: "%Y-%m-%d %T.%3N"]
-  -Z, --time-zone <TZ>        Time zone name, see column "TZ identifier" at https://en.wikipedia.org/wiki/List_of_tz_database_time_zones [env: HL_TIME_ZONE=] [default: UTC]
-  -L, --local                 Use local time zone, overrides --time-zone option
-      --no-local              Disable local time zone, overrides --local option
-  -e, --hide-empty-fields     Hide empty fields, applies for null, string, object and array fields only [env: HL_HIDE_EMPTY_FIELDS=]
-  -E, --show-empty-fields     Show empty fields, overrides --hide-empty-fields option [env: HL_SHOW_EMPTY_FIELDS=]
-      --input-info <LAYOUTS>  Input number and filename layouts [default: auto] [possible values: auto, none, minimal, compact, full]
-      --ascii [<WHEN>]        Whether to restrict punctuation to ASCII characters only [env: HL_ASCII=] [default: auto] [possible values: auto, never, always]
-  -x, --expansion [<MODE>]    Whether to expand fields and messages [env: HL_EXPANSION=] [default: auto] [possible values: never, inline, auto, always]
-  -o, --output <FILE>         Output file
-      --output-delimiter <D>  Output entry delimiter [env: HL_OUTPUT_DELIMITER=] [default: newline] [possible values: newline, nul]
-
-Input Options:
-      --input-format <FORMAT>       Input format [env: HL_INPUT_FORMAT=] [default: auto] [possible values: auto, json, logfmt]
-      --unix-timestamp-unit <UNIT>  Unix timestamp unit [env: HL_UNIX_TIMESTAMP_UNIT=] [default: auto] [possible values: auto, s, ms, us, ns]
-      --allow-prefix                Allow non-JSON prefixes before JSON log entries [env: HL_ALLOW_PREFIX=]
-      --delimiter <DELIMITER>       Log entry delimiter [env: HL_DELIMITER=] [default: auto] [possible values: auto, cr, lf, crlf, newline, nul]
-
-Advanced Options:
-      --interrupt-ignore-count <N>  Number of interrupts to ignore, i.e. Ctrl-C (SIGINT) [env: HL_INTERRUPT_IGNORE_COUNT=] [default: 3]
-      --buffer-size <SIZE>          Buffer size [env: HL_BUFFER_SIZE=] [default: "256 KiB"]
-      --max-message-size <SIZE>     Maximum log entry size [env: HL_MAX_MESSAGE_SIZE=] [default: "64 MiB"]
-  -C, --concurrency <N>             Number of processing threads [env: HL_CONCURRENCY=]
-      --shell-completions <SHELL>   Print shell auto-completion script and exit [possible values: bash, elvish, fish, powershell, zsh]
-      --man-page                    Print man page and exit
-      --list-themes[=<TAGS>]        Print available themes optionally filtered by tags [possible values: dark, light, 16color, 256color, truecolor, overlay, base]
-      --dump-index                  Print debug index metadata (in --sort mode) and exit
-```
+[Read or copy the plain-text help](docs/assets/help.txt).
 
 ## Performance
 
