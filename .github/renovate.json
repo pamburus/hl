@@ -29,6 +29,10 @@
   "minimumReleaseAge": "7 days",
   "automerge": false,
   "cargo": {
+    "constraints": {
+      "rust": "1.100.0"
+    },
+    "minimumReleaseAgePackageManagerSync": true,
     "lockFileMaintenance": {
       "enabled": true,
       "schedule": [
@@ -122,14 +126,14 @@
       "enabled": false
     },
     {
-      "description": "Update Cargo requirements on develop",
+      "description": "Prefer lockfile-only Cargo updates on develop",
       "matchBaseBranches": [
         "develop"
       ],
       "matchManagers": [
         "cargo"
       ],
-      "rangeStrategy": "bump"
+      "rangeStrategy": "update-lockfile"
     },
     {
       "description": "Keep compatible patches eligible when a pre-1.0 minor is available",
