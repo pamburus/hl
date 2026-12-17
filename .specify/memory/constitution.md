@@ -44,9 +44,9 @@ When modifying configuration file structure (`src/settings.rs`, `etc/defaults/co
 **Schema Build Workflow:**
 After updating schema files, the following workflow MUST be followed:
 
-1. Run `cargo build` to automatically update embedded schema references
-2. Only after build completes successfully, run `just ci` for validation
-3. This order is mandatory because the build process updates schema references that CI validates
+1. Run `just refresh-defaults` to update embedded schema references
+2. After the refresh completes successfully, run `just ci` for validation
+3. This order is mandatory because the refresh recipe updates schema references that CI validates
 
 This ensures:
 

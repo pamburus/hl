@@ -10,5 +10,7 @@ set -euo pipefail
 # on every switch.
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-.build/cargo-capnp}"
 
-capnp --version
-cargo check --quiet --all-targets
+# Cargo watches the opt-in value, so a different compiler version invalidates its cached result.
+compiler_version="$(capnp --version)"
+echo "$compiler_version"
+HL_REGENERATE_CAPNP="$compiler_version" cargo check --quiet --all-targets
