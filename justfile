@@ -304,6 +304,14 @@ capnp-nix-docker := nix-docker-base + "-e CARGO_TARGET_DIR=/tmp/cargo-capnp " + 
 [doc("Regenerate the Cap'n Proto bindings with the pinned compiler")]
 regenerate-capnp: (nix-run-local-or-docker capnp-nix-docker "nix" ["shell", "--inputs-from", "path:.", "nixpkgs#capnproto", "nixpkgs#cargo", "nixpkgs#rustc", "nixpkgs#gcc", "--command", "contrib/bin/regenerate-capnp.sh"])
 
+[doc('Refresh the schema directives and theme versions in the default TOML files')]
+refresh-defaults: (setup "build")
+    HL_REFRESH_DEFAULTS=1 cargo check --locked
+
+[doc("Check checkout integrity and regeneration using the installed Cap'n Proto compiler")]
+test-build-checkout: check-uv
+    @scripts/test-build-checkout.py
+
 [doc('Install binary and man pages')]
 install: (setup "build") install-man-pages
     cargo install --path . --locked
