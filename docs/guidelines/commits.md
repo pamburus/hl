@@ -93,9 +93,10 @@ Describe the problem the pull request addresses, what it changes, and how it was
 
 A pull request lands squashed, so that its line gets one commit with one message for the release notes, including the commits pushed during review.
 
-Two kinds of pull requests land as merge commits instead, because squashing them would lose what each of their commits records:
+Three kinds of pull requests land as merge commits instead, because squashing them would lose what each of their commits records:
 
 * A forward merge, see [Fixes for released lines](branches-and-versioning.md#fixes-for-released-lines).
+* A [default-branch automation sync](master-automation.md#release-line-sync), which keeps the master tip in the release ancestry.
 * A backport of several commits, each made with `git cherry-pick -x` as described in [Issue references](#issue-references), so that each keeps its record of the original commit and its own footers.
 
 ## Issue references

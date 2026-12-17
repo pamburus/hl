@@ -1,10 +1,8 @@
 ---
 name: PR / Routing
 
-# The master branch holds only the latest release and is updated solely by the release workflow, but it stays the
-# default branch, so GitHub offers it as the base for new pull requests. This job moves such pull requests to develop,
-# where changes are integrated. Pull requests from develop, stable or a release branch of this repository cannot be moved
-# there, and master receives their changes through releases, so they are closed instead.
+# Route ordinary pull requests to develop and close redundant release-line PRs.
+# Same-repository automation/master/* heads stay on master for the required policy check.
 #
 # The repository Actions policy must allow pull_request_target for this file. Keep this job on trusted default-branch
 # code. The pull request supplies only its number. Never fetch its code or artifacts in this job.

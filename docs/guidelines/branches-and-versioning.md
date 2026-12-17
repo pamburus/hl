@@ -8,7 +8,7 @@
 | `stable` | The next patch release of the latest release | Pull requests with patch-level changes only |
 | `release/X.Y` | Patch releases of an older line, made from its last release when one is needed | Pull requests with patch-level changes only |
 | feature branches | Larger work that lands in several pull requests | Pull requests |
-| `master` | Exactly the latest stable release | The release workflow only |
+| `master` | Latest stable release plus approved default-branch automation | Release workflow and [reviewed automation PRs](master-automation.md) after activation |
 
 A release line is `develop`, `stable` or a `release/*` branch.
 
@@ -23,9 +23,10 @@ Choose the target branch by patch-release scope and the functionality the change
   * Target `stable` with GitHub Actions and Nix flake updates that apply to that branch.
   * Target `develop` with routine Cargo manifest bumps and updates that require a higher minimum supported Rust version or go beyond hl’s patch release scope.
 
-The `master` branch stays the default branch on GitHub, so that tools reading the default branch, such as `cargo binstall --git`, see the latest release. It does not accept pull requests. The release workflow fast-forwards it to each stable release that is newer than the current one. Pull requests opened against it are moved to `develop` automatically.
-
-GitHub reads some files only from the default branch: `.github/dependabot.yml`, scheduled workflows, workflows triggered by `workflow_run`, and workflows triggered by `pull_request_target` for pull requests based on `master`. Changes to them take effect when the next release reaches `master`. See [Automated dependency updates](dependency-updates.md) for Renovate routing and activation.
+The `master` branch stays the default branch on GitHub so tools such as
+`cargo binstall --git` see the latest released product. Ordinary pull requests
+opened against it move to `develop`. See [Default-branch automation](master-automation.md)
+for eligible paths, rollout and release-line synchronization.
 
 ## Releases
 
