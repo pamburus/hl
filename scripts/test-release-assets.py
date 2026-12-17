@@ -597,13 +597,16 @@ def publication_repository(root: Path, target: str, stage_ref: str) -> tuple[Pat
     return repository, base, prepared, commit, latest
 
 
-def test_publication(root: Path, steps: tuple[str, str], target: str, version: str, *, promote: bool) -> None:
+def test_publication(
+    root: Path, steps: tuple[str, str], target: str, version: str, *, change_live_helper: bool
+) -> None:
     """Exercise atomic rejection and recovery after the pushed branches advance."""
     stage_ref = "refs/heads/release-stage-123"
     repository, base, prepared, commit, latest = publication_repository(root, target, stage_ref)
     tag = f"v{version}"
     tag_ref = f"refs/tags/{tag}"
     prerelease = "-" in version
+    promote = target in {"stable", "develop"} and not prerelease
     branch_ref = f"refs/heads/{target}"
     attempts = root / "publication-attempts"
     stubs = r"""
@@ -656,6 +659,9 @@ def test_publication(root: Path, steps: tuple[str, str], target: str, version: s
     }
     upload, publish = steps
     command = ["bash", "-euo", "pipefail", "-c", stubs + publish]
+    if change_live_helper:
+        assert_prepared_promotion_policy(repository, command, env, base, prepared)
+        return
     if target == "stable":
         assert_upload_gate(repository, upload, command, env, base)
         assert_master_promotion_gate(repository, command, env, base)
@@ -700,6 +706,27 @@ def test_publication(root: Path, steps: tuple[str, str], target: str, version: s
         assert_develop_transition(repository, command, env, commit, branch_ref)
         expect(attempts.read_text(encoding="utf-8"), "publish\n")
     assert_publication_retry(repository, command, env, stage_ref, promote=promote)
+
+
+def assert_prepared_promotion_policy(
+    repository: Path, command: list[str], env: dict[str, str], base: str, prepared: str
+) -> None:
+    """A concurrent edit on stable must not change the in-flight release policy."""
+    run_git(repository, "checkout", "--detach", base)
+    (repository / "build/ci/check-release-promotion.sh").write_text("exit 89\n", encoding="utf-8")
+    run_git(repository, "commit", "-am", "Change policy for later releases")
+    run_git(repository, "push", "origin", "HEAD:refs/heads/stable")
+    run_git(repository, "checkout", "--detach", prepared)
+    subprocess.run(
+        command,
+        cwd=repository,
+        env=env | {"PUBLISH_STATUS": "0", "PROMOTE_STATUS": "0"},
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    expect(Path(env["ATTEMPTS"]).read_text(encoding="utf-8"), "publish\npromote\n")
+    expect(run_git(repository, "ls-remote", "origin", "refs/heads/master").split()[0], env["TAG_SHA"])
 
 
 def assert_master_promotion_gate(repository: Path, command: list[str], env: dict[str, str], base: str) -> None:
@@ -1082,10 +1109,13 @@ def test_workflow(root: Path) -> None:
     cleanup = next(step["run"] for step in preparation["steps"] if step["name"] == "Remove stale release preparation")
     test_stale_cleanup(cleanup_root, cleanup, subject)
     publication = (steps[indices[3]]["run"], steps[indices[4]]["run"])
-    test_publication(root / "stable-publication", publication, "stable", VERSION, promote=True)
-    test_publication(root / "develop-publication", publication, "develop", VERSION, promote=True)
-    test_publication(root / "prerelease-publication", publication, "develop", f"{VERSION}-alpha.1", promote=False)
-    test_publication(root / "older-publication", publication, "release/0.36", VERSION, promote=False)
+    test_publication(root / "stable-publication", publication, "stable", VERSION, change_live_helper=False)
+    test_publication(root / "prepared-promotion-policy", publication, "stable", VERSION, change_live_helper=True)
+    test_publication(root / "develop-publication", publication, "develop", VERSION, change_live_helper=False)
+    test_publication(
+        root / "prerelease-publication", publication, "develop", f"{VERSION}-alpha.1", change_live_helper=False
+    )
+    test_publication(root / "older-publication", publication, "release/0.36", VERSION, change_live_helper=False)
 
 
 def main() -> None:

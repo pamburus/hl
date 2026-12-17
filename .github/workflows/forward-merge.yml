@@ -43,7 +43,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(github.ref_name == 'stable' && '[{"source":"stable","target":"develop"},{"source":"master","target":"stable"}]' || (github.ref_name == 'master' || github.ref_name == 'merge/master-into-stable') && '[{"source":"master","target":"stable"}]' || '[{"source":"stable","target":"develop"}]') }}
+        include: >-
+          ${{ fromJSON(
+            github.ref_name == 'stable' && '[{"source":"stable","target":"develop"},{"source":"master","target":"stable"}]' ||
+            (github.ref_name == 'master' || github.ref_name == 'merge/master-into-stable') && '[{"source":"master","target":"stable"}]' ||
+            '[{"source":"stable","target":"develop"}]') }}
     env:
       SOURCE: ${{ matrix.source }}
       TARGET: ${{ matrix.target }}

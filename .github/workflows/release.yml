@@ -511,9 +511,10 @@ jobs:
             fetch_commit "$STABLE_SHA"
           fi
 
-          # Check before publishing any refs. Promotion checks again with a lease.
+          # Use one policy revision even if the target moves between preparation and publication.
+          PROMOTION_CHECK=$(git show "${PREPARED_SHA:?}:build/ci/check-release-promotion.sh")
           if [[ -z "$TAGGED" ]]; then
-            bash build/ci/check-release-promotion.sh "$TAG_SHA" "$IS_PRERELEASE" >/dev/null
+            bash -s -- "$TAG_SHA" "$IS_PRERELEASE" <<< "$PROMOTION_CHECK" >/dev/null
           fi
 
           if [[ -z "$TAGGED" ]]; then
@@ -565,7 +566,7 @@ jobs:
           fi
 
           # The default branch exposes binary downloads. Advance it only once the draft is public.
-          PROMOTION=$(bash build/ci/check-release-promotion.sh "$TAG_SHA" "$IS_PRERELEASE")
+          PROMOTION=$(bash -s -- "$TAG_SHA" "$IS_PRERELEASE" <<< "$PROMOTION_CHECK")
           if [[ -n "$PROMOTION" ]]; then
             read -r ACTION LATEST MASTER <<< "$PROMOTION"
             if [[ "$ACTION" == advance ]]; then

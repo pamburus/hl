@@ -68,12 +68,21 @@ CHECK_TESTS = {
     ),
     "nightly-test": ("build/ci/test-setup-nightly.sh", "contrib/bin/setup.py"),
     "release-assets-test": (
+        ".github/workflows/build.yml",
+        ".github/workflows/release.yml",
+        "build/ci/check-release-promotion.sh",
         "scripts/*release-assets.py",
         "nix/binary-assets.json",
         *LINT_HELPERS,
     ),
     "release-notes-test": ("scripts/test-release-notes*", "scripts/cliff-*.py", "scripts/lib/*", "cliff.toml"),
-    "retarget-test": ("build/ci/*retarget-prs.sh",),
+    "retarget-test": (
+        "build/ci/*retarget-prs.sh",
+        "build/ci/check-master-paths.sh",
+        "build/ci/check-release-promotion.sh",
+        "build/ci/merge-master-automation.sh",
+        "build/ci/verified-forward-merge.sh",
+    ),
     "setup-test": ("scripts/test-setup-run.py", "scripts/lib/*", "contrib/bin/setup.py", "justfile", "Makefile"),
     "versions-test": ("scripts/check-tool-versions.py", "scripts/lib/versions.py"),
 }

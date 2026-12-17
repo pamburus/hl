@@ -14,6 +14,7 @@ import sys
 import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import yaml
 from lib.git import isolated_env
@@ -101,6 +102,7 @@ def check_review_triggers() -> None:
     )
 
     publisher = yaml.load((workflows / "forward-merge.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    check_forward_routes(publisher, workflows)
     steps = {step["id"]: step for step in publisher["jobs"]["forward-merge"]["steps"] if "id" in step}
     require(steps["conflict"]["if"] == "steps.merge.outputs.conflict == 'true'", "only conflicts open a tracking draft")
     require(steps["publish"]["if"] == "steps.merge.outputs.merged == 'true'", "only a clean merge is attested")
@@ -108,6 +110,32 @@ def check_review_triggers() -> None:
         steps["pr"]["env"]["NUMBER"] == "${{ steps.check.outputs.number }}",
         "the publish step must receive the pull request number found by the check step",
     )
+
+
+def check_forward_routes(publisher: dict[str, Any], workflows: Path) -> None:
+    """Check the actual dispatch expressions and branch pairs for each entry point."""
+    leaf = yaml.load((workflows / "sync-master-automation.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    require(leaf["on"]["push"]["branches"] == ["master"], "master pushes must trigger the automation sync")
+    require(
+        leaf["jobs"]["sync"]["uses"] == "pamburus/hl/.github/workflows/forward-merge.yml@stable",
+        "the master trigger must call the stable workflow",
+    )
+    require("stable" in publisher["on"]["push"]["branches"], "stable pushes must refresh the sync")
+    include = publisher["jobs"]["forward-merge"]["strategy"]["matrix"]["include"]
+    choices = " ".join(include.removeprefix("${{ fromJSON(").removesuffix(") }}").split())
+    stable, master, fallback = choices.split("]' || ")
+    stable_condition, _, stable_routes = stable.partition(" && '")
+    master_condition, _, master_routes = master.partition(" && '")
+    require(stable_condition == "github.ref_name == 'stable'", "stable must select the two-route matrix")
+    require(
+        master_condition == "(github.ref_name == 'master' || github.ref_name == 'merge/master-into-stable')",
+        "master and its reserved head must select the sync route",
+    )
+    sync = {"source": "master", "target": "stable"}
+    forward = {"source": "stable", "target": "develop"}
+    require(json.loads(stable_routes + "]") == [forward, sync], "stable pushes must refresh both routes")
+    require(json.loads(master_routes + "]") == [sync], "master pushes must sync only to stable")
+    require(json.loads(fallback.removeprefix("'").removesuffix("'")) == [forward], "develop must forward from stable")
 
 
 def check_release_ci_dispatch() -> None:

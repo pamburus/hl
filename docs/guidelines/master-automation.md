@@ -51,34 +51,30 @@ release path.
 
 1. Install the gate and router through an ordinary release or a separately
    reviewed bootstrap PR. Deliver the release check and reusable sync workflow
-   to `stable` before activating the direct automation path. Keep ruleset `Main` (2968819) active through bootstrap. It currently restricts
-   updates, requires legacy CI contexts and exempts the release App (2030540).
-   The repository also has separate deletion and force-push protections.
-2. Install a dedicated policy App with commit-status write access. Store its
-   credentials only in the `master-policy` Actions environment as
-   `MASTER_POLICY_APP_CLIENT_ID` and `MASTER_POLICY_APP_PRIVATE_KEY`. Restrict
-   the environment to the exact `master` branch and exclude tags. Confirm
-   the PR head cannot use the key. GitHub blocks `pull_request_target` by
-   default for affected public repositories. If the maintainer selects this
-   implementation, scope an [Actions event policy][events] to the router and
-   gate workflow paths and verify both start. The existing policy for
+   to `stable` before activating the direct automation path. Inspect ruleset
+   `Main` (2968819) and any overlapping rulesets on `master`. Keep deletion
+   and force-push protections and preserve release publication privileges.
+2. Use the existing Missionis App and its `APP_CLIENT_ID` and `APP_PRIVATE_KEY`
+   credentials. The path-check workflow requests a token limited to commit
+   status writes. The same App already publishes release updates and forward
+   merge attestations, so its existing credentials remain trusted. GitHub
+   blocks `pull_request_target` by default for affected public repositories.
+   Scope an [Actions event policy][events] to the router and gate workflow
+   paths and verify both start. The existing policy for
    `ci-pr-approval-retarget.yml` has a different path scope.
-3. While the update restriction still blocks merges, exercise both an eligible
-   head and a product head under the reserved prefix. Confirm the status is
-   attached to the current PR head and GitHub recognizes the policy App as its
-   publisher. Then configure strict up-to-date checks, require
-   `master-automation-paths` from that App, require at least one independent
-   approval and dismiss stale approvals. Keep the release App as the only
-   bypass for the applicable PR and status rules. Never give the policy App
-   bypass. Replace the legacy contexts and remove the update restriction only
-   after the replacement protections are active. Keep deletion and force-push
-   protection. A missing check, a failed run or a check from another publisher
-   must block merging.
-4. If the dedicated App cannot be installed, keep release-only updates. An
-   externally hosted policy App could publish the same status after validating
-   the same head and base. If the maintainer is the only eligible reviewer,
-   grant a second trusted reviewer access or keep release-only updates. A
-   PR-only ruleset bypass still bypasses checks and review.
+3. Before opening the general path, exercise both an eligible head and a
+   product head under the reserved prefix. Confirm the status is attached to
+   the current PR head and GitHub recognizes Missionis as its publisher.
+   Configure strict up-to-date checks, require `master-automation-paths`
+   from Missionis, require at least one independent approval and dismiss
+   stale approvals. Keep Missionis's bypass scoped to the release rules that
+   need it. A missing check, a failed run or a check from another publisher
+   must block ordinary merges. Audit the effective rules on `master`,
+   including any release-line ruleset that also targets the branch.
+4. If Missionis cannot publish the status, keep release-only updates until
+   the required check has a trusted publisher. If the maintainer is the only
+   eligible reviewer, grant a second trusted reviewer access or keep
+   release-only updates. A PR-only ruleset bypass skips checks and review.
 5. Seed the first eligible PR with the lockfile-first Renovate change from
    #2397 if master still needs it at bootstrap. If the bootstrap release already
    contains it, verify the hosted scan then and use the next genuine eligible

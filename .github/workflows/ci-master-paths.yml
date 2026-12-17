@@ -11,7 +11,6 @@ permissions:
 
 jobs:
   paths:
-    environment: master-policy
     runs-on: ubuntu-24.04
     env:
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -27,13 +26,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: bash build/ci/check-master-paths.sh "$GITHUB_SHA" "$HEAD_SHA" --github
 
-      - name: Generate policy App token
+      - name: Generate Missionis status token
         if: always()
         id: policy-token
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
-          client-id: ${{ secrets.MASTER_POLICY_APP_CLIENT_ID }}
-          private-key: ${{ secrets.MASTER_POLICY_APP_PRIVATE_KEY }}
+          client-id: ${{ secrets.APP_CLIENT_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
           permission-statuses: write
 
       - name: Report policy on the PR head
