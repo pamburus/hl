@@ -4,18 +4,55 @@ set -euo pipefail
 
 base=${1:?base commit required}
 head=${2:?head commit required}
-if [[ "${3:-}" == --sync ]]; then
-    git merge-base --is-ancestor "$base" "$head"
-elif [[ "$(git rev-list --parents -n 1 "$head")" != "$head $base" ]]; then
-    echo 'Expected a single commit directly on master.' >&2
-    exit 1
-fi
+mode=${3:-}
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
+changes="$scratch/changes"
 
-# Compare the complete trees. Disable rename detection so both ends are checked.
-# Retain modes so symlinks, executable files and gitlinks are rejected.
-changes=$(mktemp)
-trap 'rm -f "$changes"' EXIT
-git diff --raw --no-abbrev --no-ext-diff --no-renames -z "$base" "$head" -- > "$changes"
+if [[ "$mode" == --github ]]; then
+    [[ "$base" =~ ^[0-9a-f]{40}$ && "$head" =~ ^[0-9a-f]{40}$ ]]
+    endpoint="repos/${GITHUB_REPOSITORY:?}/git"
+    gh api "$endpoint/commits/$base" > "$scratch/base-commit.json"
+    gh api "$endpoint/commits/$head" > "$scratch/head-commit.json"
+    jq -e --arg sha "$base" '.sha == $sha' "$scratch/base-commit.json" >/dev/null
+    jq -e --arg sha "$head" --arg base "$base" \
+        '.sha == $sha and [.parents[].sha] == [$base]' "$scratch/head-commit.json" >/dev/null
+
+    for side in base head; do
+        tree=$(jq -er '.tree.sha | select(test("^[0-9a-f]{40}$"))' "$scratch/$side-commit.json")
+        gh api "$endpoint/trees/$tree?recursive=1" > "$scratch/$side-tree.json"
+        jq -e --arg sha "$tree" \
+            '.sha == $sha and .truncated == false and
+             (.tree | type == "array" and length == (map(.path) | unique | length))' \
+            "$scratch/$side-tree.json" >/dev/null
+    done
+
+    # Include directory entries to detect added and removed trees, but ignore
+    # their hashes because any approved file edit changes its parent trees.
+    jq -jn --slurpfile base "$scratch/base-tree.json" --slurpfile head "$scratch/head-tree.json" '
+        def entries:
+            .tree | map({key: .path, value: {
+                mode, type, sha: (if .type == "tree" then null else .sha end)
+            }}) | from_entries;
+        ($base[0] | entries) as $old |
+        ($head[0] | entries) as $new |
+        (($old + $new) | keys_unsorted[]) as $path |
+        $old[$path] as $before | $new[$path] as $after |
+        select($before != $after) |
+        (if $before == null then "A" elif $after == null then "D" else "M" end) as $status |
+        ":\($before.mode // "000000") \($after.mode // "000000") - - \($status)\u0000\($path)\u0000"
+    ' > "$changes"
+else
+    if [[ "$mode" == --sync ]]; then
+        git merge-base --is-ancestor "$base" "$head"
+    elif [[ "$(git rev-list --parents -n 1 "$head")" != "$head $base" ]]; then
+        echo 'Expected a single commit directly on master.' >&2
+        exit 1
+    fi
+
+    # Disable rename detection to check both ends of every rename.
+    git diff --raw --no-abbrev --no-ext-diff --no-renames -z "$base" "$head" -- > "$changes"
+fi
 if [[ ! -s "$changes" && "${3:-}" != --sync ]]; then
     echo 'Expected an automation change.' >&2
     exit 1

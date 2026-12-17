@@ -214,6 +214,9 @@ def release_repository(root: Path) -> tuple[Path, str, str]:
     hashes = repository / "nix/binary-hashes.nix"
     hashes.parent.mkdir()
     hashes.write_text("{}\n", encoding="utf-8")
+    helper = Path("build/ci/check-release-promotion.sh")
+    (repository / helper).parent.mkdir(parents=True)
+    (repository / helper).write_bytes((ROOT / helper).read_bytes())
     run_git(repository, "add", ".")
     run_git(repository, "commit", "-m", "Base")
     base = run_git(repository, "rev-parse", "HEAD").strip()
@@ -655,6 +658,7 @@ def test_publication(root: Path, steps: tuple[str, str], target: str, version: s
     command = ["bash", "-euo", "pipefail", "-c", stubs + publish]
     if target == "stable":
         assert_upload_gate(repository, upload, command, env, base)
+        assert_master_promotion_gate(repository, command, env, base)
     hook = root / "origin.git/hooks/update"
     hook.write_text(f'#!/bin/sh\n[ "$1" != "{branch_ref}" ]\n', encoding="utf-8")
     hook.chmod(0o755)
@@ -696,6 +700,22 @@ def test_publication(root: Path, steps: tuple[str, str], target: str, version: s
         assert_develop_transition(repository, command, env, commit, branch_ref)
         expect(attempts.read_text(encoding="utf-8"), "publish\n")
     assert_publication_retry(repository, command, env, stage_ref, promote=promote)
+
+
+def assert_master_promotion_gate(repository: Path, command: list[str], env: dict[str, str], base: str) -> None:
+    """The release check must refuse to publish while master has unmerged automation."""
+    master_ref = "refs/heads/master"
+    master = run_git(repository, "commit-tree", f"{base}^{{tree}}", "-p", base, "-m", "Master automation").strip()
+    run_git(repository, "push", "origin", f"{master}:{master_ref}")
+    rejected = subprocess.run(
+        command, cwd=repository, env=env | {"PUBLISH_STATUS": "0"}, check=False, capture_output=True, text=True
+    )
+    expect(rejected.returncode, 1)
+    expect("Merge master automation" in rejected.stderr, expected=True)
+    expect(Path(env["ATTEMPTS"]).exists(), expected=False)
+    expect(run_git(repository, "ls-remote", "origin", f"refs/tags/v{env['VERSION']}"), "")
+    expect(run_git(repository, "ls-remote", "origin", "refs/heads/stable").split()[0], base)
+    run_git(repository, "push", "--force", "origin", f"{base}:{master_ref}")
 
 
 def assert_upload_gate(repository: Path, upload: str, command: list[str], env: dict[str, str], base: str) -> None:

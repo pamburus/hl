@@ -36,8 +36,9 @@ same mode. It rejects empty diffs, additions, deletions, renames, mode changes
 and PRs that include any unlisted path. Cargo manifests, lockfiles, versions,
 product code and release workflows remain on the release lines.
 
-The trusted base workflow fetches the proposed commit as Git data and checks
-its SHA and tree without checking out or executing PR files. Changes to the
+The trusted base workflow reads the proposed commit and tree metadata through the
+GitHub API. It checks exact SHAs, the parent commit and both complete trees.
+It runs only the version of the check already on the base branch. Changes to the
 gate are evaluated by the version already on `master`. An independent
 maintainer must review the new policy before it can govern future PRs. Review
 the workflow's credentials, actions and script dependencies as part of that

@@ -14,22 +14,18 @@ jobs:
     environment: master-policy
     runs-on: ubuntu-24.04
     env:
-      PR_NUMBER: ${{ github.event.pull_request.number }}
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
-          fetch-depth: 0
           persist-credentials: false
 
       - name: Check paths from trusted base
         id: paths
-        run: |
-          set -euo pipefail
-          git fetch --no-tags origin "refs/pull/$PR_NUMBER/head"
-          [[ "$(git rev-parse FETCH_HEAD)" == "$HEAD_SHA" ]]
-          bash build/ci/check-master-paths.sh "$GITHUB_SHA" "$HEAD_SHA"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash build/ci/check-master-paths.sh "$GITHUB_SHA" "$HEAD_SHA" --github
 
       - name: Generate policy App token
         if: always()

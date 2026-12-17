@@ -13,6 +13,32 @@ gh() {
             [[ "$3" == --jq ]] || return 1
             jq -r "$4" "$test_dir/${2##*/}.json"
             ;;
+        'api repos/owner/hl/git/commits/'*)
+            local sha=${2##*/} commit reported
+            commit=$(git rev-list --parents -n 1 "$sha")
+            reported=$sha
+            if [[ "${MISMATCH_SHA_FOR:-}" == "$sha" ]]; then
+                reported=0000000000000000000000000000000000000000
+            fi
+            jq -n --arg sha "$reported" --arg tree "$(git rev-parse "$sha^{tree}")" --arg commit "$commit" '
+                {sha: $sha, tree: {sha: $tree}, parents: ($commit | split(" ")[1:] | map({sha: .}))}'
+            ;;
+        'api repos/owner/hl/git/trees/'*)
+            local tree=${2##*/} reported
+            tree=${tree%%\?*}
+            reported=$tree
+            if [[ "${MISMATCH_SHA_FOR:-}" == "$tree" ]]; then
+                reported=0000000000000000000000000000000000000000
+            fi
+            git ls-tree -rt -z "$tree" | jq -Rs \
+                --arg sha "$reported" --argjson truncated "${TRUNCATED_TREE:-false}" \
+                --argjson duplicate "${DUPLICATE_TREE_PATH:-false}" '
+                {sha: $sha, truncated: $truncated, tree: (
+                    split("\u0000") | map(select(length > 0) | split("\t") |
+                    (.[0] | split(" ")) as $entry |
+                    {mode: $entry[0], type: $entry[1], sha: $entry[2], path: .[1]})
+                )} | if $duplicate then .tree += [.tree[0]] else . end'
+            ;;
         'api --paginate')
             [[ "$3" == --slurp && "$4" == repos/owner/hl/commits/sync-head/statuses ]] || return 1
             cat "$test_dir/statuses.json"
@@ -145,6 +171,10 @@ expect_rejection() {
         printf 'Unexpected approval for %s\n' "$1" >&2
         exit 1
     fi
+    if bash "$policy" "$base" "$(git rev-parse HEAD)" --github > "$test_dir/actual" 2>&1; then
+        printf 'Unexpected GitHub-path approval for %s\n' "$1" >&2
+        exit 1
+    fi
     git reset --hard -q "$base"
 }
 
@@ -152,6 +182,22 @@ expect_rejection empty
 printf 'new\n' > .github/renovate.json
 git commit -qam automation
 bash "$policy" "$base" "$(git rev-parse HEAD)"
+bash "$policy" "$base" "$(git rev-parse HEAD)" --github
+if TRUNCATED_TREE=true bash "$policy" "$base" "$(git rev-parse HEAD)" --github; then
+    echo 'Expected an incomplete GitHub tree to be rejected.' >&2
+    exit 1
+fi
+if DUPLICATE_TREE_PATH=true bash "$policy" "$base" "$(git rev-parse HEAD)" --github; then
+    echo 'Expected duplicate GitHub tree paths to be rejected.' >&2
+    exit 1
+fi
+head=$(git rev-parse HEAD)
+for object in "$base" "$head" "$(git rev-parse "$head^{tree}")"; do
+    if MISMATCH_SHA_FOR="$object" bash "$policy" "$base" "$head" --github; then
+        printf 'Expected mismatched GitHub identity for %s to be rejected.\n' "$object" >&2
+        exit 1
+    fi
+done
 printf 'product\n' > Cargo.toml
 git commit -qam second
 expect_rejection multi-commit
