@@ -151,16 +151,32 @@ def check_workflow_outputs(root: Path) -> None:
         raise AssertionError(message)
 
     basic = yaml.load((GITHUB / "workflows/ci-basic.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
-    inputs_test = next(step for step in basic["jobs"]["other"]["steps"] if step["name"] == "Test CI input selection")
+    other = basic["jobs"]["other"]
+    if other.get("name") != "Test / Other" or other.get("if") != "${{ !cancelled() }}" or "needs" in other:
+        message = "Test / Other must keep its required check name and run independently on pushes and pull requests"
+        raise AssertionError(message)
+
+    other_steps = {step["name"]: step for step in other["steps"]}
+    for name, step_id in (
+        ("Checkout repository", "checkout"),
+        ("Detect changed inputs", "inputs"),
+        ("Install uv", "uv"),
+        ("Install just", "just"),
+        ("Setup Rust cache", "help-cache"),
+        ("Install cargo-binstall", "help-binstall"),
+    ):
+        if other_steps[name].get("id") != step_id:
+            message = f"Test / Other: {name} must expose the ID {step_id} used by step conditions"
+            raise AssertionError(message)
+
+    inputs_test = other_steps["Test CI input selection"]
     if inputs_test["run"].strip() != "scripts/test-ci-inputs.py --performance-shell":
         message = "The Ubuntu CI input selection step must run the performance shell test"
         raise AssertionError(message)
 
-    help_check = next(
-        step for step in basic["jobs"]["readme-help"]["steps"] if step["name"] == "Check generated help assets"
-    )
+    help_check = other_steps["Check generated help assets"]
     if help_check["run"].strip() != "just check-readme-help":
-        message = "The README help job must check the assets for drift"
+        message = "The README help step must check the assets for drift"
         raise AssertionError(message)
 
     evaluate = "steps.verdict.outputs.reuse != 'true' && steps.inputs.outputs.changed-performance != 'false'"
@@ -168,13 +184,29 @@ def check_workflow_outputs(root: Path) -> None:
         "steps.verdict.outputs.reuse != 'true' && github.event_name == 'pull_request' "
         "&& steps.inputs.outputs.changed-performance != 'false'"
     )
+    run_help = "steps.inputs.outputs.changed-readme-help != 'false'"
+    after_checkout = "!cancelled() && steps.checkout.outcome == 'success'"
+    after_uv = "!cancelled() && steps.uv.outcome == 'success'"
+    check_help = (
+        "!cancelled() && steps.just.outcome == 'success' && steps.help-cache.outcome == 'success' && "
+        f"steps.help-binstall.outcome == 'success' && {run_help}"
+    )
     for file, job, step, condition in (
+        ("ci-basic.yml", "other", "Setup Rust cache", f"{after_checkout} && {run_help}"),
+        ("ci-basic.yml", "other", "Install cargo-binstall", f"{after_checkout} && {run_help}"),
         (
             "ci-basic.yml",
-            "readme-help",
-            "Check generated help assets",
-            "steps.inputs.outputs.changed-readme-help != 'false'",
+            "other",
+            "Install uv",
+            f"{after_checkout} && (steps.inputs.outputs.changed-uv != 'false' || {run_help})",
         ),
+        (
+            "ci-basic.yml",
+            "other",
+            "Install just",
+            f"{after_uv} && (steps.inputs.outputs.changed-setup-test != 'false' || {run_help})",
+        ),
+        ("ci-basic.yml", "other", "Check generated help assets", check_help),
         ("ci-basic.yml", "test", "Run tests", "steps.inputs.outputs.changed-rust != 'false'"),
         (
             "ci-perf-gate.yml",
