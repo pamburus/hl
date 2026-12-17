@@ -2,7 +2,7 @@
 // DO NOT EDIT.
 // source: index.capnp
 // capnp binary version: 1.4.0
-// capnpc crate version: 0.28.2
+// capnpc crate version: 0.28.3
 
 
 pub mod root {
