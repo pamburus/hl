@@ -1,0 +1,23 @@
+# Rendering inputs for the README help previews.
+[terminal]
+height = "auto"
+
+[theme]
+dark = "build/readme-help-theme.toml"
+light = "build/readme-help-theme.toml"
+
+[window]
+style = "build/readme-help-window.toml"
+
+[font]
+family = ["JetBrains Mono", "monospace"]
+
+[rendering.svg]
+embed-fonts = true
+
+[[fonts]]
+family = "JetBrains Mono"
+license = { type = "SIL Open Font License 1.1", link = "https://raw.githubusercontent.com/pamburus/fonts/d2092c6500da3b7ce60ead814130917c1104dd99/JetBrainsMono/OFL.txt" }
+files = [
+    "https://raw.githubusercontent.com/pamburus/fonts/d2092c6500da3b7ce60ead814130917c1104dd99/JetBrainsMono/fonts/variable/JetBrainsMono%5Bwght%5D.woff2",
+]

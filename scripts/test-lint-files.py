@@ -12,11 +12,13 @@ a repository with vendored spec-kit files, and checks that only the ones the rep
 """
 
 import os
+import runpy
 import shutil
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 from lib.git import env, isolated_env, own_files, run_git
 
@@ -108,6 +110,11 @@ def main() -> int:
         # The environment of git is cached, and the earlier checks have already read it without the hook's variables.
         env.cache_clear()
         files = own_files(own)
+        check_assets = runpy.run_path(str(ROOT / "scripts/readme-help.py"))["check_assets"]
+        with patch.dict(check_assets.__globals__, {"ROOT": own}):
+            if not check_assets({Path("own.txt"): b""}):
+                print("❌ the README help check must ignore the foreign Git index", file=sys.stderr)
+                return 1
     if files != EXPECTED:
         print(f"❌ the linters check {[str(f) for f in files]}, not {[str(f) for f in EXPECTED]}", file=sys.stderr)
         return 1
