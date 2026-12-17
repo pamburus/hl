@@ -727,7 +727,14 @@ def mock_attestation(args: list[str]) -> None:
         case ["api", "--paginate", "--slurp", endpoint] if endpoint.endswith("/statuses"):
             approved = Path("approved").read_text(encoding="utf-8").splitlines()
             statuses = (
-                [{"context": "forward-merge/automatic", "state": "success", "creator": {"id": 234988995}}]
+                [
+                    {
+                        "context": "forward-merge/automatic",
+                        "state": "success",
+                        "creator": {"id": 234988995},
+                        "description": f"develop:{run('git', 'rev-parse', endpoint.split('/')[-2] + '^1', cwd=cwd)}",
+                    }
+                ]
                 if endpoint.split("/")[-2] in approved
                 else []
             )
@@ -1184,7 +1191,12 @@ def check_publish(repo: Repo, publish: str) -> None:
     )
     require(repo.remote_head() == candidate, "remote must receive the merge candidate")
     repo.git(
-        "--git-dir=remote.git", "show-ref", "--verify", "--quiet", "refs/heads/attest/forward-merge-10-1", success=False
+        "--git-dir=remote.git",
+        "show-ref",
+        "--verify",
+        "--quiet",
+        "refs/heads/attest/forward-merge-stable-develop-10-1",
+        success=False,
     )
 
     # Rebuilding the same tree and parents can produce a different commit ID.

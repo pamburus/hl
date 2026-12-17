@@ -511,6 +511,11 @@ jobs:
             fetch_commit "$STABLE_SHA"
           fi
 
+          # Check before publishing any refs. Promotion checks again with a lease.
+          if [[ -z "$TAGGED" ]]; then
+            bash build/ci/check-release-promotion.sh "$TAG_SHA" "$IS_PRERELEASE" >/dev/null
+          fi
+
           if [[ -z "$TAGGED" ]]; then
             if [[ "$IS_DRAFT" != "true" || "$(ref_sha "$STAGE_REF" <<< "$REMOTE_REFS")" != "$TAG_SHA" ]]; then
               echo "::error::Expected a draft backed by this run's staging ref"
@@ -560,29 +565,15 @@ jobs:
           fi
 
           # The default branch exposes binary downloads. Advance it only once the draft is public.
-          if [[ "$IS_PRERELEASE" == "false" ]]; then
-            PROMOTION_REFS=$(git ls-remote --refs origin refs/tags/latest refs/heads/master)
-            LATEST=$(ref_sha refs/tags/latest <<< "$PROMOTION_REFS")
-            MASTER=$(ref_sha refs/heads/master <<< "$PROMOTION_REFS")
-            if [[ -n "$LATEST" ]]; then
-              git fetch origin refs/tags/latest
-              if [[ "$(git rev-parse FETCH_HEAD)" != "$LATEST" ]]; then
-                echo "::error::Latest changed during release promotion"
-                exit 1
-              fi
-              if git merge-base --is-ancestor "${LATEST}^{commit}" "$TAG_SHA"; then
-                fetch_commit "$MASTER"
-                if [[ "$LATEST" == "$TAG_SHA" ]]; then
-                  git merge-base --is-ancestor "$TAG_SHA" "$MASTER"
-                else
-                  git merge-base --is-ancestor "$MASTER" "$TAG_SHA"
-                  git push --atomic "--force-with-lease=refs/tags/latest:$LATEST" \
-                    "--force-with-lease=refs/heads/master:$MASTER" origin "$TAG_SHA:refs/tags/latest" "$TAG_SHA:refs/heads/master"
-                  verify_updates "$TAG_SHA:refs/tags/latest" "$TAG_SHA:refs/heads/master"
-                fi
-                gh api --method PATCH "$RELEASE_API" -f make_latest=true --silent
-              fi
+          PROMOTION=$(bash build/ci/check-release-promotion.sh "$TAG_SHA" "$IS_PRERELEASE")
+          if [[ -n "$PROMOTION" ]]; then
+            read -r ACTION LATEST MASTER <<< "$PROMOTION"
+            if [[ "$ACTION" == advance ]]; then
+              git push --atomic "--force-with-lease=refs/tags/latest:$LATEST" \
+                "--force-with-lease=refs/heads/master:$MASTER" origin "$TAG_SHA:refs/tags/latest" "$TAG_SHA:refs/heads/master"
+              verify_updates "$TAG_SHA:refs/tags/latest" "$TAG_SHA:refs/heads/master"
             fi
+            gh api --method PATCH "$RELEASE_API" -f make_latest=true --silent
           fi
 
           STAGED=$(git ls-remote --refs origin "$STAGE_REF" | ref_sha "$STAGE_REF")

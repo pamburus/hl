@@ -11,8 +11,18 @@ name: Merge / Forward
 
 "on":
   push:
-    branches: [stable, develop, merge/stable-into-develop]
+    branches: [stable, develop, merge/stable-into-develop, merge/master-into-stable]
   workflow_dispatch:
+  workflow_call:
+    secrets:
+      APP_CLIENT_ID:
+        required: true
+      APP_PRIVATE_KEY:
+        required: true
+      AUTOMERGE_APP_CLIENT_ID:
+        required: true
+      AUTOMERGE_APP_PRIVATE_KEY:
+        required: true
 
 permissions:
   contents: read
@@ -22,23 +32,28 @@ defaults:
     shell: bash -euo pipefail {0}
 
 env:
-  SOURCE: stable
-  TARGET: develop
-  BRANCH: merge/stable-into-develop
-  CONFLICT_BRANCH_PREFIX: merge/conflict-stable-into-develop
   BOT_NAME: missionis[bot]
   BOT_EMAIL: 234988995+missionis[bot]@users.noreply.github.com
 
 jobs:
   forward-merge:
-    name: "Stable → Develop"
+    name: ${{ matrix.source }} → ${{ matrix.target }}
     # A push of the job's own merge to the branch has nothing new for it.
-    if: github.ref_name != 'merge/stable-into-develop' || github.actor != 'missionis[bot]'
+    if: "!startsWith(github.ref_name, 'merge/') || github.actor != 'missionis[bot]'"
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(github.ref_name == 'stable' && '[{"source":"stable","target":"develop"},{"source":"master","target":"stable"}]' || (github.ref_name == 'master' || github.ref_name == 'merge/master-into-stable') && '[{"source":"master","target":"stable"}]' || '[{"source":"stable","target":"develop"}]') }}
+    env:
+      SOURCE: ${{ matrix.source }}
+      TARGET: ${{ matrix.target }}
+      BRANCH: merge/${{ matrix.source }}-into-${{ matrix.target }}
+      CONFLICT_BRANCH_PREFIX: merge/conflict-${{ matrix.source }}-into-${{ matrix.target }}
     # A newer run replaces a pending one, which would make the same merge from older branches, but a running one
     # finishes, so that it does not stop between the push and the pull request. The group is set on the job, so that a
     # run skipped by the condition above does not replace a pending one.
     concurrency:
-      group: Forward-merge stable into develop
+      group: Forward-merge ${{ matrix.source }} into ${{ matrix.target }}
       cancel-in-progress: false
     runs-on: ubuntu-24.04
     steps:
@@ -56,7 +71,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.workflow_sha }}
+          ref: ${{ matrix.source == 'master' && 'stable' || github.workflow_sha }}
           token: ${{ steps.generate-token.outputs.token }}
           fetch-depth: 0
 
@@ -81,8 +96,8 @@ jobs:
             unique="$(git rev-list -1 "$head" --not "origin/${SOURCE:?}" "origin/${TARGET:?}")"
             if [[ -n "$unique" ]]; then
               statuses="$(gh api --paginate --slurp "repos/${REPO}/commits/${head}/statuses")"
-              if ! jq -e 'any(.[][]; .context == "forward-merge/automatic" and .state == "success" and
-                  .creator.id == 234988995)' <<< "$statuses" >/dev/null; then
+              if ! jq -e --arg target "$TARGET" 'any(.[][]; .context == "forward-merge/automatic" and .state == "success" and
+                  .creator.id == 234988995 and (.description | startswith($target + ":")))' <<< "$statuses" >/dev/null; then
                 echo "manual=true" >> "$GITHUB_OUTPUT"
                 exit 0
               fi
@@ -111,7 +126,7 @@ jobs:
             if [[ "$(gh pr view "$NUMBER" --repo "$REPO" --json autoMergeRequest --jq '.autoMergeRequest != null')" == true ]]; then
               gh pr merge "$NUMBER" --repo "$REPO" --disable-auto
             fi
-            gh pr close "$NUMBER" --repo "$REPO" --comment "Open a maintainer-authored pull request from merge/manual-stable-into-develop/<name>. The existing branch preserves your work."
+            gh pr close "$NUMBER" --repo "$REPO" --comment "Open a maintainer-authored pull request from merge/manual-${SOURCE}-into-${TARGET}/<name>. The existing branch preserves your work."
           fi
           echo "::warning::${BRANCH} has manual changes. Follow the manual forward-merge instructions."
         env:
@@ -148,13 +163,13 @@ jobs:
           head: ${{ steps.check.outputs.head }}
 
       - name: Install uv
-        if: steps.check.outputs.merge == 'true'
+        if: steps.check.outputs.merge == 'true' && matrix.source == 'stable'
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: false
 
       - name: Setup cargo-edit
-        if: steps.check.outputs.merge == 'true'
+        if: steps.check.outputs.merge == 'true' && matrix.source == 'stable'
         uses: ./.github/actions/setup-tool
         with:
           tool: cargo-edit
@@ -168,15 +183,27 @@ jobs:
           # The helper and workflow share an exit status contract, even when develop has an older helper.
           tools="$(mktemp -d)"
           trap 'rm -rf -- "${tools}"' EXIT
-          git archive "${GITHUB_WORKFLOW_SHA:?}" scripts/forward-merge.py scripts/lib | tar -x -C "${tools}"
+          if [[ "$SOURCE" == master ]]; then
+            git archive HEAD build/ci/check-master-paths.sh build/ci/merge-master-automation.sh | tar -x -C "${tools}"
+          else
+            git archive "${GITHUB_WORKFLOW_SHA:?}" scripts/forward-merge.py scripts/lib | tar -x -C "${tools}"
+          fi
           git worktree add -B "${BRANCH:?}" "${tools}/merge" "origin/${TARGET:?}"
           trap 'git worktree remove --force "${tools}/merge" && rm -rf -- "${tools}"' EXIT
           status=0
           (
             cd "${tools}/merge" || exit
-            "${tools}/scripts/forward-merge.py" "origin/${SOURCE:?}" --into "${TARGET:?}"
+            if [[ "$SOURCE" == master ]]; then
+              bash "${tools}/build/ci/merge-master-automation.sh" origin/master
+            else
+              "${tools}/scripts/forward-merge.py" "origin/${SOURCE:?}" --into "${TARGET:?}"
+            fi
           ) 2> "${tools}/errors" || status=$?
           cat "${tools}/errors" >&2
+          if (( status == 3 )) && [[ "$SOURCE" == master ]]; then
+            echo "::error::Merge master into stable on a maintainer branch and review the conflict resolution"
+            exit "$status"
+          fi
           if (( status == 3 )); then
             {
               echo "## The merge of \`${SOURCE:?}\` into \`${TARGET:?}\` needs a person"
@@ -220,13 +247,13 @@ jobs:
             head="$previous"
           else
             # Upload the object before writing its status, without starting PR checks before the proof exists.
-            staging="refs/heads/attest/forward-merge-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+            staging="refs/heads/attest/forward-merge-${SOURCE}-${TARGET}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
             git push origin "${head}:${staging}"
             trap 'git push --force-with-lease="${staging}:${head}" origin ":${staging}"' EXIT
           fi
           base="$(git rev-parse "${head}^1")"
           gh api --method POST "repos/${REPO}/statuses/${head}" -f state=success \
-            -f context=forward-merge/automatic -f description="develop:${base}" \
+            -f context=forward-merge/automatic -f description="${TARGET}:${base}" \
             -f target_url="${GITHUB_SERVER_URL}/${REPO}/actions/runs/${GITHUB_RUN_ID}" >/dev/null
           if [[ "$head" != "$previous" ]]; then
             git push --force-with-lease="refs/heads/${BRANCH}:${previous}" origin "${head}:refs/heads/${BRANCH}"

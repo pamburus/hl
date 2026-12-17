@@ -6,6 +6,7 @@ on:
 
 permissions:
   contents: read
+  statuses: read
 
 concurrency:
   group: ${{ github.workflow_ref }}-pr-${{ github.event.pull_request.number }}
@@ -18,7 +19,9 @@ defaults:
 jobs:
   policy:
     name: PR / Policy
-    if: github.event.pull_request.user.type != 'Bot'
+    if: >-
+      github.event.pull_request.user.type != 'Bot' ||
+      (github.base_ref == 'stable' && github.head_ref == 'merge/master-into-stable')
     runs-on: ubuntu-24.04
 
     steps:
@@ -28,11 +31,20 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Verify the automatic master sync
+        if: github.base_ref == 'stable' && github.head_ref == 'merge/master-into-stable'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: git show "$BASE_SHA:build/ci/verified-forward-merge.sh" | bash
+
       - name: Install uv
+        if: github.event.pull_request.user.type != 'Bot'
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
           cache-dependency-glob: scripts/check-pr-issues.py
 
       - name: Check issue references and follow-up actions
+        if: github.event.pull_request.user.type != 'Bot'
         run: scripts/check-pr-issues.py

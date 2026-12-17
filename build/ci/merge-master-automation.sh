@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+source=${1:?master commit required}
+policy="$(dirname "$0")/check-master-paths.sh"
+target=$(git rev-parse HEAD)
+
+# Only reviewed automation may differ from the release that master exposes.
+git fetch --no-tags origin '+refs/tags/latest:refs/tags/latest'
+latest=$(git rev-parse --verify 'refs/tags/latest^{commit}')
+git merge-base --is-ancestor "$latest" "$target"
+bash "$policy" "$latest" "$source" --sync
+if ! git merge --no-ff -m 'ci: merge master automation into stable' "$source"; then
+    if git rev-parse --verify -q MERGE_HEAD >/dev/null; then
+        git merge --abort
+        exit 3
+    fi
+    exit 1
+fi
+
+# Check the resulting stable tree too, including Git's automatic conflict resolution.
+if ! bash "$policy" "$target" HEAD --sync; then
+    git reset --hard "$target"
+    exit 1
+fi
