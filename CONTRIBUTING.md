@@ -125,7 +125,8 @@ The project [constitution](.specify/memory/constitution.md) is mandatory and tak
 4. **Validate your changes** (see [Before Committing](#before-committing))
 5. **Submit a pull request** against the branch you started from, with a clear description of your changes
 
-The `master` branch holds only the latest release and does not accept pull requests. Pull requests opened against it are moved to `develop` automatically.
+Product changes reach `master` through releases. See the
+[default-branch automation policy](docs/guidelines/master-automation.md) for the proposed exception and its activation requirements.
 
 ### Pull Request Guidelines
 

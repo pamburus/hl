@@ -214,6 +214,9 @@ def release_repository(root: Path) -> tuple[Path, str, str]:
     hashes = repository / "nix/binary-hashes.nix"
     hashes.parent.mkdir()
     hashes.write_text("{}\n", encoding="utf-8")
+    helper = Path("build/ci/check-release-promotion.sh")
+    (repository / helper).parent.mkdir(parents=True)
+    (repository / helper).write_bytes((ROOT / helper).read_bytes())
     run_git(repository, "add", ".")
     run_git(repository, "commit", "-m", "Base")
     base = run_git(repository, "rev-parse", "HEAD").strip()
@@ -594,13 +597,16 @@ def publication_repository(root: Path, target: str, stage_ref: str) -> tuple[Pat
     return repository, base, prepared, commit, latest
 
 
-def test_publication(root: Path, steps: tuple[str, str], target: str, version: str, *, promote: bool) -> None:
+def test_publication(
+    root: Path, steps: tuple[str, str], target: str, version: str, *, change_live_helper: bool
+) -> None:
     """Exercise atomic rejection and recovery after the pushed branches advance."""
     stage_ref = "refs/heads/release-stage-123"
     repository, base, prepared, commit, latest = publication_repository(root, target, stage_ref)
     tag = f"v{version}"
     tag_ref = f"refs/tags/{tag}"
     prerelease = "-" in version
+    promote = target in {"stable", "develop"} and not prerelease
     branch_ref = f"refs/heads/{target}"
     attempts = root / "publication-attempts"
     stubs = r"""
@@ -653,8 +659,12 @@ def test_publication(root: Path, steps: tuple[str, str], target: str, version: s
     }
     upload, publish = steps
     command = ["bash", "-euo", "pipefail", "-c", stubs + publish]
+    if change_live_helper:
+        assert_prepared_promotion_policy(repository, command, env, base, prepared)
+        return
     if target == "stable":
         assert_upload_gate(repository, upload, command, env, base)
+        assert_master_promotion_gate(repository, command, env, base)
     hook = root / "origin.git/hooks/update"
     hook.write_text(f'#!/bin/sh\n[ "$1" != "{branch_ref}" ]\n', encoding="utf-8")
     hook.chmod(0o755)
@@ -696,6 +706,43 @@ def test_publication(root: Path, steps: tuple[str, str], target: str, version: s
         assert_develop_transition(repository, command, env, commit, branch_ref)
         expect(attempts.read_text(encoding="utf-8"), "publish\n")
     assert_publication_retry(repository, command, env, stage_ref, promote=promote)
+
+
+def assert_prepared_promotion_policy(
+    repository: Path, command: list[str], env: dict[str, str], base: str, prepared: str
+) -> None:
+    """A concurrent edit on stable must not change the in-flight release policy."""
+    run_git(repository, "checkout", "--detach", base)
+    (repository / "build/ci/check-release-promotion.sh").write_text("exit 89\n", encoding="utf-8")
+    run_git(repository, "commit", "-am", "Change policy for later releases")
+    run_git(repository, "push", "origin", "HEAD:refs/heads/stable")
+    run_git(repository, "checkout", "--detach", prepared)
+    subprocess.run(
+        command,
+        cwd=repository,
+        env=env | {"PUBLISH_STATUS": "0", "PROMOTE_STATUS": "0"},
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    expect(Path(env["ATTEMPTS"]).read_text(encoding="utf-8"), "publish\npromote\n")
+    expect(run_git(repository, "ls-remote", "origin", "refs/heads/master").split()[0], env["TAG_SHA"])
+
+
+def assert_master_promotion_gate(repository: Path, command: list[str], env: dict[str, str], base: str) -> None:
+    """The release check must refuse to publish while master has unmerged automation."""
+    master_ref = "refs/heads/master"
+    master = run_git(repository, "commit-tree", f"{base}^{{tree}}", "-p", base, "-m", "Master automation").strip()
+    run_git(repository, "push", "origin", f"{master}:{master_ref}")
+    rejected = subprocess.run(
+        command, cwd=repository, env=env | {"PUBLISH_STATUS": "0"}, check=False, capture_output=True, text=True
+    )
+    expect(rejected.returncode, 1)
+    expect("Merge master automation" in rejected.stderr, expected=True)
+    expect(Path(env["ATTEMPTS"]).exists(), expected=False)
+    expect(run_git(repository, "ls-remote", "origin", f"refs/tags/v{env['VERSION']}"), "")
+    expect(run_git(repository, "ls-remote", "origin", "refs/heads/stable").split()[0], base)
+    run_git(repository, "push", "--force", "origin", f"{base}:{master_ref}")
 
 
 def assert_upload_gate(repository: Path, upload: str, command: list[str], env: dict[str, str], base: str) -> None:
@@ -1062,10 +1109,13 @@ def test_workflow(root: Path) -> None:
     cleanup = next(step["run"] for step in preparation["steps"] if step["name"] == "Remove stale release preparation")
     test_stale_cleanup(cleanup_root, cleanup, subject)
     publication = (steps[indices[3]]["run"], steps[indices[4]]["run"])
-    test_publication(root / "stable-publication", publication, "stable", VERSION, promote=True)
-    test_publication(root / "develop-publication", publication, "develop", VERSION, promote=True)
-    test_publication(root / "prerelease-publication", publication, "develop", f"{VERSION}-alpha.1", promote=False)
-    test_publication(root / "older-publication", publication, "release/0.36", VERSION, promote=False)
+    test_publication(root / "stable-publication", publication, "stable", VERSION, change_live_helper=False)
+    test_publication(root / "prepared-promotion-policy", publication, "stable", VERSION, change_live_helper=True)
+    test_publication(root / "develop-publication", publication, "develop", VERSION, change_live_helper=False)
+    test_publication(
+        root / "prerelease-publication", publication, "develop", f"{VERSION}-alpha.1", change_live_helper=False
+    )
+    test_publication(root / "older-publication", publication, "release/0.36", VERSION, change_live_helper=False)
 
 
 def main() -> None:
