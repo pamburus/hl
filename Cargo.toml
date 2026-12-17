@@ -143,7 +143,7 @@ terminal_size = "0.4"
 thiserror = "~2.0"
 titlecase = "~3.6"
 toml = "~1.2"
-unicode-segmentation = "~1.13"
+unicode-segmentation = "~1.14.0"
 unicode-width = "0.2"
 utf8-supported = "~1.0"
 which = "~8.0"
@@ -292,10 +292,10 @@ toml.workspace = true
 # Use native-tls on Windows ARM64 to avoid ring/clang requirement
 # Use rustls (default) on all other platforms
 [target.'cfg(all(target_os = "windows", target_arch = "aarch64"))'.build-dependencies]
-ureq = { version = "~3.5", default-features = false, features = ["gzip", "native-tls", "platform-verifier"] }
+ureq = { version = "~3.6.0", default-features = false, features = ["gzip", "native-tls", "platform-verifier"] }
 
 [target.'cfg(not(all(target_os = "windows", target_arch = "aarch64")))'.build-dependencies]
-ureq = "~3.5"
+ureq = "~3.6.0"
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
