@@ -8,7 +8,7 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 // third-party imports
-use anyhow::{Result, anyhow};
+use anyhow::{Context, Result, anyhow};
 use const_str::join;
 use semver::Version;
 use serde::{Deserialize, Serialize};
@@ -36,9 +36,15 @@ fn main() {
 fn run() -> Result<()> {
     build_capnp()?;
     set_git_build_info()?;
-    update_schema_directives()?;
     let theme_version = set_theme_version()?;
-    update_theme_versions(&theme_version)
+
+    println!("cargo:rerun-if-env-changed=HL_REFRESH_DEFAULTS");
+    if env::var("HL_REFRESH_DEFAULTS").as_deref() == Ok("1") {
+        update_schema_directives()?;
+        update_theme_versions(&theme_version)?;
+    }
+
+    Ok(())
 }
 
 /// Resolves the exact `capnpc` version in use from `Cargo.lock`.
@@ -168,16 +174,14 @@ fn set_git_build_info() -> Result<()> {
 }
 
 fn build_capnp() -> Result<()> {
+    println!("cargo:rerun-if-env-changed=HL_REGENERATE_CAPNP");
+    let regenerate = env::var_os("HL_REGENERATE_CAPNP").is_some();
     let generator = capnpc_version();
 
     for filename in ["index.capnp"] {
         let source_file = Path::new(CAPNP_DIR).join(filename);
         let target_file = Path::new(SRC_DIR).join(filename.replace(".", "_") + ".rs");
-        let hashes = HashInfo {
-            source: hex::encode(text_file_hash(&source_file)?),
-            target: hex::encode(text_file_hash(&target_file)?),
-            generator: generator.clone(),
-        };
+        let source = hex::encode(text_file_hash(&source_file)?);
         let hash_file = Path::new(BUILD_CAPNP_DIR).join(format!("{}.json", filename));
 
         // Cargo watches only the paths a build script names, so without these a schema edit, a hand
@@ -186,14 +190,36 @@ fn build_capnp() -> Result<()> {
         for path in [&source_file, &target_file, &hash_file] {
             println!("cargo:rerun-if-changed={}", path.display());
         }
-        if hash_file.is_file() {
-            let file = File::open(&hash_file)
-                .map_err(|e| anyhow!("Failed to open hash file {}: {}", hash_file.display(), e))?;
-            if let Ok(stored_hashes) = json::from_reader::<_, HashInfo>(file) {
-                if hashes.is_current_against(&stored_hashes) {
+        if !regenerate {
+            let hint = || {
+                format!(
+                    "Run `just regenerate-capnp` and commit {} together with {}.",
+                    target_file.display(),
+                    hash_file.display(),
+                )
+            };
+            if target_file.is_file() && hash_file.is_file() {
+                let hashes = HashInfo {
+                    source,
+                    target: hex::encode(text_file_hash(&target_file).with_context(hint)?),
+                    generator: generator.clone(),
+                };
+                let file = File::open(&hash_file)
+                    .map_err(|e| anyhow!("Failed to open hash file {}: {}", hash_file.display(), e))?;
+                if matches!(
+                    json::from_reader::<_, HashInfo>(file),
+                    Ok(stored_hashes) if hashes.is_current_against(&stored_hashes)
+                ) {
                     continue;
                 }
             }
+            return Err(anyhow!(
+                "Cap'n Proto bindings or generation record for {} are stale or missing (expected capnpc {}). \
+                 {}",
+                filename,
+                generator.as_deref().unwrap_or("unknown"),
+                hint(),
+            ));
         }
 
         capnpc::CompilerCommand::new()
@@ -203,34 +229,29 @@ fn build_capnp() -> Result<()> {
             .run()
             .map_err(|e| {
                 anyhow!(
-                    "Failed to regenerate {} from capnp schema {}: {}.\n\
-                     The checked-in generated sources are stale (expected capnpc {}), so they must be \
-                     rebuilt. Install the capnp compiler, run the build again, and commit the updated \
-                     {} together with {}.",
+                    "Failed to regenerate {} from capnp schema {}: {}.",
                     target_file.display(),
                     filename,
                     e,
-                    generator.as_deref().unwrap_or("unknown"),
-                    target_file.display(),
-                    hash_file.display(),
                 )
             })?;
 
-        // The hashes above describe the file as it was before regeneration, and the target has just
-        // been replaced. Recording them unchanged would leave the stored target hash disagreeing
-        // with the file it is meant to describe, and every later build would regenerate again.
         let hashes = HashInfo {
+            source,
             target: hex::encode(text_file_hash(&target_file)?),
-            ..hashes
+            generator: generator.clone(),
         };
 
-        std::fs::write(&hash_file, json::to_string_pretty(&hashes).unwrap())?;
+        fs::create_dir_all(BUILD_CAPNP_DIR)?;
+        fs::write(&hash_file, json::to_string_pretty(&hashes)?)?;
     }
     Ok(())
 }
 
 fn update_schema_directives() -> Result<()> {
     println!("cargo:rerun-if-env-changed=HL_PENDING_SCHEMA_BASE");
+    println!("cargo:rerun-if-changed={DEFAULTS_DIR}");
+    println!("cargo:rerun-if-changed={JSON_SCHEMA_DIR}");
     let pending_schema_base = env::var("HL_PENDING_SCHEMA_BASE").ok();
 
     // Build middleware chain: cache wraps retry wraps fetch
@@ -253,7 +274,6 @@ fn update_toml_schema_urls_in_dir(
         if path.is_dir() {
             update_toml_schema_urls_in_dir(&path, pending_schema_base, fetch_hash)?;
         } else if path.extension().and_then(|s| s.to_str()) == Some("toml") {
-            println!("cargo:rerun-if-changed={}", path.display());
             update_toml_schema_url(&path, pending_schema_base, fetch_hash)?;
         }
     }

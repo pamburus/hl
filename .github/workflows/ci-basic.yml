@@ -160,12 +160,6 @@ jobs:
       - name: Check for uncommitted changes after build
         if: *run_rust
         run: |
-          # Ensure that build.rs doesn't produce uncommitted changes
-          # This catches cases where:
-          # - Theme files are out of sync with schema version
-          # - Generated files weren't committed
-          # - Build scripts modified source files
-
           # Check for modified files
           if ! git diff --exit-code; then
             echo "::error::Build produced uncommitted changes to tracked files"
@@ -175,7 +169,6 @@ jobs:
             echo "Diff:"
             git diff
             echo ""
-            echo "Please run 'cargo build' locally and commit the changes."
             exit 1
           fi
 
@@ -186,11 +179,19 @@ jobs:
             echo "The following untracked files were created during build:"
             echo "$UNTRACKED"
             echo ""
-            echo "Please run 'cargo build' locally and commit any generated files."
             exit 1
           fi
 
           echo "✓ No uncommitted changes produced by build"
+
+      - name: Check default TOML freshness
+        if: *run_rust
+        run: |
+          just refresh-defaults
+          if ! git diff --exit-code -- etc/defaults; then
+            echo "::error::Run 'just refresh-defaults' and commit the updated defaults"
+            exit 1
+          fi
 
       - name: Run tests
         if: *run_rust
