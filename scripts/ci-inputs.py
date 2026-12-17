@@ -59,6 +59,7 @@ CHECK_TESTS = {
     ),
     "lint-files-test": (
         "scripts/test-lint-files.py",
+        "scripts/readme-help.py",
         "scripts/lib/cmd.py",
         "scripts/lib/git.py",
         ".markdownlint*",
@@ -115,6 +116,16 @@ INPUTS = {
     ),
     "python": PYTHON_LINT,
     "python-scan": (*PYTHON, ".github/codeql/*"),
+    "readme-help": (
+        *RUST,
+        "README.md",
+        "docs/assets/help*",
+        "scripts/readme-help.py",
+        "build/readme-help*.toml",
+        "justfile",
+        "contrib/bin/setup.py",
+        *LINT_HELPERS,
+    ),
     "rust": (
         *RUST,
         "benches/bench/*",

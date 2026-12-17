@@ -17,6 +17,48 @@ defaults:
     shell: bash -euo pipefail {0}
 
 jobs:
+  readme-help:
+    name: Check README help
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
+
+      - name: Detect changed inputs
+        id: inputs
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: ./.github/actions/ci-inputs
+
+      - name: Setup Rust cache
+        if: &run_readme_help ${{ steps.inputs.outputs.changed-readme-help != 'false' }}
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Install uv
+        if: *run_readme_help
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+
+      - name: Install just
+        if: *run_readme_help
+        uses: ./.github/actions/setup-tool
+        with:
+          tool: just
+
+      - name: Install cargo-binstall
+        if: *run_readme_help
+        uses: ./.github/actions/setup-tool
+        with:
+          tool: cargo-binstall
+
+      - name: Check generated help assets
+        if: *run_readme_help
+        run: just check-readme-help
+
   test:
     # Keep the release checks on release lines and on PRs to master that are retargeted to develop.
     if: &release_checks >-

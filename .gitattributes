@@ -9,6 +9,9 @@ justfile text eol=lf
 # Keep the line endings of fixtures whose exact bytes the tests depend on
 src/testing/assets/fixtures/delimiter/** -text
 
+# Keep generated README help byte-for-byte comparable on all platforms
+docs/assets/help* text eol=lf
+
 # Review level, read by the review tooling from the target branch: a change gets a deeper review when it touches a
 # path marked `review=high`, and a lighter one when it touches only paths marked `review=low`. Later lines override
 # earlier ones, so the broad lines come first. Lowering the level of a path needs the maintainer's approval: removing
