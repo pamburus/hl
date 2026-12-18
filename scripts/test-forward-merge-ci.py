@@ -2014,6 +2014,10 @@ def check_policy_revision(repo: Repo) -> None:
         checkout = next(step for step in steps if step.get("id") == "checkout")
         require(checkout["continue-on-error"] == "true", "the guard must see failed checkouts")
         guard = next(step for step in steps if step.get("id") == "revision")
+        require(
+            guard["env"]["PR_BASE_REF"] == "${{ github.event.pull_request.base.ref }}",
+            "the guard must check the event's actual target branch",
+        )
         available = "steps.revision.outputs.available == 'true'"
         human = f"{available} && github.event.pull_request.user.type != 'Bot'"
         expected_conditions = (
