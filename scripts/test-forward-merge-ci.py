@@ -2014,11 +2014,21 @@ def check_policy_revision(repo: Repo) -> None:
         checkout = next(step for step in steps if step.get("id") == "checkout")
         require(checkout["continue-on-error"] == "true", "the guard must see failed checkouts")
         guard = next(step for step in steps if step.get("id") == "revision")
-        for step in steps[steps.index(guard) + 1 :]:
-            require(
-                step["if"].startswith("steps.revision.outputs.available == 'true'"),
-                "policy must run only when the event commits are available",
-            )
+        available = "steps.revision.outputs.available == 'true'"
+        human = f"{available} && github.event.pull_request.user.type != 'Bot'"
+        expected_conditions = (
+            [available]
+            if job == "approval"
+            else [
+                f"{available} && github.base_ref == 'stable' && github.head_ref == 'merge/master-into-stable'",
+                human,
+                human,
+            ]
+        )
+        require(
+            [step.get("if") for step in steps[steps.index(guard) + 1 :]] == expected_conditions,
+            "policy must run only when the event commits are available",
+        )
         for outcome, event_head, event_base, live, expected in (
             ("success", head, base, None, "available"),
             ("success", missing, base, ("closed", True, missing, "develop"), "merged"),
