@@ -28,6 +28,7 @@ jobs:
       group: ${{ github.workflow_ref }}-pr-${{ github.event.pull_request.number }}-${{ github.sha }}
 
     steps:
+      # Reruns must still prove that the PR is open on the original target and revision.
       - name: Confirm approval still applies
         if: github.run_attempt != '1'
         run: |
