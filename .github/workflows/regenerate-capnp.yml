@@ -31,7 +31,7 @@ jobs:
       (github.event.pull_request.head.repo.full_name == github.repository &&
        github.event.pull_request.user.login == 'renovate[bot]' &&
        startsWith(github.head_ref, 'renovate/'))
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     outputs:
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
     steps:
@@ -90,7 +90,7 @@ jobs:
     name: Write back generated bindings
     needs: regenerate
     if: needs.regenerate.outputs.artifact-id != ''
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       pull-requests: read
     defaults:

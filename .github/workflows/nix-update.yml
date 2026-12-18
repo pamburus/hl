@@ -15,7 +15,7 @@ defaults:
 jobs:
   update-lock:
     name: Lock File
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     env:
       # Scheduled runs and manual runs on master update stable, which owns shared flake changes.
       # Manual runs on any other branch, such as release/*, update that branch.

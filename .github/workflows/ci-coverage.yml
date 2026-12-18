@@ -34,7 +34,7 @@ jobs:
         # The coverage job checks that a report of each of these platforms was uploaded.
         include:
           - platform: Linux
-            os: ubuntu-24.04
+            os: ubuntu-26.04
           - platform: macOS
             os: macos-26
           - platform: Windows
@@ -117,7 +117,7 @@ jobs:
       id-token: write # Codecov OIDC upload
     needs: coverage-platform
     if: ${{ !cancelled() }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
 
     steps:
       - name: Check coverage of all platforms
