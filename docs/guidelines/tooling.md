@@ -39,6 +39,48 @@ The recipes run some pinned tools by name, such as taplo, git-cliff, rustfilt an
 
 The linters MUST leave out the files that an installer brings into the repository as they are, such as those of `.specify/`, which spec-kit replaces on upgrades, so that an upgrade does not need them reformatted. A file in such a directory that the repository maintains itself is included by its path.
 
+## Investigating LLVM coverage mismatches
+
+When `just coverage` warns that functions have mismatched data, keep the executables and profiles from that run together.
+Add `"--dump"` to the `llvm-cov report` arguments in [coverage.py](../../build/ci/coverage.py) for a diagnostic run.
+Save stderr before demangling so the original names remain available for comparison. In Bash on macOS or Linux,
+add the worktree tools and the active Rust toolchain's LLVM tools to the shell's search path for the analysis.
+
+```bash
+mkdir -p target
+just coverage 2>target/coverage.stderr
+host=$(rustc -vV | sed -n 's/^host: //p')
+export PATH="$PWD/.tools/$(just platform)/bin:$(rustc --print sysroot)/lib/rustlib/$host/bin:$PATH"
+grep 'hash-mismatch' target/coverage.stderr | rustfilt | sort | uniq -c
+```
+
+Count the records by function name and requested hash.
+The same function can appear in several executables. Use the LLVM tools from the same Rust toolchain throughout.
+
+For [#2445](https://github.com/pamburus/hl/issues/2445), both reports at `f87d804e` warned about 11 functions
+on aarch64 macOS with Rust 1.95.0 and kache 2.5.1. All 11 records requested hash zero for three functions in
+`memchr` 2.8.4.
+
+| Function | Mismatched records |
+| --- | ---: |
+| `memchr::arch::aarch64::memchr::memrchr2_raw` | 4 |
+| `<memchr::vector::aarch64neon::NeonMoveMask as memchr::vector::MoveMask>::count_ones` | 4 |
+| `<memchr::memmem::FindIter>::new` | 3 |
+
+The warning caused no observed loss of workspace coverage. To check a similar warning, compare reports from the same run.
+
+1. Run `llvm-profdata merge --text target/coverage.profdata -o target/profile.txt`. Match the mangled names from the
+   saved `target/coverage.stderr` against the profile. Here each had a nonzero hash and a positive entry count.
+2. Repeat the LCOV export without the filename exclusions. Here all three `FNDA` counts matched the profile.
+   The normal export excludes these dependency files under `.cargo`.
+3. For a control, make a copy of the text profile without the complete records for those three names.
+   Rebuild each profile with `llvm-profdata merge -o target/control.profdata target/control.txt`, changing the
+   filenames for the unedited copy. Repeat both reports with the original objects and exclusions, changing only
+   `--instr-profile`. Here the unedited copy reproduced the warning. Removing the three records cleared it and
+   left the summary and LCOV output byte-for-byte identical.
+
+Check new mismatches separately, especially those in workspace code.
+
 ## Pull request check inputs
 
 The [CI input detector](../../scripts/ci-inputs.py) compares the merge commit tested by GitHub Actions with its base parent. Update its input groups when a check gains an input, such as a fixture, config file or build tool. Changes to shared workflow files, actions and tool versions run all groups. Pushes and scheduled scans also run all groups, as do pull requests when the detector cannot verify the diff.
