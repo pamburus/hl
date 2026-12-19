@@ -59,7 +59,7 @@ jobs:
     concurrency:
       group: Forward-merge ${{ matrix.source }} into ${{ matrix.target }}
       cancel-in-progress: false
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - name: Generate GitHub App Token
         id: generate-token

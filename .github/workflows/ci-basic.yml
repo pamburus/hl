@@ -29,7 +29,7 @@ jobs:
       matrix:
         include:
           - platform: Linux
-            os: ubuntu-24.04
+            os: ubuntu-26.04
           - platform: macOS
             os: macos-26
           - platform: Windows
@@ -163,7 +163,7 @@ jobs:
   forward-merge-tests:
     if: *release_checks
     name: ${{ 'Test / Python / Forward merge' }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
     env:
@@ -239,7 +239,7 @@ jobs:
   forward-merge-rehearsal:
     name: Forward merge / Compatibility
     if: github.event_name == 'pull_request' && (github.base_ref == 'stable' || startsWith(github.base_ref, 'release/'))
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 45
     steps:
       - name: Checkout repository
@@ -296,7 +296,7 @@ jobs:
       matrix:
         include:
           - platform: Linux
-            os: ubuntu-24.04
+            os: ubuntu-26.04
           - platform: macOS
             os: macos-26
           - platform: Windows
@@ -341,7 +341,7 @@ jobs:
   test-nix:
     if: *release_checks
     name: ${{ 'Test / Nix' }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
 
     steps:
       - name: Checkout repository
@@ -391,7 +391,7 @@ jobs:
   other:
     if: ${{ !cancelled() }}
     name: Test / Other
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
 
     steps:
       - name: Checkout repository
