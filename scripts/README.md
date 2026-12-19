@@ -208,6 +208,13 @@ The script reads the versions and the locked packages of each line with `cargo m
 
 [`test-forward-merge.py`](test-forward-merge.py) runs the script on a repository with two release lines, in each of the cases above, and checks the result. It runs with `just test-forward-merge`, which `just ci` leaves out because it takes minutes, and the repository checks workflow runs it. It needs crates.io.
 
+## Coverage builds
+
+`just coverage` and `just uncovered` build without debug information. They keep kache caching enabled but skip
+worktree seeding until kache ships a fix for [remapped source paths](https://github.com/kunobi-ninja/kache/issues/2290).
+If a report still shows paths under `/src/` from an earlier build, run `cargo clean --target-dir target/coverage`
+once and rerun coverage.
+
 ## coverage-diff-analysis.py
 
 A comprehensive tool that compares test coverage between two Git commits to identify exactly which changed lines lack test coverage.
