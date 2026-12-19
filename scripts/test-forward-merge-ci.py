@@ -1994,9 +1994,83 @@ def check_retargeted_approval(repo: Repo) -> None:
             require("Update the PR branch or submit a new review" in output, "explain the obsolete rerun")
 
 
+def check_policy_revision(repo: Repo) -> None:
+    """Exercise both revision guards against exact commits and live PR state."""
+    repo.commit("base")
+    base = repo.rev()
+    repo.commit("head")
+    head = repo.rev()
+    missing = "a" * 40
+    workflows = ROOT / ".github/workflows"
+    require(
+        workflow_step("ci-pr-approval", "approval", "id", "revision")
+        == workflow_step("ci-pr-policy", "policy", "id", "revision"),
+        "both policy workflows must apply the same revision checks",
+    )
+    for job in ("approval", "policy"):
+        workflow = f"ci-pr-{job}"
+        source = (workflows / f"{workflow}.yml").read_text(encoding="utf-8")
+        steps = yaml.load(source, Loader=yaml.BaseLoader)["jobs"][job]["steps"]
+        checkout = next(step for step in steps if step.get("id") == "checkout")
+        require(checkout["continue-on-error"] == "true", "the guard must see failed checkouts")
+        guard = next(step for step in steps if step.get("id") == "revision")
+        require(
+            guard["env"]["PR_BASE_REF"] == "${{ github.event.pull_request.base.ref }}",
+            "the guard must check the event's actual target branch",
+        )
+        available = "steps.revision.outputs.available == 'true'"
+        human = f"{available} && github.event.pull_request.user.type != 'Bot'"
+        expected_conditions = (
+            [available]
+            if job == "approval"
+            else [
+                f"{available} && github.base_ref == 'stable' && github.head_ref == 'merge/master-into-stable'",
+                human,
+                human,
+            ]
+        )
+        require(
+            [step.get("if") for step in steps[steps.index(guard) + 1 :]] == expected_conditions,
+            "policy must run only when the event commits are available",
+        )
+        for outcome, event_head, event_base, live, expected in (
+            ("success", head, base, None, "available"),
+            ("success", missing, base, ("closed", True, missing, "develop"), "merged"),
+            ("success", head, missing, ("open", False, head, "develop"), "failure"),
+            ("failure", head, base, ("closed", True, head, "develop"), "merged"),
+            ("failure", head, base, ("open", False, head, "develop"), "failure"),
+            ("failure", head, base, ("closed", False, head, "develop"), "failure"),
+            ("failure", head, base, ("closed", True, missing, "develop"), "failure"),
+            ("failure", head, base, ("closed", True, head, "stable"), "failure"),
+            ("failure", head, base, None, "failure"),
+        ):
+            repo.output.write_text("", encoding="utf-8")
+            response = repo.path / "revision-pr.json"
+            response.unlink(missing_ok=True)
+            if live is not None:
+                state, merged, live_head, target = live
+                repo.write(
+                    response.name,
+                    {"state": state, "merged": merged, "head": {"sha": live_head}, "base": {"ref": target}},
+                )
+            repo.bash(
+                'gh() { [[ "$*" == "api repos/owner/test/pulls/9" ]] && cat revision-pr.json; }\n' + guard["run"],
+                success=expected != "failure",
+                CHECKOUT_OUTCOME=outcome,
+                PR_NUMBER="9",
+                PR_HEAD=event_head,
+                PR_BASE=event_base,
+                PR_BASE_REF="develop",
+            )
+            output = repo.output.read_text(encoding="utf-8")
+            require(output == ("available=true\n" if expected == "available" else ""), f"{workflow}: {expected}")
+
+
 def main() -> None:
     """Run the generator scenarios and the tests of the live workflow steps."""
     check_review_triggers()
+    with tempfile.TemporaryDirectory() as scratch:
+        check_policy_revision(Repo(Path(scratch).resolve(), "review"))
     check_release_ci_dispatch()
     check_performance_verdict_reuse()
     check_coverage_routing()
