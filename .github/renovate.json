@@ -14,6 +14,7 @@
   "enabledManagers": [
     "cargo",
     "github-actions",
+    "nix",
     "pep723",
     "custom.regex",
     "custom.jsonata"
@@ -35,6 +36,16 @@
     "minimumReleaseAgePackageManagerSync": true,
     "lockFileMaintenance": {
       "enabled": true,
+      "schedule": [
+        "* * * * 5"
+      ]
+    }
+  },
+  "nix": {
+    "enabled": true,
+    "lockFileMaintenance": {
+      "enabled": true,
+      "branchTopic": "nix-lock-file-maintenance",
       "schedule": [
         "* * * * 5"
       ]
@@ -78,6 +89,35 @@
     }
   ],
   "packageRules": [
+    {
+      "description": "Limit Nix updates to flake lockfile maintenance on stable",
+      "matchManagers": [
+        "nix"
+      ],
+      "matchJsonata": [
+        "baseBranch != 'stable' or ($exists(updateType) and updateType != 'lockFileMaintenance')"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "Automerge the stable flake lockfile refresh after required checks and reviews",
+      "matchManagers": [
+        "nix"
+      ],
+      "matchBaseBranches": [
+        "stable"
+      ],
+      "matchUpdateTypes": [
+        "lockFileMaintenance"
+      ],
+      "addLabels": [
+        "nix"
+      ],
+      "prConcurrentLimit": 0,
+      "minimumReleaseAge": null,
+      "automerge": true,
+      "automergeStrategy": "squash"
+    },
     {
       "description": "Automerge compatible dependency updates after required checks and reviews",
       "matchUpdateTypes": [
