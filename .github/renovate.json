@@ -29,11 +29,15 @@
   "prConcurrentLimit": 1,
   "minimumReleaseAge": "7 days",
   "automerge": false,
+  "gitIgnoredAuthors": [
+    "234988995+missionis[bot]@users.noreply.github.com"
+  ],
   "cargo": {
     "constraints": {
       "rust": "1.100.0"
     },
     "minimumReleaseAgePackageManagerSync": true,
+    "minimumReleaseAgePackageManager": "7 days",
     "lockFileMaintenance": {
       "enabled": true,
       "schedule": [
@@ -212,6 +216,22 @@
         "baseBranch != 'stable' or packageFile != 'Cargo.toml'"
       ],
       "enabled": false
+    },
+    {
+      "description": "Let Cargo enforce the stable lockfile cooldown because the pinned Git source has no release timestamp",
+      "matchBaseBranches": [
+        "stable"
+      ],
+      "matchManagers": [
+        "cargo"
+      ],
+      "matchUpdateTypes": [
+        "lockFileMaintenance"
+      ],
+      "matchFileNames": [
+        "Cargo.toml"
+      ],
+      "minimumReleaseAge": null
     },
     {
       "description": "Review the clap fork revision on develop; git commits have no release timestamp",
