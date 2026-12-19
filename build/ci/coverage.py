@@ -130,6 +130,10 @@ def main() -> None:
     """Run everything with coverage and report it."""
     os.environ["RUSTFLAGS"] = "-C instrument-coverage"
     os.environ["CARGO_TARGET_DIR"] = str(COVERAGE_DIR)
+    # Keep caching, but skip worktree seeding until kache ships a fix for kunobi-ninja/kache#2290.
+    os.environ["KACHE_SEED_INCREMENTAL"] = "0"
+    # llvm-cov uses the coverage map and needs no debug information.
+    os.environ["CARGO_PROFILE_DEV_DEBUG"] = "0"
     # Cargo can run instrumented build scripts from dependency directories.
     profile_dir = str(COVERAGE_DIR.resolve())
     profile_name = "test-%m-%p.profraw"

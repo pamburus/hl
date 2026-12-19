@@ -175,7 +175,7 @@ platform:
     @echo {{ HL_TOOLS_PLATFORM }}
 
 [doc('Run the standard local CI checks')]
-ci: check test lint audit fmt-check check-schema test-check-toml check-tool-versions test-release-notes test-label-resolved-issues test-check-pr-issues test-cargo-audit-fix test-ci-inputs test-lint-files test-retarget-prs test-setup-nightly test-setup-run test-wait-pr test-install-cross test-release-assets
+ci: check test test-coverage lint audit fmt-check check-schema test-check-toml check-tool-versions test-release-notes test-label-resolved-issues test-check-pr-issues test-cargo-audit-fix test-ci-inputs test-lint-files test-retarget-prs test-setup-nightly test-setup-run test-wait-pr test-install-cross test-release-assets
     @echo "✅ All local CI checks passed"
 
 [doc('Dry-run Renovate against GitHub using the local config')]
@@ -253,6 +253,10 @@ test-setup-run: check-uv
 [doc('Check that setup in a linked worktree shares the tools of the main worktree, in a new git repository')]
 test-setup-worktree: check-uv
     @scripts/test-setup-run.py --worktree
+
+[doc('Check the coverage build environment')]
+test-coverage: check-uv
+    @uv run build/ci/test-coverage.py
 
 [doc('Generate code coverage')]
 coverage: (setup "coverage")
