@@ -86,6 +86,7 @@ jobs:
         if: *run_coverage
         run: |
           uv run contrib/bin/setup.py coverage
+          uv run build/ci/test-coverage.py
           uv run build/ci/coverage.py
 
       - name: Record unchanged coverage inputs

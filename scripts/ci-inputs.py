@@ -88,7 +88,7 @@ CHECK_TESTS = {
 }
 INPUTS = {
     "actions": (".github/workflows/*", ".github/actions/*", ".github/codeql/*"),
-    "coverage": (*RUST, "benches/bench/*", "codecov.yml", "build/ci/coverage.*", "contrib/bin/setup.py", "justfile"),
+    "coverage": (*RUST, "benches/bench/*", "codecov.yml", "build/ci/*coverage.*", "contrib/bin/setup.py", "justfile"),
     "forward": (
         "scripts/forward-merge.py",
         "scripts/check-forward-merge.py",
