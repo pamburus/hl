@@ -43,7 +43,18 @@ The linters MUST leave out the files that an installer brings into the repositor
 
 When `just coverage` warns that functions have mismatched data, keep the executables and profiles from that run together.
 Add `"--dump"` to the `llvm-cov report` arguments in [coverage.py](../../build/ci/coverage.py) for a diagnostic run.
-Pipe stderr through `rustfilt` and look for `hash-mismatch`. Count the records by function name and requested hash.
+Save stderr before demangling so the original names remain available for comparison. In Bash on macOS or Linux,
+add the worktree tools and the active Rust toolchain's LLVM tools to the shell's search path for the analysis.
+
+```bash
+mkdir -p target
+just coverage 2>target/coverage.stderr
+host=$(rustc -vV | sed -n 's/^host: //p')
+export PATH="$PWD/.tools/$(just platform)/bin:$(rustc --print sysroot)/lib/rustlib/$host/bin:$PATH"
+grep 'hash-mismatch' target/coverage.stderr | rustfilt | sort | uniq -c
+```
+
+Count the records by function name and requested hash.
 The same function can appear in several executables. Use the LLVM tools from the same Rust toolchain throughout.
 
 For [#2445](https://github.com/pamburus/hl/issues/2445), both reports at `f87d804e` warned about 11 functions
@@ -59,7 +70,7 @@ on aarch64 macOS with Rust 1.95.0 and kache 2.5.1. All 11 records requested hash
 The warning caused no observed loss of workspace coverage. To check a similar warning, compare reports from the same run.
 
 1. Run `llvm-profdata merge --text target/coverage.profdata -o target/profile.txt`. Match the mangled names from the
-   dump against the profile. Here each had a nonzero hash and a positive entry count.
+   saved `target/coverage.stderr` against the profile. Here each had a nonzero hash and a positive entry count.
 2. Repeat the LCOV export without the filename exclusions. Here all three `FNDA` counts matched the profile.
    The normal export excludes these dependency files under `.cargo`.
 3. For a control, make a copy of the text profile without the complete records for those three names.
