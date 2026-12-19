@@ -1,8 +1,7 @@
 name: Updates / Nix
 
 on:
-  schedule:
-    - cron: "30 16 * * FRI" # Every Friday at 16:30 UTC
+  # Manual fallback until hosted Renovate has refreshed flake.lock.
   workflow_dispatch:
 
 permissions:
@@ -17,9 +16,9 @@ jobs:
     name: Lock File
     runs-on: ubuntu-26.04
     env:
-      # Scheduled runs and manual runs on master update stable, which owns shared flake changes.
+      # Manual runs on master update stable, which owns shared flake changes.
       # Manual runs on any other branch, such as release/*, update that branch.
-      TARGET_BRANCH: ${{ (github.event_name == 'schedule' || github.ref_name == 'master') && 'stable' || github.ref_name }}
+      TARGET_BRANCH: ${{ github.ref_name == 'master' && 'stable' || github.ref_name }}
     steps:
       - name: Generate GitHub App Token
         id: generate-token
