@@ -29,6 +29,9 @@
   "prConcurrentLimit": 1,
   "minimumReleaseAge": "7 days",
   "automerge": false,
+  "gitIgnoredAuthors": [
+    "234988995+missionis[bot]@users.noreply.github.com"
+  ],
   "cargo": {
     "constraints": {
       "rust": "1.100.0"
