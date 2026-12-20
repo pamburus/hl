@@ -69,7 +69,8 @@ names = [
   "TIMESTAMP",
   "_SOURCE_REALTIME_TIMESTAMP",
   "__REALTIME_TIMESTAMP",
-  "@timestamp"
+  "@timestamp",
+  "timeStamp"
 ]
 
 # Configuration of the predefined "logger" field.
