@@ -223,6 +223,13 @@ names = ["caller", "CALLER", "Caller"]
 - If a record contains multiple fields that could map to the same predefined field, the first configured match is used
 - Other similarly-named fields are preserved as custom fields
 
+**Dotted Names:**
+
+- A configured name such as `log.level` can match a nested JSON field or a literal dotted key in JSON or logfmt.
+- When the formatter renders individual fields, it omits only the field that supplied the predefined value. Unmapped and unused aliases follow normal custom-field visibility.
+- With `--raw-fields`, a JSON object is emitted intact, including any nested field that supplied a predefined value.
+- Omitting an object that contains only extracted fields preserves the delimiter before the next custom field and leaves no empty continuation line.
+
 **Type Conversion:**
 
 - Field values are converted to appropriate types for the predefined field
@@ -472,7 +479,6 @@ For details on each feature, see their respective specifications.
 ## Future Enhancements (Out of Scope)
 
 - Dynamic field type inference
-- Nested field path extraction for predefined fields
 - Regular expression field matching (currently exact string matching)
 - Custom field normalization rules
 - Predefined field validation against schemas
