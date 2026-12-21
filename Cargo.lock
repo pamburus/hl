@@ -385,6 +385,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "clap-color-print"
+version = "0.1.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "34954f49a34fe1b1bc20091b9e6e7828375c0782fda587900c71104c35088c9f"
+dependencies = [
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
 name = "clap_builder"
 version = "4.6.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -916,7 +926,9 @@ dependencies = [
 
 [[package]]
 name = "enumset-ext"
-version = "0.2.1"
+version = "0.1.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "177335bab1341f857a8fd68adbea42afcaad5c9bbb6f6c71fabbe351c9c7f45a"
 dependencies = [
  "clap",
  "enumset",
@@ -926,7 +938,9 @@ dependencies = [
 
 [[package]]
 name = "enumset-serde"
-version = "0.1.0"
+version = "0.1.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ddf048b6bf5bf3e822607451a41dbe3bbcb9a67b34339193e669806aba1c9353"
 dependencies = [
  "enumset",
  "serde",
@@ -1249,7 +1263,7 @@ checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
 
 [[package]]
 name = "hl"
-version = "0.37.0-alpha.84"
+version = "0.37.0-alpha.85"
 dependencies = [
  "anstream",
  "anstyle-parse",
@@ -1266,6 +1280,7 @@ dependencies = [
  "chrono-tz",
  "ciborium",
  "clap",
+ "clap-color-print",
  "clap_complete",
  "clap_mangen",
  "clean-path",
@@ -1313,7 +1328,7 @@ dependencies = [
  "num_cpus",
  "once_cell",
  "owo-colors",
- "pager",
+ "pagepipe",
  "pest",
  "pest_derive",
  "rand",
@@ -1333,7 +1348,6 @@ dependencies = [
  "stats_alloc",
  "strsim",
  "strum",
- "styled-help",
  "tempfile",
  "terminal_size",
  "thiserror",
@@ -1345,8 +1359,8 @@ dependencies = [
  "utf8-supported",
  "which",
  "wild",
- "wildcard",
  "wildmatch",
+ "wildtext",
  "winapi-util",
  "windows-sys 0.101.0",
  "wyhash",
@@ -2026,10 +2040,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "pager"
+name = "pagepipe"
 version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "374b53470637d6ce6824abca4f0e20444317a040d4c9202da508274882727c51"
 dependencies = [
- "log",
  "shellwords",
 ]
 
@@ -2626,9 +2641,10 @@ dependencies = [
 
 [[package]]
 name = "serde-logfmt"
-version = "0.1.2"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "75bd8aec1773aabe6a5fdcc21b4a5104e577e86651b777c6621a6f9c9a1085a3"
 dependencies = [
- "rstest",
  "serde",
 ]
 
@@ -2841,15 +2857,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
-]
-
-[[package]]
-name = "styled-help"
-version = "0.1.0"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 3.0.10",
 ]
 
 [[package]]
@@ -3235,18 +3242,19 @@ dependencies = [
 ]
 
 [[package]]
-name = "wildcard"
-version = "0.1.0"
-dependencies = [
- "memchr",
- "rstest",
-]
-
-[[package]]
 name = "wildmatch"
 version = "2.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f18219fbd41a807dec044965d4106bb4fdb1d3a4b70aac4e5510aacc80a9f140"
+
+[[package]]
+name = "wildtext"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "db8b2dedd00c3960ae7004c074bbfde84473cacf52c01ac08dc5b7e4ca94859e"
+dependencies = [
+ "memchr",
+]
 
 [[package]]
 name = "winapi"

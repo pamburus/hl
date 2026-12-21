@@ -2,7 +2,7 @@
 
 use std::env;
 
-use hl::pager::{ExeChecker, SystemExeChecker};
+use hl::pager::{Error, ExeChecker, PagerWatcher, SystemExeChecker};
 
 use crate::support::{hl::Hl, log::append_record, repo::repo_file};
 
@@ -31,6 +31,22 @@ fn paged_input(stdout: &str) -> &str {
 
 /// A program that is on `PATH` on every supported platform.
 const ALWAYS_ON_PATH: &str = if cfg!(windows) { "cmd" } else { "sh" };
+
+/// A command that exits at once with the given code, on every supported platform.
+fn exit_command(code: i32) -> Vec<String> {
+    let flag = if cfg!(windows) { "/C" } else { "-c" };
+    vec![ALWAYS_ON_PATH.into(), flag.into(), format!("exit {code}")]
+}
+
+/// Runs a pager the way hl does, detached and watched, and returns what the watcher reports.
+fn watch_pager(command: Vec<String>) -> Result<(), Error> {
+    let mut pager = pagepipe::Pager::custom(command).start().unwrap().unwrap();
+    let process = pager.detach_process().unwrap();
+    drop(pager);
+    let mut outcome = None;
+    drop(PagerWatcher::new(process, |result| outcome = Some(result)));
+    outcome.expect("the watcher must report the pager's exit when dropped")
+}
 
 #[test]
 fn test_program_on_path_is_available() {
@@ -89,6 +105,19 @@ fn child_runs_test_pager() {
     stdout.write_all(PAGER_START.as_bytes()).unwrap();
     io::copy(&mut io::stdin().lock(), &mut stdout).unwrap();
     stdout.write_all(PAGER_END.as_bytes()).unwrap();
+}
+
+// FR-039 of spec 010: the watcher waits for the pager, so no zombie process is left.
+#[rstest::rstest]
+#[case::success(0, None)]
+#[case::failure(3, Some(3))]
+fn test_watcher_reaps_pager(#[case] code: i32, #[case] failure_code: Option<i32>) {
+    let reported = match watch_pager(exit_command(code)) {
+        Ok(()) => None,
+        Err(Error::PagerFailed { exit_code, .. }) => Some(exit_code),
+        Err(err) => panic!("the watcher failed to wait for the pager: {err}"),
+    };
+    assert_eq!(reported, failure_code);
 }
 
 // FR-025 and SC-010 of spec 010: the pager can be selected through either environment variable.

@@ -2,6 +2,7 @@ use std::collections::HashMap;
 
 use super::*;
 
+use assert_matches::assert_matches;
 use chrono::TimeZone;
 use maplit::hashmap;
 use rstest::rstest;
@@ -381,6 +382,26 @@ fn test_parse_logfmt_quoted_key_with_escape() {
     // Keys are borrowed from the input, so a key that needs unescaping is rejected,
     // the same way as a JSON key with escape sequences.
     assert!(try_parse(r#""a\"b"=1"#).is_err());
+}
+
+#[test]
+fn test_parse_logfmt_non_ascii_bare_key_and_value() {
+    let record = parse("café=crème naïve=1");
+    let fields: Vec<(&str, &str)> = record.fields().map(|(k, v)| (*k, v.raw_str())).collect();
+    assert_eq!(fields, vec![("café", "crème"), ("naïve", "1")]);
+}
+
+#[rstest]
+#[case::opening_brace("a{b=1", b'{')]
+#[case::closing_brace("a}b=1", b'}')]
+#[case::brackets("a[0]=1", b'[')]
+#[case::comma("a,b=1", b',')]
+fn test_parse_logfmt_bare_key_with_disallowed_character(#[case] input: &str, #[case] disallowed: u8) {
+    // Bare keys must not contain these characters, so the line is not a logfmt record.
+    assert_matches!(
+        try_parse(input).err(),
+        Some(crate::error::Error::LogfmtParseError(logfmt::Error::UnexpectedByte(b))) if b == disallowed
+    );
 }
 
 #[test]

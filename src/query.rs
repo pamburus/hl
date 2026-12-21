@@ -12,7 +12,7 @@ use pest::{
     iterators::{Pair, Pairs},
 };
 use pest_derive::Parser;
-use wildcard::Pattern;
+use wildtext::Pattern;
 
 // local imports
 use crate::{
