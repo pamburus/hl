@@ -25,6 +25,7 @@ REF = f"refs/heads/{BRANCH}"
 CONFLICT_PREFIX = "merge/conflict-stable-into-develop"
 CONFLICT_BRANCH = f"{CONFLICT_PREFIX}-10-1"
 CONFLICT_REF = f"refs/heads/{CONFLICT_BRANCH}"
+LIST_CONFLICT_DRAFTS = "gh api --paginate --slurp -X GET repos/owner/test/pulls -f base=develop -f state=all"
 BOT_EMAIL = "bot@example.org"
 PERSON_EMAIL = "person@example.org"
 PERFORMANCE_REPORT = "<!-- perf-gate -->\nFixture report\n"
@@ -1602,12 +1603,11 @@ def check_conflict_refresh(repo: Repo, merge: str, publish: str, tracking: str) 
 def check_conflict_replacement(repo: Repo, publish: str, tracking: str, resolution: str) -> None:
     """Keep closed branches and link a replacement draft in both directions."""
     draft = repo.path / "draft.md"
-    list_drafts = "gh api --paginate --slurp -X GET repos/owner/test/pulls -f base=develop -f state=all"
-    pages = json.loads(repo.bash(list_drafts))
+    pages = json.loads(repo.bash(LIST_CONFLICT_DRAFTS))
     old = pages[1][0]
     old["state"] = "closed"
     fork = {**old, "number": 3, "head": {**old["head"], "repo": {"full_name": "fork/test"}}}
-    merged = {**old, "number": 4, "merged_at": "2026-01-01T00:00:00Z"}
+    merged = {**old, "number": 1, "merged_at": "2026-01-01T00:00:00Z"}
     repo.write("closed-drafts.json", [fork, merged, old])
     draft.rename(repo.path / "closed-draft.md")
 
@@ -1636,6 +1636,21 @@ def check_conflict_replacement(repo: Repo, publish: str, tracking: str, resoluti
     require(draft.read_text(encoding="utf-8") == body, "backlink repair must preserve notes above the link")
     require(repo.exists("superseded-comments.json"), "retry must backfill the link from the former draft")
     repo.bash(publish, GITHUB_RUN_ID="19", DRAFT_DISARMED="true")
+    check_conflict_after_merged_draft(repo, publish, draft)
+
+
+def check_conflict_after_merged_draft(repo: Repo, publish: str, draft: Path) -> None:
+    """Open a draft without a predecessor once a merged draft followed every closed one."""
+    closed, (current,) = json.loads(repo.bash(LIST_CONFLICT_DRAFTS))
+    landed = {**current, "state": "closed", "merged_at": "2026-02-01T00:00:00Z"}
+    repo.write("closed-drafts.json", [*closed, landed])
+    draft.rename(repo.path / "merged-draft.md")
+    repo.bash(publish, GITHUB_RUN_ID="20")
+    require(draft.exists(), "a new incident must open a draft")
+    require(
+        "Supersedes #" not in draft.read_text(encoding="utf-8"),
+        "a draft must not reference drafts closed before the last merged one",
+    )
 
 
 def check_conflict_withdrawal(repo: Repo, publish: str, draft: Path) -> None:

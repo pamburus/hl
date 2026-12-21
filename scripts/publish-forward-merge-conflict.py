@@ -149,12 +149,17 @@ def app_pr_at_fetched_head(repo: str, pr: PullRequest, previous: str) -> bool:
 
 
 def retired_drafts(drafts: list[PullRequest]) -> set[int]:
-    """Identify closed app PRs eligible to receive a supersession link."""
+    """Identify closed app PRs eligible to receive a supersession link.
+
+    A merged draft ends the incident, so drafts opened before it get no successor.
+    Pull request numbers order the drafts because the branch pair has one open draft at a time.
+    """
     bot = os.environ["BOT_NAME"]
+    landed = max((pr["number"] for pr in drafts if pr["merged_at"] is not None), default=0)
     return {
         pr["number"]
         for pr in drafts
-        if pr["state"] == "closed" and pr["merged_at"] is None and pr["user"]["login"] == bot
+        if pr["state"] == "closed" and pr["number"] > landed and pr["user"]["login"] == bot
     }
 
 
