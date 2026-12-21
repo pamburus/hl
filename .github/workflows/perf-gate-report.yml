@@ -8,6 +8,10 @@ name: Report instruction counts
 # A `workflow_run` job gets a token that can, so it never checks out or runs the code of the pull request, and it treats
 # the artifact as untrusted: the pull request it names must have the commit that the CI run checked as its head.
 #
+# Re-runs and parallel runs can measure the same head, base and acceptance mode more than once. The report is taken
+# only from an artifact that the completed attempt uploaded, the comment names the run attempt that measured it, and a
+# report never replaces one for the same scope from an attempt that started later.
+#
 # The `workflow_run` trigger runs from master, so changes to this workflow take effect with a release.
 
 "on":
@@ -30,20 +34,23 @@ jobs:
       github.event.workflow_run.path == '.github/workflows/ci-perf-gate.yml'
     runs-on: ubuntu-latest
     outputs:
-      found: ${{ steps.artifact.outputs.found }}
+      artifact: ${{ steps.artifact.outputs.id }}
     steps:
+      # The artifacts of a run include those of its earlier attempts, and a later attempt replaces them.
       - name: Check for the instruction count report
         id: artifact
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_STARTED: ${{ github.event.workflow_run.run_started_at }}
+          RUN_FINISHED: ${{ github.event.workflow_run.updated_at }}
         run: |
-          artifact=$(gh api "repos/$REPO/actions/runs/$RUN_ID/artifacts" \
-            -q '.artifacts[] | select(.name == "perf-gate-report") | .id')
-          if [[ -n "$artifact" ]]; then
-            echo 'found=true' >> "$GITHUB_OUTPUT"
-          fi
+          artifact=$(gh api "repos/$REPO/actions/runs/$RUN_ID/artifacts?name=perf-gate-report&per_page=100" -q '
+            [.artifacts[] | select((.expired | not) and
+                                   .created_at >= env.RUN_STARTED and .created_at <= env.RUN_FINISHED) | .id] |
+            if length == 1 then .[0] else empty end')
+          echo "id=$artifact" >> "$GITHUB_OUTPUT"
 
   report:
     needs: find-report
@@ -63,13 +70,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          RUN_STARTED: ${{ github.event.workflow_run.run_started_at }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
           HEAD_REPO: ${{ github.event.workflow_run.head_repository.full_name }}
           HEAD_OWNER: ${{ github.event.workflow_run.head_repository.owner.login }}
           HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
           RUN_CREATED: ${{ github.event.workflow_run.created_at }}
           RUN_PRS: ${{ join(github.event.workflow_run.pull_requests.*.number, ',') }}
-          FOUND: ${{ needs.find-report.outputs.found }}
+          ARTIFACT: ${{ needs.find-report.outputs.artifact }}
           DIR: ${{ runner.temp }}/perf-gate-report
         run: |
           # Fork runs can omit pull_requests. Exclude PRs created after the run, and keep closed
@@ -87,8 +96,15 @@ jobs:
             echo "The run does not identify a unique pull request."
             exit 0
           fi
-          if [[ "$FOUND" == true ]]; then
+          if [[ -n "$ARTIFACT" ]]; then
             gh run download "$RUN_ID" --repo "$REPO" --name perf-gate-report --dir "$DIR"
+            # A later attempt that replaced the artifact meanwhile reports for itself.
+            current=$(gh api "repos/$REPO/actions/runs/$RUN_ID/artifacts?name=perf-gate-report&per_page=100" \
+              -q '[.artifacts[].id] | map(tostring) | join(" ")')
+            if [[ "$current" != "$ARTIFACT" ]]; then
+              echo "The report of workflow run $RUN_ID was replaced by a later attempt."
+              exit 0
+            fi
             if [[ "$(< "$DIR/pr")" != "$pr" ]]; then
               echo "The report does not name the pull request identified by the run."
               exit 0
@@ -145,17 +161,31 @@ jobs:
           fi
 
           scope="<!-- perf-gate: $base $head $mode -->"
+          measured="<!-- perf-gate-run: $RUN_STARTED $RUN_ID $RUN_ATTEMPT -->"
 
-          if [[ "$FOUND" == true ]]; then
+          if [[ -n "$ARTIFACT" ]]; then
             # Older producers may omit the base or mode file.
             if [[ ( ! -f "$DIR/base" || "$(< "$DIR/base")" == "$base" ) &&
                   ( ! -f "$DIR/mode" || "$(< "$DIR/mode")" == "$mode" ) ]]; then
               body="$DIR/perf-gate.md"
               if [[ -f "$DIR/base" && -f "$DIR/mode" ]]; then
+                # Keep a measurement of the same scope by an attempt that started later.
+                if [[ "$marker" == "$scope" &&
+                      "$(sed -n '3p' <<< "$comment")" =~ ^'<!-- perf-gate-run: '([^ ]+)' '([0-9]+)' '([0-9]+)' -->'$ ]]; then
+                  shown=("${BASH_REMATCH[@]:1}")
+                  # Attempts of one run never start at the same time.
+                  if [[ "${shown[0]}" > "$RUN_STARTED" ||
+                        ( "${shown[0]}" == "$RUN_STARTED" && "${shown[1]}" -gt "$RUN_ID" ) ]]; then
+                    echo "The comment shows a newer measurement, by workflow run ${shown[1]} attempt ${shown[2]}."
+                    exit 0
+                  fi
+                fi
                 body="$RUNNER_TEMP/perf-gate-comment.md"
                 {
-                  printf '<!-- perf-gate -->\n%s\n' "$scope"
+                  printf '<!-- perf-gate -->\n%s\n%s\n' "$scope" "$measured"
                   sed '1{/^<!-- perf-gate -->$/d;}' "$DIR/perf-gate.md"
+                  printf '\nMeasured by [workflow run %s, attempt %s](%s/%s/actions/runs/%s/attempts/%s).\n' \
+                    "$RUN_ID" "$RUN_ATTEMPT" "$GITHUB_SERVER_URL" "$REPO" "$RUN_ID" "$RUN_ATTEMPT"
                 } > "$body"
               fi
               if [[ -n "$id" ]]; then
