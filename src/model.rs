@@ -17,7 +17,7 @@ use enumset::{EnumSet, EnumSetType, enum_set};
 use regex::Regex;
 use serde::de::{Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 use titlecase::titlecase;
-use wildcard::Pattern;
+use wildtext::Pattern;
 
 // other local crates
 use encstr::{AnyEncodedString, EncodedString};

@@ -7,9 +7,9 @@ use clap::{
     builder::{Styles, styling::AnsiColor},
     value_parser,
 };
+use clap_color_print::styled_help;
 use clap_complete::Shell;
 use const_str::concat;
-use styled_help::styled_help;
 
 // local imports
 use crate::{
