@@ -347,23 +347,39 @@ def change(ratio: float) -> str:
     return f"{ratio - 1:+.2%}"
 
 
+def regressions(rows: list[Row], threshold: float) -> list[str]:
+    """Return a markdown table of the changes by mode and input, for the modes with a case over the threshold."""
+    inputs = list(dict.fromkeys(name for name, *_ in rows))
+    changes: dict[str, dict[str, str]] = {}
+    for name, mode, _, _, ratio in rows:
+        changes.setdefault(mode, {})[name] = f"**{change(ratio)}**" if ratio > threshold else change(ratio)
+    exceeded = {mode for _, mode, _, _, ratio in rows if ratio > threshold}
+    if not exceeded:
+        return []
+    lines = [f"| mode | {' | '.join(inputs)} |", f"| --- |{' ---: |' * len(inputs)}"]
+    cells = {mode: [changes[mode].get(name, "") for name in inputs] for mode in changes if mode in exceeded}
+    lines += [f"| {mode} | {' | '.join(row)} |" for mode, row in cells.items()]
+    return lines
+
+
 def report(rows: list[Row], opts: argparse.Namespace) -> bool:
     """Print the verdict, write the markdown report if asked to, and return whether the check fails."""
     threshold = opts.threshold
     report_only = opts.report_only
     failed = [r for r in rows if r[4] > threshold]
     lines = [
-        "| input | mode | base | head | change |",
-        "| --- | --- | ---: | ---: | ---: |",
+        "| input | mode | base | head | change | |",
+        "| --- | --- | ---: | ---: | ---: | :---: |",
     ]
     for name, mode, a, b, ratio in rows:
-        mark = " ❌" if ratio > threshold else ""
-        lines.append(f"| {name} | {mode} | {a} | {b} | {change(ratio)}{mark} |")
+        # The mark has a column of its own, so that it does not shift the change.
+        cell, mark = (f"**{change(ratio)}**", "❌") if ratio > threshold else (change(ratio), "")
+        lines.append(f"| {name} | {mode} | {a} | {b} | {cell} | {mark} |")
     if failed:
-        verdict = f"{len(failed)} of {len(rows)} inputs and modes exceed {change(threshold)}"
+        verdict = f"{len(failed)} of {len(rows)} cases exceed {change(threshold)}"
         verdict += ", reported only" if report_only else ""
     else:
-        verdict = f"all {len(rows)} inputs and modes within {change(threshold)}"
+        verdict = f"all {len(rows)} cases within {change(threshold)}"
     # The results are printed as they come, the table goes to the markdown report.
     print(f"\n{verdict}")
     if opts.markdown:
@@ -373,10 +389,10 @@ def report(rows: list[Row], opts: argparse.Namespace) -> bool:
             title = f"Base {opts.base}, head {head}."
         hint = "Add the `perf-regression-accepted` label if the cost is intended." if failed and not report_only else ""
         icon = ("⚠️" if report_only else "❌") if failed else "✅"
-        exceeded = [f"- {name} {mode}: **{change(ratio)}** ({a} → {b})" for name, mode, a, b, ratio in failed]
-        # Only the verdict and the inputs and modes over the threshold are shown, the table is collapsed. GitHub renders
-        # markdown inside the details element only after a blank line. The marker lets CI find the comment it posted
-        # before, to update it.
+        exceeded = regressions(rows, threshold)
+        # Only the verdict and the modes with a case over the threshold are shown, the table is collapsed. GitHub
+        # renders markdown inside the details element only after a blank line. The marker lets CI find the comment it
+        # posted before, to update it.
         lines = [
             *["<!-- perf-gate -->", "## Instruction counts", "", f"{icon} **{verdict}**", "", *exceeded, ""],
             *[title, "", hint, ""],
