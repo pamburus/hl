@@ -839,6 +839,25 @@ fn test_logfmt_filter_include_absent(#[case] filter: &str, #[case] input: &str, 
     assert_eq!(filter.apply(&record), expected);
 }
 
+#[rstest]
+#[case::displayed_message(".msg=short", true)]
+#[case::other_value(".msg=long", false)]
+#[case::negated(".msg!=short", false)]
+#[case::earlier_field(".message=long", true)]
+fn test_filter_many_predefined_fields(#[case] filter: &str, #[case] expected: bool) {
+    let record = parse("ts=1 time=2 timestamp=3 logger=app level=info message=long file=main.rs line=7 msg=short");
+    assert_eq!(record.fields().count(), 0, "every field is predefined");
+    assert_eq!(record.message, Some(RawValue::String(EncodedString::raw("short"))));
+    assert_eq!(record.predefined.len(), 9);
+    assert_eq!(
+        record.predefined.last(),
+        Some(&("msg", RawValue::String(EncodedString::raw("short"))))
+    );
+
+    let filter = FieldFilter::parse(filter).unwrap();
+    assert_eq!(filter.apply(&record), expected);
+}
+
 #[test]
 fn test_field_filter_regex_matching() {
     let filter = FieldFilter::parse("caller~~=source\\.py$").unwrap();
