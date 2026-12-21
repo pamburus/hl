@@ -229,3 +229,68 @@ fn test_cli_exits_when_downstream_reader_closes() {
     assert_eq!(status.code(), Some(1), "{stderr}");
     assert!(stderr.contains("exited with code 3"), "{stderr}");
 }
+
+// Scenario 3 of User Story 3 and FR-040 of spec 010: it is reported as killed however far the output has got.
+#[cfg(unix)]
+#[rstest::rstest]
+#[case::after_reading_everything("cat >/dev/null; kill -9 $$", 1, &[1])]
+// The code depends on what is noticed first: the end of the pager or the failed write.
+#[case::while_hl_is_writing("head -c 1 >/dev/null; kill -9 $$", 100_000, &[1, 141])]
+fn test_cli_reports_killed_pager(#[case] script: &str, #[case] records: usize, #[case] exit_codes: &[i32]) {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("app.log");
+    std::fs::write(&input, "{\"msg\":\"some record\"}\n".repeat(records)).unwrap();
+    let output = Hl::command()
+        .arg("--paging=always")
+        .arg(input)
+        .env("HL_PAGER", shellwords::join(&["sh", "-c", script]))
+        .output()
+        .unwrap();
+    let exit_code = output.status.code().unwrap();
+    assert!(exit_codes.contains(&exit_code), "{exit_code}");
+    assert_eq!(String::from_utf8_lossy(&output.stderr), "hl: pager killed\n");
+    // The formatting is reset only on a terminal.
+    assert!(output.stdout.is_empty(), "{:?}", output.stdout);
+}
+
+// FR-038b of spec 010: a pager that ends because its own output was closed is not reported.
+#[cfg(unix)]
+#[test]
+fn test_cli_does_not_report_pager_ended_by_sigpipe() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("app.log");
+    std::fs::write(&input, "{\"msg\":\"some record\"}\n".repeat(100_000)).unwrap();
+    let output = Hl::command()
+        .arg("--paging=always")
+        .arg(input)
+        .env(
+            "HL_PAGER",
+            shellwords::join(&["sh", "-c", "head -c 1 >/dev/null; kill -PIPE $$"]),
+        )
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+}
+
+// FR-040a and FR-040b of spec 010.
+#[cfg(unix)]
+#[test]
+fn test_cli_restores_terminal_after_killed_pager() {
+    use crate::support::pty::Pty;
+
+    let pty = Pty::open();
+    assert!(pty.echo());
+    // If the pager cannot turn the echo off, it ends without being killed, so the test fails.
+    let script = "stty -echo <&1 || exit 1; cat >/dev/null; printf '\\033[31mred'; kill -9 $$";
+    let output = Hl::command()
+        .arg("--paging=always")
+        .arg(repo_file("sample/prometheus.log"))
+        .env("HL_PAGER", shellwords::join(&["sh", "-c", script]))
+        .stdin(pty.terminal())
+        .stdout(pty.terminal())
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stderr), "hl: pager killed\n");
+    assert!(pty.echo());
+    assert_eq!(pty.output(), "\x1b[31mred\x1b[0m");
+}

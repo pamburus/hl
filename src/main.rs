@@ -1,16 +1,20 @@
 // std imports
 use std::{
     default::Default,
-    io::{IsTerminal, Write, stdin, stdout},
+    io::{IsTerminal, Write, stderr, stdin, stdout},
     path::PathBuf,
     process,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
 // third-party imports
 use chrono::Utc;
 use clap::{CommandFactory, Parser};
+use crossbeam_channel::{Receiver, bounded};
 use enumset::enum_set;
 use enumset_ext::EnumSetExt;
 use env_logger::{self as logger};
@@ -25,7 +29,7 @@ use hl::{
     help,
     input::InputReference,
     output::{OutputDelimiter, OutputStream},
-    pager::{PagerRole, PagerSelector, PagerWatcher},
+    pager::{Error as PagerError, PagerRole, PagerSelector, PagerWatcher},
     query::Query,
     settings::{AsciiModeOpt, InputInfo, Settings},
     signal::SignalHandler,
@@ -316,6 +320,7 @@ fn run() -> Result<()> {
         .collect::<Result<Vec<_>>>()?;
 
     let mut _pager_watcher = None;
+    let mut pager_exit = None;
     let mut pager_delimiter = None;
     let (output, using_pager): (OutputStream, bool) = match opt.output {
         Some(output) => (Box::new(std::fs::File::create(PathBuf::from(&output))?), false),
@@ -324,12 +329,29 @@ fn run() -> Result<()> {
                 pager_delimiter = delimiter;
                 _pager_watcher = pager.detach_process().map(|p| {
                     log::debug!("monitoring pager process");
-                    AsyncDrop::new(PagerWatcher::new(p, |result| match result {
-                        Ok(()) => process::exit(0),
-                        Err(err) => {
-                            let err: Error = err.into();
-                            err.log(&AppInfo);
-                            process::exit(1);
+                    let write_failed = Arc::new(AtomicBool::new(false));
+                    let (reported_tx, reported) = bounded(1);
+                    pager_exit = Some(PagerExit {
+                        write_failed: write_failed.clone(),
+                        reported,
+                    });
+                    AsyncDrop::new(PagerWatcher::new(p, move |result| {
+                        if let Err(err @ PagerError::PagerKilled) = &result {
+                            report_killed_pager(err);
+                        }
+                        if write_failed.load(Ordering::SeqCst) {
+                            // The failed write ends the process with its own exit code.
+                            reported_tx.send(()).ok();
+                            return;
+                        }
+                        match result {
+                            Ok(()) => process::exit(0),
+                            Err(PagerError::PagerKilled) => process::exit(1),
+                            Err(err) => {
+                                let err: Error = err.into();
+                                err.log(&AppInfo);
+                                process::exit(1);
+                            }
                         }
                     }))
                 });
@@ -339,7 +361,7 @@ fn run() -> Result<()> {
         },
     };
 
-    let mut output: OutputStream = Box::new(ExitOnWriteError::new(output, using_pager));
+    let mut output: OutputStream = Box::new(ExitOnWriteError::new(output, using_pager, pager_exit));
 
     // Create app.
     let app = hl::App::new(hl::Options {
@@ -434,22 +456,63 @@ impl AppInfoProvider for AppInfo {
 
 // ---
 
+/// Coordinates a failed write to the pager with the watcher that waits for the pager to exit.
+struct PagerExit {
+    /// Tells the watcher that a write failed, so that it leaves ending the process to the writer.
+    write_failed: Arc<AtomicBool>,
+    /// Receives a message once the watcher has reported how the pager ended.
+    reported: Receiver<()>,
+}
+
+impl PagerExit {
+    /// How long to wait for a pager that closed its input but may still be running.
+    const TIMEOUT: Duration = Duration::from_secs(1);
+
+    /// Lets the watcher report a killed pager before the process ends because of a failed write.
+    ///
+    /// The write fails as soon as the pager is gone, so without this the process would usually end before the report.
+    fn wait_after_failed_write(&self) {
+        self.write_failed.store(true, Ordering::SeqCst);
+        self.reported.recv_timeout(Self::TIMEOUT).ok();
+    }
+}
+
+/// Resets the formatting that a killed pager may have left on the terminal, and reports that it was killed.
+fn report_killed_pager(err: &PagerError) {
+    let mut stdout = stdout();
+    if stdout.is_terminal() {
+        stdout.write_all(b"\x1b[0m").and_then(|()| stdout.flush()).ok();
+    }
+    // The exit code must not depend on whether the message can be written.
+    writeln!(stderr(), "hl: {err}").ok();
+}
+
+// ---
+
 struct ExitOnWriteError<W> {
     inner: W,
     using_pager: bool,
+    pager_exit: Option<PagerExit>,
 }
 
 impl<W> ExitOnWriteError<W> {
-    fn new(inner: W, using_pager: bool) -> Self {
-        Self { inner, using_pager }
+    fn new(inner: W, using_pager: bool, pager_exit: Option<PagerExit>) -> Self {
+        Self {
+            inner,
+            using_pager,
+            pager_exit,
+        }
     }
 
-    fn inspect<R>(res: std::io::Result<R>, using_pager: bool) -> std::io::Result<R> {
+    fn inspect<R>(&self, res: std::io::Result<R>) -> std::io::Result<R> {
         res.inspect_err(|err| {
             log::debug!("write error: {}", err);
+            if let Some(pager_exit) = &self.pager_exit {
+                pager_exit.wait_after_failed_write();
+            }
             // Exit with 141 (128 + SIGPIPE) when writing to pager fails
             // This matches git and other tools' behavior
-            let exit_code = if using_pager { 141 } else { 0 };
+            let exit_code = if self.using_pager { 141 } else { 0 };
             process::exit(exit_code);
         })
     }
@@ -457,10 +520,12 @@ impl<W> ExitOnWriteError<W> {
 
 impl<W: Write> Write for ExitOnWriteError<W> {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        Self::inspect(self.inner.write(buf), self.using_pager)
+        let res = self.inner.write(buf);
+        self.inspect(res)
     }
 
     fn flush(&mut self) -> std::io::Result<()> {
-        Self::inspect(self.inner.flush(), self.using_pager)
+        let res = self.inner.flush();
+        self.inspect(res)
     }
 }
