@@ -29,6 +29,10 @@ BOT_EMAIL = "bot@example.org"
 PERSON_EMAIL = "person@example.org"
 PERFORMANCE_REPORT = "<!-- perf-gate -->\nFixture report\n"
 BOT_PERFORMANCE_COMMENT = {"id": 12, "user": {"login": "github-actions[bot]"}, "body": PERFORMANCE_REPORT}
+REPORT_ARTIFACT = 7
+ACCEPTED = "Perf-Regression-Accepted"
+REPORT_ATTEMPT = "2"
+REPORT_STARTED = "2026-01-01T10:00:00Z"
 
 
 def require(condition: bool, message: str) -> None:  # noqa: FBT001 - the condition is the assertion under test
@@ -174,9 +178,8 @@ def check_release_ci_dispatch() -> None:
     event_filter = " ".join(events_to_evaluate.split())
     require(
         gate["env"]["EVALUATE"] == "${{ github.event_name == 'push' || " + event_filter + " }}"
-        and next(step for step in gate["steps"] if step.get("id") == "verdict")["if"]
-        == "env.EVALUATE == 'false' && github.run_attempt == 1",
-        "eligible events and explicit reruns must evaluate, while unrelated events can reuse a verdict",
+        and next(step for step in gate["steps"] if step.get("id") == "verdict")["if"] == "env.EVALUATE == 'false'",
+        "eligible events and their reruns must evaluate, while unrelated events and their reruns reuse a verdict",
     )
     require(
         "concurrency" not in performance
@@ -292,60 +295,103 @@ def workflow_step(workflow: str, job: str, selector: str, value: str) -> str:
 
 
 def check_performance_verdict_reuse() -> None:
-    """Run the metadata update step with past passing, failing, and unavailable verdicts."""
+    """Run the metadata update step with past passing, failing, unfinished, and unavailable verdicts."""
     reuse = workflow_step("ci-perf-gate", "perf-gate", "id", "verdict")
+    # Run 300 is listed with PREVIOUS_STATUS and reports LATER_STATUS when polled. Its gate job reports
+    # PREVIOUS_JOB_STATUS on the first read and has completed on later reads.
     stub = """
+function sleep { echo slept >> "$POLLS"; }
 function gh {
+    if [[ "$1" == pr ]]; then
+      printf '%s\\n' "$LIVE_LABEL"
+      return
+    fi
     case "$2" in
       */workflows/*)
         printf '{"workflow_runs":[{"id":400,"run_number":4,"status":"in_progress"},%s,%s,%s]}\\n' \
           '{"id":300,"run_number":3,"status":"'"$PREVIOUS_STATUS"'"}' \
           '{"id":200,"run_number":2,"status":"completed"}' \
           '{"id":100,"run_number":1,"status":"completed"}' ;;
+      */runs/300)
+        printf '{"status":"%s"}\\n' "$LATER_STATUS" ;;
       */runs/300/jobs)
-        printf '{"jobs":[{"name":"Performance / Gate","conclusion":"%s","steps":[%s]}]}\\n' \
-          "$PREVIOUS_VERDICT" "$PREVIOUS_STEP" ;;
+        job_status=completed
+        if [[ ! -e "$POLLS.jobs" ]]; then
+          job_status=$PREVIOUS_JOB_STATUS
+          touch "$POLLS.jobs"
+        fi
+        printf '{"jobs":[{"name":"Performance / Gate","status":"%s","conclusion":"%s","steps":[%s]}]}\\n' \
+          "$job_status" "$PREVIOUS_VERDICT" "$PREVIOUS_STEP" ;;
       */runs/200/jobs)
-        printf '{"jobs":[{"name":"Performance / Gate","conclusion":"%s","steps":[%s]}]}\\n' \
+        printf '{"jobs":[{"name":"Performance / Gate","status":"completed","conclusion":"%s","steps":[%s]}]}\\n' \
           "$VERDICT" '{"name":"test verdict","conclusion":"success"}' ;;
       */runs/100/jobs)
-        printf '{"jobs":[{"name":"Performance / Gate","conclusion":"success","steps":[%s]}]}\\n' \
+        printf '{"jobs":[{"name":"Performance / Gate","status":"completed","conclusion":"success","steps":[%s]}]}\\n' \
           '{"name":"different verdict","conclusion":"success"}' ;;
       *) return 2 ;;
     esac | jq -r "$4"
 }
 """
+    copied = {"name": "test verdict", "conclusion": "skipped"}
+    wrong_scope = {"name": "different verdict", "conclusion": "success"}
+    measured = {"name": "test verdict", "conclusion": "success"}
+    # The listed status of run 300, its status when polled, the status of its gate job when first read, its verdict,
+    # its marker step, the verdict of run 200, the time to wait, the live acceptance label, the exit status, the
+    # output, and the number of polls.
+    cases: tuple[tuple[str, str, str, str, dict[str, str], str, str, str, int, str, int], ...] = (
+        ("completed", "completed", "completed", "failure", copied, "success", "2400", "", 0, "reuse=true\n", 0),
+        ("completed", "completed", "completed", "success", wrong_scope, "failure", "2400", "", 1, "reuse=true\n", 0),
+        ("completed", "completed", "completed", "failure", copied, "cancelled", "2400", "", 0, "", 0),
+        # An earlier evaluation that is still running supplies the verdict once it finishes.
+        ("queued", "completed", "completed", "failure", measured, "success", "2400", "", 1, "reuse=true\n", 1),
+        # So does one that was re-run after it had been listed as finished.
+        ("completed", "completed", "in_progress", "success", measured, "failure", "2400", "", 0, "reuse=true\n", 1),
+        # The verdict of an earlier run that does not finish in time is not considered, but older verdicts are.
+        ("queued", "queued", "completed", "failure", measured, "success", "0", "", 0, "reuse=true\n", 0),
+        ("queued", "queued", "completed", "failure", measured, "cancelled", "0", "", 0, "", 0),
+        # A re-run after the acceptance label was added evaluates, although its event predates the label.
+        ("completed", "completed", "completed", "failure", measured, "failure", "2400", ACCEPTED, 0, "", 0),
+    )
     with tempfile.TemporaryDirectory() as directory:
         output = Path(directory) / "output"
-        copied = {"name": "test verdict", "conclusion": "skipped"}
-        wrong_scope = {"name": "different verdict", "conclusion": "success"}
-        for previous_status, previous_verdict, previous_step, verdict, expected_status, expected_output in (
-            ("completed", "failure", copied, "success", 0, "reuse=true\n"),
-            ("completed", "success", wrong_scope, "failure", 1, "reuse=true\n"),
-            ("completed", "failure", copied, "cancelled", 0, ""),
-            ("queued", "failure", copied, "success", 0, ""),
-        ):
+        polls = Path(directory) / "polls"
+        for case in cases:
+            (status, later, job, previous, step, verdict, wait, label, expected_status, expected_output, polled) = case
             output.write_text("", encoding="utf-8")
+            polls.write_text("", encoding="utf-8")
+            polls.with_suffix(".jobs").unlink(missing_ok=True)
             result = subprocess.run(
                 ["bash", "-euo", "pipefail", "-c", stub + reuse],
                 env=isolated_env()
                 | {
                     "GITHUB_OUTPUT": str(output),
                     "GITHUB_REPOSITORY": "owner/test",
+                    "ACCEPTED": "false",
                     "GITHUB_RUN_NUMBER": "4",
-                    "PREVIOUS_STATUS": previous_status,
-                    "PREVIOUS_STEP": json.dumps(previous_step),
-                    "PREVIOUS_VERDICT": previous_verdict,
+                    "LATER_STATUS": later,
+                    "LIVE_LABEL": label,
+                    "PR": "1",
+                    "POLLS": str(polls),
+                    "PREVIOUS_JOB_STATUS": job,
+                    "PREVIOUS_STATUS": status,
+                    "PREVIOUS_STEP": json.dumps(step),
+                    "PREVIOUS_VERDICT": previous,
                     "PR_HEAD": "head",
                     "VERDICT": verdict,
                     "VERDICT_KEY": "test verdict",
+                    "WAIT_SECONDS": wait,
                 },
                 capture_output=True,
                 check=False,
             )
+            actual = (
+                result.returncode,
+                output.read_text(encoding="utf-8"),
+                len(polls.read_text(encoding="utf-8").splitlines()),
+            )
             require(
-                (result.returncode, output.read_text(encoding="utf-8")) == (expected_status, expected_output),
-                f"unexpected disposition when the previous performance verdict is {verdict!r}",
+                actual == (expected_status, expected_output, polled),
+                f"unexpected disposition {actual} for {case}",
             )
 
 
@@ -366,6 +412,7 @@ class Repo:
             GITHUB_EVENT_PATH=str(path / "event.json"),
             GITHUB_OUTPUT=str(self.output),
             GITHUB_REPOSITORY="owner/test",
+            GITHUB_SERVER_URL="https://github.com",
             REPO="owner/test",
             BRANCH=BRANCH,
             SOURCE="stable",
@@ -450,11 +497,21 @@ class Repo:
 def check_performance_reports(repo: Repo) -> None:
     """Keep a stale comparison from overwriting the PR comment."""
     discover = workflow_step("perf-gate-report", "find-report", "id", "artifact")
-    for names, output in ((["unrelated", "perf-gate-report"], "found=true\n"), (["unrelated"], "")):
-        repo.write("artifacts.json", {"artifacts": [{"id": n, "name": name} for n, name in enumerate(names, 1)]})
+    during = {"created_at": "2026-01-01T10:04:00Z", "expired": False}
+    # Only the artifact that the completed attempt uploaded is its report.
+    for artifacts, output in (
+        ([dict(during, name="unrelated"), dict(during, name="perf-gate-report")], "id=2\n"),
+        ([dict(during, name="unrelated")], "id=\n"),
+        ([dict(during, name="perf-gate-report", created_at="2026-01-01T09:59:59Z")], "id=\n"),
+        ([dict(during, name="perf-gate-report", created_at="2026-01-01T10:05:01Z")], "id=\n"),
+        ([dict(during, name="perf-gate-report", expired=True)], "id=\n"),
+        ([dict(during, name="perf-gate-report"), dict(during, name="perf-gate-report")], "id=\n"),
+    ):
+        repo.write("artifacts.json", {"artifacts": [dict(a, id=n) for n, a in enumerate(artifacts, 1)]})
         repo.output.write_text("", encoding="utf-8")
-        repo.bash(discover, RUN_ID="1")
-        require(repo.output.read_text(encoding="utf-8") == output, f"unexpected report discovery for {names}")
+        repo.bash(discover, RUN_ID="1", RUN_STARTED=REPORT_STARTED, RUN_FINISHED="2026-01-01T10:05:00Z")
+        require(repo.output.read_text(encoding="utf-8") == output, f"unexpected report discovery for {artifacts}")
+    repo.write("artifacts.json", {"artifacts": [dict(during, id=REPORT_ARTIFACT, name="perf-gate-report")]})
 
     compare = workflow_step("ci-perf-gate", "perf-gate", "id", "compare")
     stage = workflow_step("ci-perf-gate", "perf-gate", "name", "Report instruction counts")
@@ -526,7 +583,9 @@ def check_performance_reports(repo: Repo) -> None:
             RUN_CREATED="2026-01-01T00:00:00Z",
             DIR=str(artifact),
             RUNNER_TEMP=str(repo.path),
-            FOUND="true",
+            RUN_ATTEMPT=REPORT_ATTEMPT,
+            RUN_STARTED=REPORT_STARTED,
+            ARTIFACT=str(REPORT_ARTIFACT),
             EXPECTED_MODE=mode or "",
             EXISTING_COMMENT="12" if existing_mode else "",
         )
@@ -572,7 +631,9 @@ def check_performance_report_targets(repo: Repo) -> None:
             RUN_CREATED="2026-01-01T00:00:00Z",
             DIR=str(artifact),
             RUNNER_TEMP=str(repo.path),
-            FOUND=found,
+            RUN_ATTEMPT=REPORT_ATTEMPT,
+            RUN_STARTED=REPORT_STARTED,
+            ARTIFACT=found,
             EXISTING_COMMENT="12",
         )
 
@@ -581,7 +642,7 @@ def check_performance_report_targets(repo: Repo) -> None:
         (repo.path / "report-deleted").unlink(missing_ok=True)
         repo.write("live-pr.json", {"state": "open", "head": head, "base": {"sha": live_base}, "labels": []})
         repo.write("matching-prs.json", matches)
-        run_report("true", associated)
+        run_report(str(REPORT_ARTIFACT), associated)
         require(comment.exists() == publishes, f"unexpected comment update for {associated=}, {live_base=}, {matches=}")
         require(repo.exists("report-deleted") == (live_base == "retargeted"), "stale base must clear its report")
 
@@ -592,6 +653,61 @@ def check_performance_report_targets(repo: Repo) -> None:
         repo.write("matching-prs.json", matches)
         run_report("", "")
         require(repo.exists("report-deleted") == deletes, "only a unique fork PR may have its report cleared")
+
+
+def check_performance_report_order(repo: Repo) -> None:
+    """Keep the measurement of a later attempt, and leave a replaced artifact to the attempt that replaced it."""
+    post = workflow_step("perf-gate-report", "report", "name", "Post the report")
+    artifact = repo.path / "perf-gate-report"
+    artifact.mkdir(exist_ok=True)
+    for name, value in (("pr", "1"), ("base", "base"), ("mode", "enforce"), ("perf-gate.md", PERFORMANCE_REPORT)):
+        (artifact / name).write_text(f"{value}\n" if name != "perf-gate.md" else value, encoding="utf-8")
+    head = "1" * 40
+    scope = f"<!-- perf-gate -->\n<!-- perf-gate: base {head} enforce -->"
+    started = REPORT_STARTED
+    repo.write(
+        "live-pr.json",
+        {
+            "state": "open",
+            "head": {"sha": head, "repo": {"full_name": "owner/test"}, "ref": "topic"},
+            "base": {"sha": "base"},
+            "labels": [],
+        },
+    )
+    # The measurement shown, as its start, run and attempt, the artifact of the run, and whether the report replaces it.
+    for shown, artifact_id, publishes in (
+        (("2026-01-01T10:00:01Z", 1, 1), REPORT_ARTIFACT, False),
+        (("2026-01-01T09:59:59Z", 1, 3), REPORT_ARTIFACT, True),
+        ((started, 2, 1), REPORT_ARTIFACT, False),
+        ((started, 0, 1), REPORT_ARTIFACT, True),
+        ((started, 1, 2), REPORT_ARTIFACT, True),
+        (("2026-01-01T09:59:59Z", 1, 1), REPORT_ARTIFACT + 1, False),
+    ):
+        (repo.path / "report-posted").unlink(missing_ok=True)
+        (repo.path / "report-deleted").unlink(missing_ok=True)
+        body = f"{scope}\n<!-- perf-gate-run: {' '.join(map(str, shown))} -->\nolder report"
+        repo.write("comments.json", [[dict(BOT_PERFORMANCE_COMMENT, body=body)]])
+        repo.write("artifacts.json", {"artifacts": [{"id": artifact_id, "name": "perf-gate-report"}]})
+        repo.bash(
+            post,
+            RUN_ID="1",
+            HEAD_SHA=head,
+            HEAD_REPO="owner/test",
+            HEAD_OWNER="owner",
+            HEAD_BRANCH="topic",
+            RUN_PRS="1",
+            RUN_CREATED="2026-01-01T00:00:00Z",
+            DIR=str(artifact),
+            RUNNER_TEMP=str(repo.path),
+            RUN_ATTEMPT=REPORT_ATTEMPT,
+            RUN_STARTED=REPORT_STARTED,
+            ARTIFACT=str(REPORT_ARTIFACT),
+            EXPECTED_MODE="enforce",
+            EXISTING_COMMENT="12",
+        )
+        require(repo.exists("report-posted") == publishes, f"unexpected comment update over {shown}, {artifact_id}")
+        require(not repo.exists("report-deleted"), "a report of the current scope must not remove the comment")
+    shutil.rmtree(artifact)
 
 
 def check_performance_report_cleanup(repo: Repo) -> None:
@@ -646,7 +762,9 @@ def check_performance_report_cleanup(repo: Repo) -> None:
             HEAD_OWNER="owner",
             HEAD_BRANCH="topic",
             RUN_PRS="1",
-            FOUND="",
+            RUN_ATTEMPT=REPORT_ATTEMPT,
+            RUN_STARTED=REPORT_STARTED,
+            ARTIFACT="",
             LABEL_DURING_COMMENTS="perf-regression-accepted" if body == accepted else "",
         )
         require(repo.exists("report-deleted") == deleted, f"unexpected cleanup for {body=}, {labels=}")
@@ -656,8 +774,10 @@ def check_performance_report_cleanup(repo: Repo) -> None:
 def mock_performance_report(args: list[str]) -> None:
     """Simulate a downloaded report and verify how the reporter publishes it."""
     match args:
-        case ["api", "repos/owner/test/actions/runs/1/artifacts", "-q", query]:
-            result = subprocess.run(["jq", "-r", query, "artifacts.json"], check=True, capture_output=True, text=True)
+        case ["api", "repos/owner/test/actions/runs/1/artifacts?name=perf-gate-report&per_page=100", "-q", query]:
+            artifacts = json.loads(Path("artifacts.json").read_text(encoding="utf-8"))["artifacts"]
+            named = json.dumps({"artifacts": [a for a in artifacts if a["name"] == "perf-gate-report"]})
+            result = subprocess.run(["jq", "-r", query], input=named, check=True, capture_output=True, text=True)
             print(result.stdout, end="")
         case ["pr", "view", "1", "--json", "labels", "-q", ".labels[].name"]:
             print("\n".join(json.loads(Path("gate-labels.json").read_text(encoding="utf-8"))))
@@ -712,12 +832,21 @@ def record_performance_comment(body: str) -> None:
     report = Path(body)
     contents = report.read_text(encoding="utf-8")
     if report.name == "perf-gate-comment.md":
-        scope = contents.splitlines()[1]
+        scope, measured = contents.splitlines()[1:3]
         require(
             scope == f"<!-- perf-gate: base {'1' * 40} {os.environ['EXPECTED_MODE']} -->",
             "the published report must record its evaluated scope",
         )
-        contents = contents.replace(scope + "\n", "", 1)
+        attempt = f"{os.environ['RUN_ID']}, attempt {os.environ['RUN_ATTEMPT']}"
+        link = f"https://github.com/owner/test/actions/runs/{os.environ['RUN_ID']}/attempts/{os.environ['RUN_ATTEMPT']}"
+        require(
+            measured == f"<!-- perf-gate-run: {os.environ['RUN_STARTED']} {os.environ['RUN_ID']} "
+            f"{os.environ['RUN_ATTEMPT']} -->",
+            "the published report must record the run attempt that measured it",
+        )
+        footer = f"\nMeasured by [workflow run {attempt}]({link}).\n"
+        require(contents.endswith(footer), "the published report must link the run attempt that measured it")
+        contents = contents.replace(f"{scope}\n{measured}\n", "", 1).removesuffix(footer)
     else:
         require(report == Path("perf-gate-report").resolve() / "perf-gate.md", "use the downloaded report")
     require(contents == PERFORMANCE_REPORT, "the report comment must use the downloaded report contents")
@@ -2078,6 +2207,7 @@ def main() -> None:
         repo = Repo(Path(scratch).resolve(), "performance-report")
         check_performance_reports(repo)
         check_performance_report_targets(repo)
+        check_performance_report_order(repo)
         check_performance_report_cleanup(repo)
     print("Running forward-merge repository scenarios", flush=True)
     result = subprocess.run(
