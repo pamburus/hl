@@ -61,7 +61,14 @@ Mark a change that breaks compatibility for hl users with `!` before the colon, 
 
 See [Commit types](#commit-types) for how to choose a type.
 
-The generated release notes derive entry text from commit subjects. Make the subject stand on its own. For a user-facing change, say exactly what users can do, what now works, or what improved. Name the relevant command-line flag, configuration option, input, or output when it helps the reader recognize the change. For example, `fix(parser): accept timestamps with microsecond precision` tells readers which input now works. For an internal change, describe the concrete effect on the workflow or component.
+The generated release notes derive entry text from commit subjects. Make the subject stand on its own. For a user-facing change, say exactly what users can do, what now works, or what improved. Name the relevant command-line flag, configuration option, input, or output when it helps the reader recognize the change. For an internal change, describe the concrete effect on the workflow or component.
+
+A `fix` subject names the problem users saw, so that its entry under **Fixed** reads as a problem that is gone rather than as a new capability. A subject that only describes the corrected behavior, such as `fix(formatting): hide nested level fields of every level variant`, reads like a new feature in the release notes. Choose a verb that carries the symptom instead of repeating "fix" after the type:
+
+* `stop` or `prevent` for something hl did wrongly: `fix(follow): stop dropping log lines with identical timestamps`
+* `keep` for something hl lost or broke: `fix(input): keep large JSON entries whole after an inner brace`
+* `restore`, or the action followed by `again`, for a regression: `fix: build with Rust 1.86 again`
+* `report` or `show` for something hl left out: `fix(output): report failed writes to output files`
 
 Keep implementation details such as function names and line numbers out of the subject. A separate body paragraph can give technical context when it helps explain the change. Keep the body focused on the observable behavior or workflow effect. Leave out verification steps and statistics such as the number of commits, files, lines, or tests. Measurements that a performance change is about, such as timings and input sizes, belong in the message. Format lists and references as [Lists and references](#lists-and-references) describes.
 
