@@ -160,11 +160,18 @@ impl<T, const N: usize> Vec<T, N> {
     #[inline]
     pub fn push(&mut self, value: T) {
         if let Err(value) = self.head.push(value) {
-            if self.tail.capacity() == 0 {
-                self.tail.reserve(N);
-            }
-            self.tail.push(value);
+            self.push_tail(value);
         }
+    }
+
+    /// Spills an element into the heap part. Kept out of line so that the inline fast path of `push` stays small.
+    #[cold]
+    #[inline(never)]
+    fn push_tail(&mut self, value: T) {
+        if self.tail.capacity() == 0 {
+            self.tail.reserve(N);
+        }
+        self.tail.push(value);
     }
 
     /// Removes the last element from the vector and returns it, or `None` if it is empty.
