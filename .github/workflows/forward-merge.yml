@@ -37,7 +37,9 @@ env:
 
 jobs:
   forward-merge:
-    name: ${{ matrix.source }} → ${{ matrix.target }}
+    # A plain name, without the matrix context: GitHub appends the source and target to the jobs that run, while a job
+    # skipped by the condition below gets no matrix to evaluate an expression in its name.
+    name: Merge
     # A push of the job's own merge to the branch has nothing new for it.
     if: "!startsWith(github.ref_name, 'merge/') || github.actor != 'missionis[bot]'"
     strategy:
