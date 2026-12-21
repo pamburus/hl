@@ -351,7 +351,7 @@ previous-tag:
     @echo {{ previous-tag }}
 
 [doc('Create screenshots')]
-screenshots: (setup "screenshots") build
+screenshots: build
     @contrib/bin/screenshot.py light {{ quote(screenshot-sample) }}
     @contrib/bin/screenshot.py dark {{ quote(screenshot-sample) }}
 
