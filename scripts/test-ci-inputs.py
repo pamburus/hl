@@ -689,7 +689,7 @@ def check_performance_routing(workflow: dict[str, Any]) -> None:
         msg = "The performance gate must keep its name and preserve the verdict for unrelated release PR updates"
         raise AssertionError(msg)
     special_conditions = {
-        "verdict": "env.EVALUATE == 'false' && github.run_attempt == 1",
+        "verdict": "env.EVALUATE == 'false'",
         "Report instruction counts": (
             "!cancelled() && github.event_name == 'pull_request' && hashFiles('perf-gate.md') != ''"
         ),
