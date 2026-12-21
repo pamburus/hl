@@ -324,7 +324,7 @@ pub struct Record<'a> {
     pub logger: Option<&'a str>,
     pub caller: Caller<'a>,
     pub(crate) fields: RecordFields<'a>,
-    pub(crate) predefined: heapless::Vec<(&'a str, RawValue<'a>), MAX_PREDEFINED_FIELDS>,
+    pub(crate) predefined: heapopt::Vec<(&'a str, RawValue<'a>), MAX_PREDEFINED_FIELDS>,
 }
 
 impl<'a> Record<'a> {
@@ -351,7 +351,7 @@ impl<'a> Record<'a> {
             logger: None,
             caller: Default::default(),
             fields: RecordFields::with_capacity(capacity),
-            predefined: heapless::Vec::new(),
+            predefined: heapopt::Vec::new(),
         }
     }
 }
@@ -684,7 +684,7 @@ impl ParserSettingsBlock {
     ) -> bool {
         let done = self.apply_match(ps, key, value, to, pc);
         if is_root && done {
-            to.predefined.push((key, value)).ok();
+            to.predefined.push((key, value));
         }
         if done || !is_root {
             return done;
