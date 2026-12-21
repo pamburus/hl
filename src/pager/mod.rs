@@ -10,7 +10,7 @@ mod selection;
 #[cfg(test)]
 mod tests;
 
-use pager::PagerProcess;
+use pagepipe::PagerProcess;
 
 pub use config::{PagerConfig, PagerProfile, PagerRole, PagerRoleConfig};
 pub use selection::{

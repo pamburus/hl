@@ -17,15 +17,9 @@ workspace = true
 members = [
   ".",
   "crates/encstr",
-  "crates/enumset-ext",
-  "crates/enumset-serde",
   "crates/heapopt",
   "crates/lifecycle",
   "crates/mline",
-  "crates/pager",
-  "crates/serde-logfmt",
-  "crates/styled-help",
-  "crates/wildcard",
 ]
 
 [workspace.dependencies]
@@ -43,6 +37,7 @@ chrono-english = "0.2"
 chrono-tz = { version = "0.10", features = ["serde"] }
 ciborium = "0.2"
 clap = { version = "~4.6", features = ["derive", "env", "string", "wrap_help"] }
+clap-color-print = "0.1"
 clap_complete = { version = "~4.6" }
 clap_mangen = { git = "https://github.com/pamburus/rust-clap.git", rev = "20f0ffd737581a5ebf7479d2174f2c197f25c94d" }
 clean-path = "0.2"
@@ -64,8 +59,8 @@ dirs-sys = "0.5"
 encstr = { path = "./crates/encstr" }
 enum-map = "~2.7"
 enumset = "~1.1"
-enumset-ext = { path = "./crates/enumset-ext", features = ["clap", "serde"] }
-enumset-serde = { path = "./crates/enumset-serde" }
+enumset-ext = { version = "0.1", features = ["clap", "serde"] }
+enumset-serde = "0.1"
 env_logger = "0.11"
 flate2 = "~1.1"
 fnv = "~1.0"
@@ -93,18 +88,16 @@ notify = { version = "~8.2", features = ["macos_kqueue"] }
 num_cpus = "~1.17"
 once_cell = "~1.21"
 owo-colors = "~4.4"
-pager = { path = "./crates/pager" }
+pagepipe = "0.1"
 pest = "~2.9"
 pest_derive = "~2.9"
-proc-macro2 = "~1.0"
-quote = "~1.0"
 rand = "0.10"
 regex = "~1.13"
 rstest = "0.27"
 rust-embed = "~8.14"
 semver = "~1.0"
 serde = { version = "~1.0", features = ["derive"] }
-serde-logfmt = { path = "./crates/serde-logfmt" }
+serde-logfmt = "0.1"
 serde-value = "0.7"
 serde_plain = "~1.0"
 sha2 = "0.11"
@@ -114,8 +107,6 @@ snap = "~1.1"
 stats_alloc = "0.1"
 strsim = "0.11"
 strum = { version = "0.28", features = ["derive"] }
-styled-help = { path = "./crates/styled-help" }
-syn = { version = "~3.0", features = ["extra-traits", "full"] }
 tempfile = "3"
 terminal_size = "0.4"
 thiserror = "~2.0"
@@ -126,15 +117,15 @@ unicode-width = "0.2"
 utf8-supported = "~1.0"
 which = "~8.0"
 wild = "~2.2"
-wildcard = { path = "crates/wildcard" }
 wildmatch = "~2.7"
+wildtext = "0.1"
 winapi-util = { version = "0.1" }
 windows-sys = "0.61"
 wyhash = "0.6"
 yaml = { package = "yaml-peg", version = "~1.0" }
 
 [workspace.package]
-version = "0.36.9-alpha.2"
+version = "0.36.9-alpha.3"
 edition = "2024"
 repository = "https://github.com/pamburus/hl"
 license = "MIT"
@@ -169,6 +160,7 @@ chrono-english.workspace = true
 chrono-tz.workspace = true
 ciborium.workspace = true
 clap.workspace = true
+clap-color-print.workspace = true
 clap_complete.workspace = true
 clap_mangen.workspace = true
 closure.workspace = true
@@ -208,7 +200,7 @@ notify.workspace = true
 num_cpus.workspace = true
 once_cell.workspace = true
 owo-colors.workspace = true
-pager.workspace = true
+pagepipe.workspace = true
 pest.workspace = true
 pest_derive.workspace = true
 regex.workspace = true
@@ -222,7 +214,6 @@ shellwords.workspace = true
 snap.workspace = true
 strsim.workspace = true
 strum.workspace = true
-styled-help.workspace = true
 terminal_size.workspace = true
 thiserror.workspace = true
 titlecase.workspace = true
@@ -232,7 +223,7 @@ unicode-width.workspace = true
 utf8-supported.workspace = true
 which.workspace = true
 wild.workspace = true
-wildcard.workspace = true
+wildtext.workspace = true
 wyhash.workspace = true
 yaml.workspace = true
 

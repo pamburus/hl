@@ -9,7 +9,7 @@ use std::{
 use closure::closure;
 use pest::{Parser, iterators::Pair};
 use pest_derive::Parser;
-use wildcard::Pattern;
+use wildtext::Pattern;
 
 // local imports
 use crate::{

@@ -1,5 +1,5 @@
 use std::{collections::HashMap, hash::Hash};
-use wildcard::Pattern;
+use wildtext::Pattern;
 
 // ---
 

@@ -63,7 +63,6 @@ def ignored() -> list[str]:
         r"/tests\.rs$",
         # The integration tests of every crate.
         f"^{root_regex}/(.*/)?tests/",
-        "/crates/styled-help/src/",
     ]
     # The paths of the coverage data use backslashes on Windows, so each `/` matches either path separator.
     return [pattern.replace("/", "[/\\]") for pattern in patterns]
