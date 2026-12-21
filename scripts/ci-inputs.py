@@ -83,7 +83,14 @@ CHECK_TESTS = {
         "build/ci/merge-master-automation.sh",
         "build/ci/verified-forward-merge.sh",
     ),
-    "setup-test": ("scripts/test-setup-run.py", "scripts/lib/*", "contrib/bin/setup.py", "justfile", "Makefile"),
+    "setup-test": (
+        "scripts/test-setup-run.py",
+        "scripts/lib/*",
+        "contrib/bin/setup.py",
+        "contrib/bin/screenshot.py",
+        "justfile",
+        "Makefile",
+    ),
     "versions-test": ("scripts/check-tool-versions.py", "scripts/lib/versions.py"),
 }
 INPUTS = {

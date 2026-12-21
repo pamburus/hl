@@ -50,8 +50,7 @@ def cli_help(color: str, columns: int) -> bytes:
 
 def render_assets() -> dict[Path, bytes]:
     """Render both previews from the same ANSI help and capture a plain-text copy."""
-    # termframe also loads configuration when the setup helper probes its version.
-    env = git_env() | {"TERMFRAME_CONFIG": "-"}
+    env = git_env()
     subprocess.run([sys.executable, "contrib/bin/setup.py", "screenshots"], cwd=ROOT, env=env, check=True)
     plain = cli_help("never", 100)
     colored = cli_help("always", PREVIEW_COLUMNS)
