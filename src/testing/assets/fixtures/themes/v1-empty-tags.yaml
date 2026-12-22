@@ -1,0 +1,8 @@
+# Test file for FR-022b: Empty tags array is allowed
+version: "1.0"
+
+tags: []
+
+elements:
+  message:
+    foreground: "#FFFFFF"
