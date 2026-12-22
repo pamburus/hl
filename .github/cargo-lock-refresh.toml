@@ -1,0 +1,10 @@
+# Policy of scripts/cargo-lock-refresh.py, which refreshes Cargo.lock on a schedule.
+
+# Releases published fewer days ago stay out of the lockfile, and locked versions this young stay as they are.
+minimum-age-days = 7
+
+# Releases of these publishers skip the cooldown. The crates.io users match `published_by` of the release.
+# The GitHub owners match the owner of the repository that published the release through trusted publishing.
+[trusted-publishers]
+crates-io-users = ["pamburus"]
+github-owners = ["misty-forge", "pamburus"]

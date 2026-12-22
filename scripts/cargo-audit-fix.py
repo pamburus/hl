@@ -15,12 +15,12 @@ import tomllib
 from collections import Counter
 from pathlib import Path
 from urllib.error import URLError
-from urllib.request import urlopen
 
+from lib.cargo import CRATES_IO, index_entries
 from semver import Version
 
 LOCKFILE = Path("Cargo.lock")
-CRATES_IO = "registry+https://github.com/rust-lang/crates.io-index"
+USER_AGENT = "hl-cargo-audit-fix (https://github.com/pamburus/hl)"
 
 
 def audit(*, fetch: bool = False) -> set[tuple[str, str, str]]:
@@ -51,10 +51,7 @@ def patch_versions(name: str, current: str, msrv: str) -> list[str]:
     version = Version.parse(current)
     if version.prerelease or not re.fullmatch(r"[a-zA-Z0-9_-]+", name):
         return []
-    name = name.lower()
-    path = {1: "1", 2: "2", 3: f"3/{name[0]}"}.get(len(name), f"{name[:2]}/{name[2:4]}")
-    with urlopen(f"https://index.crates.io/{path}/{name}", timeout=30) as response:
-        releases = [json.loads(entry) for entry in response]
+    releases = index_entries(name, USER_AGENT)
     candidates = []
     for release in releases:
         candidate = Version.parse(release["vers"])
