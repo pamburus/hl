@@ -1051,6 +1051,7 @@ def conflict_pr(branch: str, number: int, *, state: str) -> dict[str, object]:
         "head": {"sha": head, "ref": branch, "repo": {"full_name": "owner/test"}},
         "auto_merge": None if os.environ.get("DRAFT_DISARMED") else {},
         "state": state,
+        "created_at": "2026-01-02T00:00:00Z",
         "merged_at": None,
         "closed_at": None if state == "open" else "2026-01-15T00:00:00Z",
         "body": (cwd / "draft.md").read_text(encoding="utf-8"),
@@ -1414,6 +1415,7 @@ def check_conflict_publication(repo: Repo) -> None:
     repo.commit("fixture workflow tools")
     repo.env.update(
         CONFLICT_BRANCH_PREFIX=CONFLICT_PREFIX,
+        MANUAL_BRANCH_PREFIX="merge/manual-stable-into-develop/",
         GITHUB_RUN_ATTEMPT="1",
         GITHUB_SERVER_URL="https://example.org",
         GITHUB_RUN_ID="10",
@@ -1685,6 +1687,38 @@ def check_conflict_after_reopened_draft(repo: Repo, publish: str, draft: Path) -
     require(
         "Supersedes #" not in draft.read_text(encoding="utf-8"),
         "a draft must not reference drafts closed before a later merge of a lower-numbered draft",
+    )
+    check_conflict_after_manual_merge(repo, publish, draft)
+
+
+def check_conflict_after_manual_merge(repo: Repo, publish: str, draft: Path) -> None:
+    """End the incident when a maintainer lands the resolution from a manual forward-merge branch."""
+    closed, (current,) = json.loads(repo.bash(LIST_CONFLICT_DRAFTS))
+    time = "2026-04-01T00:00:00Z"
+    # Opened after the March draft merge, so only the April manual landing retires it.
+    abandoned = {
+        **current,
+        "state": "closed",
+        "created_at": "2026-03-03T00:00:00Z",
+        "closed_at": "2026-04-02T00:00:00Z",
+    }
+    head = {**current["head"], "ref": "merge/manual-stable-into-develop/resolution"}
+    landed = {
+        **current,
+        "number": 30,
+        "user": {"login": "maintainer"},
+        "head": head,
+        "state": "closed",
+        "merged_at": time,
+        "closed_at": time,
+    }
+    repo.write("closed-drafts.json", [*closed, abandoned, landed])
+    draft.rename(repo.path / "closed-before-manual-merge-draft.md")
+    repo.bash(publish, GITHUB_RUN_ID="22")
+    require(draft.exists(), "a new incident must open a draft")
+    require(
+        "Supersedes #" not in draft.read_text(encoding="utf-8"),
+        "a draft must not reference drafts opened before a manual forward merge landed",
     )
 
 
