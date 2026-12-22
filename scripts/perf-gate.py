@@ -347,19 +347,39 @@ def change(ratio: float) -> str:
     return f"{ratio - 1:+.2%}"
 
 
-def regressions(rows: list[Row], threshold: float) -> list[str]:
-    """Return a markdown table of the changes by mode and input, for the modes with a case over the threshold."""
+def bold(text: str) -> str:
+    """Return the text in bold markdown."""
+    return f"**{text}**"
+
+
+def table(header: list[str], align: list[str], rows: list[list[str]]) -> list[str]:
+    """Return the lines of a markdown table."""
+    return [f"| {' | '.join(cells)} |" for cells in [header, align, *rows]]
+
+
+def regressions(rows: list[Row], over: set[tuple[str, str]]) -> list[str]:
+    """Return a table of the changes by mode and input, for the modes with a case over the threshold."""
     inputs = list(dict.fromkeys(name for name, *_ in rows))
     changes: dict[str, dict[str, str]] = {}
     for name, mode, _, _, ratio in rows:
-        changes.setdefault(mode, {})[name] = f"**{change(ratio)}**" if ratio > threshold else change(ratio)
-    exceeded = {mode for _, mode, _, _, ratio in rows if ratio > threshold}
-    if not exceeded:
-        return []
-    lines = [f"| mode | {' | '.join(inputs)} |", f"| --- |{' ---: |' * len(inputs)}"]
-    cells = {mode: [changes[mode].get(name, "") for name in inputs] for mode in changes if mode in exceeded}
-    lines += [f"| {mode} | {' | '.join(row)} |" for mode, row in cells.items()]
-    return lines
+        changes.setdefault(mode, {})[name] = bold(change(ratio)) if (name, mode) in over else change(ratio)
+    exceeded = {mode for _, mode in over}
+    cells = [[mode, *(changes[mode].get(name, "") for name in inputs)] for mode in changes if mode in exceeded]
+    return table(["mode", *inputs], ["---"] + ["---:"] * len(inputs), cells) if cells else []
+
+
+def counts_table(rows: list[Row], over: set[tuple[str, str]]) -> list[str]:
+    """Return a table of the counts by input and mode, with the cases over the threshold in bold and marked."""
+    # The mark has a column of its own, so that it does not shift the change, and only when there is a mark to show.
+    marked = bool(over)
+    cells = []
+    for name, mode, a, b, ratio in rows:
+        row = [name, mode, str(a), str(b), change(ratio)]
+        if marked:
+            row = [*map(bold, row), "❌"] if (name, mode) in over else [*row, ""]
+        cells.append(row)
+    header = ["input", "mode", "base", "head", "change", *(["◌"] if marked else [])]
+    return table(header, ["---", "---", "---:", "---:", "---:", *([":---:"] if marked else [])], cells)
 
 
 def report(rows: list[Row], opts: argparse.Namespace) -> bool:
@@ -367,14 +387,7 @@ def report(rows: list[Row], opts: argparse.Namespace) -> bool:
     threshold = opts.threshold
     report_only = opts.report_only
     failed = [r for r in rows if r[4] > threshold]
-    lines = [
-        "| input | mode | base | head | change | |",
-        "| --- | --- | ---: | ---: | ---: | :---: |",
-    ]
-    for name, mode, a, b, ratio in rows:
-        # The mark has a column of its own, so that it does not shift the change.
-        cell, mark = (f"**{change(ratio)}**", "❌") if ratio > threshold else (change(ratio), "")
-        lines.append(f"| {name} | {mode} | {a} | {b} | {cell} | {mark} |")
+    over = {(name, mode) for name, mode, *_ in failed}
     if failed:
         verdict = f"{len(failed)} of {len(rows)} cases exceed {change(threshold)}"
         verdict += ", reported only" if report_only else ""
@@ -389,14 +402,14 @@ def report(rows: list[Row], opts: argparse.Namespace) -> bool:
             title = f"Base {opts.base}, head {head}."
         hint = "Add the `perf-regression-accepted` label if the cost is intended." if failed and not report_only else ""
         icon = ("⚠️" if report_only else "❌") if failed else "✅"
-        exceeded = regressions(rows, threshold)
+        exceeded, details = regressions(rows, over), counts_table(rows, over)
         # Only the verdict and the modes with a case over the threshold are shown, the table is collapsed. GitHub
         # renders markdown inside the details element only after a blank line. The marker lets CI find the comment it
         # posted before, to update it.
         lines = [
             *["<!-- perf-gate -->", "## Instruction counts", "", f"{icon} **{verdict}**", "", *exceeded, ""],
             *[title, "", hint, ""],
-            *["<details>", "<summary>Counts by input and mode</summary>", "", *lines, "", "</details>"],
+            *["<details>", "<summary>Counts by input and mode</summary>", "", *details, "", "</details>"],
         ]
         Path(opts.markdown).write_text(re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip() + "\n", encoding="utf-8")
     return bool(failed) and not report_only
