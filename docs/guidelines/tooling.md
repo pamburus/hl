@@ -18,7 +18,7 @@ Group related library modules into packages by responsibility. Keep module names
 
 ## Machine-Readable Interfaces
 
-Scripts, recipes and workflows MUST NOT parse output that a tool writes for people, such as help text, messages, progress lines and formatted reports. They MUST get information through an interface the tool provides for programs, such as JSON output, a documented terse or porcelain format, exit codes or a library API. When a tool offers no such interface for some information, a script MUST NOT depend on that information. It takes it from its own options or configuration instead.
+Scripts, recipes and workflows MUST NOT parse output that a tool writes for people, such as help text, messages, progress lines and formatted reports. They MUST get information through an interface the tool provides for programs, such as JSON output, a documented terse or porcelain format, exit codes or a library API. When a tool offers no such interface for some information, they MUST NOT depend on that information. They take it from their own options or configuration instead.
 
 ## Tools in CI and Locally
 
