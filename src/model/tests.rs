@@ -684,7 +684,10 @@ fn test_nested_predefined_fields(#[case] input: &[u8], #[case] expected: Option<
     let record = RawRecord::parser().parse(input).next().unwrap().unwrap();
     let record = parser.parse(&record.record);
     assert_eq!(record.message.map(|x| x.raw_str()), expected);
-    assert_eq!(record.fields().map(|(key, _)| *key).collect::<Vec<_>>(), ["some"]);
+    assert_eq!(
+        record.fields_for_search().map(|(key, _)| *key).collect::<Vec<_>>(),
+        ["some"]
+    );
 }
 
 #[test]
@@ -865,15 +868,11 @@ fn test_logfmt_filter_include_absent(#[case] filter: &str, #[case] input: &str, 
 #[case::other_value(".msg=long", false)]
 #[case::negated(".msg!=short", false)]
 #[case::earlier_field(".message=long", true)]
-fn test_filter_many_predefined_fields(#[case] filter: &str, #[case] expected: bool) {
+fn test_filter_selected_and_displaced_fields(#[case] filter: &str, #[case] expected: bool) {
     let record = parse("ts=1 time=2 timestamp=3 logger=app level=info message=long file=main.rs line=7 msg=short");
-    assert_eq!(record.fields().count(), 0, "every field is predefined");
+    assert_eq!(record.fields().count(), 3);
     assert_eq!(record.message, Some(RawValue::String(EncodedString::raw("short"))));
-    assert_eq!(record.predefined.len(), 9);
-    assert_eq!(
-        record.predefined.last(),
-        Some(&("msg", RawValue::String(EncodedString::raw("short"))))
-    );
+    assert_eq!(record.fields_for_search().count(), 9);
 
     let filter = FieldFilter::parse(filter).unwrap();
     assert_eq!(filter.apply(&record), expected);
@@ -1081,5 +1080,97 @@ fn json_raw_fields_preserve_reserved_marker_validation() {
     assert_eq!(
         record.fields().next().unwrap().1.raw_str(),
         r#"{"ordinary":"$serde_json::private::RawValue"}"#
+    );
+}
+
+#[rstest]
+#[case::lower_priority_first(b"@timestamp=1704067200 timestamp=1704153600", &[], "timestamp", &["@timestamp"])]
+#[case::higher_priority_first(b"timestamp=1704153600 @timestamp=1704067200", &[], "timestamp", &["@timestamp"])]
+#[case::empty_candidate(b"@timestamp=1704067200 timestamp=1704153600 ts=", &[], "timestamp", &["@timestamp", "ts"])]
+#[case::empty_then_valid_at_same_priority(
+    b"ts= ts=1704153600 @timestamp=1704067200",
+    &[],
+    "ts",
+    &["ts", "@timestamp"]
+)]
+#[case::ignored_alias(b"@timestamp=1704067200 timestamp=1704153600", &["@timestamp"], "timestamp", &[])]
+#[case::ignored_alias_before_later_root(
+    b"@timestamp=1704067200 message=old request=42 timestamp=1704153600 msg=new",
+    &["@timestamp"],
+    "timestamp",
+    &["message", "request"]
+)]
+#[case::nested_winner(br#"{"@timestamp":1704067200,"message":"old","event":{"time":1704153600},"msg":"new"}"#, &[], "event.time", &["@timestamp", "message", "event"])]
+#[case::nested_alias_displaced(br#"{"event":{"time":1704067200},"ts":1704153600,"@timestamp":1704067200}"#, &[], "ts", &["event", "@timestamp"])]
+fn test_multiple_timestamp_matches_preserve_unused_alias(
+    #[case] input: &[u8],
+    #[case] ignore: &[&str],
+    #[case] winner: &str,
+    #[case] custom_keys: &[&str],
+) {
+    let predefined = PredefinedFields {
+        time: Field::new(
+            ["ts", "event.time", "timestamp", "@timestamp"]
+                .map(str::to_owned)
+                .into(),
+        )
+        .into(),
+        ..Default::default()
+    };
+    let patterns: Vec<_> = ignore.iter().map(|pattern| (*pattern).to_owned()).collect();
+    let parser = Parser::new(ParserSettings::new(&predefined, &patterns, None));
+    let raw = RawRecord::parser().parse(input).next().unwrap().unwrap();
+    let record = parser.parse(&raw.record);
+    assert_eq!(record.ts.as_ref().map(|ts| ts.raw()), Some("1704153600"));
+    assert_eq!(
+        record
+            .fields()
+            .find(|(key, _)| *key == "@timestamp")
+            .map(|(_, value)| value.raw_str()),
+        ignore.is_empty().then_some("1704067200"),
+    );
+    assert_eq!(record.fields().map(|(key, _)| *key).collect::<Vec<_>>(), custom_keys);
+    assert!(
+        FieldFilter::parse(&format!(".{winner}=1704153600"))
+            .unwrap()
+            .apply(&record)
+    );
+}
+
+#[rstest]
+#[case::recognized_alias_first(
+    b"severity=info request=42 level=unknown",
+    [("severity", "info"), ("request", "42"), ("level", "unknown")]
+)]
+#[case::fallback_first(
+    b"level=unknown severity=info request=42",
+    [("level", "unknown"), ("severity", "info"), ("request", "42")]
+)]
+fn test_level_fallback_preserves_displaced_alias(#[case] input: &[u8], #[case] expected: [(&str, &str); 3]) {
+    let mut predefined = PredefinedFields::default();
+    predefined.level.variants[0].names.push("severity".into());
+    predefined.level.variants[0].level = Some(Level::Warning.into());
+    let parser = Parser::new(ParserSettings::new(&predefined, [], None));
+    let raw = RawRecord::parser().parse(input).next().unwrap().unwrap();
+    let record = parser.parse(&raw.record);
+    assert_eq!(record.level, Some(Level::Warning));
+    let fields: Vec<_> = record.fields().map(|(key, value)| (*key, value.raw_str())).collect();
+    assert_eq!(fields, expected);
+}
+
+#[rstest]
+#[case::lower_priority_first("@timestamp=1704067200 request=42 timestamp=1704153600")]
+#[case::higher_priority_first("timestamp=1704153600 @timestamp=1704067200 request=42")]
+fn test_displaced_alias_keeps_custom_field_order(#[case] input: &str) {
+    let predefined = PredefinedFields {
+        time: Field::new(vec!["timestamp".into(), "@timestamp".into()]).into(),
+        ..Default::default()
+    };
+    let parser = Parser::new(ParserSettings::new(&predefined, [], None));
+    let raw = RawRecord::parser().parse(input.as_bytes()).next().unwrap().unwrap();
+    let record = parser.parse(&raw.record);
+    assert_eq!(
+        record.fields().map(|(key, _)| *key).collect::<Vec<_>>(),
+        ["@timestamp", "request"]
     );
 }
