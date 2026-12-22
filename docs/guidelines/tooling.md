@@ -16,6 +16,10 @@ Importable Python library modules and packages MUST use short, lowercase names m
 
 Group related library modules into packages by responsibility. Keep module names short within their package, as in `scripts/lib/merge/pin.py`, so related helpers can be added alongside them.
 
+## Machine-Readable Interfaces
+
+Scripts, recipes and workflows MUST NOT parse output that a tool writes for people, such as help text, messages, progress lines and formatted reports. They MUST get information through an interface the tool provides for programs, such as JSON output, a documented terse or porcelain format, exit codes or a library API. When a tool offers no such interface for some information, a script MUST NOT depend on that information. It takes it from its own options or configuration instead.
+
 ## Tools in CI and Locally
 
 These rules apply to the tools that check or format the files of the repository, such as the linters, to git-cliff, which renders the release notes, and to every other tool that both a just recipe and a CI workflow install, such as cargo-edit, rustfilt and cargo-audit. The Rust toolchain and its components, such as Clippy and rustfmt, come from `rust-toolchain.toml`, or from the latest nightly toolchain for rustfmt, both locally and in CI, and the Nix tools come from `flake.lock`.
