@@ -378,7 +378,7 @@ def counts_table(rows: list[Row], over: set[tuple[str, str]]) -> list[str]:
         if marked:
             row = [*map(bold, row), "❌"] if (name, mode) in over else [*row, ""]
         cells.append(row)
-    header = ["input", "mode", "base", "head", "change", *(["◌"] if marked else [])]
+    header = ["input", "mode", "base", "head", "change", *(["⚪"] if marked else [])]
     return table(header, ["---", "---", "---:", "---:", "---:", *([":---:"] if marked else [])], cells)
 
 
