@@ -121,6 +121,28 @@ fn key_quoting_formatter() -> RecordFormatterBuilder {
 }
 
 #[test]
+fn test_explicit_predefined_filter_and_selected_nested_field_can_coexist() {
+    let predefined = settings::PredefinedFields {
+        time: settings::Field::new(vec!["meta.time".into()]).into(),
+        ..Default::default()
+    };
+    let raw = RawRecord::parser()
+        .parse(br#"{"meta":{"time":1704067200,"hidden":1,"keep":2}}"#)
+        .next()
+        .unwrap()
+        .unwrap();
+    let record = Parser::new(ParserSettings::new(&predefined, [], None)).parse(&raw.record);
+    let mut filter = ExactIncludeExcludeKeyFilter::default();
+    filter.entry("meta.hidden").exclude();
+    let rendered = formatter()
+        .with_theme(Default::default())
+        .with_predefined_field_filter(Arc::new(filter))
+        .build()
+        .format_to_string(&record);
+    assert!(rendered.ends_with("meta={ keep=2 }"), "{rendered}");
+}
+
+#[test]
 fn test_nested_objects() {
     let ka = json_raw_value(r#"{"va":{"kb":42,"kc":43}}"#);
     let rec = Record {

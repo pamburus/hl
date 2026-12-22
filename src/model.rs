@@ -319,7 +319,26 @@ pub struct Record<'a> {
     pub logger: Option<&'a str>,
     pub caller: Caller<'a>,
     pub(crate) fields: RecordFields<'a>,
-    pub(crate) predefined: heapopt::Vec<(&'a str, RawValue<'a>), MAX_PREDEFINED_FIELDS>,
+    pub(crate) predefined: heapless::Vec<PredefinedField<'a>, MAX_PREDEFINED_FIELDS>,
+    pub(crate) nested_predefined_count: u8,
+}
+
+#[derive(Debug)]
+pub(crate) struct PredefinedField<'a> {
+    kind: FieldKind,
+    source: PredefinedSource<'a>,
+}
+
+#[derive(Debug)]
+enum PredefinedSource<'a> {
+    Root {
+        raw: (&'a str, RawValue<'a>),
+        custom_index: usize,
+    },
+    Nested {
+        object: RawObject<'a>,
+        index: usize,
+    },
 }
 
 impl<'a> Record<'a> {
@@ -330,7 +349,33 @@ impl<'a> Record<'a> {
 
     #[inline]
     pub fn fields_for_search(&self) -> impl Iterator<Item = &(&'a str, RawValue<'a>)> {
-        self.fields().chain(self.predefined.iter())
+        self.fields()
+            .chain(self.predefined.iter().filter_map(|field| match &field.source {
+                PredefinedSource::Root { raw, .. } => Some(raw),
+                PredefinedSource::Nested { .. } => None,
+            }))
+    }
+
+    #[inline]
+    pub(crate) fn is_nested_predefined(&self, object: RawObject<'_>, index: usize) -> bool {
+        self.nested_predefined_count != 0
+            && self.predefined.iter().any(|field| {
+                matches!(field.source, PredefinedSource::Nested { object: source, index: position }
+                if position == index && std::ptr::eq(source.get(), object.get()))
+            })
+    }
+
+    #[inline]
+    pub(crate) fn contains_nested_predefined(&self, object: RawObject<'_>) -> bool {
+        if self.nested_predefined_count == 0 {
+            return false;
+        }
+        // A nested object borrows a slice inside each of its containing objects.
+        let range = object.get().as_bytes().as_ptr_range();
+        self.predefined.iter().any(|field| {
+            matches!(field.source, PredefinedSource::Nested { object: source, .. }
+                if range.contains(&source.get().as_ptr()))
+        })
     }
 
     #[inline]
@@ -346,7 +391,8 @@ impl<'a> Record<'a> {
             logger: None,
             caller: Default::default(),
             fields: RecordFields::with_capacity(capacity),
-            predefined: heapopt::Vec::new(),
+            predefined: heapless::Vec::new(),
+            nested_predefined_count: 0,
         }
     }
 }
@@ -656,7 +702,45 @@ impl ParserSettings {
 
     #[inline]
     fn apply<'a>(&self, key: &'a str, value: RawValue<'a>, to: &mut Record<'a>, pc: &mut PriorityController) {
-        self.blocks[0].apply_root(self, key, value, to, pc);
+        if !self.blocks[0].apply_match(self, key, value, to, pc, |record| PredefinedSource::Root {
+            raw: (key, value),
+            custom_index: record.fields.len(),
+        }) {
+            self.push_custom((key, value), to);
+        }
+    }
+
+    fn push_custom<'a>(&self, field: (&'a str, RawValue<'a>), to: &mut Record<'a>) {
+        if !self.ignore.iter().any(|pattern| pattern.matches(field.0)) {
+            to.fields.push(field);
+        }
+    }
+
+    #[cold]
+    fn release_predefined(&self, record: &mut Record<'_>, kind: FieldKind) {
+        let Some(index) = record.predefined.iter().position(|field| field.kind == kind) else {
+            return;
+        };
+        let PredefinedSource::Root {
+            raw: mut displaced,
+            custom_index,
+        } = record.predefined.remove(index).source
+        else {
+            record.nested_predefined_count -= 1;
+            return;
+        };
+        if self.ignore.iter().any(|pattern| pattern.matches(displaced.0)) {
+            return;
+        }
+        for slot in record.fields.iter_mut().skip(custom_index) {
+            std::mem::swap(slot, &mut displaced);
+        }
+        record.fields.push(displaced);
+        for field in &mut record.predefined[index..] {
+            if let PredefinedSource::Root { custom_index, .. } = &mut field.source {
+                *custom_index += 1;
+            }
+        }
     }
 
     #[inline]
@@ -702,27 +786,6 @@ impl ParserSettingsBlock {
         self.fields.insert(name.to_owned(), value);
     }
 
-    fn apply_root<'a>(
-        &self,
-        ps: &ParserSettings,
-        key: &'a str,
-        value: RawValue<'a>,
-        to: &mut Record<'a>,
-        pc: &mut PriorityController,
-    ) {
-        if self.apply_match(ps, key, value, to, pc) {
-            to.predefined.push((key, value));
-            return;
-        }
-
-        for pattern in &ps.ignore {
-            if pattern.matches(key) {
-                return;
-            }
-        }
-        to.fields.push((key, value));
-    }
-
     fn apply_nested<'a>(
         &self,
         ps: &ParserSettings,
@@ -732,12 +795,16 @@ impl ParserSettingsBlock {
     ) {
         let mut object = Object::default();
         if source.parse_into(&mut object).is_ok() {
-            for (key, value) in object.fields.iter() {
-                self.apply_match(ps, key, *value, to, pc);
+            for (index, (key, value)) in object.fields.iter().enumerate() {
+                self.apply_match(ps, key, *value, to, pc, |_| PredefinedSource::Nested {
+                    object: source,
+                    index,
+                });
             }
         }
     }
 
+    #[inline]
     fn apply_match<'a>(
         &self,
         ps: &ParserSettings,
@@ -745,6 +812,7 @@ impl ParserSettingsBlock {
         value: RawValue<'a>,
         to: &mut Record<'a>,
         pc: &mut PriorityController,
+        source: impl FnOnce(&Record<'a>) -> PredefinedSource<'a>,
     ) -> bool {
         if !self.filter.may_contain(key) {
             return false;
@@ -754,7 +822,28 @@ impl ParserSettingsBlock {
             Some((field, priority)) => {
                 let kind = field.kind();
                 if let Some(kind) = kind {
-                    pc.prioritize(kind, *priority, |pc| field.apply_ctx(ps, value, to, pc))
+                    let previous = pc.priority(kind);
+                    if previous.is_some_and(|current| *priority > current) {
+                        return false;
+                    }
+                    let seen = previous.replace(*priority).is_some();
+                    if !field.apply(ps, value, to) {
+                        // A level fallback replaces the selected level without consuming its input.
+                        if seen && kind == FieldKind::Level {
+                            ps.release_predefined(to, kind);
+                        }
+                        return false;
+                    }
+                    if seen {
+                        ps.release_predefined(to, kind);
+                    }
+                    let source = source(to);
+                    to.nested_predefined_count += u8::from(matches!(source, PredefinedSource::Nested { .. }));
+                    // At most one selected field for each predefined kind.
+                    to.predefined
+                        .push(PredefinedField { kind, source })
+                        .expect("at most one selected source per predefined field kind");
+                    true
                 } else {
                     field.apply_ctx(ps, value, to, pc)
                 }
@@ -815,8 +904,8 @@ struct PriorityController {
 
 impl PriorityController {
     #[inline]
-    fn prioritize<F: FnOnce(&mut Self) -> bool>(&mut self, kind: FieldKind, priority: usize, update: F) -> bool {
-        let p = match kind {
+    fn priority(&mut self, kind: FieldKind) -> &mut Option<usize> {
+        match kind {
             FieldKind::Time => &mut self.time,
             FieldKind::Level => &mut self.level,
             FieldKind::Logger => &mut self.logger,
@@ -824,13 +913,6 @@ impl PriorityController {
             FieldKind::Caller => &mut self.caller,
             FieldKind::CallerFile => &mut self.caller_file,
             FieldKind::CallerLine => &mut self.caller_line,
-        };
-
-        if p.is_none() || Some(priority) <= *p {
-            *p = Some(priority);
-            update(self)
-        } else {
-            false
         }
     }
 }

@@ -376,6 +376,31 @@ fn descriptors(inputs: &[InputReference]) -> Vec<InputDescriptor> {
     inputs.iter().enumerate().map(Into::into).collect_vec()
 }
 
+fn nested_level_fields() -> FieldOptions {
+    let variant = |name: &str, level: Level, value: &str| settings::RawLevelFieldVariant {
+        names: vec![name.to_owned()],
+        values: [(level.into(), vec![value.to_owned()])].into_iter().collect(),
+        level: None,
+    };
+    FieldOptions {
+        settings: Fields {
+            predefined: settings::PredefinedFields {
+                level: settings::LevelField {
+                    variants: vec![
+                        variant("level", Level::Info, "info"),
+                        variant("log.level", Level::Warning, "warn"),
+                        variant("log.context.level", Level::Warning, "warn"),
+                    ],
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+        ..Default::default()
+    }
+}
+
 #[test]
 fn test_common_prefix_len() {
     let items = vec!["abc", "abcd", "ab", "ab"];
@@ -1110,39 +1135,373 @@ fn test_issue_176_complex_span_json() {
 }
 
 #[test]
-fn test_nested_level_field_in_second_variant() {
-    let variant = |name: &str, level: Level, value: &str| settings::RawLevelFieldVariant {
-        names: vec![name.to_owned()],
-        values: [(level.into(), vec![value.to_owned()])].into_iter().collect(),
-        level: None,
+fn test_nested_predefined_aliases_follow_selection_for_every_kind() {
+    let field = |root: &str, nested: &str| settings::Field::new(vec![root.into(), nested.into()]);
+    let mut predefined = settings::PredefinedFields {
+        time: field("timestamp", "meta.time").into(),
+        logger: field("logger", "meta.logger").into(),
+        message: field("message", "meta.message").into(),
+        caller: field("caller", "meta.caller").into(),
+        caller_file: field("file", "meta.file").into(),
+        caller_line: field("line", "meta.line").into(),
+        ..Default::default()
     };
-    let fields = || FieldOptions {
-        settings: Fields {
-            predefined: settings::PredefinedFields {
-                level: settings::LevelField {
-                    variants: vec![
-                        variant("level", Level::Info, "info"),
-                        variant("log.level", Level::Warning, "warn"),
-                    ],
+    predefined.level.variants[0].names.push("meta.level".into());
+    let app = App::new(
+        options()
+            .with_expansion(ExpansionMode::Never)
+            .with_fields(FieldOptions {
+                settings: Fields {
+                    predefined,
                     ..Default::default()
                 },
                 ..Default::default()
-            },
-            ..Default::default()
-        },
-        ..Default::default()
-    };
+            }),
+    );
+    let nested = r#""meta":{"time":1704067200,"logger":"nested","message":"inner","level":"info","caller":"source","file":"inner.rs","line":1,"keep":42}"#;
+    let root = r#""timestamp":1704153600,"logger":"root","message":"outer","level":"warning","caller":"top","file":"outer.rs","line":2"#;
+    let data = format!("{{{nested}}}\n{{{nested},{root}}}\n{{{root},{nested}}}\n");
+    let mut output = Vec::new();
+    app.run(vec![input(data)], &mut output).unwrap();
+    let rendered = std::str::from_utf8(&output).unwrap();
+    let lines: Vec<_> = rendered.lines().collect();
+    assert_eq!(lines.len(), 3, "{rendered}");
+    assert!(
+        lines[0].starts_with("2024-01-01 00:00:00.000 |INF| nested: inner meta={ keep=42 }"),
+        "{rendered}"
+    );
+    assert!(lines[0].ends_with("source inner.rs:1"), "{rendered}");
+    assert_eq!(lines[1], lines[2], "{rendered}");
+    assert!(
+        lines[1].starts_with("2024-01-02 00:00:00.000 |WRN| root: outer"),
+        "{rendered}"
+    );
+    assert!(
+        lines[1].contains(
+            "meta={ time=1704067200 logger=nested message=inner level=info caller=source file=inner.rs line=1 keep=42 }"
+        ),
+        "{rendered}"
+    );
+    assert!(lines[1].ends_with("top outer.rs:2"), "{rendered}");
+}
+
+#[test]
+fn test_nested_level_field_in_second_variant() {
     for (data, expected) in [
         (
             r#"{"message":"test","log":{"level":"warn","x":1}}"#,
             "|WRN| test log={ x=1 }\n",
         ),
         (r#"message=test log.level=warn log.x=1"#, "|WRN| test log.x=1\n"),
+        (
+            r#"{"message":"test","log.level":"warn","log.x":1}"#,
+            "|WRN| test log.x=1\n",
+        ),
+        (
+            r#"{"message":"test","log":{"level":"unmapped","x":1}}"#,
+            "test log={ level=unmapped x=1 }\n",
+        ),
+        (
+            r#"message=test log.level=unmapped log.x=1"#,
+            "test log.level=unmapped log.x=1\n",
+        ),
+        (
+            r#"{"message":"test","log":{"level":"warn","x":1},"level":"info"}"#,
+            "|INF| test log={ level=warn x=1 }\n",
+        ),
+        (
+            r#"{"message":"test","log":{"level":"warn","x":1},"level":"unmapped"}"#,
+            "test log={ level=warn x=1 } level=unmapped\n",
+        ),
+        (
+            r#"message=test log.level=warn log.x=1 level=info"#,
+            "|INF| test log.level=warn log.x=1\n",
+        ),
+        (
+            r#"message=test level=info log.level=warn log.x=1"#,
+            "|INF| test log.level=warn log.x=1\n",
+        ),
+        (
+            r#"{"message":"test","log.level":"WARN","log":{"level":"warn"}}"#,
+            "|WRN| test log.level=WARN\n",
+        ),
+        (
+            r#"{"message":"test","log":{"level":"warn"},"log.level":"WARN"}"#,
+            "|WRN| test log={ level=warn }\n",
+        ),
+        (r#"{"message":"test","log":{"level":"warn"}}"#, "|WRN| test\n"),
+        (
+            r#"{"message":"test","log":{"level":"warn"},"other":{"level":"warn"}}"#,
+            "|WRN| test other={ level=warn }\n",
+        ),
+        (
+            r#"{"message":"test","log":{"level":"WARN","level":"warn"}}"#,
+            "|WRN| test log={ level=WARN }\n",
+        ),
+        (
+            r#"{"message":"test","log":{"level":"warn","level":"unmapped","x":1}}"#,
+            "test log={ level=warn level=unmapped x=1 }\n",
+        ),
+        (
+            r#"{"message":"test","log":{"context":{"level":"warn"}}}"#,
+            "|WRN| test\n",
+        ),
     ] {
         let mut output = Vec::new();
-        let app = App::new(options().with_expansion(ExpansionMode::Never).with_fields(fields()));
+        let app = App::new(
+            options()
+                .with_expansion(ExpansionMode::Never)
+                .with_fields(nested_level_fields()),
+        );
         app.run(vec![input(format!("{data}\n"))], &mut output).unwrap();
         assert_eq!(std::str::from_utf8(&output).unwrap(), expected, "{data}");
+    }
+}
+
+#[test]
+fn test_flattened_unused_nested_level_stays_visible() {
+    let mut opts = options()
+        .with_expansion(ExpansionMode::Never)
+        .with_fields(nested_level_fields());
+    opts.flatten = true;
+    let mut output = Vec::new();
+    App::new(opts)
+        .run(
+            vec![input(
+                r#"{"message":"test","log":{"level":"warn","x":1},"level":"info"}"#,
+            )],
+            &mut output,
+        )
+        .unwrap();
+    assert_eq!(
+        std::str::from_utf8(&output).unwrap(),
+        "|INF| test log.level=warn log.x=1\n"
+    );
+}
+
+#[test]
+fn test_nested_level_preserves_ansi_between_fields() {
+    let app = App::new(
+        options()
+            .with_expansion(ExpansionMode::Never)
+            .with_fields(nested_level_fields())
+            .with_theme(theme()),
+    );
+    let render = |data| {
+        let mut output = Vec::new();
+        app.run(vec![input(data)], &mut output).unwrap();
+        output
+    };
+    let nested = render(r#"{"message":"test","x":1,"log":{"level":"warn"},"y":2}"#);
+    let dotted = render(r#"{"message":"test","x":1,"log.level":"warn","y":2}"#);
+    assert!(dotted.contains(&0x1b));
+    assert_eq!(nested, dotted);
+}
+
+#[test]
+fn test_unmapped_dotted_level_in_first_variant_stays_visible() {
+    let mut dotted_first = nested_level_fields();
+    dotted_first.settings.predefined.level.variants.swap(0, 1);
+    let app = App::new(options().with_expansion(ExpansionMode::Never).with_fields(dotted_first));
+    let mut output = Vec::new();
+    app.run(
+        vec![input(concat!(
+            r#"{"message":"test","log":{"level":"unmapped","x":1}}"#,
+            "\nmessage=test log.level=VERBOSE log.x=1\n",
+            "message=test log.level=warn log.x=1\n",
+        ))],
+        &mut output,
+    )
+    .unwrap();
+    assert_eq!(
+        std::str::from_utf8(&output).unwrap(),
+        "test log={ level=unmapped x=1 }\ntest log.level=VERBOSE log.x=1\n|WRN| test log.x=1\n"
+    );
+}
+
+#[test]
+fn test_raw_fields_preserve_nested_predefined_values() {
+    let app = App::new(
+        options()
+            .with_expansion(ExpansionMode::Never)
+            .with_fields(nested_level_fields())
+            .with_raw_fields(true),
+    );
+    let mut output = Vec::new();
+    app.run(
+        vec![input(concat!(
+            r#"{"message":"test","log":{"level":"warn","x":1}}"#,
+            "\nmessage=test log.level=warn log.x=1\n",
+        ))],
+        &mut output,
+    )
+    .unwrap();
+    assert_eq!(
+        std::str::from_utf8(&output).unwrap(),
+        concat!(r#"|WRN| test log={"level":"warn","x":1}"#, "\n|WRN| test log.x=1\n"),
+    );
+}
+
+#[test]
+fn test_extracted_nested_level_preserves_message_delimiter() {
+    let mut delimited = options()
+        .with_expansion(ExpansionMode::Never)
+        .with_fields(nested_level_fields());
+    delimited.formatting.message.format = MessageFormat::Delimited;
+    let app = App::new(delimited);
+    let mut output = Vec::new();
+    app.run(
+        vec![input(concat!(
+            r#"{"log":{"level":"warn"},"message":"test","x":1}"#,
+            "\n",
+            r#"{"message":"test","x":1,"log":{"level":"warn"},"y":2}"#,
+            "\n",
+        ))],
+        &mut output,
+    )
+    .unwrap();
+    assert_eq!(
+        std::str::from_utf8(&output).unwrap(),
+        "|WRN| test :: x=1\n|WRN| test :: x=1 y=2\n",
+    );
+}
+
+#[test]
+fn test_extracted_nested_level_has_no_empty_continuation_line() {
+    let app = App::new(
+        options()
+            .with_expansion(ExpansionMode::Always)
+            .with_fields(nested_level_fields()),
+    );
+    let mut output = Vec::new();
+    app.run(
+        vec![input(concat!(
+            r#"{"message":"test","log":{"level":"warn"}}"#,
+            "\n",
+            r#"{"message":"test","log":{"context":{"level":"warn"}}}"#,
+            "\n",
+            r#"{"message":"test","log":{"level":"warn"},"x":1}"#,
+            "\n",
+            r#"{"message":"test","log":{"level":"warn","x":1}}"#,
+            "\n",
+        ))],
+        &mut output,
+    )
+    .unwrap();
+    assert_eq!(
+        std::str::from_utf8(&output).unwrap(),
+        concat!(
+            "|WRN| test\n|WRN| test\n|WRN| test\n| ~ |   > x=1\n",
+            "|WRN| test\n| ~ |   > log:\n| ~ |     > x=1\n",
+        ),
+    );
+}
+
+#[test]
+fn test_nested_level_preserves_indicator_for_user_hidden_siblings() {
+    let mut filter = IncludeExcludeKeyFilter::new(MatchOptions::default());
+    filter.entry("log.secret").exclude();
+    let filter = Arc::new(filter);
+    for (flatten, expected) in [
+        (false, "|WRN| test\n| ~ |   > log:\n| ~ |     > ...\n"),
+        (true, "|WRN| test\n| ~ |   > ...\n"),
+    ] {
+        let mut filtered = nested_level_fields();
+        filtered.filter = filter.clone();
+        let mut expanded = options().with_expansion(ExpansionMode::Always).with_fields(filtered);
+        expanded.flatten = flatten;
+        let app = App::new(expanded);
+        let mut output = Vec::new();
+        app.run(
+            vec![input(r#"{"message":"test","log":{"level":"warn","secret":1}}"#)],
+            &mut output,
+        )
+        .unwrap();
+        assert_eq!(std::str::from_utf8(&output).unwrap(), expected);
+    }
+}
+
+#[test]
+fn test_fully_hidden_configured_object_has_no_continuation_when_alias_is_absent() {
+    let mut fields = nested_level_fields();
+    fields.settings.predefined.level.variants.swap(0, 1);
+    let mut filter = IncludeExcludeKeyFilter::new(MatchOptions::default());
+    filter.entry("log.secret").exclude();
+    fields.filter = Arc::new(filter);
+    let app = App::new(options().with_expansion(ExpansionMode::Always).with_fields(fields));
+    let render = |data| {
+        let mut output = Vec::new();
+        app.run(vec![input(data)], &mut output).unwrap();
+        output
+    };
+    assert_eq!(
+        render(r#"{"message":"test","log":{"secret":1},"x":2}"#),
+        render(r#"{"message":"test","x":2}"#),
+    );
+}
+
+#[test]
+fn test_nested_level_preserves_layout_when_empty_fields_are_hidden() {
+    let mut hiding_empty = options()
+        .with_expansion(ExpansionMode::Always)
+        .with_fields(nested_level_fields());
+    hiding_empty.hide_empty_fields = true;
+    let app = App::new(hiding_empty);
+    let mut output = Vec::new();
+    app.run(
+        vec![input(concat!(
+            r#"{"message":"test","log":{"level":"warn","x":null}}"#,
+            "\n",
+            r#"{"message":"test","log":{"level":"warn","x":null},"y":1}"#,
+            "\n",
+        ))],
+        &mut output,
+    )
+    .unwrap();
+    assert_eq!(
+        std::str::from_utf8(&output).unwrap(),
+        "|WRN| test\n|WRN| test\n| ~ |   > y=1\n",
+    );
+
+    for empty_objects in [31, 32] {
+        let hidden_fields: String = (0..empty_objects).map(|i| format!(r#""k{i}":{{"x":null}},"#)).collect();
+        let data = format!(r#"{{"caller":"src",{hidden_fields}"log":{{"level":"warn"}}}}"#);
+        let mut output = Vec::new();
+        app.run(vec![input(data)], &mut output).unwrap();
+        assert_eq!(
+            std::str::from_utf8(&output).unwrap(),
+            "|WRN| @ src\n",
+            "{empty_objects}"
+        );
+    }
+}
+
+#[test]
+fn test_dotted_predefined_level_remains_searchable() {
+    let mut ignored = nested_level_fields();
+    ignored.settings.ignore.push("log.level".to_owned());
+    for fields in [nested_level_fields(), ignored] {
+        let app = App::new(
+            options()
+                .with_expansion(ExpansionMode::Never)
+                .with_fields(fields)
+                .with_filter(
+                    Filter {
+                        fields: FieldFilterSet::new(["log.level=warn"]).unwrap(),
+                        ..Default::default()
+                    }
+                    .into(),
+                ),
+        );
+        let mut output = Vec::new();
+        app.run(
+            vec![input(
+                "message=test log.level=warn log.x=1\nmessage=other log.level=unmapped log.x=2\n",
+            )],
+            &mut output,
+        )
+        .unwrap();
+        assert_eq!(std::str::from_utf8(&output).unwrap(), "|WRN| test log.x=1\n");
     }
 }
 
