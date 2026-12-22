@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 use std::env;
 
-use pager::{Pager, StartedPager};
+use pagepipe::{Pager, StartedPager};
 use thiserror::Error;
 
 use crate::condition::ConditionContext;

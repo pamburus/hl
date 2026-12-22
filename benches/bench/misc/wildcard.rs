@@ -16,7 +16,7 @@ fn bench(c: &mut Criterion) {
     if reference() {
         bench_with::<wildmatch::WildMatch>(c, "wildmatch");
     }
-    bench_with::<wildcard::Pattern>(c, "wildcard");
+    bench_with::<wildtext::Pattern>(c, "wildcard");
 }
 
 fn bench_with<Pattern: Wildcard>(c: &mut Criterion, title: &str) {
@@ -77,7 +77,7 @@ impl Wildcard for wildmatch::WildMatch {
     }
 }
 
-impl Wildcard for wildcard::Pattern {
+impl Wildcard for wildtext::Pattern {
     #[inline(always)]
     fn new(pattern: &'static str) -> Self {
         Self::new(pattern)
