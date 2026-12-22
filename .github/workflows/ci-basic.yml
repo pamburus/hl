@@ -519,6 +519,11 @@ jobs:
         timeout-minutes: 2
         run: scripts/test-cargo-audit-fix.py
 
+      - name: Test the Cargo lockfile refresh
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' && steps.inputs.outputs.changed-lock-refresh-test != 'false' }}
+        timeout-minutes: 2
+        run: scripts/test-cargo-lock-refresh.py
+
       - name: Test CI input selection
         if: ${{ !cancelled() && steps.uv.outcome == 'success' && steps.inputs.outputs.changed-inputs-test != 'false' }}
         timeout-minutes: 2

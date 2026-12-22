@@ -146,9 +146,9 @@ class SecurityUpdateTest(TestCase):
     def test_patch_selection_with_build_metadata(self) -> None:
         """Keep the full version of a newer stable patch and skip prereleases and same-patch builds."""
         versions = ["1.2.10", "1.2.4+spec-1.1.0", "1.2.3+spec-1.2.0", "1.2.5-rc.1+build", "1.3.0"]
-        index = b"\n".join(json.dumps({"vers": version, "yanked": False}).encode() for version in versions)
+        index = [{"vers": version, "yanked": False} for version in versions]
         patch_versions = updater.__globals__["patch_versions"]
-        with patch.dict(updater.__globals__, {"urlopen": lambda *_args, **_kwargs: io.BytesIO(index)}):
+        with patch.dict(updater.__globals__, {"index_entries": lambda *_args: index}):
             expect(patch_versions("toml", "1.2.3+spec-1.1.0", "1.86.0"), ["1.2.4+spec-1.1.0", "1.2.10"])
 
     def test_keep_verified_patch_when_later_registry_request_fails(self) -> None:
