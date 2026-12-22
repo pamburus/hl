@@ -39,10 +39,7 @@
     "minimumReleaseAgePackageManagerSync": true,
     "minimumReleaseAgePackageManager": "7 days",
     "lockFileMaintenance": {
-      "enabled": true,
-      "schedule": [
-        "* * * * 5"
-      ]
+      "enabled": false
     }
   },
   "nix": {
@@ -157,32 +154,28 @@
       ]
     },
     {
-      "description": "Use only lockfile maintenance for routine Cargo updates on stable",
+      "description": "Leave stable Cargo updates to the lockfile refresh and the security workflow",
       "matchBaseBranches": [
         "stable"
       ],
       "matchManagers": [
         "cargo"
       ],
-      "matchJsonata": [
-        "$exists(updateType) and updateType != 'lockFileMaintenance'"
-      ],
       "enabled": false
     },
     {
-      "description": "Prefer lockfile-only Cargo updates on develop",
+      "description": "Leave Cargo updates within the requirements on develop to the lockfile refresh",
       "matchBaseBranches": [
         "develop"
       ],
       "matchManagers": [
         "cargo"
       ],
-      "rangeStrategy": "update-lockfile"
+      "rangeStrategy": "replace"
     },
     {
       "description": "Keep compatible patches eligible when a pre-1.0 minor is available",
       "matchManagers": [
-        "cargo",
         "github-actions",
         "pep723",
         "custom.regex",
@@ -190,35 +183,6 @@
       ],
       "matchCurrentValue": "/^[~^=<> ]*v?0\\./",
       "separateMinorPatch": true
-    },
-    {
-      "description": "Refresh the shared Cargo lockfile once from the stable workspace root",
-      "matchManagers": [
-        "cargo"
-      ],
-      "matchUpdateTypes": [
-        "lockFileMaintenance"
-      ],
-      "matchJsonata": [
-        "baseBranch != 'stable' or packageFile != 'Cargo.toml'"
-      ],
-      "enabled": false
-    },
-    {
-      "description": "Let Cargo enforce the stable lockfile cooldown because the pinned Git source has no release timestamp",
-      "matchBaseBranches": [
-        "stable"
-      ],
-      "matchManagers": [
-        "cargo"
-      ],
-      "matchUpdateTypes": [
-        "lockFileMaintenance"
-      ],
-      "matchFileNames": [
-        "Cargo.toml"
-      ],
-      "minimumReleaseAge": null
     },
     {
       "description": "Review the clap fork revision on develop; git commits have no release timestamp",
@@ -257,7 +221,7 @@
         "!https://github.com/pamburus/rust-clap.git"
       ],
       "matchJsonata": [
-        "updateType in ['minor', 'patch', 'digest', 'lockfileUpdate'] and $not(isBreaking = true or (updateType = 'minor' and $exists($match(currentVersion, /^0\\./))))"
+        "updateType in ['minor', 'patch', 'digest'] and $not(isBreaking = true or (updateType = 'minor' and $exists($match(currentVersion, /^0\\./))))"
       ],
       "groupName": "Rust dependencies",
       "groupSlug": "rust-dependencies",

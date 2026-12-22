@@ -1,10 +1,27 @@
 name: Updates / Cargo
 
 on:
+  schedule:
+    # The concurrency group and TARGET_BRANCH below pick the branch by matching the develop cron string.
+    - cron: "23 2 * * 5" # stable, early on Friday UTC
+    - cron: "23 2 * * 6" # develop, early on Saturday UTC
   workflow_dispatch:
+    inputs:
+      branch:
+        description: Branch whose lockfile to refresh
+        type: choice
+        options:
+          - stable
+          - develop
+        default: stable
 
 permissions:
   contents: read
+  pull-requests: read
+
+concurrency:
+  group: cargo-lock-refresh-${{ github.event.schedule == '23 2 * * 6' && 'develop' || inputs.branch || 'stable' }}
+  cancel-in-progress: false
 
 defaults:
   run:
@@ -14,54 +31,89 @@ jobs:
   update-dependencies:
     name: Lock File
     runs-on: ubuntu-24.04
-    if: github.ref_name == 'develop' || github.ref_name == 'master'
+    if: github.ref_name == 'master'
     env:
-      # The manual bulk update targets develop.
-      TARGET_BRANCH: develop
+      TARGET_BRANCH: ${{ github.event.schedule == '23 2 * * 6' && 'develop' || inputs.branch || 'stable' }}
+      # Cargo 1.100 is the first to apply a minimum publication age. The variable overrides the branch's toolchain file.
+      RUSTUP_TOOLCHAIN: "1.100.1"
     steps:
-      - name: Generate GitHub App Token
+      - name: Checkout ${{ env.TARGET_BRANCH }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.TARGET_BRANCH }}
+          persist-credentials: false
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: ${{ env.RUSTUP_TOOLCHAIN }}
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+
+      - name: Refresh Cargo.lock
+        run: |
+          uv run --script scripts/cargo-lock-refresh.py --summary "${RUNNER_TEMP}/summary.md"
+          others="$(git status --porcelain=v1 --untracked-files=all -- . ':(exclude)Cargo.lock')"
+          if [[ -n "$others" ]]; then
+            echo "::error::The refresh changed files other than Cargo.lock:"
+            echo "$others"
+            exit 1
+          fi
+
+      - name: Check that the stable refresh has reached develop
+        if: env.TARGET_BRANCH == 'develop'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          latest="$(gh pr list --repo "$REPO" --base stable --head update-cargo-lock-stable --state merged --limit 20 \
+            --json number,mergeCommit,mergedAt --jq 'max_by(.mergedAt) // empty | "\(.number) \(.mergeCommit.oid)"')"
+          if [[ -z "$latest" ]]; then
+            exit 0
+          fi
+          read -r number commit <<< "$latest"
+          status="$(gh api "repos/${REPO}/compare/${commit}...develop" --jq .status)"
+          if [[ "$status" != ahead && "$status" != identical ]]; then
+            {
+              echo
+              echo "The latest stable refresh, #${number}, has not reached \`develop\` through the forward merge yet. Its changes will arrive with that merge."
+            } >> "${RUNNER_TEMP}/summary.md"
+          fi
+
+      - name: Write the pull request description
+        env:
+          GUIDE: ${{ github.server_url }}/${{ github.repository }}/blob/${{ env.TARGET_BRANCH }}/docs/guidelines/dependency-updates.md#cargo-lockfile-refresh
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          {
+            echo "Updates \`Cargo.lock\` within the existing manifest requirements, following the [lockfile refresh rules](${GUIDE}). Made by [this run](${RUN})."
+            echo
+            cat "${RUNNER_TEMP}/summary.md"
+          } > "${RUNNER_TEMP}/body.md"
+
+      - name: Generate GitHub App token
         id: generate-token
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ secrets.APP_CLIENT_ID }}
           private-key: ${{ secrets.APP_PRIVATE_KEY }}
-          owner: ${{ github.repository_owner }}
-          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-pull-requests: write
 
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ env.TARGET_BRANCH }}
-          token: ${{ steps.generate-token.outputs.token }}
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          # The scripts have no dependencies, so there is nothing to cache.
-          enable-cache: false
-
-      - name: Run cargo update
-        id: update
-        run: |
-          cargo update 2> >(tee /dev/stderr) | ./scripts/cargo-update-filter.py > /tmp/cargo-update.log
-          echo "log=$(jq -Rs . < /tmp/cargo-update.log)" >> "${GITHUB_OUTPUT}"
-          echo "table=$(./scripts/cargo-update-to-table.py < /tmp/cargo-update.log | jq -Rs .)" >> "${GITHUB_OUTPUT}"
-
-      - name: Create pull request
+      # One long-lived pull request per branch, rebuilt from the branch tip on every run. A run without changes closes it.
+      - name: Create or update pull request
         uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8.1.3
         with:
           token: ${{ steps.generate-token.outputs.token }}
           base: ${{ env.TARGET_BRANCH }}
-          commit-message: |
-            build(deps): update dependencies
-
-            ${{ fromJSON(steps.update.outputs.log) }}
-          branch: update-${{ github.run_number }}-${{ github.run_id }}
-          title: "build(deps): update dependencies"
-          body: |
-            Updates dependencies to latest versions per Cargo.toml constraints.
-
-            ${{ fromJSON(steps.update.outputs.table) }}
+          branch: update-cargo-lock-${{ env.TARGET_BRANCH }}
+          add-paths: Cargo.lock
+          commit-message: "build(deps): refresh the Cargo lockfile"
+          title: "build(deps): refresh the Cargo lockfile"
+          body-path: ${{ runner.temp }}/body.md
           author: "missionis[bot] <234988995+missionis[bot]@users.noreply.github.com>"
           committer: "missionis[bot] <234988995+missionis[bot]@users.noreply.github.com>"
           labels: |
