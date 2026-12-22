@@ -192,19 +192,6 @@
       "separateMinorPatch": true
     },
     {
-      "description": "Allow stable Cargo lockfile maintenance alongside the flake refresh and develop Rust batch",
-      "matchBaseBranches": [
-        "stable"
-      ],
-      "matchManagers": [
-        "cargo"
-      ],
-      "matchUpdateTypes": [
-        "lockFileMaintenance"
-      ],
-      "prConcurrentLimit": 3
-    },
-    {
       "description": "Refresh the shared Cargo lockfile once from the stable workspace root",
       "matchManagers": [
         "cargo"
