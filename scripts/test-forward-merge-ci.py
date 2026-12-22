@@ -1052,6 +1052,7 @@ def conflict_pr(branch: str, number: int, *, state: str) -> dict[str, object]:
         "auto_merge": None if os.environ.get("DRAFT_DISARMED") else {},
         "state": state,
         "merged_at": None,
+        "closed_at": None if state == "open" else "2026-01-15T00:00:00Z",
         "body": (cwd / "draft.md").read_text(encoding="utf-8"),
     }
 
@@ -1606,9 +1607,11 @@ def check_conflict_replacement(repo: Repo, publish: str, tracking: str, resoluti
     pages = json.loads(repo.bash(LIST_CONFLICT_DRAFTS))
     old = pages[1][0]
     old["state"] = "closed"
+    old["closed_at"] = "2026-01-10T00:00:00Z"
     fork = {**old, "number": 3, "head": {**old["head"], "repo": {"full_name": "fork/test"}}}
-    merged = {**old, "number": 1, "merged_at": "2026-01-01T00:00:00Z"}
-    repo.write("closed-drafts.json", [fork, merged, old])
+    merged = {**old, "number": 1, "merged_at": "2026-01-01T00:00:00Z", "closed_at": "2026-01-01T00:00:00Z"}
+    earlier = {**old, "number": 5, "closed_at": "2026-01-05T00:00:00Z"}
+    repo.write("closed-drafts.json", [fork, merged, earlier, old])
     draft.rename(repo.path / "closed-draft.md")
 
     check_conflict_withdrawal(repo, publish, draft)
@@ -1618,7 +1621,10 @@ def check_conflict_replacement(repo: Repo, publish: str, tracking: str, resoluti
     replacement = f"origin/{CONFLICT_PREFIX}-17-1"
     require(repo.rev(replacement) == repo.rev("origin/stable"), "replacement must get a fresh source-based branch")
     require(repo.rev(tracking) == resolution, "replacement must preserve the retired branch")
-    require("Supersedes #2." in draft.read_text(encoding="utf-8"), "replacement must reference the former draft")
+    require(
+        "Supersedes #2." in draft.read_text(encoding="utf-8"),
+        "replacement must reference the most recently closed draft, not the highest-numbered one",
+    )
     body = "Maintainer notes above the link.\n\n" + draft.read_text(encoding="utf-8")
     draft.write_text(body, encoding="utf-8")
     repo.git("switch", "--detach", replacement)
@@ -1631,10 +1637,21 @@ def check_conflict_replacement(repo: Repo, publish: str, tracking: str, resoluti
     repo.bash(publish, success=False, GITHUB_RUN_ID="18")
     require(repo.exists("draft-disarmed"), "auto-merge must be disabled even if the backlink request fails")
     body += "\nMaintainer notes\n"
+    reopened = "2026-01-12T00:00:00Z"
+    repo.write(
+        "closed-drafts.json",
+        [
+            {**pr, "merged_at": reopened, "closed_at": reopened} if pr["number"] == 1 else pr
+            for pr in json.loads((repo.path / "closed-drafts.json").read_text(encoding="utf-8"))
+        ],
+    )
     repo.bash(publish, GITHUB_RUN_ID="18", DRAFT_DISARMED="true")
     require(repo.rev(replacement) == maintainer, "backlink repair must preserve commits")
     require(draft.read_text(encoding="utf-8") == body, "backlink repair must preserve notes above the link")
-    require(repo.exists("superseded-comments.json"), "retry must backfill the link from the former draft")
+    require(
+        repo.exists("superseded-comments.json"),
+        "retry must backfill the link from the former draft, even after an older draft merged",
+    )
     repo.bash(publish, GITHUB_RUN_ID="19", DRAFT_DISARMED="true")
     check_conflict_after_merged_draft(repo, publish, draft)
 
@@ -1642,7 +1659,8 @@ def check_conflict_replacement(repo: Repo, publish: str, tracking: str, resoluti
 def check_conflict_after_merged_draft(repo: Repo, publish: str, draft: Path) -> None:
     """Open a draft without a predecessor once a merged draft followed every closed one."""
     closed, (current,) = json.loads(repo.bash(LIST_CONFLICT_DRAFTS))
-    landed = {**current, "state": "closed", "merged_at": "2026-02-01T00:00:00Z"}
+    time = "2026-02-01T00:00:00Z"
+    landed = {**current, "state": "closed", "merged_at": time, "closed_at": time}
     repo.write("closed-drafts.json", [*closed, landed])
     draft.rename(repo.path / "merged-draft.md")
     repo.bash(publish, GITHUB_RUN_ID="20")
@@ -1650,6 +1668,23 @@ def check_conflict_after_merged_draft(repo: Repo, publish: str, draft: Path) -> 
     require(
         "Supersedes #" not in draft.read_text(encoding="utf-8"),
         "a draft must not reference drafts closed before the last merged one",
+    )
+    check_conflict_after_reopened_draft(repo, publish, draft)
+
+
+def check_conflict_after_reopened_draft(repo: Repo, publish: str, draft: Path) -> None:
+    """Order drafts by time when a maintainer merges a reopened draft with a lower number."""
+    closed, (current,) = json.loads(repo.bash(LIST_CONFLICT_DRAFTS))
+    later = {**current, "state": "closed", "closed_at": "2026-03-01T00:00:00Z"}
+    time = "2026-03-02T00:00:00Z"
+    reopened = {**current, "number": current["number"] - 1, "state": "closed", "merged_at": time, "closed_at": time}
+    repo.write("closed-drafts.json", [*closed, reopened, later])
+    draft.rename(repo.path / "closed-before-merge-draft.md")
+    repo.bash(publish, GITHUB_RUN_ID="21")
+    require(draft.exists(), "a new incident must open a draft")
+    require(
+        "Supersedes #" not in draft.read_text(encoding="utf-8"),
+        "a draft must not reference drafts closed before a later merge of a lower-numbered draft",
     )
 
 

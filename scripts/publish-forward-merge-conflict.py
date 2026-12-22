@@ -49,6 +49,7 @@ class PullRequest(TypedDict):
     auto_merge: object
     state: str
     merged_at: str | None
+    closed_at: str | None
     body: str | None
 
 
@@ -148,19 +149,24 @@ def app_pr_at_fetched_head(repo: str, pr: PullRequest, previous: str) -> bool:
     return True
 
 
-def retired_drafts(drafts: list[PullRequest]) -> set[int]:
-    """Identify closed app PRs eligible to receive a supersession link.
+def closed_drafts(drafts: list[PullRequest]) -> list[PullRequest]:
+    """List the app's closed, unmerged PRs, most recently closed first.
 
-    A merged draft ends the incident, so drafts opened before it get no successor.
-    Pull request numbers order the drafts because the branch pair has one open draft at a time.
+    Times order the drafts because a maintainer can reopen and merge an older draft.
+    GitHub reports them in UTC with a fixed ISO 8601 layout, so they compare as strings.
     """
     bot = os.environ["BOT_NAME"]
-    landed = max((pr["number"] for pr in drafts if pr["merged_at"] is not None), default=0)
-    return {
-        pr["number"]
-        for pr in drafts
-        if pr["state"] == "closed" and pr["number"] > landed and pr["user"]["login"] == bot
-    }
+    closed = [pr for pr in drafts if pr["state"] == "closed" and pr["merged_at"] is None and pr["user"]["login"] == bot]
+    return sorted(closed, key=lambda pr: pr["closed_at"] or "", reverse=True)
+
+
+def retired_drafts(drafts: list[PullRequest], closed: list[PullRequest]) -> list[int]:
+    """Select the closed drafts a new draft may supersede, most recently closed first.
+
+    A merged draft ends the incident, so drafts closed before it get no successor.
+    """
+    landed = max((pr["merged_at"] for pr in drafts if pr["merged_at"] is not None), default="")
+    return [pr["number"] for pr in closed if (pr["closed_at"] or "") > landed]
 
 
 def app_comments(repo: str, number: int) -> set[str]:
@@ -171,11 +177,9 @@ def app_comments(repo: str, number: int) -> set[str]:
     return {comment["body"] for page in pages for comment in page if comment["user"]["login"] == bot}
 
 
-def previous_incident(repo: str, retired: set[int]) -> int | None:
-    """Select the latest closed incident, skipping withdrawn publication attempts."""
-    return next(
-        (number for number in sorted(retired, reverse=True) if WITHDRAWAL not in app_comments(repo, number)), None
-    )
+def previous_incident(repo: str, retired: list[int]) -> int | None:
+    """Select the most recently closed incident, skipping withdrawn publication attempts."""
+    return next((number for number in retired if WITHDRAWAL not in app_comments(repo, number)), None)
 
 
 def announce_manual_landing(repo: str, pr: PullRequest, target: str, guidelines: str) -> None:
@@ -198,12 +202,15 @@ def announce_manual_landing(repo: str, pr: PullRequest, target: str, guidelines:
         output("gh", "api", "--method", "POST", f"repos/{repo}/issues/{number}/comments", "-f", f"body={message}")
 
 
-def link_predecessor(repo: str, pr: PullRequest, retired: set[int]) -> None:
-    """Link back from the old PR once, including after a failed publication retry."""
+def link_predecessor(repo: str, pr: PullRequest, linkable: set[int]) -> None:
+    """Link back from the old PR once, including after a failed publication retry.
+
+    A repair accepts any closed draft, since a merge after publication can end the incident.
+    """
     if pr["user"]["login"] != os.environ["BOT_NAME"]:
         return
     references = re.findall(r"(?m)^Supersedes #([0-9]+)\.$", pr["body"] or "")
-    if len(references) != 1 or (number := int(references[0])) not in retired:
+    if len(references) != 1 or (number := int(references[0])) not in linkable:
         return
     message = f"Superseded by #{pr['number']}."
     comments = app_comments(repo, number)
@@ -211,7 +218,7 @@ def link_predecessor(repo: str, pr: PullRequest, retired: set[int]) -> None:
         output("gh", "api", "--method", "POST", f"repos/{repo}/issues/{number}/comments", "-f", f"body={message}")
 
 
-def refreshable_draft(repo: str, pr: PullRequest, previous: str, retired: set[int]) -> bool:
+def refreshable_draft(repo: str, pr: PullRequest, previous: str, linkable: set[int]) -> bool:
     """Disarm the draft, finish any pending withdrawal, and repair its backlink."""
     at_fetched_head = app_pr_at_fetched_head(repo, pr, previous)
     number = pr["number"]
@@ -220,7 +227,7 @@ def refreshable_draft(repo: str, pr: PullRequest, previous: str, retired: set[in
         if at_fetched_head:
             output("gh", "pr", "close", str(number), "--repo", repo)
         return False
-    link_predecessor(repo, pr, retired)
+    link_predecessor(repo, pr, linkable)
     return at_fetched_head and pr["draft"]
 
 
@@ -275,8 +282,9 @@ def main() -> None:
         warn(f"::warning::{branch} already has a closed PR. Start a new workflow run to open a new draft.")
         return
     previous = (try_output("git", "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{branch}") or "").rstrip()
-    retired = retired_drafts(drafts)
-    if active and not refreshable_draft(repo, active[0], previous, retired):
+    closed = closed_drafts(drafts)
+    linkable = {pr["number"] for pr in closed}
+    if active and not refreshable_draft(repo, active[0], previous, linkable):
         return
     if active:
         announce_manual_landing(repo, active[0], target, f"{server}/blob/{source}/{guidelines_path}")
@@ -291,7 +299,7 @@ def main() -> None:
 
     conflict_report = report(source, head, target, run_url, Path(os.environ["RUNNER_TEMP"]) / "forward-merge-conflicts")
     body = description(conflict_report, source, target, guidelines)
-    if (predecessor := previous_incident(repo, retired)) is not None:
+    if (predecessor := previous_incident(repo, retired_drafts(drafts, closed))) is not None:
         body = f"Supersedes #{predecessor}.\n\n{body}"
     created = create_draft(repo, branch, target, f"Resolve conflicts merging {source} into {target}", body)
     if created["head"]["sha"] != head:
@@ -303,7 +311,7 @@ def main() -> None:
         )
         output("gh", "pr", "close", str(number), "--repo", repo, "--comment", WITHDRAWAL)
         return
-    link_predecessor(repo, created, retired)
+    link_predecessor(repo, created, linkable)
 
 
 if __name__ == "__main__":
