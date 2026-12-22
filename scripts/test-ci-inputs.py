@@ -61,6 +61,7 @@ GROUPS = {
     "issues-test",
     "labels-test",
     "lint-files-test",
+    "lock-refresh-test",
     "markdown",
     "msrv",
     "nightly-test",

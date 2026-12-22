@@ -29,6 +29,9 @@ outputs:
   changed-lint-files-test:
     description: Whether inputs in the lint-files-test group changed
     value: ${{ steps.detect.outcome == 'success' && steps.detect.outputs.changed-lint-files-test || '' }}
+  changed-lock-refresh-test:
+    description: Whether inputs in the lock-refresh-test group changed
+    value: ${{ steps.detect.outcome == 'success' && steps.detect.outputs.changed-lock-refresh-test || '' }}
   changed-markdown:
     description: Whether inputs in the markdown group changed
     value: ${{ steps.detect.outcome == 'success' && steps.detect.outputs.changed-markdown || '' }}
