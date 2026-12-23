@@ -852,7 +852,7 @@ def main(*, performance_shell: bool) -> None:
 
         for name, expected in (
             (None, set()),
-            ("README.md", {"markdown", "readme-help", "spelling"}),
+            ("README.md", {"markdown", "readme-help", "release-assets-test", "spelling", "uv"}),
             ("docs/assets/help-dark.svg", {"readme-help", "spelling"}),
             ("docs/assets/help-light.svg", {"readme-help", "spelling"}),
             ("docs/assets/help.txt", {"readme-help", "spelling"}),
