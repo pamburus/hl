@@ -1,0 +1,39 @@
+# Log lines that the golden test of the sort index indexes one by one, with each of its setups.
+# Add a line here to test how its timestamp and level are parsed, and run `just generate`.
+# The test skips empty lines and lines that start with `#`.
+
+# Records without a timestamp or a level
+{}
+{"msg":"x"}
+msg=x
+plain text
+
+# Several timestamps and levels
+{"ts":"2024-01-01T00:00:00Z","level":"info","msg":"x"}
+ts=2024-01-01T00:00:00Z level=info msg=x
+{"ts":"2024-01-01T00:00:00Z","ts":"2024-01-02T00:00:00Z","level":"info","level":"error"}
+ts= timestamp=1704067200
+ts="" time=1704067200 level="" PRIORITY=3
+{"@timestamp":"2024-01-01T00:00:00Z","log.level":"error"}
+{"@timestamp":"2024-01-01T00:00:00Z","log":{"level":"error"}}
+{"ts":1704067200.5,"v":0,"err":"failure"}
+{"__REALTIME_TIMESTAMP":"1704067200000000","PRIORITY":"4"}
+
+# Escapes
+{"ts":"2024-01-01T00:00:00\u005a","level":"\u0069nfo"}
+{"\u0074s":"2024-01-01T00:00:00Z"}
+ts="2024-01-01 00:00:00" level="info"
+ts='2024-01-01 00:00:00' level='info'
+
+# Whitespace, prefixes and suffixes
+  {"ts":"2024-01-01T00:00:00Z","level":"info"}  
+app-1 | {"ts":"2024-01-01T00:00:00Z","level":"info"}
+app-1 | ts=2024-01-01T00:00:00Z level=info
+{"ts":"2024-01-01T00:00:00Z","level":"info"} trailing text
+{"ts":"2024-01-02T00:00:00Z","level":"info"}{"ts":"2024-01-01T00:00:00Z","level":"error"}
+
+# Malformed records
+{"ts":"2024-01-01T00:00:00Z","level":"info"
+{"ts":"2024-01-01T00:00:00Z","level":info}
+["2024-01-01T00:00:00Z"]
+ts=2024-01-01T00:00:00Z level="info

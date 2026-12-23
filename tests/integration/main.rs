@@ -15,6 +15,7 @@ mod config;
 mod delimiter;
 mod exit;
 mod help;
+mod index;
 mod pager;
 mod query;
 mod theme;

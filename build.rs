@@ -22,6 +22,7 @@ const JSON_SCHEMA_DIR: &str = join!(&[SCHEMA_DIR, "json"], "/");
 const THEME_SCHEMA_PATH: &str = join!(&[JSON_SCHEMA_DIR, "theme.schema.v1.json"], "/");
 const CAPNP_DIR: &str = SCHEMA_DIR;
 const SRC_DIR: &str = "src";
+const INDEX_GOLDEN_FILE: &str = "src/testing/assets/index/golden.txt";
 const BUILD_CAPNP_DIR: &str = ".build/capnp";
 const MAX_FETCH_ATTEMPTS: u32 = 3;
 const BASE_FETCH_TIMEOUT: Duration = Duration::from_secs(2);
@@ -38,6 +39,7 @@ fn run() -> Result<()> {
     build_capnp()?;
     set_git_build_info()?;
     let theme_version = set_theme_version()?;
+    set_index_version()?;
 
     println!("cargo:rerun-if-env-changed=HL_REFRESH_DEFAULTS");
     if env::var("HL_REFRESH_DEFAULTS").as_deref() == Ok("1") {
@@ -577,6 +579,19 @@ fn set_theme_version() -> Result<String> {
     println!("cargo:rerun-if-changed={}", schema_path.display());
 
     Ok(version.to_string())
+}
+
+/// Derives the version of the sort index from the golden file that shows what the index stores.
+///
+/// Updating the file for a change of the stored contents thereby invalidates the indexes made before the change.
+fn set_index_version() -> Result<()> {
+    println!("cargo:rerun-if-changed={INDEX_GOLDEN_FILE}");
+
+    let hash = text_file_hash(Path::new(INDEX_GOLDEN_FILE))
+        .context("Restore the golden file of the sort index from git, then run `just generate` to update it.")?;
+    println!("cargo:rustc-env=HL_BUILD_INDEX_VERSION={}", hex::encode(&hash[..8]));
+
+    Ok(())
 }
 
 fn update_theme_versions(schema_version: &str) -> Result<()> {
