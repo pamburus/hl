@@ -8,10 +8,19 @@
 Run with `just test-check-pr-issues` so the test uses the validator's dependency metadata.
 """
 
+import json
 import runpy
 from pathlib import Path
 
-validate = runpy.run_path(str(Path(__file__).with_name("check-pr-issues.py")))["validate"]
+script = runpy.run_path(str(Path(__file__).with_name("check-pr-issues.py")))
+validate = script["validate"]
+revisions = script["revisions"]
+PAIRS = json.loads(script["PAIRS"].read_text(encoding="utf-8"))
+
+
+def pull_request(base: str, head: str) -> dict[str, object]:
+    """Describe a pull request event with fixed commits."""
+    return {"base": {"ref": base, "sha": "b" * 40}, "head": {"ref": head, "sha": "h" * 40}}
 
 
 def check(body: str, trailers: list[str], expected: list[str]) -> None:
@@ -67,6 +76,22 @@ def test_fence_marker_inside_html_comment_does_not_hide_declaration() -> None:
     check("<!--\n```\n-->\nIssue: none", [], [])
 
 
+def test_manual_forward_merge_leaves_out_the_source_line() -> None:
+    """A maintainer's forward merge declares no issues of the commits it brings from the source line."""
+    own = [f"{'b' * 40}..{'h' * 40}"]
+    for base, head, excluded in (
+        ("develop", "merge/manual-stable-into-develop/fix", ["^refs/remotes/origin/stable"]),
+        ("stable", "merge/manual-master-into-stable/fix", ["^refs/remotes/origin/master"]),
+        ("stable", "merge/manual-stable-into-develop/fix", []),
+        ("develop", "feature", []),
+        ("release/0.1", "merge/manual-stable-into-develop/fix", []),
+    ):
+        actual = revisions(pull_request(base, head), PAIRS)
+        if actual != own + excluded:
+            msg = f"Expected {own + excluded!r}, got {actual!r} for {head} into {base}"
+            raise AssertionError(msg)
+
+
 if __name__ == "__main__":
     test_standalone_pr_can_show_a_closing_declaration()
     test_fenced_task_does_not_count()
@@ -75,3 +100,4 @@ if __name__ == "__main__":
     test_invalid_backtick_opener_does_not_hide_declaration()
     test_fenced_task_in_a_list_does_not_count()
     test_fence_marker_inside_html_comment_does_not_hide_declaration()
+    test_manual_forward_merge_leaves_out_the_source_line()

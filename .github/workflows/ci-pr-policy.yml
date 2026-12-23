@@ -20,9 +20,8 @@ defaults:
 jobs:
   policy:
     name: PR / Policy
-    if: >-
-      github.event.pull_request.user.type != 'Bot' ||
-      (github.base_ref == 'stable' && github.head_ref == 'merge/master-into-stable')
+    # The app opens forward merges from merge/ branches. Other bots skip the policy.
+    if: github.event.pull_request.user.type != 'Bot' || startsWith(github.head_ref, 'merge/')
     runs-on: ubuntu-26.04
 
     steps:
@@ -62,12 +61,15 @@ jobs:
           echo '::error::The checkout does not contain the commits for this pull request event.'
           exit 1
 
-      - name: Verify the automatic master sync
-        if: steps.revision.outputs.available == 'true' && github.base_ref == 'stable' && github.head_ref == 'merge/master-into-stable'
+      - name: Check forward-merge requirements
+        if: steps.revision.outputs.available == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: git show "$BASE_SHA:build/ci/verified-forward-merge.sh" | bash
+        run: |
+          # Shared policy lands on protected stable first, including when this PR installs it on develop.
+          policy="$(mktemp -d)"
+          git archive refs/remotes/origin/stable build/ci | tar -x -C "$policy"
+          bash "$policy/build/ci/check-forward-merge-review.sh"
 
       - name: Install uv
         if: steps.revision.outputs.available == 'true' && github.event.pull_request.user.type != 'Bot'
