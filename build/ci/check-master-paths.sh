@@ -83,7 +83,6 @@ allowed_paths=(
     .github/issue-labeler.yml
     .github/renovate.json
     .github/workflows/ci-master-paths.yml
-    .github/workflows/ci-pr-approval-retarget.yml
     .github/workflows/code-scanning.yml
     .github/workflows/label-new-issues.yml
     .github/workflows/label-resolved-issues.yml

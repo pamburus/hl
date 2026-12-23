@@ -15,7 +15,7 @@ automation path and its release-line sync.
 | Hosted dependency automation | Renovate and Dependabot configuration, scheduled Nix and security update workflows, manual Cargo update workflow |
 | Repository UI and Copilot | Funding configuration, issue forms, Copilot repository instructions and agent profiles |
 | Issue automation | Issue labeler configuration, issue labeling and reconciliation workflows, scripts and imports read from `master` |
-| CI automation | Scheduled CodeQL, approval-retarget and performance-report consumers |
+| CI automation | Scheduled CodeQL and performance-report consumers |
 | PRs based on master | Auto-retarget and path check workflows and their scripts, and the workflow that starts the sync into stable |
 
 The exact paths are defined in
@@ -60,8 +60,7 @@ release path.
    merge attestations, so its existing credentials remain trusted. GitHub
    blocks `pull_request_target` by default for affected public repositories.
    Scope an [Actions event policy][events] to the router and gate workflow
-   paths and verify both start. The existing policy for
-   `ci-pr-approval-retarget.yml` has a different path scope.
+   paths and verify both start.
 3. Before opening the general path, exercise both an eligible head and a
    product head under the reserved prefix. Confirm the status is attached to
    the current PR head and GitHub recognizes Missionis as its publisher.
@@ -102,11 +101,15 @@ forward merge carries the ancestry onward into `develop`.
 
 Before enabling this route, protect `merge/master-into-stable` so only the
 publishing App can update it. Verify that `PR / Policy` accepts the attested
-head and rejects a missing or stale attestation. A conflicting merge stops
-automatic publication. Resolve on a branch from current `stable`, review the
-diff and land a maintainer PR as a merge commit. Check ancestry and inspect
-the resulting automation files before releasing. An older release that
-cannot advance `latest` stays on its own line.
+head and rejects a missing or stale attestation. A conflicting merge opens a
+conflict draft, as for `stable` into `develop`. Push a resolution to the
+draft and land it as
+[an app-created conflict PR](branches-and-versioning.md#landing-an-app-created-conflict-pr),
+or land a maintainer PR from `merge/manual-master-into-stable/<name>`.
+`PR / Policy` checks that the resolution is a merge commit with one parent from
+each line and changes only approved paths. Check ancestry and inspect the
+resulting automation files before releasing. An older release that cannot
+advance `latest` stays on its own line.
 
 Pause direct automation merges during a release. Before updating release refs,
 the workflow checks that a candidate promoting `latest` contains `master`.
