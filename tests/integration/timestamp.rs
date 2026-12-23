@@ -102,3 +102,34 @@ fn test_time_filters_use_the_sanitized_timestamp_format() {
         ["2024|02|29 00:00:01 [INF] inside"]
     );
 }
+
+// Structured Logs spec, US-3: an empty timestamp field is skipped in favor of the next one for sorting and filtering.
+#[rstest::rstest]
+#[case::sort(&[], &["2024-01-01 [INF] a", "2024-01-02 [INF] b", "2024-01-03 [INF] c"])]
+#[case::sort_since(&["--since", "2024-01-02T12:00:00Z"], &["2024-01-03 [INF] c"])]
+#[case::sort_until(&["--until", "2024-01-02T12:00:00Z"], &["2024-01-01 [INF] a", "2024-01-02 [INF] b"])]
+fn test_sort_skips_empty_timestamp_fields(#[case] args: &[&str], #[case] expected: &[&str]) {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("app.log");
+    std::fs::write(
+        &input,
+        concat!(
+            "ts=2024-01-01T00:00:00Z level=info msg=a\n",
+            "ts= timestamp=2024-01-03T00:00:00Z level=info msg=c\n",
+            "ts=2024-01-02T00:00:00Z level=info msg=b\n",
+        ),
+    )
+    .unwrap();
+
+    let output = Hl::command()
+        .env("XDG_CACHE_HOME", dir.path().join("cache"))
+        .args(["--sort", "--hide-empty-fields"])
+        .args(["--time-zone", "UTC", "--time-format", "%Y-%m-%d"])
+        .args(args)
+        .arg(&input)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let rendered = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(rendered.lines().collect::<Vec<_>>(), expected);
+}

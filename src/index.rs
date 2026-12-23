@@ -1187,8 +1187,9 @@ fn level_mask_higher_or_eq(flag: u64) -> u64 {
 }
 
 const VALID_MAGIC: u64 = 0x484c2d494e444558;
-// Versions 5 through 7 were used on develop. Rebuild indexes with the corrected timestamps.
-const CURRENT_VERSION: u64 = 8;
+// Bump this whenever the indexed contents change, including when the parser selects other timestamps.
+// Version 8 lacks the timestamps that follow an empty alias, and version 9 is used on develop for other contents.
+const CURRENT_VERSION: u64 = 10;
 
 /*
 ---
