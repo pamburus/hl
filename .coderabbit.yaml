@@ -33,6 +33,10 @@ reviews:
     - "!.specify/integrations/*.manifest.json"
     - "!.specify/init-options.json"
     - "!.specify/integration.json"
+  tools:
+    # CI runs Clippy with the pinned toolchain. CodeRabbit's run cannot resolve the dependencies.
+    clippy:
+      enabled: false
 knowledge_base:
   code_guidelines:
     # AGENTS.md only points to these documents, so list them directly.
