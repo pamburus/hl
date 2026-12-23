@@ -78,6 +78,7 @@ def check_review_triggers() -> None:
 
     publisher = yaml.load((workflows / "forward-merge.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
     check_forward_routes(publisher, workflows)
+    check_forward_credentials(publisher, workflows)
     steps = {step["id"]: step for step in publisher["jobs"]["forward-merge"]["steps"] if "id" in step}
     require(steps["conflict"]["if"] == "steps.merge.outputs.conflict == 'true'", "only conflicts open a tracking draft")
     require(steps["publish"]["if"] == "steps.merge.outputs.merged == 'true'", "only a clean merge is attested")
@@ -125,6 +126,29 @@ def check_forward_routes(publisher: dict[str, Any], workflows: Path) -> None:
             == (f"merge/{names}", f"merge/conflict-{names}", f"merge/manual-{names}/"),
             f"the branches of {names} must follow the documented names",
         )
+
+
+def check_forward_credentials(publisher: dict[str, Any], workflows: Path) -> None:
+    """Push with the deploy key from every entry point, and skip the pushes made with it."""
+    leaf = yaml.load((workflows / "sync-master-automation.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    declared = publisher["on"]["workflow_call"]["secrets"]
+    require(
+        leaf["jobs"]["sync"]["secrets"] == {name: f"${{{{ secrets.{name} }}}}" for name in declared},
+        "the master trigger must pass every secret that the stable workflow declares",
+    )
+    job = publisher["jobs"]["forward-merge"]
+    checkout = next(step for step in job["steps"] if step.get("name") == "Checkout repository")
+    require(
+        checkout["with"].get("ssh-key") == "${{ secrets.FORWARD_MERGE_DEPLOY_KEY }}"
+        and "FORWARD_MERGE_DEPLOY_KEY" in declared
+        and "persist-credentials" not in checkout["with"],
+        "the steps that push must use the deploy key, which may push new versions of workflow files",
+    )
+    require(
+        job["if"] == "!startsWith(github.ref_name, 'merge/') || "
+        f"github.event.head_commit.committer.email != '{publisher['env']['BOT_EMAIL']}'",
+        "the job must tell its own pushes by their committer, since their actor is the person who added the key",
+    )
 
 
 def check_release_ci_dispatch() -> None:
