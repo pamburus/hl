@@ -143,10 +143,12 @@ fn test_indexer() {
     assert_eq!(index2.source.modified, index1.source.modified);
 }
 
-// An index from a version of hl that selected other timestamps must be rebuilt, even if the file has not changed.
+// An index from a version of hl that selected other timestamps or levels must be rebuilt, even if the file has not changed.
 #[rstest]
 #[case::released_version(8, false)]
 #[case::develop_version(9, false)]
+#[case::empty_alias_version(10, false)]
+#[case::develop_fallback_version(11, false)]
 #[case::current_version(CURRENT_VERSION, true)]
 fn test_indexer_reuses_index_of_current_version_only(#[case] version: u64, #[case] reused: bool) {
     let source_path = Path::new("/tmp/test.log");

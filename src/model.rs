@@ -618,6 +618,60 @@ impl ParserSettings {
                 continue;
             };
 
+            // Skip names that an earlier variant already registered, so the
+            // first variant for a given field name wins (spec requirement).
+            // Also skip when a dotted-prefix relationship exists: registering
+            // `level.code` must not overwrite an earlier `level` mapping, and
+            // `level` must not overwrite a nested entry that routes to an
+            // earlier `level.code` mapping.
+            let names: Vec<_> = variant
+                .names
+                .iter()
+                .filter(|name| {
+                    // Exact match: skip if already registered as Level.
+                    if self.blocks[0]
+                        .fields
+                        .get(name.as_str())
+                        .is_some_and(|(s, _)| matches!(s, FieldSettings::Level(_)))
+                    {
+                        return false;
+                    }
+                    // Check if any dotted prefix is already a Level registration.
+                    let mut remainder = name.as_str();
+                    while let Some(k) = remainder.rfind('.') {
+                        let prefix = &name[..k];
+                        if self.blocks[0]
+                            .fields
+                            .get(prefix)
+                            .is_some_and(|(s, _)| matches!(s, FieldSettings::Level(_)))
+                        {
+                            return false;
+                        }
+                        remainder = prefix;
+                    }
+                    // Check if this name is already a Nested entry that routes
+                    // to a Level (e.g. registering `level` when `level.code`
+                    // already claimed Level via `level` -> Nested -> `code` -> Level).
+                    if let Some((FieldSettings::Nested(nest_idx), _)) =
+                        self.blocks[0].fields.get(name.as_str())
+                    {
+                        if self.blocks[*nest_idx]
+                            .fields
+                            .values()
+                            .any(|(ns, _)| matches!(ns, FieldSettings::Level(_)))
+                        {
+                            return false;
+                        }
+                    }
+                    true
+                })
+                .collect();
+
+            if names.is_empty() {
+                j += variant.names.len();
+                continue;
+            }
+
             let mut mapping = HashMap::new();
             for (level, values) in &variant.values {
                 for value in values {
@@ -629,7 +683,9 @@ impl ParserSettings {
             }
             let k = self.level.len();
             self.level.push((mapping.clone(), variant.level));
-            self.build_block(0, &variant.names, FieldSettings::Level(k), j);
+            for (i, name) in names.iter().enumerate() {
+                self.build_block_for_name(0, name, FieldSettings::Level(k), j + i);
+            }
             j += variant.names.len();
         }
     }
@@ -775,9 +831,25 @@ impl ParserSettingsBlock {
                     if previous.is_some_and(|current| *priority > current) {
                         return false;
                     }
+                    let level_before = to.level;
+                    let same_variant = previous.is_some_and(|p| p == *priority);
                     let seen = previous.is_some();
                     let matched = field.apply(ps, value, to);
                     if matched || kind == FieldKind::Level {
+                        // When a Level field does not match any mapped value
+                        // and the variant has no fallback, apply() sets
+                        // to.level to None.  If this is not a second
+                        // occurrence of the exact same variant (duplicate
+                        // JSON key), restore to.level and skip the priority
+                        // claim so that another variant can still supply
+                        // the level (e.g. `v=9` unrecognised should not
+                        // prevent `err` from assigning Error via fallback).
+                        // A duplicate key (same_variant) lets the later
+                        // value override normally.
+                        if !matched && !same_variant && to.level.is_none() {
+                            to.level = level_before;
+                            return false;
+                        }
                         *previous = Some(*priority);
                     }
                     if !matched {
