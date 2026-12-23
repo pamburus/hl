@@ -1,0 +1,6 @@
+{"ts": "2024-01-01T00:00:02Z", "level": "info",
+ "msg": "continued with one space", "list": [1,
+ 2]}
+{"ts": "2024-01-01T00:00:01Z", "level": "error", "list": [
+1
+]}

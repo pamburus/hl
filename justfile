@@ -316,6 +316,10 @@ regenerate-capnp: (nix-run-local-or-docker capnp-nix-docker "nix" ["shell", "--i
 refresh-defaults: (setup "build")
     HL_REFRESH_DEFAULTS=1 cargo check --locked
 
+[doc('Regenerate the golden file of the sort index, from which the build script derives the index version')]
+generate: (setup "build")
+    cargo test --locked --test integration index::generate_golden_file -- --exact --ignored
+
 [doc("Check checkout integrity and regeneration using the installed Cap'n Proto compiler")]
 test-build-checkout: check-uv
     @scripts/test-build-checkout.py

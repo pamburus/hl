@@ -191,6 +191,24 @@ fn test_name() {
 - For a bug on some platforms only, apply the mark on those platforms, for example `#[cfg_attr(windows, should_panic(expected = "..."))]`.
 - A bug that shows only at times, depending on timing, would make such a test flaky, and a bug that aborts the test process instead of panicking cannot be caught at all. Mark such a test with `#[ignore = "https://github.com/pamburus/hl/issues/N"]` instead, and remove the mark with the fix.
 
+### The Sort Index
+
+`--sort` caches an index of each file and reuses it while the index version stays the same. An index test compares what the index stores for many inputs with the golden file [`src/testing/assets/index/golden.txt`](src/testing/assets/index/golden.txt), and the build script derives the index version from the contents of that file. Updating the file therefore invalidates the indexes that earlier builds cached, and there is no version to bump by hand.
+
+- If the test fails, run `just generate` and make sure that every changed line of the golden file is intended. Never edit the file by hand.
+- If a pull request changes how hl parses any entry, add that entry to the inputs of the index test and run `just generate`, in addition to any other tests of the change. Refactoring and performance changes that parse every entry as before need no new input. The rule applies when the entry:
+  - was not parsed before
+  - was parsed only partially
+  - was parsed differently, including which field supplies the timestamp or level
+  - was split differently from the entries around it
+- Choose the place for the input by its form:
+  - A single line goes into [`src/testing/assets/index/records.log`](src/testing/assets/index/records.log).
+  - Anything else, such as multi-line JSON, goes into a new `.log` file in [`src/testing/assets/index/inputs`](src/testing/assets/index/inputs). The regression test of the parser should read the same file.
+  - For an entry that needs other settings, add a setup to [`tests/integration/index.rs`](tests/integration/index.rs) as well.
+- Check that the new lines of the golden file show the result you expect. A pull request that changes parsing but not the golden file is incomplete, even if all tests pass: users would keep indexes made by the old parser.
+- A change of the golden file changes the index version in the built program, so the pull request must bump the version even if it only adds inputs, see [Versioning of pull requests](docs/guidelines/branches-and-versioning.md#versioning-of-pull-requests).
+- In a manual forward merge, run `just generate` instead of taking either side of a conflict in the golden file, see [Fixes for released lines](docs/guidelines/branches-and-versioning.md#fixes-for-released-lines).
+
 ### Performance
 
 The `Performance / Gate` CI job compares the instruction counts of the pull request with those of its base, and fails when they grow by more than 1%. For local comparisons, fetch the target branch directly from `pamburus/hl` so the baseline reflects upstream. Use `develop` in place of `stable` when the pull request targets `develop`.

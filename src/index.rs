@@ -1184,10 +1184,12 @@ fn level_mask_higher_or_eq(flag: u64) -> u64 {
 }
 
 const VALID_MAGIC: u64 = 0x484c2d494e444558;
-// Bump this whenever the indexed contents change, including when the parser selects other timestamps.
-// Versions 8 and 10 are used on stable, whose indexes lack the newer delimiter fixes in this release line.
-// Version 9 lacks the timestamps that follow an empty alias.
-const CURRENT_VERSION: u64 = 11;
+// The build script derives the version from the golden file that shows what the index stores, so that indexes with other
+// contents are not reused. See CONTRIBUTING.md, The Sort Index.
+const CURRENT_VERSION: u64 = match u64::from_str_radix(env!("HL_BUILD_INDEX_VERSION"), 16) {
+    Ok(version) => version,
+    Err(_) => panic!("HL_BUILD_INDEX_VERSION is not a hexadecimal number"),
+};
 
 /*
 ---
