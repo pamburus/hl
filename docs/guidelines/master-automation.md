@@ -99,8 +99,10 @@ paths. Its publishing App attests that head and stable base, and the PR uses
 the existing stable checks and auto-merge as a merge commit. The ordinary
 forward merge carries the ancestry onward into `develop`.
 
-Before enabling this route, protect `merge/master-into-stable` so only the
-publishing App can update it. Verify that `PR / Policy` accepts the attested
+Before enabling this route, add the deploy key described in
+[Fixes for released lines](branches-and-versioning.md#fixes-for-released-lines),
+which the workflow pushes with, and protect `merge/master-into-stable` so only
+deploy keys can update it. Verify that `PR / Policy` accepts the attested
 head and rejects a missing or stale attestation. A conflicting merge opens a
 conflict draft, as for `stable` into `develop`. Push a resolution to the
 draft and land it as

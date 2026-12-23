@@ -55,7 +55,7 @@ fi
 target=$(jq -r '.pull_request.base.ref' "$GITHUB_EVENT_PATH")
 head=$(jq -r '.pull_request.head.sha' "$GITHUB_EVENT_PATH")
 base=$(jq -r '.pull_request.base.sha' "$GITHUB_EVENT_PATH")
-# The app pushes only the source head to a conflict branch, so a merge there is a person's resolution.
+# The forward-merge workflow pushes only the source head to a conflict branch, so a merge there is a person's resolution.
 resolved=$(jq -r --arg repo "$GITHUB_REPOSITORY" --arg target "$target" --slurpfile event "$GITHUB_EVENT_PATH" '
     $event[0].pull_request as $pr | $pr.head.ref as $branch |
     .[] | select(.target == $target and $pr.head.repo.full_name == $repo) | . as $pair |
