@@ -59,6 +59,13 @@ pub fn looks_like_number(value: &[u8]) -> bool {
 
 // ---
 
+#[inline]
+fn non_empty(text: EncodedString<'_>) -> Option<EncodedString<'_>> {
+    (!text.is_empty()).then_some(text)
+}
+
+// ---
+
 #[derive(Clone, Copy, Eq, PartialEq, Debug)]
 pub enum RawValue<'a> {
     String(EncodedString<'a>),
@@ -137,6 +144,16 @@ impl<'a> RawValue<'a> {
             json::from_str(s).map_err(Error::JsonParseError)
         } else {
             logfmt::from_str(s).map_err(Error::LogfmtParseError)
+        }
+    }
+
+    /// Returns the text of a non-empty scalar value without decoding it.
+    #[inline]
+    fn text(&self) -> Option<EncodedString<'a>> {
+        match self {
+            Self::String(value) => non_empty(*value),
+            Self::Boolean(_) | Self::Number(_) => Some(EncodedString::raw(self.raw_str())),
+            Self::Null | Self::Object(_) | Self::Array(_) => None,
         }
     }
 
@@ -321,7 +338,7 @@ pub struct Record<'a> {
     pub ts: Option<Timestamp<'a>>,
     pub message: Option<RawValue<'a>>,
     pub level: Option<Level>,
-    pub logger: Option<&'a str>,
+    pub logger: Option<EncodedString<'a>>,
     pub caller: Caller<'a>,
     pub(crate) fields: RecordFields<'a>,
     pub(crate) predefined: heapless::Vec<PredefinedField<'a>, MAX_PREDEFINED_FIELDS>,
@@ -425,9 +442,9 @@ pub trait RecordWithSourceConstructor<'r, 's> {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Default)]
 pub struct Caller<'a> {
-    pub name: &'a str,
-    pub file: &'a str,
-    pub line: &'a str,
+    pub name: Option<EncodedString<'a>>,
+    pub file: Option<EncodedString<'a>>,
+    pub line: Option<EncodedString<'a>>,
 }
 
 impl<'a> Caller<'a> {
@@ -437,21 +454,21 @@ impl<'a> Caller<'a> {
 
     pub fn with_name(name: &'a str) -> Self {
         Self {
-            name,
+            name: non_empty(EncodedString::raw(name)),
             ..Default::default()
         }
     }
 
     pub fn with_file_line(file: &'a str, line: &'a str) -> Self {
         Self {
-            file,
-            line,
+            file: non_empty(EncodedString::raw(file)),
+            line: non_empty(EncodedString::raw(line)),
             ..Default::default()
         }
     }
 
     pub fn is_empty(&self) -> bool {
-        self.name.is_empty() && self.file.is_empty() && self.line.is_empty()
+        self.name.is_none() && self.file.is_none() && self.line.is_none()
     }
 }
 
@@ -871,7 +888,7 @@ impl FieldSettings {
                 }
             }
             Self::Logger => {
-                to.logger = value.parse::<&str>().ok().filter(|s| !s.is_empty());
+                to.logger = value.text();
                 true
             }
             Self::Message => {
@@ -879,27 +896,23 @@ impl FieldSettings {
                 true
             }
             Self::Caller => {
-                to.caller.name = value.parse::<&str>().ok().unwrap_or_default();
+                to.caller.name = value.text();
                 true
             }
             Self::CallerFile => {
-                to.caller.file = value.parse::<&str>().ok().unwrap_or_default();
+                to.caller.file = value.text();
                 true
             }
             Self::CallerLine => {
-                let value = match value {
-                    RawValue::Number(value) => value,
-                    RawValue::String(_) => {
-                        if let Some(value) = value.parse::<&str>().ok().filter(|x| !x.is_empty()) {
-                            value
-                        } else {
-                            return false;
-                        }
-                    }
-                    _ => return false,
+                let line = match value {
+                    RawValue::Number(_) | RawValue::String(_) => value.text(),
+                    _ => None,
                 };
+                if line.is_none() {
+                    return false;
+                }
 
-                to.caller.line = value;
+                to.caller.line = line;
                 true
             }
             Self::Nested(_) => false,
@@ -1630,6 +1643,10 @@ impl FieldFilter {
         apply(value)
     }
 
+    fn match_text(&self, text: EncodedString<'_>) -> bool {
+        self.match_value(text.source(), matches!(text, EncodedString::Json(_)))
+    }
+
     // Returns
     // * `None` if subkey does not match
     // * `Some(true)` if the subkey matches and the value matches
@@ -1700,30 +1717,13 @@ impl RecordFilter for FieldFilter {
                         false
                     }
                 }
-                FieldKind::Message => {
-                    if let Some(message) = record.message {
-                        self.match_value(
-                            message.raw_str(),
-                            matches!(message, RawValue::String(EncodedString::Json(_))),
-                        )
-                    } else {
-                        false
-                    }
-                }
-                FieldKind::Logger => {
-                    if let Some(logger) = record.logger {
-                        self.match_value(logger, false)
-                    } else {
-                        false
-                    }
-                }
-                FieldKind::Caller => {
-                    if !record.caller.name.is_empty() {
-                        self.match_value(record.caller.name, false)
-                    } else {
-                        false
-                    }
-                }
+                FieldKind::Message => match record.message {
+                    Some(RawValue::String(message)) => self.match_text(message),
+                    Some(message) => self.match_value(message.raw_str(), false),
+                    None => false,
+                },
+                FieldKind::Logger => record.logger.is_some_and(|logger| self.match_text(logger)),
+                FieldKind::Caller => record.caller.name.is_some_and(|name| self.match_text(name)),
                 _ => true,
             },
             FieldFilterKey::Custom(_) => {
