@@ -826,8 +826,12 @@ impl ParserSettingsBlock {
                     if previous.is_some_and(|current| *priority > current) {
                         return false;
                     }
-                    let seen = previous.replace(*priority).is_some();
-                    if !field.apply(ps, value, to) {
+                    let seen = previous.is_some();
+                    let matched = field.apply(ps, value, to);
+                    if matched || kind == FieldKind::Level {
+                        *previous = Some(*priority);
+                    }
+                    if !matched {
                         // A level fallback replaces the selected level without consuming its input.
                         if seen && kind == FieldKind::Level {
                             ps.release_predefined(to, kind);
