@@ -31,6 +31,19 @@ fn test_load_settings_k8s() {
     );
     assert_eq!(settings.fields.predefined.message.0.names, &["msg"]);
     assert_eq!(settings.fields.predefined.level.variants.len(), 2);
+
+    let err_variant = &settings.fields.predefined.level.variants[1];
+    assert_eq!(err_variant.names, vec!["err".to_owned()]);
+    assert!(err_variant.values.is_empty());
+    assert_eq!(err_variant.level, Some(InfallibleLevel::Valid(Level::Error)));
+    let resolved = err_variant.resolve();
+    assert!(
+        resolved.is_some(),
+        "variant with level fallback and no values should resolve"
+    );
+    let resolved = resolved.unwrap();
+    assert_eq!(resolved.level, Some(Level::Error));
+
     assert_eq!(settings.time_format, "%Y-%m-%d %T.%3N");
     assert_eq!(settings.time_zone, chrono_tz::UTC);
     assert_eq!(settings.theme, "uni");
@@ -90,13 +103,51 @@ fn test_unknown_level_main() {
 }
 
 #[test]
-fn test_unknown_level_all_unknown() {
+fn test_level_variant_with_fallback_and_no_values() {
+    let variant = RawLevelFieldVariant {
+        names: vec!["err".into()],
+        values: HashMap::new(),
+        level: Some(InfallibleLevel::Valid(Level::Error)),
+    };
+
+    assert_eq!(
+        variant.resolve(),
+        Some(LevelFieldVariant {
+            names: vec!["err".into()],
+            values: HashMap::new(),
+            level: Some(Level::Error),
+        })
+    );
+}
+
+#[test]
+fn test_unknown_level_all_unknown_values_with_valid_fallback() {
     let variant = RawLevelFieldVariant {
         names: vec!["level".into()],
         values: vec![(InfallibleLevel::Invalid("unknown".into()), vec!["unknown".into()])]
             .into_iter()
             .collect(),
         level: Some(InfallibleLevel::Valid(Level::Info)),
+    };
+
+    assert_eq!(
+        variant.resolve(),
+        Some(LevelFieldVariant {
+            names: vec!["level".into()],
+            values: HashMap::new(),
+            level: Some(Level::Info),
+        })
+    );
+}
+
+#[test]
+fn test_unknown_level_all_unknown_values_no_fallback() {
+    let variant = RawLevelFieldVariant {
+        names: vec!["level".into()],
+        values: vec![(InfallibleLevel::Invalid("unknown".into()), vec!["unknown".into()])]
+            .into_iter()
+            .collect(),
+        level: None,
     };
 
     assert_eq!(variant.resolve(), None);
