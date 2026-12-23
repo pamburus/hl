@@ -310,6 +310,16 @@ When a numeric timestamp is detected, the unit (seconds, milliseconds, microseco
 - Multiple aliases for the same level (e.g., "warn" → "warning", "err" → "error") are handled per configuration
 - Level variants are configured in `fields.predefined.level.variants` with field names and mapped values
 
+**Level Variant Fallback:**
+
+- A level variant may specify a `level` property (the fallback level) in addition to, or instead of, a `values` map
+- When a variant has a fallback `level` and no `values`, the presence of its configured field name in a record assigns the fallback level to that record, regardless of the field value
+- When a variant has both a `values` map and a fallback `level`, the `values` map is tried first; if the field value does not match any entry in the map, the fallback level is used instead
+- A variant with a fallback level and no values resolves normally. A variant with neither a fallback level nor any valid values is discarded
+- If multiple variants share the same field name, the first configured variant for that name is used; later variants with an already-registered name are skipped
+- Unknown level names in the `values` map or the `level` property are logged as warnings; a variant whose fallback level name is unrecognized is discarded entirely
+- Example: a Kubernetes configuration may define an `err` variant with `level = "error"` and no `values`, so that any record containing an `err` field is treated as error-level
+
 **Unknown Level Handling:**
 
 - Behavior depends on the `fields.predefined.level.show` configuration setting:
@@ -406,6 +416,8 @@ hide = ["exact field names to hide"]
 - Record with caller field matching config: caller extracted correctly
 - Record with multiple fields matching same predefined type: first configured match used
 - Record with an empty timestamp field and a valid one configured later: the valid timestamp is used, as in `ts= timestamp=1704067200`
+- Level variant with fallback level and no values: resolves and assigns the fallback level
+- Two level variants with the same field name: the first variant wins
 - Record with no matching predefined fields: all predefined fields marked as absent
 - Record with custom fields only: custom fields preserved, predefined fields absent
 - Record with mixed predefined and custom fields: both preserved correctly
@@ -443,6 +455,10 @@ hide = ["exact field names to hide"]
 - Empty configuration (no predefined names): no fields extracted as predefined
 - Field name that matches multiple configured patterns: first match used
 - Record with level value that doesn't match any configured variant: handling depends on `level.show` setting
+- Level variant with a fallback level and no values: variant resolves and assigns the fallback level when its field name is present
+- Level variant with a fallback level and all unknown values: variant resolves with an empty values map and uses the fallback level
+- Level variant with no fallback level and all unknown values: variant is discarded
+- Two level variants sharing the same field name: the first variant wins; the second is skipped
 - Record with level filtering applied and unrecognized level: record is discarded from output
 
 ## Interactions with Other Features
