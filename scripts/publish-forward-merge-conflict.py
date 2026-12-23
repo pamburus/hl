@@ -48,6 +48,7 @@ class PullRequest(TypedDict):
     user: User
     auto_merge: object
     state: str
+    created_at: str
     merged_at: str | None
     closed_at: str | None
     body: str | None
@@ -104,8 +105,8 @@ def branch_can_advance(branch: str, previous: str, head: str, source: str, targe
     return False
 
 
-def conflict_drafts(repo: str, target: str, prefix: str) -> list[PullRequest]:
-    """Find this repository's current and historical conflict drafts for the branch pair."""
+def target_pulls(repo: str, target: str) -> list[PullRequest]:
+    """Find this repository's current and historical pull requests into the target."""
     pages = cast(
         "list[list[PullRequest]]",
         json.loads(
@@ -126,13 +127,19 @@ def conflict_drafts(repo: str, target: str, prefix: str) -> list[PullRequest]:
             )
         ),
     )
+    return [pr for page in pages for pr in page if (owner := pr["head"]["repo"]) and owner["full_name"] == repo]
+
+
+def conflict_drafts(pulls: list[PullRequest], prefix: str) -> list[PullRequest]:
+    """Select the conflict drafts of the branch pair."""
     names = re.compile(rf"{re.escape(prefix)}(?:-[0-9]+-[0-9]+)?")
-    return [
-        pr
-        for page in pages
-        for pr in page
-        if (owner := pr["head"]["repo"]) and owner["full_name"] == repo and names.fullmatch(pr["head"]["ref"])
-    ]
+    return [pr for pr in pulls if names.fullmatch(pr["head"]["ref"])]
+
+
+def latest_landing(pulls: list[PullRequest], drafts: list[PullRequest], manual_prefix: str) -> str:
+    """Return when an incident last ended: the latest merge of a conflict draft or a manual forward merge."""
+    manual = [pr for pr in pulls if pr["head"]["ref"].startswith(manual_prefix)]
+    return max((merged for pr in [*drafts, *manual] if (merged := pr["merged_at"]) is not None), default="")
 
 
 def app_pr_at_fetched_head(repo: str, pr: PullRequest, previous: str) -> bool:
@@ -160,13 +167,13 @@ def closed_drafts(drafts: list[PullRequest]) -> list[PullRequest]:
     return sorted(closed, key=lambda pr: pr["closed_at"] or "", reverse=True)
 
 
-def retired_drafts(drafts: list[PullRequest], closed: list[PullRequest]) -> list[int]:
+def retired_drafts(landed: str, closed: list[PullRequest]) -> list[int]:
     """Select the closed drafts a new draft may supersede, most recently closed first.
 
-    A merged draft ends the incident, so drafts closed before it get no successor.
+    A landing resolves every conflict that existed before it, so drafts opened before it get no successor,
+    even when a maintainer closes them after the landing.
     """
-    landed = max((pr["merged_at"] for pr in drafts if pr["merged_at"] is not None), default="")
-    return [pr["number"] for pr in closed if (pr["closed_at"] or "") > landed]
+    return [pr["number"] for pr in closed if pr["created_at"] > landed]
 
 
 def app_comments(repo: str, number: int) -> set[str]:
@@ -264,6 +271,7 @@ def main() -> None:
     source = os.environ["SOURCE"]
     target = os.environ["TARGET"]
     prefix = os.environ["CONFLICT_BRANCH_PREFIX"]
+    manual_prefix = os.environ["MANUAL_BRANCH_PREFIX"]
     repo = os.environ["REPO"]
     server = f"{os.environ['GITHUB_SERVER_URL']}/{repo}"
     workflow = os.environ["GITHUB_WORKFLOW_SHA"]
@@ -272,7 +280,8 @@ def main() -> None:
     guidelines_path = "docs/guidelines/branches-and-versioning.md#fixes-for-released-lines"
     guidelines = f"{server}/blob/{workflow}/{guidelines_path}"
     head = output("git", "rev-parse", f"refs/remotes/origin/{source}").rstrip()
-    drafts = conflict_drafts(repo, target, prefix)
+    pulls = target_pulls(repo, target)
+    drafts = conflict_drafts(pulls, prefix)
     active = [pr for pr in drafts if pr["state"] == "open"]
     if len(active) > 1:
         warn("::warning::Multiple conflict PRs are open for this branch pair.")
@@ -299,7 +308,8 @@ def main() -> None:
 
     conflict_report = report(source, head, target, run_url, Path(os.environ["RUNNER_TEMP"]) / "forward-merge-conflicts")
     body = description(conflict_report, source, target, guidelines)
-    if (predecessor := previous_incident(repo, retired_drafts(drafts, closed))) is not None:
+    retired = retired_drafts(latest_landing(pulls, drafts, manual_prefix), closed)
+    if (predecessor := previous_incident(repo, retired)) is not None:
         body = f"Supersedes #{predecessor}.\n\n{body}"
     created = create_draft(repo, branch, target, f"Resolve conflicts merging {source} into {target}", body)
     if created["head"]["sha"] != head:

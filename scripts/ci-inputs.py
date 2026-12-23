@@ -66,6 +66,12 @@ CHECK_TESTS = {
         ".gitignore",
         "contrib/bin/setup.py",
     ),
+    "lock-refresh-test": (
+        "scripts/*cargo-lock-refresh.py",
+        ".github/cargo-lock-refresh.toml",
+        "scripts/lib/cargo.py",
+        "scripts/lib/cmd.py",
+    ),
     "nightly-test": ("build/ci/test-setup-nightly.sh", "contrib/bin/setup.py"),
     "release-assets-test": (
         ".github/workflows/build.yml",

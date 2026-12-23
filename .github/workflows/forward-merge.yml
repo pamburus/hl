@@ -55,6 +55,7 @@ jobs:
       TARGET: ${{ matrix.target }}
       BRANCH: merge/${{ matrix.source }}-into-${{ matrix.target }}
       CONFLICT_BRANCH_PREFIX: merge/conflict-${{ matrix.source }}-into-${{ matrix.target }}
+      MANUAL_BRANCH_PREFIX: merge/manual-${{ matrix.source }}-into-${{ matrix.target }}/
     # A newer run replaces a pending one, which would make the same merge from older branches, but a running one
     # finishes, so that it does not stop between the push and the pull request. The group is set on the job, so that a
     # run skipped by the condition above does not replace a pending one.
@@ -132,7 +133,7 @@ jobs:
             if [[ "$(gh pr view "$NUMBER" --repo "$REPO" --json autoMergeRequest --jq '.autoMergeRequest != null')" == true ]]; then
               gh pr merge "$NUMBER" --repo "$REPO" --disable-auto
             fi
-            gh pr close "$NUMBER" --repo "$REPO" --comment "Open a maintainer-authored pull request from merge/manual-${SOURCE}-into-${TARGET}/<name>. The existing branch preserves your work."
+            gh pr close "$NUMBER" --repo "$REPO" --comment "Open a maintainer-authored pull request from ${MANUAL_BRANCH_PREFIX}<name>. The existing branch preserves your work."
           fi
           echo "::warning::${BRANCH} has manual changes. Follow the manual forward-merge instructions."
         env:
