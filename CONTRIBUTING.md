@@ -203,10 +203,10 @@ Run `just perf-gate "$base"`. For a change that adds cost on purpose, a maintain
 
 Measure wall-clock time with benchmarks to see effects of caches, memory access and threads. Run the comparison on an otherwise idle machine because timings on shared CI runners vary too much. Use the same merge base for the benchmark comparison.
 
-- Where the [benchmark comparison recipe](scripts/README.md#bench-comparepy) is available, run `just bench-compare "$base"` or add a filter, for example `just bench-compare "$base" timestamp`. The recipe skips the reference benchmarks, which measure third-party code and language or library primitives.
+- Where the [benchmark comparison recipe](scripts/README.md#bench-comparepy) is available, run `just bench-compare "$base"`, which compares the pipeline benchmarks, or add a filter, for example `just bench-compare "$base" timestamp`, or `--all` for every benchmark. The recipe measures the base and the candidate in alternating pairs, one benchmark at a time, and reports only the changes beyond its noise threshold. It skips the reference benchmarks, which measure third-party code and language or library primitives.
 - Otherwise, run `just bench` at the merge base and on the candidate with the same toolchain, options, and benchmark filters. Record the time estimates from each run and compare matching benchmarks manually. Criterion's default change percentages may refer to an earlier run in the same worktree.
 
-For a performance-sensitive change, run the benchmark comparison once the review has settled and the pull request is ready to merge, and post its summary in the pull request.
+For a performance-sensitive change, run the benchmark comparison once the review has settled and the pull request is ready to merge, and post its report in the pull request.
 
 ### Code Review Process
 

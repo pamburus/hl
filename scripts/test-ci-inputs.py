@@ -17,7 +17,7 @@ import tempfile
 from collections.abc import Callable, Iterator
 from functools import partial
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 from unittest.mock import Mock, patch
 
 import yaml
@@ -54,6 +54,7 @@ def commit(repo: Path, message: str, *args: str) -> str:
 GROUPS = {
     "actions",
     "audit-test",
+    "bench-test",
     "coverage",
     "forward",
     "go",
@@ -389,41 +390,37 @@ def check_performance_docker_base(script: dict[str, Any], root: Path) -> None:
 
 
 def check_bench_compare_lock(base: str) -> None:
-    """Hold the clone lock through the Criterion baseline and preserve it if checkout is refused."""
+    """Hold the clone lock through the base build only, and build and measure nothing if checkout is refused."""
     script = runpy.run_path(str(SCRIPT.with_name("bench-compare.py")))
     worktree = script["worktree"]
     common = worktree.common_dir()
     lock_path = common / worktree.LOCK
-    criterion = worktree.ROOT / "bench-target" / "criterion"
-    baseline = criterion / "example" / script["BASELINE"]
-    baseline.mkdir(parents=True)
-    expired = common / script["STORE"] / "expired"
-    expired.mkdir(parents=True)
-    os.utime(expired, (1, 1))
+    output: Path = worktree.ROOT / "bench-target" / "bench-compare"
     calls: list[str] = []
 
     def executable(src: Path, env: dict[str, str]) -> Path:
+        if src == worktree.ROOT:
+            require_lock_free(script, lock_path)
+            calls.append("build candidate")
+            exe = output.parent / "bench"
+            exe.parent.mkdir(parents=True, exist_ok=True)
+            exe.write_bytes(b"")
+            return exe
         require_lock_held(script, lock_path)
-        calls.append("build baseline")
+        calls.append("build base")
         Path(env["CARGO_TARGET_DIR"]).mkdir(parents=True, exist_ok=True)
         return src / ".git"
 
-    def bench(src: Path, _env: dict[str, str], *_args: str) -> None:
-        if src == worktree.ROOT:
-            flock = worktree.fcntl
-            with lock_path.open(encoding="utf-8") as lock:
-                flock.flock(lock, flock.LOCK_EX | flock.LOCK_NB)
-            calls.append("run candidate")
-        else:
-            require_lock_held(script, lock_path)
-            calls.append("run baseline")
+    def compare(base_build: BenchBuild, head: BenchBuild, *_args: object) -> None:
+        require_lock_free(script, lock_path)
+        require_private_executables(base_build, head)
+        calls.append("compare")
 
     cli_main = script["main"]
     pending = common / worktree.PENDING_USE
     with (
-        patch.object(sys, "argv", ["bench-compare.py", f"--base={base}"]),
-        patch.dict(os.environ, CARGO_TARGET_DIR=str(criterion.parent), HL_BENCH_REUSE_BASE=""),
-        patch.dict(cli_main.__globals__, executable=executable, bench=bench),
+        patch.object(sys, "argv", ["bench-compare.py", f"--base={base}", f"--output={output}"]),
+        patch.dict(cli_main.__globals__, executable=executable, compare=compare),
     ):
         pending.touch()
         try:
@@ -432,18 +429,46 @@ def check_bench_compare_lock(base: str) -> None:
             if "previous use is recorded" not in str(error):
                 raise
         else:
-            msg = "Criterion accepted a checkout still reserved by Docker"
+            msg = "bench-compare accepted a checkout still reserved by Docker"
             raise AssertionError(msg)
         finally:
             pending.unlink()
-        if not baseline.is_dir() or not expired.is_dir() or calls:
-            msg = "Criterion changed baseline data or ran benchmarks despite checkout refusal"
+        if calls:
+            msg = f"bench-compare built or measured despite checkout refusal: {calls}"
             raise AssertionError(msg)
 
         cli_main()
-    if calls != ["build baseline", "run baseline", "run candidate"] or baseline.exists() or expired.exists():
-        msg = f"Unexpected Criterion comparison phases or leftover baseline data: {calls}"
+    if calls != ["build base", "build candidate", "compare"]:
+        msg = f"Unexpected bench-compare phases: {calls}"
         raise AssertionError(msg)
+
+
+class BenchBuild(Protocol):
+    """A build of the benchmarks that bench-compare measures."""
+
+    exe: Path
+    src: Path
+
+
+def require_private_executables(base: BenchBuild, head: BenchBuild) -> None:
+    """Check that the builds run in their own worktrees, from copies that a rebuild there cannot replace."""
+    if base.src == head.src:
+        msg = "The base did not keep its worktree"
+        raise AssertionError(msg)
+    for build in (base, head):
+        if not build.exe.is_file() or build.exe.is_relative_to(build.src):
+            msg = f"bench-compare measures {build.exe}, where a build can replace it"
+            raise AssertionError(msg)
+    if base.exe == head.exe:
+        msg = "The base and the candidate share one executable"
+        raise AssertionError(msg)
+
+
+def require_lock_free(script: dict[str, Any], path: Path) -> None:
+    """Check that the lock file can be taken, so that nothing holds it."""
+    flock = script["worktree"].fcntl
+    with path.open(encoding="utf-8") as lock:
+        flock.flock(lock, flock.LOCK_EX | flock.LOCK_NB)
 
 
 def require_lock_held(script: dict[str, Any], path: Path) -> None:
@@ -841,11 +866,12 @@ def main(*, performance_shell: bool) -> None:
             ("Cargo.lock", RUST),
             ("sample/cafe.log", RUST - {"rust-scan"}),
             ("scripts/perf-gate.py", {"inputs-test", "performance", "python", "python-scan", "spelling", "uv"}),
-            ("scripts/bench-compare.py", {"inputs-test", "python", "python-scan", "spelling", "uv"}),
+            ("scripts/bench-compare.py", {"bench-test", "inputs-test", "python", "python-scan", "spelling", "uv"}),
             (
                 "scripts/lib/jsonl.py",
                 {
                     "audit-test",
+                    "bench-test",
                     "forward",
                     "inputs-test",
                     "issues-test",

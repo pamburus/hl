@@ -524,6 +524,11 @@ jobs:
         timeout-minutes: 2
         run: scripts/test-cargo-lock-refresh.py
 
+      - name: Test the benchmark comparison
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' && steps.inputs.outputs.changed-bench-test != 'false' }}
+        timeout-minutes: 2
+        run: scripts/test-bench-compare.py
+
       - name: Test CI input selection
         if: ${{ !cancelled() && steps.uv.outcome == 'success' && steps.inputs.outputs.changed-inputs-test != 'false' }}
         timeout-minutes: 2
