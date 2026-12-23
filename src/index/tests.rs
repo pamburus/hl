@@ -6,6 +6,24 @@ use std::{path::Component, time::Duration};
 
 use crate::vfs::{self, MockFileSystem};
 use assert_matches::assert_matches;
+use rstest::rstest;
+
+/// Serializes the index as a version of hl with the given index version would.
+fn save_index_as_version(index: &Index, version: u64) -> Vec<u8> {
+    let mut current = Vec::new();
+    index.save(&mut current).unwrap();
+    let mut current = io::Cursor::new(current);
+    Header::load(&mut current).unwrap();
+
+    let mut result = Vec::new();
+    let header = Header {
+        version,
+        ..Header::new()
+    };
+    header.save(&mut result).unwrap();
+    current.read_to_end(&mut result).unwrap();
+    result
+}
 
 #[test]
 fn test_process_file_success() {
@@ -123,6 +141,31 @@ fn test_indexer() {
     let index2 = indexer.index(&PathBuf::from("test.log")).unwrap();
     assert_eq!(index2.source.size, index1.source.size);
     assert_eq!(index2.source.modified, index1.source.modified);
+}
+
+// An index from a version of hl that selected other timestamps must be rebuilt, even if the file has not changed.
+#[rstest]
+#[case::released_version(8, false)]
+#[case::develop_version(9, false)]
+#[case::current_version(CURRENT_VERSION, true)]
+fn test_indexer_reuses_index_of_current_version_only(#[case] version: u64, #[case] reused: bool) {
+    let source_path = Path::new("/tmp/test.log");
+    let data = b"ts=2024-01-02T03:04:05Z msg=test\n";
+    let fs = vfs::mem::FileSystem::new();
+    fs.create(source_path).unwrap().write_all(data).unwrap();
+    let meta = Metadata::from(&fs.metadata(source_path).unwrap()).unwrap();
+    let indexer = Indexer::new(1, PathBuf::from("/tmp/cache"), IndexerSettings::with_fs(fs));
+
+    let mut index = indexer.index_in_memory(&mut data.as_slice()).unwrap();
+    index.source.size = meta.len;
+    index.source.modified = meta.modified;
+    let (index_path, ..) = indexer.prepare(source_path, &meta).unwrap();
+    let mut file = indexer.fs.create(&index_path).unwrap();
+    file.write_all(&save_index_as_version(&index, version)).unwrap();
+
+    let (_, existing, actual) = indexer.prepare(source_path, &meta).unwrap();
+    assert_eq!(actual, reused);
+    assert_eq!(existing.is_some(), reused);
 }
 
 #[test]
