@@ -13,9 +13,9 @@ automation path and its release-line sync.
 | Default-branch consumer | Eligible files |
 | --- | --- |
 | Hosted dependency automation | Renovate and Dependabot configuration, scheduled Nix and security update workflows, manual Cargo update workflow |
-| Repository UI and Copilot | Funding configuration, issue forms, Copilot repository instructions and agent profiles |
+| Repository UI and Copilot | README, which is the front page of the repository, funding configuration, issue forms, Copilot repository instructions and agent profiles |
 | Issue automation | Issue labeler configuration, issue labeling and reconciliation workflows, scripts and imports read from `master` |
-| CI automation | Scheduled CodeQL and performance-report consumers |
+| CI automation | Workflows of the basic checks and of coverage, which run on pushes to `master`, scheduled CodeQL and performance-report consumers |
 | PRs based on master | Auto-retarget and path check workflows and their scripts, and the workflow that starts the sync into stable |
 
 The exact paths are defined in
