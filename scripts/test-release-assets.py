@@ -12,6 +12,7 @@ import io
 import json
 import re
 import runpy
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -26,6 +27,7 @@ from lib.git import isolated_env, run_git
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/verify-release-assets.py"
+BADGES_SCRIPT = "scripts/set-readme-badges.py"
 REPOSITORY = "pamburus/hl"
 RELEASE_ID = 123
 RELEASE = f"repos/{REPOSITORY}/releases/{RELEASE_ID}"
@@ -202,6 +204,23 @@ def release_response(assets: list[dict[str, Any]], *, draft: bool) -> str:
     return json.dumps({"tag_name": TAG, "body": MARKER, "draft": draft, "assets": assets})
 
 
+def badge_branches(readme: str) -> list[str]:
+    """List the branches that the CI and coverage badges show."""
+    return re.findall(r"(?m)^\[(?:ci|cov)-img\]: .*\bbranch[=/]([^/?&\s]+)", readme)
+
+
+def expect_badges(repository: Path, revision: str, branch: str) -> None:
+    """Require both badges of the README at a revision, or in the index when it is empty, to show the branch."""
+    expect(badge_branches(run_git(repository, "show", f"{revision}:README.md")), [branch, branch])
+
+
+def prepare_badges(repository: Path) -> None:
+    """Run the step that points the README badges at master for a release."""
+    action = yaml.safe_load((ROOT / ".github/actions/prepare-release/action.yml").read_text(encoding="utf-8"))
+    step = next(step for step in action["runs"]["steps"] if step["name"] == "Point README badges at master")
+    subprocess.run(["bash", "-euo", "pipefail", "-c", step["run"]], cwd=repository, check=True, capture_output=True)
+
+
 def release_repository(root: Path) -> tuple[Path, str, str]:
     """Create a prepared release with a bare origin."""
     repository = root / "repo"
@@ -214,10 +233,15 @@ def release_repository(root: Path) -> tuple[Path, str, str]:
     hashes = repository / "nix/binary-hashes.nix"
     hashes.parent.mkdir()
     hashes.write_text("{}\n", encoding="utf-8")
-    helper = Path("build/ci/check-release-promotion.sh")
-    (repository / helper).parent.mkdir(parents=True)
-    (repository / helper).write_bytes((ROOT / helper).read_bytes())
+    # The release steps have to find the badges of the real README, here as it is on develop.
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    (repository / "README.md").write_text(readme, encoding="utf-8")
+    for helper in ("build/ci/check-release-promotion.sh", BADGES_SCRIPT):
+        (repository / helper).parent.mkdir(parents=True)
+        shutil.copy(ROOT / helper, repository / helper)
+    subprocess.run([sys.executable, BADGES_SCRIPT, "develop"], cwd=repository, check=True)
     run_git(repository, "add", ".")
+    expect_badges(repository, "", "develop")
     run_git(repository, "commit", "-m", "Base")
     base = run_git(repository, "rev-parse", "HEAD").strip()
     run_git(repository, "push", "origin", "HEAD:refs/heads/stable")
@@ -247,6 +271,7 @@ def test_recover_preparation(
 
     (repository / "Cargo.toml").write_text(f'[workspace.package]\nversion = "{VERSION}"\n', encoding="utf-8")
     (repository / "Cargo.lock").touch()
+    prepare_badges(repository)
     commit_output = root / "commit-output"
     subprocess.run(
         ["bash", "-euo", "pipefail", "-c", prepare["commit"]],
@@ -256,6 +281,7 @@ def test_recover_preparation(
         capture_output=True,
     )
     prepared = run_git(repository, "rev-parse", "HEAD").strip()
+    expect_badges(repository, prepared, "master")
     committed = dict(line.split("=", 1) for line in commit_output.read_text(encoding="utf-8").splitlines())
     verify_prepared_checkout(jobs, build_steps, fresh, prepared, commit_outputs=committed)
     recovery_output.unlink()
@@ -590,6 +616,7 @@ def publication_repository(root: Path, target: str, stage_ref: str) -> tuple[Pat
     run_git(repository, "push", "origin", f"{latest}:refs/heads/master", f"{latest}:refs/tags/latest")
     (repository / "Cargo.toml").write_text("version = '0.36.7'\n", encoding="utf-8")
     (repository / "Cargo.lock").touch()
+    prepare_badges(repository)
     run_git(repository, "add", ".")
     run_git(repository, "commit", "-m", "Release hashes")
     commit = run_git(repository, "rev-parse", "HEAD").strip()
@@ -693,10 +720,12 @@ def test_publication(
     expect(unpublished.returncode, 1)
     expect(attempts.read_text(encoding="utf-8"), "publish\n")
     advance_stable = target == "stable" or (target == "develop" and not prerelease)
+    # The stable case has rewound its branch to the release. On develop, the next version starts on top of stable.
+    after_release = run_git(repository, "rev-parse", "HEAD^").strip() if target == "develop" else commit
     expected_refs = {
         tag_ref: commit,
         stage_ref: commit,
-        "refs/heads/stable": commit if advance_stable else base,
+        "refs/heads/stable": after_release if advance_stable else base,
         "refs/heads/master": latest,
         "refs/tags/latest": latest,
     }
@@ -748,7 +777,7 @@ def assert_master_promotion_gate(repository: Path, command: list[str], env: dict
 def assert_upload_gate(repository: Path, upload: str, command: list[str], env: dict[str, str], base: str) -> None:
     """The real upload step must block all public ref writes on verification failure."""
     verifier = repository / "scripts/verify-release-assets.py"
-    verifier.parent.mkdir()
+    verifier.parent.mkdir(exist_ok=True)
     verifier.write_text(
         r"""#!/bin/sh
 expected="sync $GITHUB_REPOSITORY $RELEASE_ID $RELEASE_TAG $TAG_SHA"
@@ -783,7 +812,7 @@ def assert_post_push_verification(repository: Path, command: list[str], env: dic
     tag_ref = f"refs/tags/v{env['VERSION']}"
     branch_ref = f"refs/heads/{env['TARGET_BRANCH']}"
     hook = repository.parent / "origin.git/hooks/post-receive"
-    hook.write_text(f"#!/bin/sh\ngit update-ref {branch_ref} {base} {commit}\n", encoding="utf-8")
+    hook.write_text(f"#!/bin/sh\ngit update-ref {branch_ref} {base}\n", encoding="utf-8")
     hook.chmod(0o755)
     result = subprocess.run(
         command, cwd=repository, env=env | {"PUBLISH_STATUS": "0"}, check=False, capture_output=True, text=True
@@ -791,6 +820,9 @@ def assert_post_push_verification(repository: Path, command: list[str], env: dic
     hook.unlink()
     expect(result.returncode, 1)
     expect(f"Remote ref {branch_ref} differs from the atomic push" in result.stdout, expected=True)
+    expect(run_git(repository, "rev-parse", "HEAD^").strip(), commit)
+    expect_badges(repository, commit, "master")
+    expect_badges(repository, "HEAD", "stable")
     expect(run_git(repository, "ls-remote", "origin", tag_ref).split()[0], commit)
     retry = subprocess.run(command, cwd=repository, env=env | {"PUBLISH_STATUS": "0"}, check=False, capture_output=True)
     expect(retry.returncode, 1)
@@ -831,6 +863,8 @@ def assert_develop_transition(
     """Preserving the version tag alone cannot replace the next-minor transition."""
     transition = run_git(repository, "rev-parse", "HEAD").strip()
     expect(run_git(repository, "log", "-1", "--format=%s").strip(), "chore(release): start version 0.37.0-alpha.0")
+    for revision, branch in ((commit, "master"), (f"{transition}^", "stable"), (transition, "develop")):
+        expect_badges(repository, revision, branch)
     prior_stable = run_git(repository, "rev-parse", f"{env['PREPARED_SHA']}^").strip()
     for ref, accepted, rewind in (
         (branch_ref, transition, commit),

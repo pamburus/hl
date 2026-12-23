@@ -34,6 +34,8 @@ Run the release workflow on `stable` for a patch release, on `develop` for a min
 
 A release from `develop` replaces the latest release, so it MUST include every change on `stable`: the workflow refuses to run until `stable` is merged into `develop`, and checks it again before it publishes anything. It then fast-forwards `stable` to the release, which becomes the base of the next patch releases, and sets the version of `develop` to the next minor, as `X.(Y+1).0-alpha.0`, so that `stable` stays an older line that forward merges accept. Before starting the release, review the [Renovate branch exceptions](dependency-updates.md) against the versions and tools it will promote.
 
+The CI and coverage badges of the README show the branch it is on. The release commit becomes the tip of `master`, so it points them at `master`. The workflow adds a commit on `stable` that points them back at `stable`, and after a release from `develop`, the commit that starts the next version points them back at `develop`. Releases from `release/*` branches leave them as they are.
+
 ### Retrying a release run
 
 Rerun the original workflow run. A full rerun reuses the preparation branch and staged notes. Before a
