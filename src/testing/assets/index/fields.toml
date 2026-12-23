@@ -1,0 +1,38 @@
+# Settings that the shipped configurations do not have, for the golden test of the sort index.
+# There is no schema directive, because the unknown levels are invalid on purpose.
+[fields.predefined]
+time.names = ["ts", "meta.time"]
+
+[[fields.predefined.level.variants]]
+names = ["values", "meta.level"]
+
+[fields.predefined.level.variants.values]
+error = ["error"]
+info = ["info"]
+
+[[fields.predefined.level.variants]]
+names = ["values-and-fallback"]
+level = "warning"
+
+[fields.predefined.level.variants.values]
+error = ["error"]
+info = ["info"]
+
+[[fields.predefined.level.variants]]
+names = ["fallback"]
+level = "debug"
+
+[[fields.predefined.level.variants]]
+names = ["unknown-value"]
+
+[fields.predefined.level.variants.values]
+info = ["info"]
+verbose = ["error"]
+
+[[fields.predefined.level.variants]]
+names = ["unknown-fallback"]
+level = "verbose"
+
+[fields.predefined.level.variants.values]
+error = ["error"]
+info = ["info"]
