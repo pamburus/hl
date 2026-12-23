@@ -8,6 +8,9 @@ outputs:
   changed-audit-test:
     description: Whether inputs in the audit-test group changed
     value: ${{ steps.detect.outcome == 'success' && steps.detect.outputs.changed-audit-test || '' }}
+  changed-bench-test:
+    description: Whether inputs in the bench-test group changed
+    value: ${{ steps.detect.outcome == 'success' && steps.detect.outputs.changed-bench-test || '' }}
   changed-coverage:
     description: Whether inputs in the coverage group changed
     value: ${{ steps.detect.outcome == 'success' && steps.detect.outputs.changed-coverage || '' }}

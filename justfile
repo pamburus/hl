@@ -175,7 +175,7 @@ platform:
     @echo {{ HL_TOOLS_PLATFORM }}
 
 [doc('Run the standard local CI checks')]
-ci: check test test-coverage lint audit fmt-check check-schema test-check-toml check-tool-versions test-release-notes test-label-resolved-issues test-check-pr-issues test-cargo-audit-fix test-ci-inputs test-lint-files test-retarget-prs test-setup-nightly test-setup-run test-wait-pr test-install-cross test-release-assets
+ci: check test test-coverage lint audit fmt-check check-schema test-check-toml check-tool-versions test-release-notes test-label-resolved-issues test-check-pr-issues test-cargo-audit-fix test-ci-inputs test-bench-compare test-lint-files test-retarget-prs test-setup-nightly test-setup-run test-wait-pr test-install-cross test-release-assets
     @echo "✅ All local CI checks passed"
 
 [doc('Dry-run Renovate against GitHub using the local config')]
@@ -226,6 +226,10 @@ test-check-pr-issues: check-uv
 test-ci-inputs: check-uv
     @scripts/test-ci-inputs.py
 
+[doc('Test the classification and reports of the benchmark comparison')]
+test-bench-compare: check-uv
+    @scripts/test-bench-compare.py
+
 [doc('Test verified Cross installation and source fallback')]
 test-install-cross: check-uv
     @scripts/test-install-cross.py
@@ -274,10 +278,10 @@ perf-gate base="origin/stable" *args:
 bench *args: (setup "build")
     cargo bench --workspace --locked {{ args }}
 
-[doc('Compare benchmarks of the working tree with where it forked from {{base}}, example: `just bench-compare origin/stable timestamp`')]
+[doc('Compare benchmarks of the working tree with where it forked from {{base}}, in alternating pairs, the pipeline benchmarks unless a criterion filter or `--all` selects others, taking options as `cargo bench` does, example: `just bench-compare origin/stable timestamp`')]
 [positional-arguments]
 bench-compare base="origin/stable" *args: (setup "build")
-    @base="$1"; shift; scripts/bench-compare.py --base "$base" -- "$@"
+    @base="$1"; shift; scripts/bench-compare.py --base "$base" "$@"
 
 [doc('Check that the actions that bundle a tool bundle the version of it that the recipes use')]
 check-tool-versions: check-uv

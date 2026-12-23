@@ -97,8 +97,11 @@ def target_dir() -> Path:
 
 
 @contextmanager
-def locked(path: Path) -> Iterator[int]:
-    """Hold an exclusive lock on a file and yield its open file descriptor."""
+def locked(path: Path, *, wait: bool = True) -> Iterator[int]:
+    """Hold an exclusive lock on a file and yield its open file descriptor.
+
+    Without waiting, a lock that another process holds raises BlockingIOError.
+    """
     with path.open("a+b") as lock:
         descriptor = lock.fileno()
         if sys.platform == "win32":
@@ -111,6 +114,8 @@ def locked(path: Path) -> Iterator[int]:
                 except OSError as error:
                     if error.errno != errno.EACCES:
                         raise
+                    if not wait:
+                        raise BlockingIOError(errno.EACCES, f"{path} is locked") from error
                     time.sleep(1)
                 else:
                     break
@@ -120,7 +125,7 @@ def locked(path: Path) -> Iterator[int]:
                 lock.seek(0)
                 msvcrt.locking(descriptor, msvcrt.LK_UNLCK, 1)
         else:
-            fcntl.flock(descriptor, fcntl.LOCK_EX)
+            fcntl.flock(descriptor, fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB)
             yield descriptor
 
 
