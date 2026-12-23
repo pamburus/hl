@@ -71,6 +71,7 @@ This feature operates consistently across all input formats and is transparent t
 - And various timestamp formats (RFC-3339, Unix timestamps, etc.) are recognized and normalized
 - And the normalized timestamp is used by downstream features for filtering, sorting, and display
 - And if multiple timestamp fields exist, the first configured match is used
+- And if a timestamp field has an empty value, it is skipped in favor of the next configured match with a non-empty value, for filtering, sorting, and display alike
 - A timestamp displayed with `--time-format '%s %F %T'` shows the same Unix seconds in UTC and America/New_York while the calendar fields reflect each zone
 
 ### US-4: Extract Logger Field
@@ -228,6 +229,7 @@ names = ["caller", "CALLER", "Caller"]
 **Multiple Matches:**
 
 - If a record contains multiple fields that could map to the same predefined field, the first configured match is used
+- A timestamp field with an empty value does not count as a match. If every matching timestamp field is empty, the record has no timestamp.
 - Other similarly-named fields are preserved as custom fields
 
 **Dotted Names:**
@@ -410,6 +412,7 @@ hide = ["exact field names to hide"]
 - Record with logger field matching config: logger extracted correctly
 - Record with caller field matching config: caller extracted correctly
 - Record with multiple fields matching same predefined type: first configured match used
+- Record with an empty timestamp field and a valid one configured later: the valid timestamp is used, as in `ts= timestamp=1704067200`
 - Record with no matching predefined fields: all predefined fields marked as absent
 - Record with custom fields only: custom fields preserved, predefined fields absent
 - Record with mixed predefined and custom fields: both preserved correctly
@@ -434,6 +437,7 @@ hide = ["exact field names to hide"]
 - Filtering by extracted message field: works correctly
 - Time filtering by extracted timestamp: works correctly
 - Sorting by extracted timestamp: works correctly
+- Sorting and time filtering of records with an empty timestamp field and a valid one configured later: the valid timestamp is used, also for a file that an earlier version of hl has already sorted
 - Custom fields and predefined fields coexist: both available to downstream features
 
 ### Edge Cases
