@@ -10,6 +10,7 @@ mod delimiter;
 mod exit;
 mod follow;
 mod help;
+mod index;
 mod input;
 mod pager;
 mod query;
