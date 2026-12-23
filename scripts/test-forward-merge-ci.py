@@ -12,7 +12,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -54,17 +53,12 @@ def run(
 
 
 def check_review_triggers() -> None:
-    """Preserve each CI workflow's dispatch scope and the approval queue."""
+    """Preserve each CI workflow's dispatch scope."""
     workflows = ROOT / ".github/workflows"
     policy = yaml.load((workflows / "ci-pr-policy.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
     ci = yaml.load((workflows / "ci-basic.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
-    approval = yaml.load((workflows / "ci-pr-approval.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
     require("pull_request_review" not in policy["on"], "reviews must not rerun PR policy")
     require("pull_request_review" not in ci["on"], "reviews must not rerun the forward-merge tests")
-    require(
-        set(approval["on"]["pull_request_review"]["types"]) >= {"submitted", "dismissed"},
-        "the approval workflow must observe both a submitted review and a dismissed approval",
-    )
     lifecycle = {"opened", "reopened", "synchronize", "edited", "ready_for_review"}
     require(
         set(policy["on"]["pull_request"]["types"]) >= lifecycle,
@@ -76,34 +70,10 @@ def check_review_triggers() -> None:
         other.get("if") == "${{ !cancelled() }}" and not other.get("needs"),
         "Test / Other must run independently of release-only jobs",
     )
-    pull_request = approval["on"]["pull_request"]
-    require(pull_request["branches"] == ["develop"], "approval must only run on PRs targeting develop")
     require(
-        set(pull_request["types"]) >= lifecycle | {"auto_merge_enabled", "auto_merge_disabled"},
-        "approval must run on PR changes, including retargeting and auto-merge changes",
-    )
-    job = approval["jobs"]["approval"]
-    require(
-        job.get("if") == "github.event.pull_request.base.ref == 'develop'", "approval must skip non-develop reviews"
-    )
-    require(
-        job["name"] == "${{ 'PR / Approve' }}",
-        "a skipped check must have a different label from PR / Approve",
-    )
-    guard = job["steps"][0]
-    require(
-        guard["name"] == "Confirm approval still applies" and guard["if"] == "github.run_attempt != '1'",
-        "the first approval step must validate every rerun before checkout",
-    )
-    concurrency = job["concurrency"]
-    require(
-        concurrency["group"]
-        == "${{ github.workflow_ref }}-pr-${{ github.event.pull_request.number }}-${{ github.sha }}",
-        "each PR revision must have its own approval queue",
-    )
-    require(concurrency.get("queue", "single") == "single", "keep at most one pending approval check per revision")
-    require(
-        concurrency.get("cancel-in-progress", "false") == "false", "approval checks must not interrupt running checks"
+        policy["jobs"]["policy"]["if"]
+        == "github.event.pull_request.user.type != 'Bot' || startsWith(github.head_ref, 'merge/')",
+        "PR / Policy must check the forward merges that the app opens",
     )
 
     publisher = yaml.load((workflows / "forward-merge.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
@@ -141,6 +111,20 @@ def check_forward_routes(publisher: dict[str, Any], workflows: Path) -> None:
     require(json.loads(stable_routes + "]") == [forward, sync], "stable pushes must refresh both routes")
     require(json.loads(master_routes + "]") == [sync], "master pushes must sync only to stable")
     require(json.loads(fallback.removeprefix("'").removesuffix("'")) == [forward], "develop must forward from stable")
+    pairs = json.loads((ROOT / "build/ci/forward-merge-pairs.json").read_text(encoding="utf-8"))
+    routes = [forward, sync]
+    require(
+        sorted((pair["source"], pair["target"]) for pair in pairs)
+        == sorted((route["source"], route["target"]) for route in routes),
+        "every forward-merge pair must have a route, and every route a pair",
+    )
+    for pair in pairs:
+        names = f"{pair['source']}-into-{pair['target']}"
+        require(
+            (pair["reserved"], pair["conflict"], pair["manual"])
+            == (f"merge/{names}", f"merge/conflict-{names}", f"merge/manual-{names}/"),
+            f"the branches of {names} must follow the documented names",
+        )
 
 
 def check_release_ci_dispatch() -> None:
@@ -855,25 +839,11 @@ def record_performance_comment(body: str) -> None:
 
 
 def mock_review(args: list[str]) -> None:
-    """Reply to the approval policy with the current fixture responses."""
+    """Reply to the forward-merge policy with the attestations of the fixture head."""
     match args:
         case ["api", "--paginate", "--slurp", endpoint] if endpoint.endswith("/statuses"):
-            if endpoint.split("/")[-2] == "2" * 40:
-                print(Path("statuses.json").read_text(encoding="utf-8"))
-            else:
-                print("[[]]")
-        case ["api", "--paginate", "--slurp", endpoint] if endpoint.endswith("/pulls/1/reviews"):
-            print(Path("reviews.json").read_text(encoding="utf-8"))
-        case ["api", "--paginate", "--slurp", "repos/owner/test/collaborators?affiliation=direct&permission=push"]:
-            print(Path("collaborators.json").read_text(encoding="utf-8"))
-        case ["api", "repos/owner/test/pulls/1", "--jq", expression]:
-            print(run("jq", expression, "live-pr.json", cwd=Path.cwd()))
-        case ["api", endpoint] if "/commits/" in endpoint:
-            expected = json.loads(Path("resolution-head.json").read_text(encoding="utf-8"))
-            require(endpoint == f"repos/owner/test/commits/{expected}", "the resolution lookup must use the PR head")
-            print(Path("resolution.json").read_text(encoding="utf-8"))
-        case ["api", endpoint, "--jq", expression] if endpoint.endswith("/collaborators/reviewer/permission"):
-            print(run("jq", expression, "permission.json", cwd=Path.cwd()))
+            attestation = json.loads(Path("statuses.json").read_text(encoding="utf-8"))
+            print(json.dumps(attestation["pages"] if endpoint.split("/")[-2] == attestation["head"] else [[]]))
         case _:
             sys.exit(1)
 
@@ -966,7 +936,9 @@ def mock_conflict(args: list[str]) -> None:
     draft = cwd / "draft.md"
     match args:
         case ["api", "--paginate", "--slurp", "-X", "GET", "repos/owner/test/pulls", *fields]:
-            require("base=develop" in fields and "state=all" in fields, "draft lookup must scope the base")
+            require(
+                f"base={os.environ['TARGET']}" in fields and "state=all" in fields, "draft lookup must scope the base"
+            )
             pulls = []
             if draft.exists():
                 branch = (cwd / "draft-branch").read_text(encoding="utf-8")
@@ -978,8 +950,9 @@ def mock_conflict(args: list[str]) -> None:
             branch = next(field.removeprefix("head=") for field in fields if field.startswith("head="))
             require(not draft.exists(), "publication must not create a second open draft")
             require(
-                {"base=develop", "draft=true", "body=@-"}.issubset(fields) and branch.startswith(f"{CONFLICT_PREFIX}-"),
-                "draft publication must use an incident branch and the develop base",
+                {f"base={os.environ['TARGET']}", "draft=true", "body=@-"}.issubset(fields)
+                and branch.startswith(f"{os.environ['CONFLICT_BRANCH_PREFIX']}-"),
+                "draft publication must use an incident branch and the target base",
             )
             if (cwd / "fail-create").exists():
                 (cwd / "fail-create").unlink()
@@ -1078,6 +1051,7 @@ def mock_conflict_links(args: list[str]) -> None:
             "repos/owner/test/issues/17/comments",
             "repos/owner/test/issues/18/comments",
             "repos/owner/test/issues/19/comments",
+            "repos/owner/test/issues/20/comments",
         ):
             instructions = Path(f"landing-instructions-{endpoint.split('/')[4]}.json")
             require(not instructions.exists(), "refresh must not duplicate the landing instructions")
@@ -1098,122 +1072,10 @@ def mock_conflict_links(args: list[str]) -> None:
             mock_publish(args)
 
 
-def mock_verify_approval_retarget(args: list[str]) -> None:
-    """Return GitHub's PR candidates and base-ref history."""
-    match args:
-        case [
-            "api",
-            "--paginate",
-            "--slurp",
-            "--method",
-            "GET",
-            "repos/owner/test/pulls",
-            "-f",
-            "state=all",
-            "-f",
-            "head=contributor:feature",
-        ]:
-            print(Path("retarget-pulls.json").read_text(encoding="utf-8"))
-        case ["api", "graphql", "-f", query, "-f", "owner=owner", "-f", "repo=test", "-F", "pr=9"]:
-            require("timelineItems(last: 1, itemTypes: [BASE_REF_CHANGED_EVENT])" in query, "read the latest retarget")
-            nodes = json.loads(Path("retarget-events.json").read_text(encoding="utf-8"))
-            print(json.dumps({"data": {"repository": {"pullRequest": {"timelineItems": {"nodes": nodes}}}}}))
-        case ["api", endpoint] if endpoint.startswith("repos/owner/test/git/commits/"):
-            commit = endpoint.rsplit("/", 1)[-1]
-            require(commit in {"b" * 40, "e" * 40, "f" * 40}, "verify only the expected test merge candidates")
-            if os.environ.get("FAIL_GIT_LOOKUP") and commit == "f" * 40:
-                Path("commit-lookup-failed").touch()
-                sys.exit(1)
-            base, head = {"b": ("c", "a"), "e": ("c", "d"), "f": ("d", "a")}[commit[0]]
-            print(json.dumps({"parents": [{"sha": base * 40}, {"sha": head * 40}]}))
-        case _:
-            raise AssertionError(args)
-
-
-def mock_retarget_approval(args: list[str]) -> None:
-    """Return the live PR and model the original workflow run and its new attempt."""
-    match args:
-        case ["api", "repos/owner/test/pulls/9"]:
-            print(Path("current-pr.json").read_text(encoding="utf-8"))
-        case [
-            "api",
-            "--paginate",
-            "--slurp",
-            "--method",
-            "GET",
-            "repos/owner/test/actions/workflows/ci-pr-approval.yml/runs",
-            "-f",
-            "branch=feature",
-            "-f",
-            "created=<=2026-01-01T12:00:00Z",
-        ]:
-            print(Path("approval-runs.json").read_text(encoding="utf-8"))
-        case [
-            "api",
-            "repos/owner/test/actions/runs/101/attempts/1/jobs"
-            | "repos/owner/test/actions/runs/107/attempts/1/jobs"
-            | "repos/owner/test/actions/runs/108/attempts/51/jobs",
-        ]:
-            print(
-                json.dumps({"jobs": [{"name": "PR / Approve", "steps": [{"name": "Confirm approval still applies"}]}]})
-            )
-        case ["api", "repos/owner/test/actions/runs/106"]:
-            require(Path("cancel").exists(), "retire the known failure before polling an unfinished run")
-            print(json.dumps({"status": "completed", "conclusion": "success", "run_attempt": 1}))
-        case [
-            "api",
-            (
-                "repos/owner/test/actions/runs/105"
-                | "repos/owner/test/actions/runs/107"
-                | "repos/owner/test/actions/runs/108"
-            ) as endpoint,
-        ]:
-            recent = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-            attempt, created_at = {
-                "105": (1, recent),
-                "107": (1, "2000-01-01T00:00:00Z"),
-                "108": (51, recent),
-            }[endpoint.rsplit("/", 1)[-1]]
-            print(
-                json.dumps(
-                    {
-                        "status": "completed",
-                        "conclusion": "failure",
-                        "run_attempt": attempt,
-                        "created_at": created_at,
-                    }
-                )
-            )
-        case ["api", "repos/owner/test/actions/runs/105/attempts/1/jobs"]:
-            print(json.dumps({"jobs": [{"name": "PR / Approve", "steps": []}]}))
-        case ["api", "repos/owner/test/actions/runs/101"]:
-            rerun = Path("rerun").exists()
-            cancelled = Path("cancel").exists()
-            print(
-                json.dumps(
-                    {
-                        "status": "queued" if rerun and not cancelled else "completed",
-                        "conclusion": "cancelled" if cancelled else "failure",
-                        "run_attempt": 2 if rerun else 1,
-                        "created_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                    }
-                )
-            )
-        case ["api", "--method", "POST", "repos/owner/test/actions/runs/101/rerun", "--silent"]:
-            Path("rerun").touch()
-        case ["api", "--method", "POST", "repos/owner/test/actions/runs/101/cancel", "--silent"]:
-            require(Path("rerun").exists(), "the workflow must cancel the new attempt")
-            Path("cancel").touch()
-        case _:
-            mock_verify_approval_retarget(args)
-
-
 def mock_gh() -> None:
     """Dispatch the fake GitHub CLI installed in the fixture's PATH."""
     if os.environ["MOCK_MODE"] == "review":
         mock_review(sys.argv[1:])
-    elif os.environ["MOCK_MODE"] == "retarget-approval":
-        mock_retarget_approval(sys.argv[1:])
     elif os.environ["MOCK_MODE"] == "conflict":
         mock_conflict(sys.argv[1:])
     elif os.environ["MOCK_MODE"] == "performance-report":
@@ -1390,12 +1252,8 @@ def conflicting_release_lines(repo: Repo) -> None:
     repo.push("refs/heads/stable")
 
 
-def check_conflict_publication(repo: Repo) -> None:
-    """Exercise the workflow's conflict and clean routes using the archived publisher."""
-    merge = workflow_step("forward-merge", "forward-merge", "id", "merge")
-    publish = workflow_step("forward-merge", "forward-merge", "id", "conflict")
-    conflicting_release_lines(repo)
-
+def workflow_tools(repo: Repo) -> None:
+    """Commit the tools the workflow archives from its checkout, with a stub of the stable merge helper."""
     tools = repo.path / "scripts"
     (tools / "lib").mkdir(parents=True)
     for file in ("__init__.py", "cmd.py"):
@@ -1411,21 +1269,48 @@ def check_conflict_publication(repo: Repo) -> None:
         encoding="utf-8",
     )
     helper.chmod(0o755)
-    repo.git("add", "scripts")
+    shutil.copytree(ROOT / "build/ci", repo.path / "build/ci")
+    repo.git("add", "scripts", "build")
     repo.commit("fixture workflow tools")
     repo.env.update(
-        CONFLICT_BRANCH_PREFIX=CONFLICT_PREFIX,
-        MANUAL_BRANCH_PREFIX="merge/manual-stable-into-develop/",
         GITHUB_RUN_ATTEMPT="1",
         GITHUB_SERVER_URL="https://example.org",
         GITHUB_RUN_ID="10",
         GITHUB_STEP_SUMMARY=str(repo.path / "summary"),
-        GITHUB_WORKFLOW_SHA=repo.rev(),
         RUNNER_TEMP=str(repo.path),
     )
 
+
+def name_pair(repo: Repo, source: str, target: str) -> None:
+    """Run the workflow step that names the branches of a pair, and pass them on as the workflow would."""
+    variables = repo.path / "variables"
+    variables.write_text("", encoding="utf-8")
+    repo.env.update(SOURCE=source, TARGET=target)
+    repo.bash(
+        workflow_step("forward-merge", "forward-merge", "name", "Name the branches of the pair"),
+        GITHUB_ENV=str(variables),
+    )
+    for line in variables.read_text(encoding="utf-8").splitlines():
+        name, value = line.split("=", 1)
+        repo.env[name] = value
+
+
+def check_conflict_publication(repo: Repo) -> None:
+    """Exercise the workflow's conflict and clean routes using the archived publisher."""
+    merge = workflow_step("forward-merge", "forward-merge", "id", "merge")
+    publish = workflow_step("forward-merge", "forward-merge", "id", "conflict")
+    conflicting_release_lines(repo)
+
+    workflow_tools(repo)
+    name_pair(repo, "stable", "develop")
+    require(
+        (repo.env["BRANCH"], repo.env["CONFLICT_BRANCH_PREFIX"], repo.env["MANUAL_BRANCH_PREFIX"])
+        == (BRANCH, CONFLICT_PREFIX, "merge/manual-stable-into-develop/"),
+        "the pair must name the branches of stable into develop",
+    )
+
     repo.bash(merge, SIMULATE_CONFLICT="true")
-    require(repo.rev() == repo.env["GITHUB_WORKFLOW_SHA"], "the merge must leave the workflow checkout at its revision")
+    require(repo.rev() == repo.env["TOOLS_REVISION"], "the merge must leave the workflow checkout at its revision")
     require(len(repo.git("worktree", "list").splitlines()) == 1, "the merge worktree must be removed")
     require(repo.output.read_text(encoding="utf-8").splitlines() == ["conflict=true"], "conflicts take the draft route")
     repo.touch("fail-create")
@@ -1445,11 +1330,9 @@ def check_conflict_publication(repo: Repo) -> None:
         target,
         "Cargo.toml",
         "/actions/runs/10",
-        "/docs/guidelines/branches-and-versioning.md#fixes-for-released-lines",
-        "Push the signed resolution to this draft's branch",
-        "keep auto-merge off",
-        "Wait for CodeQL and CI, including `Test / Other`, to pass.",
-        "Review the resolution and wait for `PR / Approve`",
+        f"/blob/{repo.env['TOOLS_REVISION']}/docs/guidelines/branches-and-versioning.md#landing-an-app-created-conflict-pr",
+        "Push the resolution to this draft's branch",
+        "merge it with **Create a merge commit** once CodeQL and CI pass",
     ):
         require(expected in report, f"draft report must include {expected}")
 
@@ -1457,10 +1340,7 @@ def check_conflict_publication(repo: Repo) -> None:
         report.index("### Resolve the conflicts") < report.index("<details>") < report.index("Cargo.toml"),
         "the draft must show the resolution steps before the collapsible diagnostics",
     )
-    require(
-        report.index("Review the resolution") < report.index("`PR / Approve`") < report.index("Create a merge commit"),
-        "the draft must place the approval check between the review and the merge",
-    )
+    require("PR / Approve" not in report and "auto-merge" not in report, "the draft must not ask for a retired check")
     check_conflict_ownership(repo, publish, tracking, report)
     check_conflict_refresh(repo, merge, publish, tracking)
     repo.output.write_text("", encoding="utf-8")
@@ -1485,8 +1365,8 @@ def check_conflict_ownership(repo: Repo, publish: str, tracking: str, report: st
     repo.git("switch", "--detach", "origin/stable")
     repo.commit("stable advances before the next publication")
     repo.push("stable")
-    for state, author, disarmed in (("ready", "test[bot]", "true"), ("draft", "maintainer", "")):
-        repo.bash(publish, GITHUB_RUN_ID="11", DRAFT_STATE=state, DRAFT_AUTHOR=author, DRAFT_DISARMED=disarmed)
+    for state, author in (("ready", "test[bot]"), ("draft", "maintainer")):
+        repo.bash(publish, GITHUB_RUN_ID="11", DRAFT_STATE=state, DRAFT_AUTHOR=author)
         require(repo.rev(tracking) == source, f"publication must preserve the head of a {state} PR by {author}")
         require(draft.read_text(encoding="utf-8") == report, "publication must preserve the existing PR description")
         require(not repo.exists("draft-disarmed"), "publication must preserve maintainer-owned auto-merge settings")
@@ -1535,6 +1415,7 @@ def check_legacy_migration(repo: Repo, publish: str, tracking: str) -> None:
     for number, obsolete in (
         (18, "Open a PR into `develop` from your maintainer account."),
         (19, "Get approval from another maintainer for the latest commit and wait for `PR / Approve`."),
+        (20, "3. Review the resolution and wait for `PR / Approve`. Choose **Create a merge commit**."),
     ):
         draft_number.write_text(str(number), encoding="utf-8")
         previous_body = f"{obsolete}\n\nMaintainer notes\n"
@@ -1551,7 +1432,7 @@ def check_landing_instructions(repo: Repo, number: int) -> None:
     """Verify the correction points to current instructions for the original PR."""
     comment = repo.path / f"landing-instructions-{number}.json"
     instructions = json.loads(comment.read_text(encoding="utf-8"))[0][0]["body"]
-    for expected in ("Use this pull request", "Keep auto-merge off", "/blob/stable/"):
+    for expected in ("Use this pull request to land the conflict resolution", "/blob/stable/"):
         require(expected in instructions, f"the existing draft's correction must include {expected}")
 
 
@@ -1757,8 +1638,10 @@ def check_conflict_withdrawal(repo: Repo, publish: str, draft: Path) -> None:
     (repo.path / "race-create").unlink()
 
 
-def event(repo: Repo, head: str, base: str, branch: str, *, bot: bool = False, fork: bool = False) -> None:  # noqa: PLR0913 - event varies both actor and source repository
-    """Write a develop PR event for the policy scripts."""
+def event(  # noqa: PLR0913 - event varies the actor, the source repository and the target
+    repo: Repo, head: str, base: str, branch: str, *, bot: bool = False, fork: bool = False, target: str = "develop"
+) -> None:
+    """Write a PR event for the policy scripts."""
     repo.write(
         "event.json",
         {
@@ -1768,7 +1651,7 @@ def event(repo: Repo, head: str, base: str, branch: str, *, bot: bool = False, f
                 "head": {"sha": head, "ref": branch, "repo": {"full_name": "fork/test" if fork else "owner/test"}},
                 "base": {
                     "sha": base,
-                    "ref": "develop",
+                    "ref": target,
                     "repo": {"owner": {"id": 123, "type": "User"}},
                 },
                 "user": {
@@ -1781,51 +1664,14 @@ def event(repo: Repo, head: str, base: str, branch: str, *, bot: bool = False, f
     )
 
 
-def attest(repo: Repo, base: str, creator: int) -> None:
-    """Publish a mocked automatic forward-merge attestation."""
-    repo.write(
-        "statuses.json",
-        [
-            [],
-            [
-                {
-                    "context": "forward-merge/automatic",
-                    "state": "success",
-                    "description": f"develop:{base}",
-                    "creator": {"id": creator},
-                }
-            ],
-        ],
-    )
+def attest(repo: Repo, base: str, creator: int, target: str = "develop", head: str = "2" * 40) -> None:
+    """Publish a mocked automatic forward-merge attestation of the head."""
+    status = {"context": "forward-merge/automatic", "state": "success", "description": f"{target}:{base}"}
+    repo.write("statuses.json", {"head": head, "pages": [[], [status | {"creator": {"id": creator}}]]})
 
 
-def review(repo: Repo, head: str, state: str = "APPROVED", user_type: str = "User") -> None:
-    """Set the latest review of the fixture's second user."""
-    repo.write(
-        "reviews.json",
-        [
-            [
-                {
-                    "id": 1,
-                    "state": state,
-                    "commit_id": head,
-                    "author_association": "COLLABORATOR",
-                    "user": {"id": 456, "login": "reviewer", "type": user_type},
-                }
-            ]
-        ],
-    )
-
-
-def write_collaborators(repo: Repo, *ids: int) -> None:
-    """Return each writer on a separate page."""
-    repo.write(
-        "collaborators.json", [[{"id": user_id, "type": "User", "permissions": {"push": True}}] for user_id in ids]
-    )
-
-
-def check_review_policy(repo: Repo, approval_step: str) -> None:
-    """Check the attestation, reviewer permissions, dismissal, and stable ancestry policy."""
+def check_review_policy(repo: Repo, policy_step: str) -> None:
+    """Accept the reserved branch only with an attestation of its exact head and base."""
     scripts = ROOT / "build/ci"
     verified = f'bash "{scripts / "verified-forward-merge.sh"}"'
     policy = f'bash "{scripts / "check-forward-merge-review.sh"}"'
@@ -1834,43 +1680,28 @@ def check_review_policy(repo: Repo, approval_step: str) -> None:
     attest(repo, base, 234988995)
     repo.bash(verified)
     repo.bash(policy)
-    event(repo, head, edited, BRANCH, bot=True)
-    repo.bash(verified, success=False)
-    event(repo, edited, base, BRANCH, bot=True)
-    repo.bash(verified, success=False)
-    repo.bash(policy, success=False)
-    event(repo, head, base, BRANCH, bot=True)
-    attest(repo, base, 123)
-    repo.bash(verified, success=False)
-    repo.bash(policy, success=False)
+    for event_head, event_base, bot, creator in (
+        (head, edited, True, 234988995),
+        (edited, base, True, 234988995),
+        (head, base, True, 123),
+        (head, base, False, 234988995),
+    ):
+        event(repo, event_head, event_base, BRANCH, bot=bot)
+        attest(repo, base, creator)
+        repo.bash(verified, success=False)
+        failure = repo.bash(policy, success=False)
+        require("needs an attestation" in failure, "a reserved head without the app's attestation must fail")
 
-    event(repo, edited, base, "merge/manual-stable-into-develop/conflict")
-    repo.bash(verified, success=False)
-    repo.write("reviews.json", [[]])
-    write_collaborators(repo, 123, 456)
-    repo.bash(policy, success=False)
-    review(repo, head)
-    repo.bash(policy, success=False)
-    review(repo, edited)
-    repo.write("permission.json", {"permission": "read"})
-    repo.bash(policy, success=False)
-    repo.write("permission.json", {"permission": "write"})
-    repo.bash(policy)
-    review(repo, edited, "DISMISSED")
-    repo.bash(policy, success=False)
-    review(repo, edited, user_type="Bot")
-    repo.bash(policy, success=False)
-
-    check_protected_checkout(repo, approval_step, scripts)
+    check_protected_checkout(repo, policy_step, scripts)
 
 
-def check_protected_checkout(repo: Repo, approval_step: str, scripts: Path) -> None:
+def check_protected_checkout(repo: Repo, policy_step: str, scripts: Path) -> None:
     """Prove the real workflow steps load protected policy even with a permissive PR checkout."""
     codeql = workflow_step("code-scanning", "analyze", "name", "Check for a verified automatic forward merge")
     policy_dir = repo.path / "build/ci"
     policy_dir.mkdir(parents=True)
-    names = ("verified-forward-merge.sh", "check-forward-merge-review.sh")
-    for name in names:
+    names = ("verified-forward-merge.sh", "check-forward-merge-review.sh", "check-master-paths.sh")
+    for name in (*names, "forward-merge-pairs.json"):
         shutil.copyfile(scripts / name, policy_dir / name)
     repo.git("add", "build")
     repo.commit("protected policy")
@@ -1882,329 +1713,185 @@ def check_protected_checkout(repo: Repo, approval_step: str, scripts: Path) -> N
     base, head, edited = "1" * 40, "2" * 40, "3" * 40
     event(repo, edited, base, BRANCH, bot=True)
     repo.bash(codeql)
-    require(repo.output.read_text(encoding="utf-8") == "", 'repo.output.read_text(encoding="utf-8") == ""')
-    repo.bash(approval_step, success=False)
+    require(repo.output.read_text(encoding="utf-8") == "", "CodeQL must scan an unattested head")
+    repo.bash(policy_step, success=False)
     event(repo, head, base, BRANCH, bot=True)
     attest(repo, base, 234988995)
     repo.bash(codeql)
     require(
         "verified=true" in repo.output.read_text(encoding="utf-8").splitlines(),
-        '"verified=true" in repo.output.read_text(encoding="utf-8").splitlines()',
+        "CodeQL must skip the scan of an attested head",
     )
-    repo.bash(approval_step)
+    repo.bash(policy_step)
 
-    common = repo.rev()
     repo.commit("develop")
     develop = repo.rev()
     repo.commit("feature")
     for branch in ("feature", BRANCH, "merge/manual-stable-into-develop/conflict"):
         event(repo, repo.rev(), develop, branch, fork=True)
-        repo.bash(approval_step)
-
-    repo.git("switch", "--detach", "-q", common)
-    repo.commit("stable")
-    older_stable = repo.rev()
-    repo.commit("stable advances")
-    repo.push("stable")
-    repo.git("switch", "--detach", "-q", develop)
-    repo.git("merge", "-q", "--no-ff", older_stable, "-m", "Merge older stable")
-    manual = repo.rev()
-    event(repo, manual, develop, "resolve/stable-conflict")
-    review(repo, develop)
-    repo.bash(approval_step, success=False)
-    review(repo, manual)
-    repo.bash(approval_step)
-    review(repo, manual, "DISMISSED")
-    repo.bash(approval_step, success=False)
-
-    check_sole_maintainer_approval(repo, approval_step, develop, older_stable, manual)
-    check_conflict_approval(repo, approval_step, develop, older_stable, manual)
+        repo.bash(policy_step)
 
 
-def check_sole_maintainer_approval(repo: Repo, approval_step: str, base: str, stable: str, head: str) -> None:
-    """Only a signed merge by the sole maintainer can land without a review."""
-    branch = "merge/manual-stable-into-develop/conflict"
-    event(repo, head, base, branch)
-    repo.write("reviews.json", [[]])
-    repo.write("live-pr.json", {"auto_merge": None})
-    repo.write("resolution-head.json", head)
-    author = {"id": 123, "type": "User", "permissions": {"push": True}}
-    reviewer = {**author, "id": 456}
-    resolution = {
-        "commit": {"verification": {"verified": True}},
-        "committer": author,
-    }
-    repo.write("resolution.json", resolution)
-    write_collaborators(repo, 123, 456)
-    failure = repo.bash(approval_step, success=False)
-    require("A second person" in failure, "a reviewer on a later page must count")
-    review(repo, head)
-    repo.bash(approval_step)
-    repo.write("reviews.json", [[]])
-    repo.write("collaborators.json", [[]])
-    repo.bash(approval_step, success=False)
-
-    repo.write("collaborators.json", [[author, {**reviewer, "type": "Bot"}]])
-    repo.bash(approval_step)
-    event(repo, head, base, "resolve/stable-conflict")
-    repo.bash(approval_step)
-    event_data = json.loads((repo.path / "event.json").read_text(encoding="utf-8"))
-    event_data["pull_request"]["base"]["repo"]["owner"]["type"] = "Organization"
-    repo.write("event.json", event_data)
-    failure = repo.bash(approval_step, success=False)
-    require("A second person" in failure, "the exception must be limited to personal repositories")
-    event(repo, head, base, branch)
-    repo.write("resolution.json", {**resolution, "committer": reviewer})
-    repo.bash(approval_step, success=False)
-    repo.write("resolution.json", {**resolution, "commit": {"verification": {"verified": False}}})
-    repo.bash(approval_step, success=False)
-    repo.write("resolution.json", resolution)
-
-    repo.write("live-pr.json", {"auto_merge": {"merge_method": "merge"}})
-    repo.bash(approval_step, success=False)
-    repo.write("live-pr.json", {"auto_merge": None})
-    event(repo, stable, base, branch)
-    repo.bash(approval_step, success=False)
-    event(repo, head, base, branch, fork=True)
-    repo.bash(approval_step, success=False)
-
-
-def check_conflict_approval(repo: Repo, approval_step: str, base: str, stable: str, head: str) -> None:
-    """The original app PR can land a signed resolution with auto-merge off and no reviews."""
-    repo.write("live-pr.json", {"auto_merge": None})
-    repo.write("resolution-head.json", head)
-    resolution = {
-        "commit": {"verification": {"verified": True}},
-        "author": {"id": 123, "type": "User"},
-        "committer": {"id": 789, "type": "User"},
-    }
-    repo.write("resolution.json", resolution)
-    repo.write("reviews.json", [[]])
-    check_conflict_merge_heads(repo, approval_step, base, stable, head)
-
-    event(repo, head, base, CONFLICT_BRANCH, bot=True)
-    repo.write("resolution-head.json", head)
-    repo.write("resolution.json", {**resolution, "commit": {"verification": {"verified": False}}})
-    failure = repo.bash(approval_step, success=False)
-    require("GitHub-verified signed resolution" in failure, "approval must reject an unverified resolution")
-    repo.write("resolution.json", {**resolution, "committer": {"id": 789, "type": "Bot"}})
-    failure = repo.bash(approval_step, success=False)
-    require("GitHub-verified signed resolution" in failure, "approval must reject a bot committer")
-    repo.write("resolution.json", resolution)
-    repo.write("live-pr.json", {"auto_merge": {"merge_method": "merge"}})
-    failure = repo.bash(approval_step, success=False)
-    require("Disable auto-merge" in failure, "approval must reject auto-merge enabled after the event")
-    repo.write("live-pr.json", {"auto_merge": None})
-    repo.bash(approval_step)
-
-
-def check_conflict_merge_heads(repo: Repo, approval_step: str, base: str, stable: str, head: str) -> None:
-    """Recognize the resolution merge in either parent order, on either app conflict branch."""
-    event(repo, head, base, CONFLICT_BRANCH, bot=True)
-    repo.bash(approval_step)
-
-    # The legacy PR joined the lines in the opposite parent order.
-    repo.git("switch", "--detach", "-q", stable)
-    repo.git("merge", "-q", "--no-ff", base, "-m", "Resolve from the stable side")
-    stable_first = repo.rev()
-    repo.write("resolution-head.json", stable_first)
-    event(repo, stable_first, base, CONFLICT_PREFIX, bot=True)
-    repo.bash(approval_step)
-
-    repo.write("resolution-head.json", head)
-    event(repo, head, base, "merge/conflict-stable-into-develop-unrelated", bot=True)
-    repo.bash(approval_step, success=False)
-    event(repo, head, base, CONFLICT_BRANCH, bot=True, fork=True)
-    repo.bash(approval_step, success=False)
-    event(repo, head, base, CONFLICT_BRANCH, bot=True)
-    event_data = json.loads((repo.path / "event.json").read_text(encoding="utf-8"))
-    event_data["pull_request"]["user"]["id"] = 999
-    repo.write("event.json", event_data)
-    failure = repo.bash(approval_step, success=False)
-    require("A maintainer must open" in failure, "only the publishing app may use the conflict PR exception")
-
-    # A signed follow-up merge cannot replace the signed resolution.
-    repo.commit("topic")
-    topic = repo.rev()
-    repo.git("switch", "--detach", "-q", head)
-    repo.git("merge", "-q", "--no-ff", topic, "-m", "Merge topic over resolution")
-    follow_up = repo.rev()
-    extra_parent = repo.git("commit-tree", f"{head}^{{tree}}", "-p", base, "-p", stable, "-p", topic, "-m", "Add topic")
-
-    repo.git("switch", "--detach", "-q", stable)
-    repo.commit("Stable topic one")
-    stable_topic = repo.rev()
-    repo.git("switch", "--detach", "-q", stable)
-    repo.commit("Stable topic two")
-    repo.git("merge", "-q", "--no-ff", stable_topic, "-m", "Merge stable topics")
-    for invalid_head in (repo.rev("origin/stable"), follow_up, extra_parent, repo.rev()):
-        event(repo, invalid_head, base, CONFLICT_BRANCH, bot=True)
-        repo.write("resolution-head.json", invalid_head)
-        failure = repo.bash(approval_step, success=False)
-        require("joins stable and develop" in failure, "only the resolution merge can satisfy the conflict policy")
-
-
-def check_retargeted_approval(repo: Repo) -> None:
-    """Check the request sent to GitHub while the same head still targets stable."""
-    workflow = "ci-pr-approval-retarget"
-    path = ROOT / ".github/workflows" / f"{workflow}.yml"
-    config = yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
-    signal_path = ROOT / ".github/workflows/approval-retarget-signal.yml"
-    signal = yaml.load(signal_path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+def check_master_conflict_publication(repo: Repo) -> None:
+    """Open a conflict draft for master into stable instead of failing the run."""
+    workflow = ".github/workflows/update.yml"
+    path = repo.path / workflow
+    path.parent.mkdir(parents=True)
+    path.write_text("version: 1\n", encoding="utf-8")
+    repo.git("add", workflow)
+    repo.commit("release")
+    release = repo.rev()
+    repo.push("refs/tags/latest")
+    path.write_text("version: master\n", encoding="utf-8")
+    repo.git("commit", "-qam", "automation on master")
+    repo.push("refs/heads/master")
+    repo.git("switch", "-q", "--detach", release)
+    path.write_text("version: stable\n", encoding="utf-8")
+    repo.git("commit", "-qam", "automation on stable")
+    workflow_tools(repo)
+    repo.push("refs/heads/stable")
+    name_pair(repo, "master", "stable")
     require(
-        signal["on"] == {"pull_request": {"branches": ["stable"], "types": ["edited"]}}
-        and signal["run-name"]
-        == "${{ github.event.changes.base.ref.from == 'develop' && 'Retargeted from develop' || 'Ordinary edit' }}"
-        and signal["permissions"] == {}
-        and signal["jobs"]["signal"]["if"] == "github.event.changes.base.ref.from == 'develop'",
-        "only retargets from develop to stable should send a permissionless signal",
+        (repo.env["BRANCH"], repo.env["CONFLICT_BRANCH_PREFIX"], repo.env["MANUAL_BRANCH_PREFIX"])
+        == ("merge/master-into-stable", "merge/conflict-master-into-stable", "merge/manual-master-into-stable/"),
+        "the pair must name the branches of master into stable",
     )
+
+    repo.output.write_text("", encoding="utf-8")
+    repo.bash(workflow_step("forward-merge", "forward-merge", "id", "merge"))
+    require(repo.output.read_text(encoding="utf-8").splitlines() == ["conflict=true"], "conflicts take the draft route")
+    require(len(repo.git("worktree", "list").splitlines()) == 1, "the merge worktree must be removed")
     require(
-        config["on"] == {"workflow_run": {"workflows": [signal["name"]], "types": ["completed"]}},
-        "the retirement workflow must use a completed signal",
+        f"error: resolve and add these files:\n  {workflow}" in (repo.path / "summary").read_text(encoding="utf-8"),
+        "the run summary must list the conflicting files",
     )
-    job = config["jobs"]["retire-approval"]
-    require(
-        job["if"]
-        == "github.event.workflow_run.event == 'pull_request' && "
-        "github.event.workflow_run.path == '.github/workflows/approval-retarget-signal.yml' && "
-        "github.event.workflow_run.conclusion == 'success' && "
-        "github.event.workflow_run.display_title == 'Retargeted from develop'"
-        and all("uses" not in step for step in job["steps"])
-        and job["steps"][1]["if"] == "steps.retarget.outputs.pr != ''",
-        "retirement must use trusted workflow code and a verified retarget",
-    )
-    verify = workflow_step(workflow, "retire-approval", "id", "retarget")
-    step = workflow_step(workflow, "retire-approval", "name", "Retire the approval check from develop")
-    head = "a" * 40
-    retargeted_at = "2026-01-01T12:00:00Z"
-    pull = {
-        "number": 9,
-        "created_at": "2025-12-30T00:00:00Z",
-        "state": "open",
-        "head": {"repo": {"full_name": "contributor/test"}, "ref": "feature", "sha": head},
-        "base": {"ref": "stable"},
+    repo.bash(workflow_step("forward-merge", "forward-merge", "id", "conflict"))
+    tracking = "origin/merge/conflict-master-into-stable-10-1"
+    require(repo.rev(tracking) == repo.rev("origin/master"), "the draft branch must point to the master commit")
+    report = (repo.path / "draft.md").read_text(encoding="utf-8")
+    for expected in ("Changes from `master` need a manual merge into `stable`.", workflow, repo.rev("origin/master")):
+        require(expected in report, f"draft report must include {expected}")
+
+
+def master_review_fixture(repo: Repo) -> tuple[str, str, str, str, str]:
+    """Make master and stable lines with a resolution, one with a product change, and a feature for stable."""
+    workflow = ".github/workflows/update.yml"
+    path = repo.path / workflow
+    path.parent.mkdir(parents=True)
+    path.write_text("version: 1\n", encoding="utf-8")
+    shutil.copytree(ROOT / "build/ci", repo.path / "build/ci")
+    # Another pair into stable comes first, so that the policy must tell the pairs apart.
+    pairs = repo.path / "build/ci/forward-merge-pairs.json"
+    older = {
+        "source": "release/0.1",
+        "target": "stable",
+        "reserved": "merge/release/0.1-into-stable",
+        "conflict": "merge/conflict-release/0.1-into-stable",
+        "manual": "merge/manual-release/0.1-into-stable/",
     }
-    transition = {"previousRefName": "develop", "currentRefName": "stable", "createdAt": retargeted_at}
-    merge_head = "b" * 40
-    association = [{"number": 9, "head": {"sha": head}}]
-    associated = pull | {"merge_commit_sha": merge_head}
-    success = f"pr=9\nhead={head}\nretargeted_at={retargeted_at}\n"
-    for pulls, events, run_head, run_prs, expected in (
-        ([pull], [transition], head, [], success),
-        ([associated], [transition], merge_head, [], success),
-        ([associated, associated | {"number": 10}], [transition], merge_head, association, success),
-        ([pull], [transition], merge_head, association, ""),
-        ([pull, pull | {"number": 10, "state": "closed"}], [transition], head, [], success),
-        ([pull, pull | {"number": 10}], [transition], head, [], ""),
-        ([pull], [transition], head, [{"number": 9, "head": {"sha": merge_head}}], ""),
-        ([pull], [], head, [], ""),
-        ([pull], [transition | {"previousRefName": "feature"}], head, [], ""),
-        ([pull], [transition | {"createdAt": "2026-01-01T11:55:00Z"}], head, [], ""),
-        ([pull], [transition | {"createdAt": "2026-01-01T12:00:02Z"}], head, [], ""),
-        ([pull | {"base": {"ref": "develop"}}], [transition], head, [], ""),
-        ([pull], [transition], merge_head, [], ""),
+    # A pair whose source no longer exists brings nothing, so its path limit never applies.
+    gone = {key: value.replace("0.1", "0.0") for key, value in older.items()} | {"paths": "check-master-paths.sh"}
+    pairs.write_text(json.dumps([gone, older, *json.loads(pairs.read_text(encoding="utf-8"))]), encoding="utf-8")
+    repo.git("add", ".")
+    repo.commit("release")
+    release = repo.rev()
+    repo.push("refs/heads/release/0.1")
+    path.write_text("version: master\n", encoding="utf-8")
+    repo.git("commit", "-qam", "automation on master")
+    master = repo.rev()
+    repo.push("refs/heads/master")
+    repo.git("switch", "-q", "--detach", release)
+    (repo.path / "notes.md").write_text("stable\n", encoding="utf-8")
+    repo.git("add", "notes.md")
+    repo.commit("fix on stable")
+    stable = repo.rev()
+    repo.push("refs/heads/stable")
+    repo.git("merge", "-q", "--no-ff", master, "-m", "Resolve master into stable")
+    resolution = repo.rev()
+    (repo.path / "src.rs").write_text("product\n", encoding="utf-8")
+    repo.git("add", "src.rs")
+    repo.git("commit", "-q", "--amend", "--no-edit")
+    product = repo.rev()
+    repo.git("switch", "-q", "--detach", stable)
+    repo.commit("feature for stable")
+    feature = repo.rev()
+
+    return master, stable, resolution, product, feature
+
+
+def check_master_review_policy(repo: Repo, policy_step: str) -> None:
+    """Admit a merge of master into stable within the paths master may change, as a resolution on its own branches."""
+    master, stable, resolution, product, feature = master_review_fixture(repo)
+    conflict, manual = "merge/conflict-master-into-stable-10-1", "merge/manual-master-into-stable/fix"
+    shape = "Push a resolution merge that joins master and stable"
+    for head, branch, bot, expected in (
+        (resolution, conflict, True, ""),
+        (master, conflict, True, shape),
+        (master, "merge/conflict-master-into-stable-fix", False, ""),
+        (product, conflict, True, "may change only the paths"),
+        (product, "merge/conflict-stable-into-develop-10-1", True, "may change only the paths"),
+        (feature, "feature", False, ""),
+        (resolution, manual, False, ""),
+        (master, manual, False, shape),
+        (feature, manual, False, shape),
+        (product, manual, False, "may change only the paths"),
+        (product, "resolve/master", False, "may change only the paths"),
     ):
-        repo.write("retarget-pulls.json", [pulls])
-        repo.write("retarget-events.json", events)
-        output_path = repo.path / "github-output"
-        output_path.write_text("", encoding="utf-8")
-        repo.bash(
-            verify,
-            RUN_HEAD=run_head,
-            RUN_PRS=json.dumps(run_prs),
-            HEAD_BRANCH="feature",
-            HEAD_OWNER="contributor",
-            HEAD_REPO="contributor/test",
-            RUN_CREATED="2026-01-01T12:00:01Z",
-            GITHUB_OUTPUT=str(output_path),
-        )
-        require(output_path.read_text(encoding="utf-8") == expected, "only a current, unambiguous retarget may proceed")
+        event(repo, head, stable, branch, bot=bot, target="stable")
+        output = repo.bash(policy_step, success=not expected)
+        require(expected in output, f"{branch} at {head} into stable: expected {expected or 'success'}")
+    check_master_attestation(repo, policy_step, stable, resolution)
+    check_policy_loaders(repo, feature, stable)
 
-    approval_pr = {"number": 9, "head": {"sha": head}, "base": {"ref": "develop", "sha": "c" * 40}}
-    failed_run = {
-        "id": 101,
-        "event": "pull_request",
-        "status": "completed",
-        "conclusion": "failure",
-        "head_sha": head,
-        "created_at": "2026-01-01T11:59:00Z",
-    }
-    repo.write(
-        "approval-runs.json",
-        [
-            {
-                "workflow_runs": [
-                    failed_run | {"id": 106, "status": "queued", "conclusion": None, "pull_requests": [approval_pr]},
-                    failed_run | {"id": 107, "pull_requests": [approval_pr]},
-                    failed_run | {"id": 108, "pull_requests": [approval_pr]},
-                    failed_run | {"pull_requests": [approval_pr], "head_sha": merge_head},
-                    failed_run | {"id": 112, "pull_requests": [approval_pr], "head_sha": "e" * 40},
-                    failed_run | {"id": 113, "pull_requests": [approval_pr], "head_sha": "f" * 40},
-                    failed_run | {"id": 102, "pull_requests": [approval_pr | {"number": 10}]},
-                    failed_run | {"id": 103, "pull_requests": [approval_pr, approval_pr | {"number": 10}]},
-                    failed_run | {"id": 104, "conclusion": "success", "pull_requests": [approval_pr]},
-                    failed_run
-                    | {
-                        "id": 110,
-                        "pull_requests": [approval_pr | {"base": {"ref": "stable"}}],
-                        "created_at": retargeted_at,
-                    },
-                    failed_run | {"id": 111, "pull_requests": [approval_pr | {"head": {"sha": merge_head}}]},
-                    failed_run | {"id": 105, "pull_requests": [approval_pr]},
-                    failed_run | {"id": 109, "pull_requests": [approval_pr], "created_at": "2026-01-01T12:00:01Z"},
-                ]
-            }
-        ],
-    )
-    repo.write("current-pr.json", {"state": "open", "base": {"ref": "stable"}, "head": {"sha": head}})
-    repo.bash(
-        step,
-        success=False,
-        PR_NUMBER="9",
-        PR_HEAD=head,
-        HEAD_BRANCH="feature",
-        RETARGETED_AT=retargeted_at,
-        FAIL_GIT_LOOKUP="1",
-    )
-    require(
-        repo.exists("commit-lookup-failed") and not repo.exists("rerun"),
-        "the failed commit lookup must leave the approval run alone",
-    )
 
-    for state, base, live_head in (
-        ("open", "develop", head),
-        ("open", "stable", "b" * 40),
-        ("closed", "stable", head),
-        ("open", "stable", head),
+def check_master_attestation(repo: Repo, policy_step: str, base: str, head: str) -> None:
+    """Accept the automatic master sync only with an attestation, in every check that admits it."""
+    codeql = workflow_step("code-scanning", "analyze", "name", "Check for a verified automatic forward merge")
+    for branch, target, attested, verified in (
+        ("merge/master-into-stable", "stable", True, True),
+        ("merge/master-into-stable", "stable", False, False),
+        ("merge/master-into-stable", "develop", True, False),
+        ("merge/stable-into-develop", "stable", True, False),
     ):
-        repo.write("current-pr.json", {"state": state, "base": {"ref": base}, "head": {"sha": live_head}})
-        output = repo.bash(step, PR_NUMBER="9", PR_HEAD=head, HEAD_BRANCH="feature", RETARGETED_AT=retargeted_at)
-        if (state, base, live_head) != ("open", "stable", head):
-            require(not repo.exists("rerun"), "a stale event must leave the current checks alone")
-        else:
-            require("Approval run 107 is outside GitHub's 30-day rerun window" in output, "report the expired run")
-            require("Approval run 108 has reached GitHub's 50-rerun limit" in output, "report the capped run")
-    require(repo.exists("cancel"), "retargeting must cancel a new attempt of the original approval run")
+        event(repo, head, base, branch, bot=True, target=target)
+        attest(repo, base, 234988995 if attested else 123, "stable", head)
+        repo.output.write_text("", encoding="utf-8")
+        repo.bash(codeql)
+        scanned = "verified=true" not in repo.output.read_text(encoding="utf-8").splitlines()
+        require(scanned != verified, f"CodeQL must skip {branch} into {target} only with an attestation")
+        # Only the reserved branch of the target needs the attestation; the others pass the path limit.
+        repo.bash(policy_step, success=verified or (branch, target) != ("merge/master-into-stable", "stable"))
 
-    guard = workflow_step("ci-pr-approval", "approval", "name", "Confirm approval still applies")
-    sleep = repo.path / "sleep"
-    sleep.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
-    sleep.chmod(0o755)
-    base_sha = "b" * 40
-    for ref, live_base, live_head in (
-        ("stable", base_sha, head),
-        ("develop", "c" * 40, head),
-        ("develop", base_sha, "d" * 40),
-        ("develop", base_sha, head),
-    ):
-        repo.write(
-            "current-pr.json", {"state": "open", "base": {"ref": ref, "sha": live_base}, "head": {"sha": live_head}}
-        )
-        valid = (ref, live_base, live_head) == ("develop", base_sha, head)
-        output = repo.bash(guard, success=valid, PR_NUMBER="9", PR_HEAD=head, PR_BASE=base_sha)
-        if not valid:
-            require("Update the PR branch or submit a new review" in output, "explain the obsolete rerun")
+
+def check_policy_loaders(repo: Repo, feature: str, stable: str) -> None:
+    """Read the pairs from stable for an older loader, and fail closed on a pairs file that does not parse."""
+    # The loader of the approval workflow on develop before the pairs file existed.
+    older = (
+        'policy="$(mktemp -d)"\n'
+        "git archive refs/remotes/origin/stable build/ci/check-forward-merge-review.sh \\\n"
+        '  build/ci/verified-forward-merge.sh | tar -x -C "$policy"\n'
+        'bash "$policy/build/ci/check-forward-merge-review.sh"\n'
+    )
+    event(repo, feature, stable, "feature", target="develop")
+    repo.bash(older)
+    base, head = "1" * 40, "2" * 40
+    for creator, expected in ((234988995, True), (123, False)):
+        event(repo, head, base, BRANCH, bot=True)
+        attest(repo, base, creator)
+        output = repo.bash(older, success=expected)
+        require(expected or "needs an attestation" in output, "an older loader must still check the attestation")
+
+    policy = repo.path / "policy"
+    shutil.copytree(repo.path / "build/ci", policy)
+    checks = [f'bash "{policy / name}"' for name in ("verified-forward-merge.sh", "check-forward-merge-review.sh")]
+    event(repo, head, base, "merge/master-into-stable", bot=True, target="stable")
+    attest(repo, base, 234988995, "stable")
+    for check in checks:
+        repo.bash(check)
+    for broken in ("[", "{}"):
+        (policy / "forward-merge-pairs.json").write_text(broken, encoding="utf-8")
+        for check in checks:
+            repo.bash(check, success=False)
 
 
 def check_policy_revision(repo: Repo) -> None:
@@ -2215,12 +1902,7 @@ def check_policy_revision(repo: Repo) -> None:
     head = repo.rev()
     missing = "a" * 40
     workflows = ROOT / ".github/workflows"
-    require(
-        workflow_step("ci-pr-approval", "approval", "id", "revision")
-        == workflow_step("ci-pr-policy", "policy", "id", "revision"),
-        "both policy workflows must apply the same revision checks",
-    )
-    for job in ("approval", "policy"):
+    for job in ("policy",):
         workflow = f"ci-pr-{job}"
         source = (workflows / f"{workflow}.yml").read_text(encoding="utf-8")
         steps = yaml.load(source, Loader=yaml.BaseLoader)["jobs"][job]["steps"]
@@ -2233,17 +1915,8 @@ def check_policy_revision(repo: Repo) -> None:
         )
         available = "steps.revision.outputs.available == 'true'"
         human = f"{available} && github.event.pull_request.user.type != 'Bot'"
-        expected_conditions = (
-            [available]
-            if job == "approval"
-            else [
-                f"{available} && github.base_ref == 'stable' && github.head_ref == 'merge/master-into-stable'",
-                human,
-                human,
-            ]
-        )
         require(
-            [step.get("if") for step in steps[steps.index(guard) + 1 :]] == expected_conditions,
+            [step.get("if") for step in steps[steps.index(guard) + 1 :]] == [available, human, human],
             "policy must run only when the event commits are available",
         )
         for outcome, event_head, event_base, live, expected in (
@@ -2306,18 +1979,20 @@ def main() -> None:
         sys.exit(result.returncode)
     print(result.stdout, end="", flush=True)
 
-    print("Running forward-merge cleanup and approval policy checks", flush=True)
+    print("Running forward-merge cleanup and policy checks", flush=True)
     with tempfile.TemporaryDirectory() as scratch:
         close_forward_merge(Repo(Path(scratch).resolve(), "publish"))
+    policy = workflow_step("ci-pr-policy", "policy", "name", "Check forward-merge requirements")
     with tempfile.TemporaryDirectory() as scratch:
-        approval = workflow_step("ci-pr-approval", "approval", "name", "Check forward-merge review requirements")
-        check_review_policy(Repo(Path(scratch).resolve(), "review"), approval)
+        check_review_policy(Repo(Path(scratch).resolve(), "review"), policy)
     with tempfile.TemporaryDirectory() as scratch:
-        check_retargeted_approval(Repo(Path(scratch).resolve(), "retarget-approval"))
-    print("Passed forward-merge cleanup and approval policy checks")
+        check_master_review_policy(Repo(Path(scratch).resolve(), "review"), policy)
+    print("Passed forward-merge cleanup and policy checks")
     print("Running forward-merge conflict publication checks", flush=True)
     with tempfile.TemporaryDirectory() as scratch:
         check_conflict_publication(Repo(Path(scratch).resolve(), "conflict"))
+    with tempfile.TemporaryDirectory() as scratch:
+        check_master_conflict_publication(Repo(Path(scratch).resolve(), "conflict"))
     print("Passed forward-merge conflict publication checks")
 
 

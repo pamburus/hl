@@ -1,0 +1,17 @@
+[
+  {
+    "source": "stable",
+    "target": "develop",
+    "reserved": "merge/stable-into-develop",
+    "conflict": "merge/conflict-stable-into-develop",
+    "manual": "merge/manual-stable-into-develop/"
+  },
+  {
+    "source": "master",
+    "target": "stable",
+    "reserved": "merge/master-into-stable",
+    "conflict": "merge/conflict-master-into-stable",
+    "manual": "merge/manual-master-into-stable/",
+    "paths": "check-master-paths.sh"
+  }
+]

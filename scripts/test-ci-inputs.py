@@ -892,6 +892,7 @@ def main(*, performance_shell: bool) -> None:
                 {"forward", "release-assets-test", "retarget-test", "shell", "spelling", "uv"},
             ),
             ("build/ci/check-master-paths.sh", {"forward", "retarget-test", "shell", "spelling", "uv"}),
+            ("build/ci/forward-merge-pairs.json", {"forward", "issues-test", "retarget-test", "spelling", "uv"}),
             ("scripts/example.py", {"python", "python-scan", "spelling", "uv"}),
             ("build/ci/test-coverage.py", {"coverage", "forward", "python", "python-scan", "spelling", "uv"}),
             ("build/ci/coverage.py", {"coverage", "forward", "python", "python-scan", "spelling", "uv"}),

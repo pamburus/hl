@@ -75,11 +75,9 @@ def description(conflict_report: str, source: str, target: str, guidelines: str)
         f"Changes from `{source}` need a manual merge into `{target}`.\n\n"
         "### Resolve the conflicts\n\n"
         f"1. Start a local branch from `{target}` and merge `{source}` using the "
-        f"[manual forward-merge instructions]({guidelines}). Push the signed resolution to this draft's branch.\n"
-        "2. Explain how you resolved the conflicts, mark this PR ready, and keep auto-merge off. "
-        "Wait for CodeQL and CI, including `Test / Other`, to pass.\n"
-        "3. Review the resolution and wait for `PR / Approve`. "
-        "Choose **Create a merge commit**.\n\n"
+        f"[manual forward-merge instructions]({guidelines}). Push the resolution to this draft's branch.\n"
+        "2. Explain how you resolved the conflicts and mark this PR ready.\n"
+        "3. Review the resolution, and merge it with **Create a merge commit** once CodeQL and CI pass.\n\n"
         f"{REPORT_LOCATION}\n\n"
         f"{conflict_report}"
     )
@@ -143,12 +141,15 @@ def latest_landing(pulls: list[PullRequest], drafts: list[PullRequest], manual_p
 
 
 def app_pr_at_fetched_head(repo: str, pr: PullRequest, previous: str) -> bool:
-    """Disarm an app pull request and check that its fetched branch still matches."""
+    """Disarm an app draft and check that its fetched branch still matches.
+
+    Once a maintainer marks the pull request ready, its auto-merge setting is theirs.
+    """
     number = pr["number"]
     if pr["user"]["login"] != os.environ["BOT_NAME"]:
         warn(f"::warning::Tracking PR #{number} was not opened by the app.")
         return False
-    if pr.get("auto_merge") is not None:
+    if pr["draft"] and pr.get("auto_merge") is not None:
         output("gh", "pr", "merge", str(number), "--repo", repo, "--disable-auto")
     if pr["head"]["sha"] != previous:
         warn(f"::warning::Tracking PR #{number} no longer matches the fetched head.")
@@ -196,12 +197,13 @@ def announce_manual_landing(repo: str, pr: PullRequest, target: str, guidelines:
         f"Open a pull request to `{target}` from your maintainer account.",
         f"Open a PR into `{target}` from your maintainer account.",
         "Get approval from another maintainer for the latest commit",
+        "Review the resolution and wait for `PR / Approve`.",
     )
     if not any(instruction in body for instruction in old_instructions):
         return
     number = pr["number"]
     message = (
-        "Use this pull request to land the signed conflict resolution. Keep auto-merge off and follow the "
+        "Use this pull request to land the conflict resolution. Follow the "
         f"[current manual forward-merge instructions]({guidelines}). "
         "This supersedes the landing steps in the draft description."
     )
@@ -274,11 +276,12 @@ def main() -> None:
     manual_prefix = os.environ["MANUAL_BRANCH_PREFIX"]
     repo = os.environ["REPO"]
     server = f"{os.environ['GITHUB_SERVER_URL']}/{repo}"
-    workflow = os.environ["GITHUB_WORKFLOW_SHA"]
+    # The revision of the tools, which differs from the workflow revision when master calls the workflow from stable.
+    tools = os.environ["TOOLS_REVISION"]
     run_id = os.environ["GITHUB_RUN_ID"]
     run_url = f"{server}/actions/runs/{run_id}"
-    guidelines_path = "docs/guidelines/branches-and-versioning.md#fixes-for-released-lines"
-    guidelines = f"{server}/blob/{workflow}/{guidelines_path}"
+    guidelines_path = "docs/guidelines/branches-and-versioning.md#landing-an-app-created-conflict-pr"
+    guidelines = f"{server}/blob/{tools}/{guidelines_path}"
     head = output("git", "rev-parse", f"refs/remotes/origin/{source}").rstrip()
     pulls = target_pulls(repo, target)
     drafts = conflict_drafts(pulls, prefix)

@@ -1,13 +1,15 @@
 ---
 name: Merge / Forward
 
-# Changes on stable, the patch line of the latest release, reach develop through forward merges. This job makes the
-# merge with scripts/forward-merge.py on the branch merge/stable-into-develop, made from develop each time either line
-# moves, and keeps a pull request from it open with auto-merge, which lands it as a merge commit, as forward merges
-# must.
+# Changes on stable, the patch line of the latest release, reach develop through forward merges, and the automation
+# changes on master reach stable the same way. For each pair of build/ci/forward-merge-pairs.json, this job makes the
+# merge on the reserved branch of the pair, made from the target each time either line moves, and keeps a pull request
+# from it open with auto-merge, which lands it as a merge commit, as forward merges must. scripts/forward-merge.py
+# merges stable into develop, and build/ci/merge-master-automation.sh merges master into stable within the paths that
+# build/ci/check-master-paths.sh allows.
 #
 # When Git reports conflicts that need a person, the job opens a tracking draft from the source commit.
-# A maintainer pushes the signed resolution to that draft and lands it after review.
+# A maintainer pushes the resolution to that draft and lands it after review.
 
 "on":
   push:
@@ -53,9 +55,6 @@ jobs:
     env:
       SOURCE: ${{ matrix.source }}
       TARGET: ${{ matrix.target }}
-      BRANCH: merge/${{ matrix.source }}-into-${{ matrix.target }}
-      CONFLICT_BRANCH_PREFIX: merge/conflict-${{ matrix.source }}-into-${{ matrix.target }}
-      MANUAL_BRANCH_PREFIX: merge/manual-${{ matrix.source }}-into-${{ matrix.target }}/
     # A newer run replaces a pending one, which would make the same merge from older branches, but a running one
     # finishes, so that it does not stop between the push and the pull request. The group is set on the job, so that a
     # run skipped by the condition above does not replace a pending one.
@@ -81,6 +80,16 @@ jobs:
           ref: ${{ matrix.source == 'master' && 'stable' || github.workflow_sha }}
           token: ${{ steps.generate-token.outputs.token }}
           fetch-depth: 0
+
+      # The tools come from the checkout: a push to master runs this workflow from stable through the sync workflow,
+      # where the workflow revision is that of master.
+      - name: Name the branches of the pair
+        run: |
+          jq -er --arg source "${SOURCE:?}" --arg target "${TARGET:?}" '
+            .[] | select(.source == $source and .target == $target) |
+            "BRANCH=\(.reserved)", "CONFLICT_BRANCH_PREFIX=\(.conflict)", "MANUAL_BRANCH_PREFIX=\(.manual)"
+          ' build/ci/forward-merge-pairs.json >> "${GITHUB_ENV}"
+          echo "TOOLS_REVISION=$(git rev-parse HEAD)" >> "${GITHUB_ENV}"
 
       - name: Check what to merge
         id: check
@@ -170,11 +179,12 @@ jobs:
           head: ${{ steps.check.outputs.head }}
 
       - name: Install uv
-        if: steps.check.outputs.merge == 'true' && matrix.source == 'stable'
+        if: steps.check.outputs.merge == 'true'
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: false
 
+      # Only scripts/forward-merge.py, the merge helper of stable into develop, edits manifests.
       - name: Setup cargo-edit
         if: steps.check.outputs.merge == 'true' && matrix.source == 'stable'
         uses: ./.github/actions/setup-tool
@@ -190,11 +200,7 @@ jobs:
           # The helper and workflow share an exit status contract, even when develop has an older helper.
           tools="$(mktemp -d)"
           trap 'rm -rf -- "${tools}"' EXIT
-          if [[ "$SOURCE" == master ]]; then
-            git archive HEAD build/ci/check-master-paths.sh build/ci/merge-master-automation.sh | tar -x -C "${tools}"
-          else
-            git archive "${GITHUB_WORKFLOW_SHA:?}" scripts/forward-merge.py scripts/lib | tar -x -C "${tools}"
-          fi
+          git archive "${TOOLS_REVISION:?}" build/ci scripts/forward-merge.py scripts/lib | tar -x -C "${tools}"
           git worktree add -B "${BRANCH:?}" "${tools}/merge" "origin/${TARGET:?}"
           trap 'git worktree remove --force "${tools}/merge" && rm -rf -- "${tools}"' EXIT
           status=0
@@ -207,10 +213,6 @@ jobs:
             fi
           ) 2> "${tools}/errors" || status=$?
           cat "${tools}/errors" >&2
-          if (( status == 3 )) && [[ "$SOURCE" == master ]]; then
-            echo "::error::Merge master into stable on a maintainer branch and review the conflict resolution"
-            exit "$status"
-          fi
           if (( status == 3 )); then
             {
               echo "## The merge of \`${SOURCE:?}\` into \`${TARGET:?}\` needs a person"
@@ -219,7 +221,7 @@ jobs:
               cat "${tools}/errors"
               echo '```'
               echo
-              echo "Resolve the merge on a separate branch as [the guidelines](${GITHUB_SERVER_URL:?}/${GITHUB_REPOSITORY:?}/blob/${GITHUB_WORKFLOW_SHA:?}/docs/guidelines/branches-and-versioning.md#fixes-for-released-lines) describe, and push the signed resolution to the conflict draft."
+              echo "Resolve the merge on a separate branch as [the guidelines](${GITHUB_SERVER_URL:?}/${GITHUB_REPOSITORY:?}/blob/${TOOLS_REVISION:?}/docs/guidelines/branches-and-versioning.md#landing-an-app-created-conflict-pr) describe, and push the resolution to the conflict draft."
             } >> "${GITHUB_STEP_SUMMARY}"
             cp "${tools}/errors" "${RUNNER_TEMP:?}/forward-merge-conflicts"
             echo "conflict=true" >> "${GITHUB_OUTPUT}"
@@ -236,8 +238,8 @@ jobs:
         run: |
           tools="$(mktemp -d)"
           trap 'rm -rf -- "${tools}"' EXIT
-          # Use the publisher from the workflow revision even when develop still has the older workflow.
-          git archive "${GITHUB_WORKFLOW_SHA:?}" scripts/publish-forward-merge-conflict.py scripts/lib |
+          # Use the publisher from the checkout even when develop still has the older workflow.
+          git archive "${TOOLS_REVISION:?}" scripts/publish-forward-merge-conflict.py scripts/lib |
             tar -x -C "${tools}"
           "${tools}/scripts/publish-forward-merge-conflict.py"
         env:

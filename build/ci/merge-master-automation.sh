@@ -13,6 +13,11 @@ git merge-base --is-ancestor "$latest" "$target"
 bash "$policy" "$latest" "$source" --sync
 if ! git merge --no-ff -m 'ci: merge master automation into stable' "$source"; then
     if git rev-parse --verify -q MERGE_HEAD >/dev/null; then
+        # The same report as scripts/forward-merge.py gives, for the conflict draft.
+        {
+            echo 'error: resolve and add these files:'
+            git diff --name-only --diff-filter=U | sed 's/^/  /'
+        } >&2
         git merge --abort
         exit 3
     fi

@@ -128,17 +128,17 @@ A forward merge:
 * MUST bump the target's version as described in [Forward merges](#forward-merges) below, unless the version of the source is the same as at the merge base. Every change that can affect the built program bumps the version of its line, so such a merge brings none, and keeps the target's version, as a pull request with such changes would.
 * For `nix/binary-hashes.nix`, keeps the target's side on conflict. The file changes only in releases, so a conflict means an older line was released after the target's release.
 
-The [forward-merge workflow](../../.github/workflows/forward-merge.yml) merges `stable` into `develop` whenever either moves. It uses the reserved branch `merge/stable-into-develop` and opens an app-authored pull request with auto-merge as a merge commit. CI runs on this pull request. The `PR / Policy` check reports as skipped for bot authors. The publishing app needs **Commit statuses: Read and write** to attest the exact head and base before publication. The four required CodeQL jobs report success without scanning an attested automatic PR. Branch and scheduled scans still run. CodeRabbit skips reviews of PRs opened by the publishing app.
+The [forward-merge workflow](../../.github/workflows/forward-merge.yml) merges each pair of [`forward-merge-pairs.json`](../../build/ci/forward-merge-pairs.json) whenever either line moves: `stable` into `develop`, and `master` into `stable` as the [release-line sync](master-automation.md#release-line-sync) describes. That file names the branches of each pair, which the workflow and the policy checks read from it. Both pairs behave the same, except that a merge of `master` into `stable`, including a resolution of its conflicts, may change only the paths that [`check-master-paths.sh`](../../build/ci/check-master-paths.sh) allows. The workflow uses the reserved branch `merge/<source>-into-<target>` of the pair, such as `merge/stable-into-develop`, and opens an app-authored pull request with auto-merge as a merge commit. CI runs on this pull request. The `PR / Policy` check verifies the attestation of the head of a reserved branch, requires a merge commit with one parent from each line at the head of a conflict draft or a `merge/manual-<source>-into-<target>/<name>` branch, and checks for `master` into `stable` that a merge, including one in a conflict draft or a maintainer PR, changes only the paths that `master` may change. The publishing app needs **Commit statuses: Read and write** to attest the exact head and base before publication. The four required CodeQL jobs report success without scanning an attested automatic PR. Branch and scheduled scans still run. CodeRabbit skips reviews of PRs opened by the publishing app.
 
 ### Landing an app-created conflict PR
 
-Use the original conflict PR to review and land the resolution. A maintainer can sign, review, and merge the resolution on that PR with auto-merge disabled throughout. This path has no second-maintainer approval requirement. The publishing app issues automatic attestations only for fully automated forward merges.
+Use the original conflict PR to review and land the resolution. A maintainer pushes the resolution to that PR, reviews it, and merges it. The publishing app issues automatic attestations only for fully automated forward merges.
 
-When Git reports a conflict that needs a person, the workflow opens or updates a tracking draft from `merge/conflict-stable-into-develop-<run>-<attempt>`. Each draft has its own branch. When opening a replacement draft, the workflow links it to the most recently closed unmerged draft that was opened after the latest merge of a draft, or of a maintainer pull request from `merge/manual-stable-into-develop/<name>`, for the branch pair. It compares times rather than pull request numbers, because a maintainer can reopen and merge an older draft, and a draft opened before that merge belongs to the resolved incident even when it is closed later. A draft that stays open across such a merge and is then updated for a later conflict therefore gets no successor link. It skips drafts withdrawn because their branch changed during publication. When no such draft remains, the new draft has no predecessor. A closed draft branch can be deleted after checking that its tip is reachable from the source or target, using a lease for the checked tip. The draft branch points to the attempted source commit so GitHub can show the incoming changes and any conflicts it detects. The workflow updates the branch as the source advances. If a maintainer pushes commits that are absent from the source, the workflow leaves the draft branch at that tip to preserve their work. Auto-merge stays off. The draft description records the initial attempt, and workflow run summaries report later attempts.
+When Git reports a conflict that needs a person, the workflow opens or updates a tracking draft from `merge/conflict-<source>-into-<target>-<run>-<attempt>`, such as `merge/conflict-master-into-stable-<run>-<attempt>`. Each draft has its own branch. When opening a replacement draft, the workflow links it to the most recently closed unmerged draft that was opened after the latest merge of a draft, or of a maintainer pull request from `merge/manual-<source>-into-<target>/<name>`, for the branch pair. It compares times rather than pull request numbers, because a maintainer can reopen and merge an older draft, and a draft opened before that merge belongs to the resolved incident even when it is closed later. A draft that stays open across such a merge and is then updated for a later conflict therefore gets no successor link. It skips drafts withdrawn because their branch changed during publication. When no such draft remains, the new draft has no predecessor. A closed draft branch can be deleted after checking that its tip is reachable from the source or target, using a lease for the checked tip. The draft branch points to the attempted source commit so GitHub can show the incoming changes and any conflicts it detects. The workflow updates the branch as the source advances. If a maintainer pushes commits that are absent from the source, the workflow leaves the draft branch at that tip to preserve their work. The workflow never turns on auto-merge for a draft. The draft description records the initial attempt, and workflow run summaries report later attempts.
 
 An older draft on `merge/conflict-stable-into-develop` can still point to an empty report commit based on `develop`. If it does, run the Forward Merge workflow from `stable` while the PR is still a draft. The publisher can move an empty app report to the source commit in place and preserves commits that contain maintainer work. Fetch again and check that the draft head is reachable from `origin/stable` before using the push below.
 
-Fetch and inspect the open draft's tip. If it already holds a signed resolution merge that meets the approval policy, continue with review of that commit. Otherwise, make the merge on a local branch from the current target:
+Fetch and inspect the open draft's tip. If it already holds a resolution merge, continue with review of that commit. Otherwise, make the merge on a local branch from the current target. For `stable` into `develop`:
 
 ```bash
 git fetch origin
@@ -149,11 +149,23 @@ git add <files>
 ./scripts/forward-merge.py origin/stable --into develop --continue
 ```
 
-The resolution merge commit must be signed and verified by GitHub. If the script reports a conflict without starting a merge, start it with `git merge --no-commit --no-ff origin/stable`, then resolve, stage and continue as above.
+If the script reports a conflict without starting a merge, start it with `git merge --no-commit --no-ff origin/stable`, then resolve, stage and continue as above.
+
+For `master` into `stable`, merge with Git, and check that the resolution changes only the paths that `master` may change:
+
+```bash
+git fetch origin
+git switch -c resolve-forward-merge origin/stable
+git merge --no-ff origin/master
+# After resolving the conflicts
+git add <files>
+git commit
+bash build/ci/check-master-paths.sh origin/stable HEAD --sync
+```
 
 Replace `<conflict-draft-branch>` with the exact head branch of the open draft. If its fetched tip is an ancestor of the new merge, run `git push origin HEAD:refs/heads/<conflict-draft-branch>`.
 
-If the draft tip contains commits outside the new merge's history, the ordinary push will fail. Coordinate with the maintainers who pushed to the draft and first publish the exact fetched tip to a separate backup branch. Reapply their changes while the new merge is in progress, then sign the resulting merge. Its two parents must come directly from the release lines, so merging the draft branch into the resolution would fail the approval check. After verifying the backup and the reapplied changes, update the same draft using an explicit lease:
+If the draft tip contains commits outside the new merge's history, the ordinary push will fail. Coordinate with the maintainers who pushed to the draft and first publish the exact fetched tip to a separate backup branch. Reapply their changes while the new merge is in progress. Its two parents come directly from the two lines, so that the merge brings only their history, rather than the draft branch merged into the resolution. After verifying the backup and the reapplied changes, update the same draft using an explicit lease:
 
 ```bash
 git push --force-with-lease=refs/heads/<conflict-draft-branch>:<saved-draft-tip-sha> origin HEAD:refs/heads/<conflict-draft-branch>
@@ -162,8 +174,8 @@ git push --force-with-lease=refs/heads/<conflict-draft-branch>:<saved-draft-tip-
 If the lease fails, fetch and inspect the new tip before trying again. Preserve any new maintainer work before updating the draft.
 
 1. Mark the original draft ready for review. In the description, list the resolved files and explain which behavior the resolutions preserve or change. Include the applicable [issue declaration](commits.md#issue-references) for the resolution itself. Use `Issue: none` for a pure forward merge.
-2. Review the resolution and wait for CodeQL and CI, including `Test / Other` and `PR / Approve`. For this app-created PR, `PR / Approve` checks that the head is a merge commit with parents from the two release lines, that GitHub verifies the signature, and that the live auto-merge setting is off. CodeRabbit and `PR / Policy` skip app-authored PRs.
-3. Use **Create a merge commit** on the original PR. GitHub schedules approval rechecks asynchronously when auto-merge changes, so leave it disabled throughout review and landing.
+2. Review the resolution. CodeRabbit skips app-authored PRs.
+3. Merge the original PR with **Create a merge commit**, or enable auto-merge with that method so that it lands once CodeQL and CI pass.
 
 ### Rehearsing forward merges
 
@@ -186,8 +198,9 @@ from the same worktree. The hosted job becomes available on a release line when 
 Older releases below `stable` visit each successively newer maintained release below `stable`,
 then `stable` and `develop`. Compare the major and minor versions numerically. A release newer
 than `stable` and older than `develop` goes directly to `develop`. The publisher currently
-automates the `stable` to `develop` hop. Use the same routing policy when extending it to releases
-in [#2100](https://github.com/pamburus/hl/issues/2100).
+automates the `stable` to `develop` hop and the `master` to `stable` sync. Each pair is an entry in
+[`forward-merge-pairs.json`](../../build/ci/forward-merge-pairs.json), and a target can have several.
+Use the same routing policy when extending it to releases in [#2100](https://github.com/pamburus/hl/issues/2100).
 
 A failed check names the command and tested revision. If the failure's cause is unclear, compare
 the same check on the pinned destination revision printed by the recipe. Rework the patch to pass
@@ -205,11 +218,9 @@ Run `just cleanup-forward-merge-check` from the original checkout to remove it.
 
 ### Other manual forward merges
 
-Maintainer-authored PRs that bring in history from `stable` require approval of the current head from another person with write access, regardless of the branch name, except for the sole-owner case below.
+A maintainer can also land a forward merge from a branch of their own, such as `merge/manual-<source>-into-<target>/<name>`. Push a merge commit with one parent from each line, which `PR / Policy` requires on such a branch, and land the PR with **Create a merge commit**. Into `stable`, `PR / Policy` checks that such a PR changes only the paths that `master` may change, whatever its branch name.
 
-When the PR author owns the repository through a personal account and is the only person with write access, open the PR from a branch in this repository and leave auto-merge disabled. Push a merge commit with one parent from each release line, signed by the PR author with a signature GitHub verifies. Once `PR / Approve` and the required technical checks pass, use **Create a merge commit**.
-
-If a person pushes to the reserved branch, the `PR / Approve` check blocks the updated bot PR without an attestation for that head. The workflow disarms and closes the bot PR when it detects an unattested head with work missing from the release lines, preserving the branch. Recover the work on a manual branch. If there is no conflict draft, open a maintainer-authored PR from `merge/manual-stable-into-develop/<name>`. If `develop` has moved, rebuild from its current head and reapply the resolutions. Once the work is safely on the manual branch, remove the reserved branch with a lease so automation can resume.
+If a person pushes to the reserved branch, the required `PR / Policy` check blocks the updated bot PR without an attestation for that head. The workflow disarms and closes the bot PR when it detects an unattested head with work missing from the two lines, preserving the branch. Recover the work on a manual branch. If there is no conflict draft, open a maintainer-authored PR from `merge/manual-<source>-into-<target>/<name>`, such as `merge/manual-stable-into-develop/<name>`. If the target has moved, rebuild from its current head and reapply the resolutions. Once the work is safely on the manual branch, remove the reserved branch with a lease so automation can resume.
 
 When deploying the attestation policy for the first time, check that the publishing app can write commit statuses before merging the tooling to `stable`. Pause updates to `develop` until the first attested forward merge installs the new workflow there. Wait for any old forward-merge runs to finish, and resolve or close any remaining app PR before the cutover. Save the reserved head before removing it and move any manual work to a maintainer branch. The push to `stable` starts the new workflow. Retry a failed run from its Actions page. If an update to `develop` starts the old workflow during cutover, let it finish. If it left an unattested reserved head, save that head, move any manual work to a maintainer branch, and remove the reserved branch with a lease. Then rerun the new workflow from `stable`. Watch the first automatic PR for its attestation, required CodeQL checks and regular CI. The PR checks load policy from protected `stable`, so this first merge can install the workflow on `develop`.
 
