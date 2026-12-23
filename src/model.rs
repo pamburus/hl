@@ -618,6 +618,24 @@ impl ParserSettings {
                 continue;
             };
 
+            // Skip names that an earlier variant already registered, so the
+            // first variant for a given field name wins (spec requirement).
+            let names: Vec<_> = variant
+                .names
+                .iter()
+                .filter(|name| {
+                    !self.blocks[0]
+                        .fields
+                        .get(name.as_str())
+                        .is_some_and(|(s, _)| matches!(s, FieldSettings::Level(_)))
+                })
+                .collect();
+
+            if names.is_empty() {
+                j += variant.names.len();
+                continue;
+            }
+
             let mut mapping = HashMap::new();
             for (level, values) in &variant.values {
                 for value in values {
@@ -629,7 +647,9 @@ impl ParserSettings {
             }
             let k = self.level.len();
             self.level.push((mapping.clone(), variant.level));
-            self.build_block(0, &variant.names, FieldSettings::Level(k), j);
+            for (i, name) in names.iter().enumerate() {
+                self.build_block_for_name(0, name, FieldSettings::Level(k), j + i);
+            }
             j += variant.names.len();
         }
     }

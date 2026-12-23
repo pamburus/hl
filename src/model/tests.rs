@@ -6,7 +6,7 @@ use maplit::hashmap;
 use rstest::rstest;
 use serde_logfmt::logfmt;
 
-use crate::settings::{Field, FieldShowOption};
+use crate::settings::{Field, FieldShowOption, LevelField, RawLevelFieldVariant};
 
 #[test]
 fn test_raw_record_parser_empty_line() {
@@ -1134,5 +1134,122 @@ fn test_displaced_alias_keeps_custom_field_order(#[case] input: &str) {
     assert_eq!(
         record.fields().map(|(key, _)| *key).collect::<Vec<_>>(),
         ["@timestamp", "request"]
+    );
+}
+
+#[test]
+fn test_first_level_variant_wins_when_names_overlap() {
+    let predefined = PredefinedFields {
+        level: LevelField {
+            show: FieldShowOption::Auto,
+            variants: vec![
+                RawLevelFieldVariant {
+                    names: vec!["level".into()],
+                    values: vec![
+                        (Level::Error.into(), vec!["error".into()]),
+                        (Level::Info.into(), vec!["info".into()]),
+                    ]
+                    .into_iter()
+                    .collect(),
+                    level: None,
+                },
+                RawLevelFieldVariant {
+                    names: vec!["level".into()],
+                    values: HashMap::new(),
+                    level: Some(Level::Info.into()),
+                },
+            ],
+        },
+        ..Default::default()
+    };
+    let parser = Parser::new(ParserSettings::new(&predefined, [], None));
+
+    let raw = RawRecord::parser()
+        .parse(br#"{"level":"error"}"#)
+        .next()
+        .unwrap()
+        .unwrap();
+    let record = parser.parse(&raw.record);
+    assert_eq!(
+        record.level,
+        Some(Level::Error),
+        "the first variant should win; the second must not overwrite it"
+    );
+}
+
+#[test]
+fn test_fallback_only_variant_resolves_level() {
+    let predefined = PredefinedFields {
+        level: LevelField {
+            show: FieldShowOption::Auto,
+            variants: vec![
+                RawLevelFieldVariant {
+                    names: vec!["v".into()],
+                    values: vec![(Level::Info.into(), vec!["1".into()])]
+                        .into_iter()
+                        .collect(),
+                    level: None,
+                },
+                RawLevelFieldVariant {
+                    names: vec!["err".into()],
+                    values: HashMap::new(),
+                    level: Some(Level::Error.into()),
+                },
+            ],
+        },
+        ..Default::default()
+    };
+    let parser = Parser::new(ParserSettings::new(&predefined, [], None));
+
+    let raw = RawRecord::parser()
+        .parse(br#"{"err":"something went wrong"}"#)
+        .next()
+        .unwrap()
+        .unwrap();
+    let record = parser.parse(&raw.record);
+    assert_eq!(
+        record.level,
+        Some(Level::Error),
+        "a variant with only a fallback level should assign the level"
+    );
+}
+
+#[test]
+fn test_fallback_variant_does_not_override_earlier_variant_with_different_names() {
+    let predefined = PredefinedFields {
+        level: LevelField {
+            show: FieldShowOption::Auto,
+            variants: vec![
+                RawLevelFieldVariant {
+                    names: vec!["v".into()],
+                    values: vec![
+                        (Level::Warning.into(), vec!["0".into()]),
+                        (Level::Info.into(), vec!["1".into()]),
+                    ]
+                    .into_iter()
+                    .collect(),
+                    level: None,
+                },
+                RawLevelFieldVariant {
+                    names: vec!["err".into()],
+                    values: HashMap::new(),
+                    level: Some(Level::Error.into()),
+                },
+            ],
+        },
+        ..Default::default()
+    };
+    let parser = Parser::new(ParserSettings::new(&predefined, [], None));
+
+    let raw = RawRecord::parser()
+        .parse(br#"{"v":"1","err":"connection reset"}"#)
+        .next()
+        .unwrap()
+        .unwrap();
+    let record = parser.parse(&raw.record);
+    assert_eq!(
+        record.level,
+        Some(Level::Info),
+        "the first variant (v=1 -> info) has higher priority than the fallback"
     );
 }
