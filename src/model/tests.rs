@@ -1117,6 +1117,12 @@ fn json_raw_fields_preserve_reserved_marker_validation() {
     "ts",
     &["ts", "@timestamp"]
 )]
+#[case::empty_higher_priority_before_valid(
+    b"ts= timestamp=1704153600 @timestamp=1704067200",
+    &[],
+    "timestamp",
+    &["ts", "@timestamp"]
+)]
 #[case::ignored_alias(b"@timestamp=1704067200 timestamp=1704153600", &["@timestamp"], "timestamp", &[])]
 #[case::ignored_alias_before_later_root(
     b"@timestamp=1704067200 message=old request=42 timestamp=1704153600 msg=new",
