@@ -59,7 +59,12 @@ CHECK_TESTS = {
         "scripts/lib/paired.py",
         "scripts/lib/worktree.py",
     ),
-    "issues-test": ("scripts/*check-pr-issues.py", "scripts/lib/*", "scripts/fixtures/*"),
+    "issues-test": (
+        "scripts/*check-pr-issues.py",
+        "scripts/lib/*",
+        "scripts/fixtures/*",
+        "build/ci/forward-merge-pairs.json",
+    ),
     "labels-test": (
         "scripts/*label-resolved-issues.py",
         "scripts/*sync-issue-statuses.py",
@@ -97,6 +102,7 @@ CHECK_TESTS = {
         "build/ci/check-release-promotion.sh",
         "build/ci/merge-master-automation.sh",
         "build/ci/verified-forward-merge.sh",
+        "build/ci/forward-merge-pairs.json",
     ),
     "setup-test": (
         "scripts/test-setup-run.py",
