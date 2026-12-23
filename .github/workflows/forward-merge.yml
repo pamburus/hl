@@ -25,6 +25,8 @@ name: Merge / Forward
         required: true
       AUTOMERGE_APP_PRIVATE_KEY:
         required: true
+      FORWARD_MERGE_DEPLOY_KEY:
+        required: true
 
 permissions:
   contents: read
@@ -42,8 +44,13 @@ jobs:
     # A plain name, without the matrix context: GitHub appends the source and target to the jobs that run, while a job
     # skipped by the condition below gets no matrix to evaluate an expression in its name.
     name: Merge
-    # A push of the job's own merge to the branch has nothing new for it.
-    if: "!startsWith(github.ref_name, 'merge/') || github.actor != 'missionis[bot]'"
+    # A push of the job's own merge to the branch has nothing new for it. GitHub names the person who added the deploy
+    # key as the actor of such a push, so the committer of the pushed head tells it from the push of a person. Unlike
+    # the author, the committer also changes when a person amends the merge. The email is that of BOT_EMAIL, since the
+    # env context is not available here.
+    if: >-
+      !startsWith(github.ref_name, 'merge/') ||
+      github.event.head_commit.committer.email != '234988995+missionis[bot]@users.noreply.github.com'
     strategy:
       fail-fast: false
       matrix:
@@ -72,13 +79,15 @@ jobs:
           owner: ${{ github.repository_owner }}
           repositories: ${{ github.event.repository.name }}
 
-      # The token of the app, rather than that of the workflow, so that the push and the pull request start the checks.
+      # The later steps push the branches of the forward merge with the deploy key. GitHub refuses a push of the app when
+      # the merge makes a new version of a workflow file, and a push with the token of the workflow starts no checks.
+      # The app still writes the attestation and opens the pull requests.
       # Keep the workflow revision checked out so local composite actions stay intact through their post steps.
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ matrix.source == 'master' && 'stable' || github.workflow_sha }}
-          token: ${{ steps.generate-token.outputs.token }}
+          ssh-key: ${{ secrets.FORWARD_MERGE_DEPLOY_KEY }}
           fetch-depth: 0
 
       # The tools come from the checkout: a push to master runs this workflow from stable through the sync workflow,
@@ -131,7 +140,7 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.generate-token.outputs.token }}
           REPO: ${{ github.repository }}
-          # A push to the reserved branch from any other actor is a manual update, regardless of commit metadata.
+          # The job skips its own pushes to the reserved branch, so one that gets here is a manual update.
           EVENT_REF: ${{ github.event_name == 'push' && github.ref || '' }}
           EVENT_HEAD: ${{ github.sha }}
 
