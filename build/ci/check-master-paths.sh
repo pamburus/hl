@@ -82,6 +82,8 @@ allowed_paths=(
     .github/dependabot.yml
     .github/issue-labeler.yml
     .github/renovate.json
+    .github/workflows/ci-basic.yml
+    .github/workflows/ci-coverage.yml
     .github/workflows/ci-master-paths.yml
     .github/workflows/code-scanning.yml
     .github/workflows/label-new-issues.yml
@@ -92,6 +94,7 @@ allowed_paths=(
     .github/workflows/security-update.yml
     .github/workflows/sync-master-automation.yml
     .github/workflows/update.yml
+    README.md
     build/ci/check-master-paths.sh
     build/ci/retarget-prs.sh
     scripts/label-resolved-issues.py
