@@ -939,3 +939,10 @@ fn test_v1_schema_field_accepted() {
     let resolved = resolved.unwrap();
     assert_eq!(resolved.elements.len(), 3, "Should have 3 elements after resolution");
 }
+
+#[test]
+fn test_empty_tags_allowed() {
+    let theme = theme("v1-empty-tags");
+
+    assert!(theme.tags.is_empty(), "Theme with empty tags array should have no tags");
+}
