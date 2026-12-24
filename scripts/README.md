@@ -213,6 +213,17 @@ The script reads the versions and the locked packages of each line with `cargo m
 
 [`test-forward-merge.py`](test-forward-merge.py) runs the script on a repository with two release lines, in each of the cases above, and checks the result. It runs with `just test-forward-merge`, which `just ci` leaves out because it takes minutes, and the repository checks workflow runs it. It needs crates.io.
 
+## check-merge-result.py
+
+Checks a forward merge that another job made before the forward-merge workflow publishes it. Git merges the two lines again, and the script accepts only the differences that `forward-merge.py` makes:
+
+- in `Cargo.toml` and in conflicting files with dependency pins, versions that one of the lines has for the same dependency, and new versions of the workspace crates
+- in `Cargo.lock`, packages that one of the lines locks
+
+The commit must have the two lines as its parents, and the bot as its author and committer. `test-forward-merge.py` runs this script on the merges that `forward-merge.py` makes, so that the two stay in step.
+
+With `--exact`, as for `master` into `stable`, it accepts no difference. It needs only git and Python 3.12. The job that publishes runs it with `python3`, so that it installs nothing. The tests of the workflow in `test-forward-merge-ci.py` cover it.
+
 ## Coverage builds
 
 `just coverage` and `just uncovered` build without debug information. They keep kache caching enabled but skip
