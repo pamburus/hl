@@ -121,6 +121,75 @@ fn test_use_custom_format_dst_zone() {
     );
 }
 
+#[rstest]
+#[case::millis("%Y-%m-%d %H:%M:%S,%3N", "2024-01-15 12:00:00,456", "2024-01-15T12:00:00.456Z")]
+#[case::omitted_fraction("%Y-%m-%d %H:%M:%S,%3N", "2024-01-15 12:00:00", "2024-01-15T12:00:00Z")]
+#[case::single_digit("%Y-%m-%d %H:%M:%S,%N", "2024-01-15 12:00:00,5", "2024-01-15T12:00:00.5Z")]
+#[case::three_digits("%Y-%m-%d %H:%M:%S,%N", "2024-01-15 12:00:00,456", "2024-01-15T12:00:00.456Z")]
+#[case::micros("%Y-%m-%d %H:%M:%S,%N", "2024-01-15 12:00:00,123456", "2024-01-15T12:00:00.123456Z")]
+#[case::nanos(
+    "%Y-%m-%d %H:%M:%S,%N",
+    "2024-01-15 12:00:00,123456789",
+    "2024-01-15T12:00:00.123456789Z"
+)]
+#[case::zeros("%Y-%m-%d %H:%M:%S,%N", "2024-01-15 12:00:00,000", "2024-01-15T12:00:00Z")]
+#[case::earlier_literal_comma(
+    "%a, %d %b %Y %H:%M:%S,%3N",
+    "Mon, 15 Jan 2024 12:00:00,456",
+    "2024-01-15T12:00:00.456Z"
+)]
+#[case::with_offset(
+    "%Y-%m-%d %H:%M:%S,%3N %:z",
+    "2024-01-15 12:00:00,456 +02:00",
+    "2024-01-15T10:00:00.456Z"
+)]
+#[case::with_offset_omitted_fraction("%Y-%m-%d %H:%M:%S,%3N %:z", "2024-01-15 12:00:00 +02:00", "2024-01-15T10:00:00Z")]
+fn test_use_custom_format_comma_fraction(#[case] fmt: &str, #[case] input: &str, #[case] expected: &str) {
+    let tz = Tz::FixedOffset(Utc.fix());
+    let ts = |s| ts(s, &tz);
+    let now = &ts("2024-01-16T00:00:00Z");
+
+    assert_eq!(use_custom_format(input, &format(fmt), now, &tz), Some(ts(expected)));
+}
+
+#[test]
+fn test_use_custom_format_comma_fraction_dst_zone() {
+    let tz = Tz::IANA(chrono_tz::Europe::Belgrade);
+    let ts = |s| ts(s, &tz);
+    let format = format("%y-%m-%d %T,%3N %Z");
+
+    assert_eq!(
+        use_custom_format("22-10-29 01:32:16,810", &format, &ts("2022-10-30T14:00:00+01:00"), &tz),
+        Some(ts("2022-10-29T01:32:16.810+02:00"))
+    );
+}
+
+#[test]
+fn test_use_custom_format_comma_fraction_time_only() {
+    let tz = Tz::FixedOffset(Utc.fix());
+    let ts = |s| ts(s, &tz);
+    let format = format("%H:%M:%S,%3N");
+
+    assert_eq!(
+        use_custom_format("13:00:00,456", &format, &ts("2000-01-02T12:00:00Z"), &tz),
+        Some(ts("2000-01-01T13:00:00.456Z"))
+    );
+}
+
+#[rstest]
+#[case::dot_input_for_comma_format("%Y-%m-%d %H:%M:%S,%3N", "2024-01-15 12:00:00.456")]
+#[case::dangling_comma("%Y-%m-%d %H:%M:%S,%3N", "2024-01-15 12:00:00,")]
+#[case::non_digit_after_comma("%Y-%m-%d %H:%M:%S,%3N", "2024-01-15 12:00:00,abc")]
+#[case::too_many_digits("%Y-%m-%d %H:%M:%S,%3N", "2024-01-15 12:00:00,1234567890")]
+#[case::unsupported_separator("%Y-%m-%d %H:%M:%S:%3N", "2024-01-15 12:00:00:456")]
+fn test_use_custom_format_comma_fraction_invalid(#[case] fmt: &str, #[case] input: &str) {
+    let tz = Tz::FixedOffset(Utc.fix());
+    let ts = |s| ts(s, &tz);
+    let now = &ts("2024-01-16T00:00:00Z");
+
+    assert_eq!(use_custom_format(input, &format(fmt), now, &tz), None);
+}
+
 #[test]
 fn test_use_custom_format_unsupported() {
     let tz = Tz::FixedOffset(Utc.fix());

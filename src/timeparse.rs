@@ -1,4 +1,5 @@
 // third-party imports
+use chrono::format::{Parsed, StrftimeItems, parse_and_remainder};
 use chrono::{DateTime, Datelike, Duration, NaiveDateTime, Offset, Utc};
 use chrono_english::{Dialect, parse_date_string};
 use humantime::parse_duration;
@@ -153,6 +154,7 @@ fn rfc3339_weak(s: &str, tz: &Tz) -> Option<DateTime<Tz>> {
 fn use_custom_format(s: &str, format: &DateTimeFormat, now: &DateTime<Tz>, tz: &Tz) -> Option<DateTime<Tz>> {
     let unsupported = || None;
     let mut buf = Vec::new();
+    let mut segments: Vec<Vec<u8>> = Vec::new();
     let mut has_year = false;
     let mut has_month = false;
     let mut has_day = false;
@@ -247,13 +249,19 @@ fn use_custom_format(s: &str, format: &DateTimeFormat, now: &DateTime<Tz>, tz: &
                 add_format_item(&mut buf, b"S", flags)?;
                 has_second = true;
             }
-            Item::Nanosecond((_, _)) => {
-                if buf.is_empty() || buf[buf.len() - 1] != b'.' {
-                    unsupported();
+            Item::Nanosecond((_, _)) => match buf.last() {
+                Some(&b'.') => {
+                    buf.pop();
+                    add_format_item(&mut buf, b".f", Flags::empty())?;
                 }
-                buf.pop();
-                add_format_item(&mut buf, b".f", Flags::empty())?;
-            }
+                Some(&b',') => {
+                    buf.pop();
+                    segments.push(std::mem::take(&mut buf));
+                }
+                _ => {
+                    return unsupported();
+                }
+            },
             Item::UnixTimestamp(flags) => {
                 add_format_item(&mut buf, b"s", flags)?;
             }
@@ -306,10 +314,27 @@ fn use_custom_format(s: &str, format: &DateTimeFormat, now: &DateTime<Tz>, tz: &
         extra.extend_from_slice(b" %:z");
     }
     let now = now.with_timezone(tz);
-    let f1 = std::str::from_utf8(&buf).ok()?;
     let f2 = std::str::from_utf8(&extra).ok()?;
     let s = format!("{}{}", s, now.format(f2));
-    let result = DateTime::parse_from_str(&s, f1).ok()?.with_timezone(tz);
+    let result = if segments.is_empty() {
+        let f1 = std::str::from_utf8(&buf).ok()?;
+        DateTime::parse_from_str(&s, f1).ok()?.with_timezone(tz)
+    } else {
+        segments.push(buf);
+        let mut parsed = Parsed::new();
+        let mut rem = s.as_str();
+        for (i, segment) in segments.iter().enumerate() {
+            if i > 0 {
+                rem = parse_optional_comma_fraction(rem, &mut parsed)?;
+            }
+            let fmt = std::str::from_utf8(segment).ok()?;
+            rem = parse_and_remainder(&mut parsed, rem, StrftimeItems::new(fmt)).ok()?;
+        }
+        if !rem.is_empty() {
+            return None;
+        }
+        parsed.to_datetime().ok()?.with_timezone(tz)
+    };
     let initial_offset = (if has_offset { result } else { now }).offset().fix();
     let result = smart_adjust(&result, &now, has_year, has_month, has_day).unwrap_or(result);
     let shift = initial_offset.local_minus_utc() - result.offset().fix().local_minus_utc();
@@ -354,6 +379,21 @@ fn smart_adjust(
     }
 
     None
+}
+
+fn parse_optional_comma_fraction<'a>(s: &'a str, parsed: &mut Parsed) -> Option<&'a str> {
+    let Some(after_comma) = s.strip_prefix(',') else {
+        return Some(s);
+    };
+    let digit_len = after_comma.bytes().take_while(u8::is_ascii_digit).count();
+    if digit_len == 0 {
+        return Some(s);
+    }
+    let frac_len = digit_len.min(9);
+    let frac: u32 = after_comma[..frac_len].parse().ok()?;
+    let nanos = frac * 10u32.pow(9 - frac_len as u32);
+    parsed.set_nanosecond(i64::from(nanos)).ok()?;
+    Some(&after_comma[frac_len..])
 }
 
 fn add_format_item(buf: &mut Vec<u8>, item: &[u8], flags: Flags) -> Option<()> {

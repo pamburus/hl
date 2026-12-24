@@ -133,3 +133,31 @@ fn test_sort_skips_empty_timestamp_fields(#[case] args: &[&str], #[case] expecte
     let rendered = String::from_utf8(output.stdout).unwrap();
     assert_eq!(rendered.lines().collect::<Vec<_>>(), expected);
 }
+
+#[rstest::rstest]
+#[case::since_with_comma(&["--since", "2024-01-15 12:00:00,456"], &["2024-01-15 12:00:00,456 [ERR] two"])]
+#[case::until_with_comma(&["--until", "2024-01-15 12:00:00,455"], &["2024-01-15 10:00:00,123 [INF] one"])]
+#[case::since_without_fraction(&["--since", "2024-01-15 12:00:00"], &["2024-01-15 12:00:00,456 [ERR] two"])]
+fn test_time_filters_accept_comma_before_fraction(#[case] args: &[&str], #[case] expected: &[&str]) {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("app.log");
+    std::fs::write(
+        &input,
+        concat!(
+            "{\"ts\":\"2024-01-15T10:00:00.123Z\",\"level\":\"info\",\"msg\":\"one\"}\n",
+            "{\"ts\":\"2024-01-15T12:00:00.456Z\",\"level\":\"error\",\"msg\":\"two\"}\n",
+        ),
+    )
+    .unwrap();
+
+    let output = Hl::command()
+        .args(["--config", "-", "-P", "--time-zone", "UTC"])
+        .args(["-t", "%Y-%m-%d %H:%M:%S,%3N"])
+        .args(args)
+        .arg(&input)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let rendered = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(rendered.lines().collect::<Vec<_>>(), expected);
+}
