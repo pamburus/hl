@@ -20,6 +20,9 @@ jobs:
     name: Retarget to Develop
     concurrency: retarget-pr-${{ github.event.pull_request.number }}
     runs-on: ubuntu-26.04
+    environment:
+      name: automation
+      deployment: false
     steps:
       - name: Check out the default branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
