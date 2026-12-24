@@ -15,9 +15,12 @@ jobs:
   update-lock:
     name: Lock File
     runs-on: ubuntu-26.04
+    environment:
+      name: automation
+      deployment: false
     env:
       # Manual runs on master update stable, which owns shared flake changes.
-      # Manual runs on any other branch, such as release/*, update that branch.
+      # Manual runs on another branch update that branch. The environment must allow it, as it allows stable and develop.
       TARGET_BRANCH: ${{ github.ref_name == 'master' && 'stable' || github.ref_name }}
     steps:
       - name: Generate GitHub App Token
