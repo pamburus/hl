@@ -20,6 +20,9 @@ jobs:
   fix-vulnerabilities:
     name: Security Patches
     runs-on: ubuntu-24.04
+    environment:
+      name: automation
+      deployment: false
     if: github.ref_name == 'master' || github.ref_name == 'stable'
     steps:
       - name: Checkout stable
@@ -68,7 +71,7 @@ jobs:
         id: generate-token
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
-          client-id: ${{ secrets.APP_CLIENT_ID || secrets.APP_ID }}
+          client-id: ${{ secrets.APP_CLIENT_ID }}
           private-key: ${{ secrets.APP_PRIVATE_KEY }}
           permission-contents: write
           permission-pull-requests: write
