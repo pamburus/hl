@@ -321,19 +321,10 @@ fn use_custom_format(s: &str, format: &DateTimeFormat, now: &DateTime<Tz>, tz: &
         DateTime::parse_from_str(&s, f1).ok()?.with_timezone(tz)
     } else {
         segments.push(buf);
-        let mut parsed = Parsed::new();
-        let mut rem = s.as_str();
-        for (i, segment) in segments.iter().enumerate() {
-            if i > 0 {
-                rem = parse_optional_comma_fraction(rem, &mut parsed)?;
-            }
-            let fmt = std::str::from_utf8(segment).ok()?;
-            rem = parse_and_remainder(&mut parsed, rem, StrftimeItems::new(fmt)).ok()?;
-        }
-        if !rem.is_empty() {
-            return None;
-        }
-        parsed.to_datetime().ok()?.with_timezone(tz)
+        parse_comma_segments(&s, &segments, Parsed::new())?
+            .to_datetime()
+            .ok()?
+            .with_timezone(tz)
     };
     let initial_offset = (if has_offset { result } else { now }).offset().fix();
     let result = smart_adjust(&result, &now, has_year, has_month, has_day).unwrap_or(result);
@@ -381,19 +372,29 @@ fn smart_adjust(
     None
 }
 
-fn parse_optional_comma_fraction<'a>(s: &'a str, parsed: &mut Parsed) -> Option<&'a str> {
-    let Some(after_comma) = s.strip_prefix(',') else {
-        return Some(s);
-    };
+fn parse_comma_segments(rem: &str, segments: &[Vec<u8>], mut parsed: Parsed) -> Option<Parsed> {
+    let (first, rest) = segments.split_first()?;
+    let fmt = std::str::from_utf8(first).ok()?;
+    let rem = parse_and_remainder(&mut parsed, rem, StrftimeItems::new(fmt)).ok()?;
+    if rest.is_empty() {
+        return rem.is_empty().then_some(parsed);
+    }
+    try_parse_comma_fraction(rem, parsed.clone())
+        .and_then(|(after_frac, with_frac)| parse_comma_segments(after_frac, rest, with_frac))
+        .or_else(|| parse_comma_segments(rem, rest, parsed))
+}
+
+fn try_parse_comma_fraction(s: &str, mut parsed: Parsed) -> Option<(&str, Parsed)> {
+    let after_comma = s.strip_prefix(',')?;
     let digit_len = after_comma.bytes().take_while(u8::is_ascii_digit).count();
     if digit_len == 0 {
-        return Some(s);
+        return None;
     }
     let frac_len = digit_len.min(9);
     let frac: u32 = after_comma[..frac_len].parse().ok()?;
     let nanos = frac * 10u32.pow(9 - frac_len as u32);
     parsed.set_nanosecond(i64::from(nanos)).ok()?;
-    Some(&after_comma[frac_len..])
+    Some((&after_comma[frac_len..], parsed))
 }
 
 fn add_format_item(buf: &mut Vec<u8>, item: &[u8], flags: Flags) -> Option<()> {

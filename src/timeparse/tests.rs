@@ -144,6 +144,8 @@ fn test_use_custom_format_dst_zone() {
     "2024-01-15T10:00:00.456Z"
 )]
 #[case::with_offset_omitted_fraction("%Y-%m-%d %H:%M:%S,%3N %:z", "2024-01-15 12:00:00 +02:00", "2024-01-15T10:00:00Z")]
+#[case::omitted_before_comma_numeric("%Y-%m %H:%M:%S,%3N,%d", "2024-01 12:00:00,15", "2024-01-15T12:00:00Z")]
+#[case::present_before_comma_numeric("%Y-%m %H:%M:%S,%3N,%d", "2024-01 12:00:00,456,15", "2024-01-15T12:00:00.456Z")]
 fn test_use_custom_format_comma_fraction(#[case] fmt: &str, #[case] input: &str, #[case] expected: &str) {
     let tz = Tz::FixedOffset(Utc.fix());
     let ts = |s| ts(s, &tz);
