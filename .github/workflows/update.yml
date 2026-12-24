@@ -31,6 +31,9 @@ jobs:
   update-dependencies:
     name: Lock File
     runs-on: ubuntu-24.04
+    environment:
+      name: automation
+      deployment: false
     if: github.ref_name == 'master'
     env:
       TARGET_BRANCH: ${{ github.event.schedule == '23 2 * * 6' && 'develop' || inputs.branch || 'stable' }}
