@@ -815,9 +815,9 @@ For complete theme configuration reference, see __[Theme Configuration Guide](do
 
   * See [#132](https://github.com/pamburus/hl/issues/132) for how to repeat measurements
 
-[ci-img]: https://github.com/pamburus/hl/actions/workflows/ci-basic.yml/badge.svg?branch=develop
+[ci-img]: https://github.com/pamburus/hl/actions/workflows/ci-basic.yml/badge.svg?branch=stable
 [ci]: https://github.com/pamburus/hl/actions/workflows/ci-basic.yml
-[cov-img]: https://codecov.io/gh/pamburus/hl/branch/develop/graph/badge.svg?token=464MN13408
+[cov-img]: https://codecov.io/gh/pamburus/hl/branch/stable/graph/badge.svg?token=464MN13408
 [cov]: https://codecov.io/gh/pamburus/hl
 [release-img]: https://img.shields.io/github/v/release/pamburus/hl?sort=semver
 [release]: https://github.com/pamburus/hl/releases/latest

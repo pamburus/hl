@@ -78,6 +78,13 @@ runs:
         GITHUB_REPO: ${{ github.repository }}
         GITHUB_TOKEN: ${{ github.token }}
 
+    # The release commit becomes the tip of master, except for older lines and pre-releases. The commits that follow it on
+    # stable and develop point the badges back at these branches.
+    - name: Point README badges at master
+      if: ${{ !startsWith(github.ref_name, 'release/') && !contains(steps.update-version.outputs.version, '-') }}
+      shell: bash -euo pipefail {0}
+      run: scripts/set-readme-badges.py master
+
     - name: Update schema references in TOML files
       shell: bash -euo pipefail {0}
       run: |

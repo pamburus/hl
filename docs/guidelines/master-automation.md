@@ -13,9 +13,9 @@ automation path and its release-line sync.
 | Default-branch consumer | Eligible files |
 | --- | --- |
 | Hosted dependency automation | Renovate and Dependabot configuration, scheduled Nix and security update workflows, manual Cargo update workflow |
-| Repository UI and Copilot | Funding configuration, issue forms, Copilot repository instructions and agent profiles |
+| Repository UI and Copilot | README, which is the front page of the repository, funding configuration, issue forms, Copilot repository instructions and agent profiles |
 | Issue automation | Issue labeler configuration, issue labeling and reconciliation workflows, scripts and imports read from `master` |
-| CI automation | Scheduled CodeQL and performance-report consumers |
+| CI automation | Workflows of the basic checks and of coverage, which run on pushes to `master`, scheduled CodeQL and performance-report consumers |
 | PRs based on master | Auto-retarget and path check workflows and their scripts, and the workflow that starts the sync into stable |
 
 The exact paths are defined in
@@ -99,8 +99,10 @@ paths. Its publishing App attests that head and stable base, and the PR uses
 the existing stable checks and auto-merge as a merge commit. The ordinary
 forward merge carries the ancestry onward into `develop`.
 
-Before enabling this route, protect `merge/master-into-stable` so only the
-publishing App can update it. Verify that `PR / Policy` accepts the attested
+Before enabling this route, add the deploy key described in
+[Fixes for released lines](branches-and-versioning.md#fixes-for-released-lines),
+which the workflow pushes with, and protect `merge/master-into-stable` so only
+deploy keys can update it. Verify that `PR / Policy` accepts the attested
 head and rejects a missing or stale attestation. A conflicting merge opens a
 conflict draft, as for `stable` into `develop`. Push a resolution to the
 draft and land it as

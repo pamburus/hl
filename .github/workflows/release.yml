@@ -258,7 +258,7 @@ jobs:
           fi
           git config --local user.name "missionis[bot]"
           git config --local user.email "234988995+missionis[bot]@users.noreply.github.com"
-          git add Cargo.toml Cargo.lock
+          git add Cargo.toml Cargo.lock README.md
           git add -u "*.toml" || true
           git add -u "*.schema.json" || true
           git commit -m "chore(release): bump version to $VERSION"
@@ -523,8 +523,18 @@ jobs:
               exit 1
             fi
 
+            RELEASED="$TAG_SHA"
+            if [[ "$TARGET_BRANCH" == "stable" || "$ADVANCE_STABLE" == "true" ]]; then
+              # The release commit points the README badges at master. develop merges this commit too, so that the change
+              # stays on stable in later forward merges.
+              git checkout --detach "$TAG_SHA"
+              scripts/set-readme-badges.py stable
+              git add README.md
+              git commit -m "chore(release): show the badges of stable"
+              RELEASED=$(git rev-parse HEAD)
+            fi
             git checkout --detach "${TARGET_SHA:?}"
-            git merge --no-edit "$TAG_SHA"
+            git merge --no-edit "$RELEASED"
 
             REFS=("$TAG_SHA:$TAG_REF")
             LEASES=("--force-with-lease=$TAG_REF:")
@@ -536,9 +546,10 @@ jobs:
               IFS=. read -r MAJOR MINOR _ <<< "${VERSION:?}"
               NEXT="${MAJOR:?}.$((MINOR + 1)).0-alpha.0"
               cargo set-version --package hl "${NEXT:?}"
-              git add Cargo.toml Cargo.lock
+              scripts/set-readme-badges.py develop
+              git add Cargo.toml Cargo.lock README.md
               git commit -m "chore(release): start version ${NEXT:?}" -m "Release-commit: $TAG_SHA"
-              REFS+=("$TAG_SHA:refs/heads/stable")
+              REFS+=("$RELEASED:refs/heads/stable")
               LEASES+=("--force-with-lease=refs/heads/stable:$STABLE_SHA")
             fi
             REFS+=("$(git rev-parse HEAD):$TARGET_REF")

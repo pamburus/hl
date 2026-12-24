@@ -1,0 +1,6 @@
+{
+"ts": "2024-01-01T00:00:02Z",
+"level": "info",
+"msg": "no indentation"
+}
+{"ts":"2024-01-01T00:00:01Z","level":"error","msg":"after it"}
