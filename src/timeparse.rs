@@ -1,6 +1,9 @@
+// std imports
+use std::collections::HashSet;
+
 // third-party imports
 use chrono::format::{Parsed, StrftimeItems, parse_and_remainder};
-use chrono::{DateTime, Datelike, Duration, NaiveDateTime, Offset, Utc};
+use chrono::{DateTime, Datelike, Duration, FixedOffset, NaiveDateTime, Offset, Utc};
 use chrono_english::{Dialect, parse_date_string};
 use humantime::parse_duration;
 
@@ -321,10 +324,8 @@ fn use_custom_format(s: &str, format: &DateTimeFormat, now: &DateTime<Tz>, tz: &
         DateTime::parse_from_str(&s, f1).ok()?.with_timezone(tz)
     } else {
         segments.push(buf);
-        parse_comma_segments(&s, &segments, Parsed::new())?
-            .to_datetime()
-            .ok()?
-            .with_timezone(tz)
+        let mut failed = HashSet::new();
+        parse_comma_segments(&s, &segments, Parsed::new(), &mut failed)?.with_timezone(tz)
     };
     let initial_offset = (if has_offset { result } else { now }).offset().fix();
     let result = smart_adjust(&result, &now, has_year, has_month, has_day).unwrap_or(result);
@@ -372,16 +373,71 @@ fn smart_adjust(
     None
 }
 
-fn parse_comma_segments(rem: &str, segments: &[Vec<u8>], mut parsed: Parsed) -> Option<Parsed> {
-    let (first, rest) = segments.split_first()?;
-    let fmt = std::str::from_utf8(first).ok()?;
-    let rem = parse_and_remainder(&mut parsed, rem, StrftimeItems::new(fmt)).ok()?;
-    if rest.is_empty() {
-        return rem.is_empty().then_some(parsed);
+type ParsedStateKey = (
+    Option<i32>,
+    Option<i32>,
+    Option<u32>,
+    Option<u32>,
+    Option<u32>,
+    Option<u32>,
+    Option<u32>,
+    Option<u32>,
+    Option<u32>,
+    Option<u32>,
+    Option<i64>,
+    Option<i32>,
+);
+
+fn parsed_state_key(parsed: &Parsed) -> ParsedStateKey {
+    (
+        parsed.year,
+        parsed.year_mod_100,
+        parsed.month,
+        parsed.day,
+        parsed.weekday.map(|w| w.num_days_from_monday()),
+        parsed.hour_div_12,
+        parsed.hour_mod_12,
+        parsed.minute,
+        parsed.second,
+        parsed.nanosecond,
+        parsed.timestamp,
+        parsed.offset,
+    )
+}
+
+fn parse_comma_segments(
+    rem: &str,
+    segments: &[Vec<u8>],
+    mut parsed: Parsed,
+    failed: &mut HashSet<(usize, usize, ParsedStateKey)>,
+) -> Option<DateTime<FixedOffset>> {
+    let state = (segments.len(), rem.len(), parsed_state_key(&parsed));
+    if failed.contains(&state) {
+        return None;
     }
-    try_parse_comma_fraction(rem, parsed.clone())
-        .and_then(|(after_frac, with_frac)| parse_comma_segments(after_frac, rest, with_frac))
-        .or_else(|| parse_comma_segments(rem, rest, parsed))
+    let Some((first, rest)) = segments.split_first() else {
+        failed.insert(state);
+        return None;
+    };
+    let Ok(fmt) = std::str::from_utf8(first) else {
+        failed.insert(state);
+        return None;
+    };
+    let Ok(rem) = parse_and_remainder(&mut parsed, rem, StrftimeItems::new(fmt)) else {
+        failed.insert(state);
+        return None;
+    };
+    let result = if rest.is_empty() {
+        rem.is_empty().then(|| parsed.to_datetime().ok()).flatten()
+    } else {
+        try_parse_comma_fraction(rem, parsed.clone())
+            .and_then(|(after_frac, with_frac)| parse_comma_segments(after_frac, rest, with_frac, failed))
+            .or_else(|| parse_comma_segments(rem, rest, parsed, failed))
+    };
+    if result.is_none() {
+        failed.insert(state);
+    }
+    result
 }
 
 fn try_parse_comma_fraction(s: &str, mut parsed: Parsed) -> Option<(&str, Parsed)> {

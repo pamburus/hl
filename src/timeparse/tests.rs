@@ -146,6 +146,11 @@ fn test_use_custom_format_dst_zone() {
 #[case::with_offset_omitted_fraction("%Y-%m-%d %H:%M:%S,%3N %:z", "2024-01-15 12:00:00 +02:00", "2024-01-15T10:00:00Z")]
 #[case::omitted_before_comma_numeric("%Y-%m %H:%M:%S,%3N,%d", "2024-01 12:00:00,15", "2024-01-15T12:00:00Z")]
 #[case::present_before_comma_numeric("%Y-%m %H:%M:%S,%3N,%d", "2024-01 12:00:00,456,15", "2024-01-15T12:00:00.456Z")]
+#[case::backtrack_invalid_calendar_date(
+    "%Y-%m %H:%M:%S,%N,%d,%N",
+    "2024-02 12:00:00,15,31",
+    "2024-02-15T12:00:00.310Z"
+)]
 fn test_use_custom_format_comma_fraction(#[case] fmt: &str, #[case] input: &str, #[case] expected: &str) {
     let tz = Tz::FixedOffset(Utc.fix());
     let ts = |s| ts(s, &tz);
@@ -190,6 +195,17 @@ fn test_use_custom_format_comma_fraction_invalid(#[case] fmt: &str, #[case] inpu
     let now = &ts("2024-01-16T00:00:00Z");
 
     assert_eq!(use_custom_format(input, &format(fmt), now, &tz), None);
+}
+
+#[test]
+fn test_use_custom_format_repeated_comma_fractions_bounded() {
+    let tz = Tz::FixedOffset(Utc.fix());
+    let ts = |s| ts(s, &tz);
+    let now = &ts("2024-01-16T00:00:00Z");
+    let fmt = std::format!("{}{}X", "%Y-%m-%d %H:%M:%S", ",%N".repeat(30));
+    let input = std::format!("{}{}Y", "2024-01-15 12:00:00", ",0".repeat(30));
+
+    assert_eq!(use_custom_format(&input, &format(&fmt), now, &tz), None);
 }
 
 #[test]
