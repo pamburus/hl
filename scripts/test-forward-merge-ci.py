@@ -2091,6 +2091,7 @@ def check_protected_checkout(repo: Repo, policy_step: str, scripts: Path) -> Non
 
     repo.commit("develop")
     develop = repo.rev()
+    repo.push("refs/heads/develop")
     repo.commit("feature")
     for branch in ("feature", BRANCH, "merge/manual-stable-into-develop/conflict"):
         event(repo, repo.rev(), develop, branch, fork=True)
@@ -2173,6 +2174,7 @@ def master_review_fixture(repo: Repo) -> tuple[str, str, str, str, str]:
     repo.commit("fix on stable")
     stable = repo.rev()
     repo.push("refs/heads/stable")
+    repo.push("refs/heads/develop")
     repo.git("merge", "-q", "--no-ff", master, "-m", "Resolve master into stable")
     resolution = repo.rev()
     (repo.path / "src.rs").write_text("product\n", encoding="utf-8")
@@ -2209,6 +2211,93 @@ def check_master_review_policy(repo: Repo, policy_step: str) -> None:
         require(expected in output, f"{branch} at {head} into stable: expected {expected or 'success'}")
     check_master_attestation(repo, policy_step, stable, resolution)
     check_policy_loaders(repo, feature, stable)
+
+
+def commit_file(repo: Repo, name: str, text: str = "product\n") -> str:
+    """Commit a file on top of the current revision."""
+    (repo.path / name).write_text(text, encoding="utf-8")
+    repo.git("add", name)
+    repo.commit(name)
+    return repo.rev()
+
+
+def merge_revisions(repo: Repo, target: str, source: str) -> str:
+    """Merge the source into the target on a detached head."""
+    repo.git("switch", "-q", "--detach", target)
+    repo.git("merge", "-q", "--no-ff", source, "-m", "merge")
+    return repo.rev()
+
+
+def moved_target_fixture(repo: Repo) -> dict[str, str]:
+    """Make a stable that merges a part of master and gets a fix after a conflict draft into it was opened."""
+    workflow = ".github/workflows/update.yml"
+    (repo.path / workflow).parent.mkdir(parents=True)
+    shutil.copytree(ROOT / "build/ci", repo.path / "build/ci")
+    repo.git("add", ".")
+    commits = {"release": commit_file(repo, workflow, "version: 1\n")}
+    commits["opened"] = commit_file(repo, "fix.rs")
+    repo.git("switch", "-q", "--detach", commits["release"])
+    commits["synced"] = commit_file(repo, workflow, "version: 2\n")
+    commits["master"] = commit_file(repo, workflow, "version: 3\n")
+    repo.push("refs/heads/master")
+
+    merge_revisions(repo, commits["opened"], commits["synced"])
+    commits["moved"] = commit_file(repo, "later.rs")
+    commits["feature"] = commit_file(repo, "feature.rs")
+    commits["resolution"] = merge_revisions(repo, commits["moved"], commits["master"])
+    commits["landed"] = merge_revisions(repo, commits["moved"], commits["resolution"])
+    commits["early"] = merge_revisions(repo, commits["opened"], commits["master"])
+    commits["conflicting"] = commit_file(repo, "later.rs", "other\n")
+    repo.git("switch", "-q", "--detach", commits["early"])
+    (repo.path / "smuggled.rs").write_text("product\n", encoding="utf-8")
+    repo.git("add", "smuggled.rs")
+    repo.git("commit", "-q", "--amend", "--no-edit")
+    commits["early product"] = repo.rev()
+    return commits
+
+
+def joined_lines_fixture(repo: Repo, commits: dict[str, str]) -> None:
+    """Join two lines both in the target and in branches, so that these have two common ancestors that master lacks."""
+    repo.git("switch", "-q", "--detach", commits["release"])
+    # Git prefers the latest common ancestor, so make that the one without the fix.
+    repo.env["GIT_COMMITTER_DATE"] = "2090-01-01T00:00:00Z"
+    side = commit_file(repo, "side.rs")
+    del repo.env["GIT_COMMITTER_DATE"]
+    commits["joined"] = merge_revisions(repo, commits["opened"], side)
+    keeping = merge_revisions(repo, side, commits["opened"])
+    commits["keeping"] = merge_revisions(repo, keeping, commits["master"])
+    repo.git("switch", "-q", "--detach", keeping)
+    repo.git("rm", "-q", "fix.rs")
+    repo.git("commit", "-q", "--amend", "--no-edit")
+    commits["reverting"] = merge_revisions(repo, repo.rev(), commits["master"])
+
+
+def check_moved_target(repo: Repo, policy_step: str) -> None:
+    """Compare a head with the current target when the event still has the target that the draft was opened against."""
+    commits = moved_target_fixture(repo)
+    joined_lines_fixture(repo, commits)
+    conflict = "merge/conflict-master-into-stable-10-1"
+    shape = "Push a resolution merge that joins master and stable"
+    paths = "may change only the paths"
+    for target, head, branch, expected in (
+        ("moved", "resolution", conflict, ""),
+        # The target has merged a part of the source since this resolution was made.
+        ("moved", "early", conflict, ""),
+        ("moved", "early product", conflict, paths),
+        ("moved", "master", conflict, shape),
+        # The commits of master that this branch has came with the target.
+        ("moved", "feature", "feature", ""),
+        # The result counts when the target and the branch have several common ancestors.
+        ("joined", "reverting", "resolve/master", paths),
+        ("joined", "keeping", "resolve/master", ""),
+        ("moved", "conflicting", "resolve/master", "Resolve the conflicts with stable"),
+        # A rerun after the PR has merged.
+        ("landed", "resolution", conflict, ""),
+    ):
+        repo.push("refs/heads/stable", commits[target])
+        event(repo, commits[head], commits["opened"], branch, target="stable")
+        output = repo.bash(policy_step, success=not expected)
+        require(expected in output, f"{head} into {target}: expected {expected or 'success'}")
 
 
 def check_master_attestation(repo: Repo, policy_step: str, base: str, head: str) -> None:
@@ -2362,6 +2451,8 @@ def main() -> None:
         check_review_policy(Repo(Path(scratch).resolve(), "review"), policy)
     with tempfile.TemporaryDirectory() as scratch:
         check_master_review_policy(Repo(Path(scratch).resolve(), "review"), policy)
+    with tempfile.TemporaryDirectory() as scratch:
+        check_moved_target(Repo(Path(scratch).resolve(), "review"), policy)
     print("Passed forward-merge cleanup and policy checks")
     print("Running forward-merge conflict publication checks", flush=True)
     with tempfile.TemporaryDirectory() as scratch:
