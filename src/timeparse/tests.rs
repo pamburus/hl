@@ -211,6 +211,48 @@ fn test_use_custom_format_unix_timestamp() {
     );
 }
 
+// Structured Logs, Timestamp Output Format Consistency: a timestamp displayed with
+// `--time-format '%s %F %T'` is accepted by `--since` and `--until`.
+#[rstest]
+#[case::winter("1705316400 2024-01-15 06:00:00", "2024-01-15T11:00:00Z")]
+#[case::summer("1720000000 2024-07-03 05:46:40", "2024-07-03T09:46:40Z")]
+#[case::before_clocks_go_back("1730611800 2024-11-03 01:30:00", "2024-11-03T05:30:00Z")]
+#[case::after_clocks_go_back("1730615400 2024-11-03 01:30:00", "2024-11-03T06:30:00Z")]
+fn test_use_custom_format_unix_timestamp_with_calendar_fields(
+    #[case] input: &str,
+    #[case] expected: &str,
+    #[values("2024-12-31T00:00:00Z", "2024-07-31T00:00:00Z", "2024-01-01T00:00:00Z")] now: &str,
+) {
+    let tz = Tz::IANA(chrono_tz::America::New_York);
+
+    assert_eq!(
+        use_custom_format(input, &format("%s %F %T"), &ts(now, &tz), &tz),
+        Some(ts(expected, &tz))
+    );
+}
+
+#[test]
+fn test_use_custom_format_unix_timestamp_contradicts_calendar_fields() {
+    let tz = Tz::IANA(chrono_tz::America::New_York);
+    let now = ts("2024-12-31T00:00:00Z", &tz);
+
+    assert_eq!(
+        use_custom_format("1705316400 2024-01-15 11:00:00", &format("%s %F %T"), &now, &tz),
+        None
+    );
+}
+
+#[test]
+fn test_use_custom_format_unix_timestamp_with_offset() {
+    let tz = Tz::IANA(chrono_tz::America::New_York);
+    let now = ts("2024-07-31T00:00:00Z", &tz);
+
+    assert_eq!(
+        use_custom_format("1705316400 12:00:00 +01:00", &format("%s %T %:z"), &now, &tz),
+        Some(ts("2024-01-15T11:00:00Z", &tz))
+    );
+}
+
 #[test]
 fn test_rfc3339_weak() {
     let tz = Tz::IANA(chrono_tz::Europe::Belgrade);
