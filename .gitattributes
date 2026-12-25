@@ -58,7 +58,6 @@ src/cli.rs                                   review=high
 .github/workflows/forward-merge-restart.yml  review=high
 .github/workflows/forward-merge.yml          review=high
 .github/workflows/label-resolved-issues.yml  review=high
-.github/workflows/nix-update.yml             review=high
 .github/workflows/perf-gate-report.yml       review=high
 .github/workflows/regenerate-capnp.yml       review=high
 .github/workflows/release.yml                review=high
