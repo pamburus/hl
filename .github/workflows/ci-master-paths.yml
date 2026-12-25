@@ -12,8 +12,6 @@ permissions:
 jobs:
   paths:
     runs-on: ubuntu-24.04
-    env:
-      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -21,13 +19,23 @@ jobs:
           persist-credentials: false
 
       - name: Check paths from trusted base
-        id: paths
         env:
           GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: bash build/ci/check-master-paths.sh "$GITHUB_SHA" "$HEAD_SHA" --github
 
+  # Reports the result of the check from the automation environment, which holds the credentials of the app. It has no
+  # checkout and takes nothing from the check but its result.
+  report:
+    needs: paths
+    if: always()
+    runs-on: ubuntu-24.04
+    environment:
+      name: automation
+      deployment: false
+    permissions: {}
+    steps:
       - name: Generate Missionis status token
-        if: always()
         id: policy-token
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
@@ -36,13 +44,13 @@ jobs:
           permission-statuses: write
 
       - name: Report policy on the PR head
-        if: always() && steps.policy-token.outcome == 'success'
         env:
           GH_TOKEN: ${{ steps.policy-token.outputs.token }}
-          OUTCOME: ${{ steps.paths.outcome }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          RESULT: ${{ needs.paths.result }}
         run: |
           state=failure
-          if [[ "$OUTCOME" == success ]]; then
+          if [[ "$RESULT" == success ]]; then
             state=success
           fi
           gh api --silent "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" \

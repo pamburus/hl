@@ -15,7 +15,7 @@ automation path and its release-line sync.
 | Hosted dependency automation | Renovate and Dependabot configuration, scheduled Nix and security update workflows, manual Cargo update workflow |
 | Repository UI and Copilot | README, which is the front page of the repository, funding configuration, issue forms, Copilot repository instructions and agent profiles |
 | Issue automation | Issue labeler configuration, issue labeling and reconciliation workflows, scripts and imports read from `master` |
-| CI automation | Workflows of the basic checks and of coverage, which run on pushes to `master`, scheduled CodeQL and performance-report consumers |
+| CI automation | Workflows of the basic checks and of coverage, which run on pushes to `master`, scheduled CodeQL, and the consumers of the performance report and of the generated Cap'n Proto bindings |
 | PRs based on master | Auto-retarget and path check workflows and their scripts, and the workflow that starts the sync into stable |
 
 The exact paths are defined in
@@ -55,12 +55,13 @@ release path.
    `Main` (2968819) and any overlapping rulesets on `master`. Keep deletion
    and force-push protections and preserve release publication privileges.
 2. Use the existing Missionis App and its `APP_CLIENT_ID` and `APP_PRIVATE_KEY`
-   credentials. The path-check workflow requests a token limited to commit
-   status writes. The same App already publishes release updates and forward
-   merge attestations, so its existing credentials remain trusted. GitHub
-   blocks `pull_request_target` by default for affected public repositories.
-   Scope an [Actions event policy][events] to the router and gate workflow
-   paths and verify both start.
+   credentials, which the `automation` environment holds. The path-check
+   workflow requests a token limited to commit status writes in a job that only
+   reports the result. The same App already publishes release updates and
+   forward merge attestations, so its existing credentials remain trusted.
+   GitHub blocks `pull_request_target` by default for affected public
+   repositories. Scope an [Actions event policy][events] to the router and gate
+   workflow paths and verify both start.
 3. Before opening the general path, exercise both an eligible head and a
    product head under the reserved prefix. Confirm the status is attached to
    the current PR head and GitHub recognizes Missionis as its publisher.
