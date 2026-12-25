@@ -1,0 +1,148 @@
+---
+name: Code Generation / Write Back
+
+# Commits the Cap'n Proto bindings that regenerate-capnp.yml generated for a dependency update to the branch of that
+# update. The generation builds the updated dependencies, so it runs there without credentials, and this workflow
+# publishes the result from the automation environment.
+#
+# It trusts nothing in the artifact and never checks out or runs the code of the branch. It writes only the two generated
+# files, and only while the pull request of the update is open with the head that the bindings were generated for.
+#
+# The `workflow_run` trigger runs from master, so changes to this workflow take effect with a release.
+
+"on":
+  workflow_run:
+    workflows: [Code Generation]
+    types: [completed]
+    branches: ["renovate/**", "update-*"]
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash -euo pipefail {0}
+
+jobs:
+  find-bindings:
+    name: Find changed bindings
+    # A workflow file of a fork can have the same name and path, so the branch must be in this repository.
+    if: >-
+      github.event.workflow_run.path == '.github/workflows/regenerate-capnp.yml' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+    outputs:
+      artifact-id: ${{ steps.artifact.outputs.id }}
+    steps:
+      - name: Look for bindings that the completed attempt uploaded
+        id: artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          NAME: capnp-bindings-${{ github.event.workflow_run.run_attempt }}
+        run: |
+          id=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/artifacts?name=$NAME" --jq '.artifacts[].id')
+          if [[ -z "$id" ]]; then
+            echo "No bindings to commit: they are up to date, or the artifact has expired."
+          fi
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+
+  commit:
+    name: Commit changed bindings
+    needs: find-bindings
+    if: needs.find-bindings.outputs.artifact-id != ''
+    runs-on: ubuntu-24.04
+    environment:
+      name: automation
+      deployment: false
+    permissions:
+      actions: read
+      pull-requests: read
+    env:
+      BRANCH: ${{ github.event.workflow_run.head_branch }}
+      SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      - name: Download the bindings
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.find-bindings.outputs.artifact-id }}
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/capnp
+
+      - name: Check the bindings and prepare the commit
+        env:
+          BINDINGS: ${{ runner.temp }}/capnp
+        run: |
+          files=$(cd "$BINDINGS" && find . -mindepth 1 -printf '%y %P\n' | LC_ALL=C sort)
+          if [[ "$files" != $'f index.capnp.json\nf index_capnp.rs' ]]; then
+            echo "::error::The artifact must hold only the two generated files."
+            exit 1
+          fi
+          # The build script records the hash of the bindings, which ties the two files together.
+          target=$(sha256sum < "$BINDINGS/index_capnp.rs" | cut -d ' ' -f 1)
+          if ! jq -es --arg target "$target" '
+            length == 1 and (.[0] | (keys == ["generator", "source", "target"]) and .target == $target and
+              (.source | test("^[0-9a-f]{64}$")) and (.generator | test("^[0-9A-Za-z.+-]+$")))
+          ' "$BINDINGS/index.capnp.json" > /dev/null; then
+            echo "::error::The generation record does not match the bindings."
+            exit 1
+          fi
+
+          jq -n --arg repo "$GITHUB_REPOSITORY" --arg branch "$BRANCH" --arg sha "$SOURCE_SHA" \
+            --rawfile bindings "$BINDINGS/index_capnp.rs" --rawfile record "$BINDINGS/index.capnp.json" '
+              {
+                query: "mutation($input: CreateCommitOnBranchInput!) {
+                  createCommitOnBranch(input: $input) { commit { url } }
+                }",
+                variables: {input: {
+                  branch: {repositoryNameWithOwner: $repo, branchName: $branch},
+                  expectedHeadOid: $sha,
+                  message: {headline: "build(capnp): regenerate bindings for the updated toolchain"},
+                  fileChanges: {additions: [
+                    {path: "src/index_capnp.rs", contents: ($bindings | @base64)},
+                    {path: ".build/capnp/index.capnp.json", contents: ($record | @base64)}
+                  ]}
+                }}
+              }
+            ' > "$RUNNER_TEMP/commit.json"
+
+      - name: Generate GitHub App token
+        id: generate-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ secrets.APP_CLIENT_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+          permission-contents: write
+
+      - name: Commit the bindings if the update is still open and unchanged
+        env:
+          READ_TOKEN: ${{ github.token }}
+          WRITE_TOKEN: ${{ steps.generate-token.outputs.token }}
+        run: |
+          # A new head starts its own generation, and a closed pull request needs no bindings.
+          open=$(GH_TOKEN="$READ_TOKEN" gh api --method GET "repos/$GITHUB_REPOSITORY/pulls" \
+            -f state=open -f head="$GITHUB_REPOSITORY_OWNER:$BRANCH" |
+            jq --arg repo "$GITHUB_REPOSITORY" --arg sha "$SOURCE_SHA" '
+              any(.[]; (.user.login | IN("renovate[bot]", "missionis[bot]")) and .head.repo.full_name == $repo and
+                .head.sha == $sha and (.base.ref | test("^(stable|develop|release/.+)$")))
+            ')
+          if [[ "$open" != true ]]; then
+            echo "The pull request of the update is closed or has a new head, so there is nothing to commit."
+            exit 0
+          fi
+          if GH_TOKEN="$WRITE_TOKEN" gh api graphql --input "$RUNNER_TEMP/commit.json" \
+            --jq '.data.createCommitOnBranch.commit.url'; then
+            exit 0
+          fi
+          # GitHub refuses the commit when the branch moved after the check above. Ask git for its head, because the pull
+          # request may show the new one later.
+          head=$(git ls-remote "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "refs/heads/$BRANCH" | cut -f 1)
+          if [[ "$head" == "$SOURCE_SHA" ]]; then
+            echo "::error::GitHub refused the commit."
+            exit 1
+          fi
+          echo "The branch of the update changed meanwhile, so there is nothing to commit."
