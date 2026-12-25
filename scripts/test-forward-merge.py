@@ -93,6 +93,9 @@ from lib.git import fields, isolated_env, run_git
 
 HERE = Path(__file__).resolve().parent
 SCRIPT = HERE / "forward-merge.py"
+# The check that the workflow makes of a merge before it publishes it.
+CHECK = HERE / "check-merge-result.py"
+MERGE_PARENTS = 2
 # The root manifest of the release, which the cases change on each line.
 MANIFEST = (HERE / "test-forward-merge.toml").read_text(**UTF8)
 MAIN = 'fn main() { println!("base"); }\n'
@@ -191,8 +194,22 @@ class Repo:
         self.git("commit", "--quiet", "-m", message)
 
     def merge(self, *args: str, cwd: str = "", env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
-        """Run the forward-merge script."""
-        return self.run(str(SCRIPT), *args, cwd=cwd, env=env)
+        """Run the forward-merge script, whose merges must pass the check that the workflow makes of them."""
+        before = self.run("git", "rev-parse", "HEAD", cwd=cwd).stdout
+        proc = self.run(str(SCRIPT), *args, cwd=cwd, env=env)
+        head, *parents = self.run("git", "rev-list", "--parents", "-n", "1", "HEAD", cwd=cwd).stdout.split() or [""]
+        # A person finishes a merge with --continue, and the workflow names a branch as the source.
+        automatic = "--continue" not in args and bool(args) and re.fullmatch(r"[\w./-]+", args[0])
+        if proc.returncode == 0 and automatic and head != before.strip() and len(parents) == MERGE_PARENTS:
+            email = self.run("git", "show", "-s", "--format=%ce", head, cwd=cwd).stdout.strip()
+            target, source = parents
+            checked = self.run(
+                sys.executable, str(CHECK), head, "--target", target, "--source", source, "--email", email, cwd=cwd
+            )
+            if checked.returncode != 0:
+                case = "the check of a merge"
+                raise StopError(case, checked)
+        return proc
 
     def merged(
         self, case: str, *args: str, cwd: str = "", env: dict[str, str] | None = None
