@@ -123,6 +123,7 @@ INPUTS = {
     "forward": (
         "scripts/forward-merge.py",
         "scripts/check-forward-merge.py",
+        "scripts/check-merge-result.py",
         "scripts/test-forward-merge*",
         "scripts/publish-forward-merge-conflict.py",
         "scripts/lib/*",
