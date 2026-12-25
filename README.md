@@ -494,6 +494,7 @@ See other [screenshots](https://github.com/pamburus/hl-extra/blob/37b444fcd81256
   * Special field names that are reserved for filtering by predefined fields regardless of the actual source field names used to load the corresponding value: `level`, `message`, `caller` and `logger`.
   * To address a source field with one of these names instead of predefined fields, add a period before its name, i.e., `.level` will perform a match against the "level" source field.
   * To address a source field by its exact name, use a JSON-formatted string, i.e. `-q '".level" = info'`.
+  * __Numbers and strings__: An unquoted value is a number only if the whole value is one, such as `200`, `-1.5` or `1e3`. With a number, `=` and `!=` compare the field numerically, so `.status = 200` also matches `200.0`. Any other value, such as `10.0.0.1` or `10ms`, is compared as a string. Quotes force a string comparison, as in `.version = "1.20"`, which does not match `1.2`. The operators `>`, `>=`, `<` and `<=` accept only numbers.
   * To specify special characters in field values, also use a JSON-formatted string, i.e.
 
     ```sh
