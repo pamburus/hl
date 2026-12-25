@@ -936,6 +936,8 @@ fn test_wrong_field_filter() {
 #[case::scientific_positive_exponent("3.787e+04", Number::Float(3.787e+04))]
 #[case::scientific_small_value("3.787e-04", Number::Float(3.787e-04))]
 #[case::scientific_negative_small("-3.787e-04", Number::Float(-3.787e-04))]
+#[case::integer_above_i128("1234567890123456789012345678901234567890", Number::Float(1.2345678901234568e39))]
+#[case::integer_below_i128("-1234567890123456789012345678901234567890", Number::Float(-1.2345678901234568e39))]
 fn test_number_from_str(#[case] input: &str, #[case] expected: Number) {
     let result = input.parse::<Number>();
     assert!(result.is_ok(), "Failed to parse '{}': {:?}", input, result.err());

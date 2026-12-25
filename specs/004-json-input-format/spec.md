@@ -12,7 +12,7 @@
 - Q: When a JSON object contains duplicate field names, which value should be preserved? → A: Duplicate keys are NOT collapsed. Each key/value pair is treated as an independent field in the output, displayed in the same order they appear in the input. When filters apply to a key that appears multiple times, OR logic is used: if ANY of the key/value pairs with that key match the filter, the entire message passes the filter.
 - Q: When JSON parsing fails in auto-detect mode, what should happen? → A: Try all remaining supported input formats sequentially (e.g., logfmt). If none match, process the line as raw content: pass through unfiltered in concatenation mode, or discard it if any filters are applied or if sorting/following mode is enabled.
 - Q: How and when is prefix extraction performed relative to format detection? → A: Prefix extraction occurs simultaneously with JSON parsing (not before). When `--allow-prefix` is enabled: search for first `{` character; if remaining content parses as valid JSON, everything before `{` is the prefix. Prefix cannot contain `{`. If JSON parsing with prefix fails, try remaining formats as-is (without prefix extraction). Raw lines are processed per fallback strategy.
-- Q: How do type mismatches affect field filtering and comparisons? → A: Field filtering (`-f` option) uses string-based matching (exact, substring, wildcard, regex). Query filtering (`-q`) with numeric operators (=, !=, >, <, >=, <=) requires type coercion: the field value is parsed as a number; if parsing fails, the record does not pass the filter (is discarded).
+- Q: How do type mismatches affect field filtering and comparisons? → A: Field filtering (`-f` option) uses string-based matching (exact, substring, wildcard, regex). Query filtering (`-q`) with the ordering operators (>, <, >=, <=), and with `=` and `!=` when the query value is a number, requires type coercion: the field value is parsed as a number; if parsing fails, the record does not pass the filter (is discarded).
 
 ## Overview
 
@@ -242,7 +242,7 @@ Line → Prefix Extraction (optional) → Format Detection → JSON Parsing → 
 **Type Handling in Filtering:**
 
 - Field filtering (`-f` option): Comparisons are performed on string representations of field values (exact match, substring, wildcard, regex). No type coercion occurs; all values are treated as strings.
-- Query filtering (`-q` option): Type-aware filtering with numeric operators (=, !=, >, <, >=, <=). When a numeric operator is used, the field value must be parseable as a number. If parsing fails, the record does not pass the filter and is discarded.
+- Query filtering (`-q` option): Type-aware filtering with numeric comparisons: the ordering operators (>, <, >=, <=), and `=` and `!=` when the query value is a number. In a numeric comparison, the field value must be parseable as a number. If parsing fails, the record does not pass the filter and is discarded.
 - Type preservation: JSON field types (string, number, boolean, null) are preserved in the parsed record and available to downstream features for type-aware operations.
 
 **Unknown Formats (Raw Line Handling):**
@@ -255,8 +255,8 @@ Line → Prefix Extraction (optional) → Format Detection → JSON Parsing → 
 
 **Query Filtering Type Requirements:**
 
-- Numeric comparisons (>, <, >=, <=, =, !=) require the field to be numeric. If the field cannot be parsed as a number, the record fails the filter.
-- An unquoted value after `=` or `!=` is a number only if the whole value is one. A value that only starts with a number, such as `10.0.0.1`, `550e8400-e29b`, `10ms` or `01234`, is compared as a string, as with `in` and `like`. The ordering operators (>, <, >=, <=) accept only numbers, so `.dur > 10ms` is a parse error.
+- Numeric comparisons (>, <, >=, <=, and =, != with a number as the query value) require the field to be numeric. If the field cannot be parsed as a number, the record fails the filter.
+- An unquoted value after `=` or `!=` is a number only if the whole value is one, with any number of digits. An integer too large for a 128-bit integer is compared as a floating-point number. A value that only starts with a number, such as `10.0.0.1`, `550e8400-e29b`, `10ms` or `01234`, is compared as a string, as with `in` and `like`. The ordering operators (>, <, >=, <=) accept only numbers, so `.dur > 10ms` is a parse error.
 - String-based field filtering has no type requirements; values are compared as strings regardless of their JSON type.
 
 ## Configuration & CLI

@@ -10,7 +10,7 @@
 ### Session 2025-11-02
 
 - Q: When a logfmt record has duplicate keys, which value should be preserved? → A: Duplicate keys are NOT collapsed. Each key/value pair is treated as an independent field in the output, displayed in the same order they appear in the input. When filters apply to a key that appears multiple times, OR logic is used: if ANY of the key/value pairs with that key match the filter, the entire message passes the filter.
-- Q: Does type inference in logfmt affect filtering operations? → A: No. Logfmt uses the same two-tier filtering approach as JSON: (1) Field filtering (`-f`) uses string-based matching only; (2) Query filtering (`-q`) with numeric operators requires the field value to successfully parse as a number. Type inference is used only for output formatting/display, not for filtering comparisons.
+- Q: Does type inference in logfmt affect filtering operations? → A: No. Logfmt uses the same two-tier filtering approach as JSON: (1) Field filtering (`-f`) uses string-based matching only; (2) Query filtering (`-q`) with the ordering operators, and with `=` and `!=` when the query value is a number, requires the field value to successfully parse as a number. Type inference is used only for output formatting/display, not for filtering comparisons.
 - Q: When logfmt parsing fails in auto mode, what should happen? → A: Same as JSON: try remaining supported input formats sequentially. If none match, process as raw line: pass through unfiltered in concatenation mode, or discard if filters are applied or sorting/following mode is enabled.
 - Q: How should empty lines and records with no key-value pairs be handled? → A: Empty lines (blank or whitespace-only) are treated as raw content and follow the raw content fallback strategy: pass through unfiltered in concatenation mode, discard with filters or in sorting/following mode.
 
@@ -231,7 +231,7 @@ Line → Format Detection → Logfmt Parsing → Record Fields → Downstream Fe
 **Filtering Behavior (Type Inference NOT Applied):**
 
 - Field filtering (`-f` option): All values are compared as strings (exact match, substring, wildcard, regex). Type inference does not affect filtering.
-- Query filtering (`-q` option): Numeric operators (=, !=, >, <, >=, <=) require the field value to be parseable as a number. If parsing fails, the record does not pass the filter. Type inference is not used for this determination.
+- Query filtering (`-q` option): The ordering operators (>, <, >=, <=), and `=` and `!=` when the query value is a number, require the field value to be parseable as a number. If parsing fails, the record does not pass the filter. Type inference is not used for this determination.
 - Example: `unquoted_count=200` and `quoted_count="200"` both fail numeric filtering in query mode if the underlying value cannot be converted to a number (they're both strings in logfmt)
 - String representation is always used for filtering and comparisons, consistent with JSON input format
 
