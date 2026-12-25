@@ -1,0 +1,30 @@
+---
+name: Merge / Forward Restart
+
+# A person can push to the reserved branch of a forward merge. The forward merge then has to stop the pull request of the
+# app, but the environment of the job that does so does not allow these branches, so this workflow starts it on stable.
+
+"on":
+  push:
+    branches: [merge/stable-into-develop, merge/master-into-stable]
+
+permissions: {}
+
+jobs:
+  restart:
+    name: Restart
+    # A push of the forward merge itself has nothing new for it. GitHub names the person who added the deploy key as the
+    # actor of such a push, so the committer of the pushed head tells it from the push of a person. Unlike the author,
+    # the committer also changes when a person amends the merge.
+    if: >-
+      !github.event.deleted &&
+      github.event.head_commit.committer.email != '234988995+missionis[bot]@users.noreply.github.com'
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+    steps:
+      - name: Start the forward merge on stable
+        run: gh workflow run forward-merge.yml --repo "${REPO:?}" --ref stable
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}

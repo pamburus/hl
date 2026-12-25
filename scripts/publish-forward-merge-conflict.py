@@ -150,7 +150,9 @@ def app_pr_at_fetched_head(repo: str, pr: PullRequest, previous: str) -> bool:
         warn(f"::warning::Tracking PR #{number} was not opened by the app.")
         return False
     if pr["draft"] and pr.get("auto_merge") is not None:
-        output("gh", "pr", "merge", str(number), "--repo", repo, "--disable-auto")
+        # Only the app that lands the pull requests may change their auto-merge.
+        automerge = os.environ | {"GH_TOKEN": os.environ["AUTOMERGE_TOKEN"]}
+        output("gh", "pr", "merge", str(number), "--repo", repo, "--disable-auto", env=automerge)
     if pr["head"]["sha"] != previous:
         warn(f"::warning::Tracking PR #{number} no longer matches the fetched head.")
         return False
@@ -309,7 +311,9 @@ def main() -> None:
     if active:
         return
 
-    conflict_report = report(source, head, target, run_url, Path(os.environ["RUNNER_TEMP"]) / "forward-merge-conflicts")
+    conflict_report = report(
+        source, head, target, run_url, Path(os.environ["RUNNER_TEMP"], "forward-merge", "conflicts")
+    )
     body = description(conflict_report, source, target, guidelines)
     retired = retired_drafts(latest_landing(pulls, drafts, manual_prefix), closed)
     if (predecessor := previous_incident(repo, retired)) is not None:
