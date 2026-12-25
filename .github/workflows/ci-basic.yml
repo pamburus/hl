@@ -514,10 +514,28 @@ jobs:
           scripts/test-label-resolved-issues.py
           scripts/test-sync-issue-statuses.py
 
-      - name: Test the Cargo security updater
+      - name: Test the Cargo security updater and the vulnerability check
         if: ${{ !cancelled() && steps.uv.outcome == 'success' && steps.inputs.outputs.changed-audit-test != 'false' }}
         timeout-minutes: 2
-        run: scripts/test-cargo-audit-fix.py
+        run: |
+          scripts/test-cargo-audit-fix.py
+          scripts/test-check-new-vulnerabilities.py
+
+      - name: Setup cargo-audit
+        id: cargo-audit
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.uv.outcome == 'success' && steps.inputs.outputs.changed-audit != 'false' }}
+        uses: ./.github/actions/setup-tool
+        with:
+          tool: cargo-audit
+
+      # HEAD is the merge commit of the pull request, and its first parent is the base.
+      - name: Check that Cargo.lock has no new vulnerabilities
+        if: ${{ !cancelled() && steps.cargo-audit.outcome == 'success' }}
+        timeout-minutes: 5
+        run: scripts/check-new-vulnerabilities.py HEAD^1
+        env:
+          # The toolchain of the runner is enough to start cargo-audit, so the one of the repository is not installed.
+          RUSTUP_TOOLCHAIN: stable
 
       - name: Test the Cargo lockfile refresh
         if: ${{ !cancelled() && steps.uv.outcome == 'success' && steps.inputs.outputs.changed-lock-refresh-test != 'false' }}

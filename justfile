@@ -185,9 +185,10 @@ ci: check test test-coverage lint audit fmt-check check-schema test-check-toml c
 renovate-dry-run: (need "renovate" "https://docs.renovatebot.com/getting-started/running/#cli")
     renovate --platform=github --onboarding=false --require-config=ignored --dry-run=full pamburus/hl
 
-[doc('Check the stable Cargo security updater')]
+[doc('Check the stable Cargo security updater and the check for new vulnerabilities')]
 test-cargo-audit-fix:
     @scripts/test-cargo-audit-fix.py
+    @scripts/test-check-new-vulnerabilities.py
 
 [doc('Check the release notes that git-cliff makes for each way a change can land')]
 test-release-notes: (setup "git-cliff")
