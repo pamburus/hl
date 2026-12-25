@@ -16,16 +16,20 @@ defaults:
   run:
     shell: bash -euo pipefail {0}
 
+# The first job builds the updated dependencies, without credentials. The second one checks the lockfile that it hands
+# over, and publishes it from the automation environment.
 jobs:
   fix-vulnerabilities:
     name: Security Patches
     runs-on: ubuntu-26.04
-    environment:
-      name: automation
-      deployment: false
     if: github.ref_name == 'master' || github.ref_name == 'stable'
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      base: ${{ steps.checkout.outputs.commit }}
+      status: ${{ steps.update.outputs.status }}
     steps:
       - name: Checkout stable
+        id: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: stable
@@ -66,8 +70,74 @@ jobs:
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Generate GitHub App token
+      - name: Upload the lockfile
         if: steps.update.outputs.changed == 'true'
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: update-${{ github.run_attempt }}
+          path: Cargo.lock
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    name: Publish
+    needs: fix-vulnerabilities
+    if: needs.fix-vulnerabilities.outputs.artifact-id != ''
+    runs-on: ubuntu-26.04
+    environment:
+      name: automation
+      deployment: false
+    permissions:
+      # To start a new run
+      actions: write
+      contents: read
+    steps:
+      - name: Checkout stable
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: stable
+          persist-credentials: false
+
+      # The lockfile was made for the commit that the first job checked out, so make it again when the branch has moved.
+      - name: Check that the branch has not moved
+        id: branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ needs.fix-vulnerabilities.outputs.base }}
+        run: |
+          if [[ "$(git rev-parse HEAD)" == "$BASE" ]]; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          gh workflow run security-update.yml --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME"
+          echo "::notice::The branch has moved meanwhile. A new run updates its current lockfile."
+
+      - name: Download the lockfile
+        if: steps.branch.outputs.current == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.fix-vulnerabilities.outputs.artifact-id }}
+          path: ${{ runner.temp }}/update
+
+      - name: Check the lockfile
+        if: steps.branch.outputs.current == 'true'
+        env:
+          UPDATE: ${{ runner.temp }}/update
+        run: |
+          if [[ "$(cd "$UPDATE" && find . -mindepth 1 -printf '%y %P\n')" != 'f Cargo.lock' ]]; then
+            echo "::error::The artifact must hold only the lockfile."
+            exit 1
+          fi
+          # The name of a package can start a line of the output, so keep the runner from reading commands in it.
+          token="$(openssl rand -hex 16)"
+          echo "::stop-commands::${token}"
+          python3 scripts/check-lockfile-update.py Cargo.lock "${UPDATE}/Cargo.lock"
+          echo "::${token}::"
+          cp "${UPDATE}/Cargo.lock" Cargo.lock
+
+      - name: Generate GitHub App token
+        if: steps.branch.outputs.current == 'true'
         id: generate-token
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
@@ -77,12 +147,13 @@ jobs:
           permission-pull-requests: write
 
       - name: Create pull request
-        if: steps.update.outputs.changed == 'true'
+        if: steps.branch.outputs.current == 'true'
         uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03 # v8.1.4
         with:
           token: ${{ steps.generate-token.outputs.token }}
           base: stable
-          branch: security-update
+          # The Cap'n Proto workflows cover the branches that start with update-.
+          branch: update-cargo-security
           add-paths: Cargo.lock
           commit-message: "build(deps): fix vulnerable dependencies"
           title: "build(deps): fix vulnerable dependencies"
@@ -92,8 +163,14 @@ jobs:
             rust
             security
 
+  report:
+    name: Remaining Vulnerabilities
+    needs: fix-vulnerabilities
+    if: needs.fix-vulnerabilities.outputs.status == '2'
+    runs-on: ubuntu-26.04
+    permissions: {}
+    steps:
       - name: Report remaining vulnerabilities
-        if: steps.update.outputs.status == '2'
         run: |
           echo "::error::Some vulnerabilities require manual review under the stable branch policy."
           exit 1
