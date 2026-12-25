@@ -5,6 +5,9 @@ outputs:
   changed-actions:
     description: Whether inputs in the actions group changed
     value: ${{ steps.detect.outcome == 'success' && steps.detect.outputs.changed-actions || '' }}
+  changed-audit:
+    description: Whether inputs in the audit group changed
+    value: ${{ steps.detect.outcome == 'success' && steps.detect.outputs.changed-audit || '' }}
   changed-audit-test:
     description: Whether inputs in the audit-test group changed
     value: ${{ steps.detect.outcome == 'success' && steps.detect.outputs.changed-audit-test || '' }}

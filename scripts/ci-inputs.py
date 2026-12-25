@@ -39,8 +39,14 @@ SHELL = (
     "scripts/lint-shell.py",
     *LINT_HELPERS,
 )
+AUDIT = ("Cargo.lock", "scripts/check-new-vulnerabilities.py", "scripts/lib/cargo.py", "scripts/lib/cmd.py")
 CHECK_TESTS = {
-    "audit-test": ("scripts/*audit-fix.py", "scripts/lib/*", "scripts/fixtures/*"),
+    "audit-test": (
+        "scripts/*audit-fix.py",
+        "scripts/*check-new-vulnerabilities.py",
+        "scripts/lib/*",
+        "scripts/fixtures/*",
+    ),
     "bench-test": (
         "scripts/*bench-compare.py",
         "scripts/lib/paired.py",
@@ -122,6 +128,7 @@ CHECK_TESTS = {
     "versions-test": ("scripts/check-tool-versions.py", "scripts/lib/versions.py"),
 }
 INPUTS = {
+    "audit": AUDIT,
     "actions": (".github/workflows/*", ".github/actions/*", ".github/codeql/*"),
     "coverage": (*RUST, "benches/bench/*", "codecov.yml", "build/ci/*coverage.*", "contrib/bin/setup.py", "justfile"),
     "forward": (
@@ -185,7 +192,7 @@ INPUTS = {
     "spelling": ("*",),
     "stress": (*RUST, "scripts/stress-test.*", "scripts/lib/cmd.py", "scripts/lib/size.py"),
     **CHECK_TESTS,
-    "uv": (*PYTHON_LINT, *SHELL, *YAML, *(pattern for paths in CHECK_TESTS.values() for pattern in paths)),
+    "uv": (*AUDIT, *PYTHON_LINT, *SHELL, *YAML, *(pattern for paths in CHECK_TESTS.values() for pattern in paths)),
     "yaml": YAML,
 }
 

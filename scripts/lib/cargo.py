@@ -2,6 +2,9 @@
 
 import json
 import re
+import subprocess
+import sys
+from pathlib import Path
 from typing import NotRequired, TypedDict
 from urllib.parse import quote
 from urllib.request import Request, urlopen
@@ -44,3 +47,30 @@ def index_entries(name: str, user_agent: str) -> list[IndexEntry]:
     headers = {"User-Agent": user_agent}
     with urlopen(Request(f"https://index.crates.io/{index_path(name)}", headers=headers), timeout=30) as response:
         return [json.loads(line) for line in response if line.strip()]
+
+
+# The ID of an advisory, and the name and version of the package it affects.
+type Vulnerability = tuple[str, str, str]
+
+
+def audit(*, fetch: bool = False, lockfile: Path | None = None) -> set[Vulnerability]:
+    """Read advisory IDs and affected package versions, distinguishing findings from audit errors.
+
+    Audit the lockfile of the current directory unless another one is given.
+    """
+    args = ["cargo", "audit", "--json"]
+    if not fetch:
+        args.append("--no-fetch")
+    if lockfile:
+        args += ["--file", str(lockfile)]
+    result = subprocess.run(args, check=False, capture_output=True)
+    # Cargo audit uses status 1 for both advisories and some operational failures.
+    if result.returncode not in (0, 1) or (result.returncode == 1 and not result.stdout.strip()):
+        if result.stderr:
+            print(result.stderr.decode(errors="replace").rstrip(), file=sys.stderr)
+        result.check_returncode()
+    report = json.loads(result.stdout)
+    return {
+        (item["advisory"]["id"], item["package"]["name"], item["package"]["version"])
+        for item in report["vulnerabilities"]["list"]
+    }
