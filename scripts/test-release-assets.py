@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import tomllib
 import zipfile
 from pathlib import Path
 from typing import Any
@@ -28,6 +29,8 @@ from lib.git import isolated_env, run_git
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/verify-release-assets.py"
 BADGES_SCRIPT = "scripts/set-readme-badges.py"
+VERSION_SCRIPT = "scripts/set-release-version.py"
+CHECK = "Check what the prepared commit changes"
 REPOSITORY = "pamburus/hl"
 RELEASE_ID = 123
 RELEASE = f"repos/{REPOSITORY}/releases/{RELEASE_ID}"
@@ -56,13 +59,21 @@ def expect(actual: object, expected: object) -> None:
 
 
 def stage(directory: Path, manifest: Path) -> subprocess.CompletedProcess[str]:
-    """Run the staging command used in the release workflow."""
+    """Run the staging command used in the release workflow, with the matrix that its yq reads."""
+    build = yaml.safe_load((ROOT / ".github/workflows/build.yml").read_text(encoding="utf-8"))
     return subprocess.run(
         [sys.executable, str(SCRIPT), "stage", VERSION, str(directory), str(manifest)],
+        input=json.dumps(build["jobs"]["build"]["strategy"]["matrix"]),
         check=False,
         capture_output=True,
         text=True,
     )
+
+
+def nix_hashes(text: str) -> tuple[list[str], dict[str, str]]:
+    """Read the versions and the hashes from the file that the binary package reads."""
+    versions = re.findall(r'^  "([^"]+)" = \{$', text, re.MULTILINE)
+    return versions, dict(re.findall(r'^    "([^"]+)" = "([^"]+)";$', text, re.MULTILINE))
 
 
 def write_archive(path: Path) -> None:
@@ -117,10 +128,159 @@ def test_staging(directory: Path, manifest: Path) -> dict[str, str]:
         "hl-macos-arm64.tar.gz",
         "hl-macos-x86_64.tar.gz",
     )
-    nix_hashes = {name: "sha256-" + base64.b64encode(checksums[name].digest()).decode() for name in nix_assets}
-    expect(json.loads(result.stdout), {VERSION: nix_hashes})
+    hashes = {name: "sha256-" + base64.b64encode(checksums[name].digest()).decode() for name in nix_assets}
+    expect(nix_hashes(result.stdout), ([VERSION], hashes))
     expect(json.loads(manifest.read_text(encoding="utf-8")), expected)
     return expected
+
+
+def test_nix_format() -> None:
+    """Write the hashes of the last release as they are in the repository, where nixfmt checks the format."""
+    text = (ROOT / "nix/binary-hashes.nix").read_text(encoding="utf-8")
+    (version,), hashes = nix_hashes(text)
+    expect(runpy.run_path(str(SCRIPT))["nix_expression"](version, hashes), text)
+
+
+def test_next_version(directory: Path) -> None:
+    """Set the version of hl in both files, and change neither when one does not have it."""
+    directory.mkdir()
+    texts = {name: (ROOT / name).read_text(encoding="utf-8") for name in ("Cargo.toml", "Cargo.lock")}
+    current = tomllib.loads(texts["Cargo.toml"])["workspace"]["package"]["version"]
+
+    def run(version: str) -> tuple[int, dict[str, str]]:
+        result = subprocess.run(
+            [sys.executable, str(ROOT / VERSION_SCRIPT), version], cwd=directory, check=False, capture_output=True
+        )
+        return result.returncode, {name: (directory / name).read_text(encoding="utf-8") for name in texts}
+
+    for name, text in texts.items():
+        (directory / name).write_text(text, encoding="utf-8")
+    field = 'version = "{}"\n'
+    status, changed = run("99.0.0-alpha.0")
+    expect(status, 0)
+    for name, text in texts.items():
+        before, after = text.splitlines(keepends=True), changed[name].splitlines(keepends=True)
+        pairs = [pair for pair in zip(before, after, strict=True) if pair[0] != pair[1]]
+        expect(pairs, [(field.format(current), field.format("99.0.0-alpha.0"))])
+    expect(run("latest"), (1, changed))
+    (directory / "Cargo.lock").write_text("version = 4\n", encoding="utf-8")
+    expect(run("99.0.0"), (1, changed | {"Cargo.lock": "version = 4\n"}))
+
+
+def test_credentials(jobs: dict[str, Any]) -> None:
+    """Give the keys of the app only to the job that publishes, which sets up no tools."""
+    finalize = jobs["finalize-release"]
+    expect(finalize["environment"], {"name": "automation", "deployment": False})
+    expect(finalize["permissions"], {"actions": "read"})
+    for name, job in jobs.items():
+        expect("secrets." in json.dumps(job), name == "finalize-release")
+    used = [step for step in finalize["steps"] if "uses" in step]
+    expect(
+        {step["uses"].split("@")[0] for step in used},
+        {"actions/create-github-app-token", "actions/checkout", "actions/download-artifact"},
+    )
+    tokens = [step["with"] for step in used if step["uses"].startswith("actions/create-github-app-token@")]
+    expect(
+        [
+            (token["repositories"], {key: value for key, value in token.items() if key.startswith("permission-")})
+            for token in tokens
+        ],
+        [
+            ("${{ github.event.repository.name }}", {"permission-contents": "write"}),
+            ("action-hub", {"permission-actions": "write"}),
+        ],
+    )
+    # The scripts run with the Python of the runner, so they cannot have dependencies.
+    commands = "\n".join(step.get("run", "") for step in finalize["steps"])
+    scripts = set(re.findall(r"scripts/[\w-]+\.py", commands))
+    # They come from the prepared commit: its checkout, or `git show` once another commit is checked out.
+    direct = set(re.findall(r"python3 (scripts/[\w-]+\.py)", commands))
+    shown = set(re.findall(r'git show "\$PREPARED_SHA:(scripts/[\w-]+\.py)"', commands))
+    expect((direct, shown), ({"scripts/verify-release-assets.py"}, {BADGES_SCRIPT, VERSION_SCRIPT}))
+    expect(direct | shown, scripts)
+    for script in scripts:
+        expect("# dependencies = []\n" in (ROOT / script).read_text(encoding="utf-8"), expected=True)
+    expect(re.findall(r"\b(?:cargo|nix|nixfmt|uvx?) [a-z-]", commands), [])
+
+
+def test_prepared_changes(repository: Path, step: dict[str, Any]) -> None:
+    """Refuse a prepared commit that changes anything but what the preparation of a release changes."""
+    repository.mkdir()
+    run_git(repository, "init")
+    reference = "#:schema https://raw.githubusercontent.com/pamburus/hl/{}/schema/json/theme.schema.v1.json\n"
+    files = {
+        "Cargo.toml": '[workspace.package]\nversion = "{}"\n\n[profile.release]\nlto = true\n',
+        "Cargo.lock": '[[package]]\nname = "hl"\nversion = "{}"\n',
+        "README.md": "[ci-img]: https://example.org/badge.svg?branch={}\nText\n",
+        "etc/theme.toml": reference + 'name = "theme"\n',
+        "schema/theme.schema.json": '{{"id": "{}"}}\n',
+        "scripts/tool.py": 'print(1)\nversion = "1"\n',
+        "tools/Cargo.lock": 'version = "1"\n',
+    }
+
+    def write(version: str, changes: dict[str, str]) -> None:
+        for name, text in ({name: text.format(version) for name, text in files.items()} | changes).items():
+            (repository / name).parent.mkdir(parents=True, exist_ok=True)
+            (repository / name).write_text(text, encoding="utf-8")
+        run_git(repository, "add", ".")
+        run_git(repository, "commit", "-m", version)
+
+    def check(released: str, prepared: str = "", version: str = "1.0.0") -> bool:
+        env = isolated_env() | {
+            "PREPARED_SHA": prepared or run_git(repository, "rev-parse", "HEAD").strip(),
+            "VERSION": version,
+            "GITHUB_SHA": released,
+            "EXPECTED_LINE": step["env"]["EXPECTED_LINE"],
+        }
+        command = ["bash", "-euo", "pipefail", "-c", step["run"]]
+        result = subprocess.run(command, cwd=repository, env=env, check=False, capture_output=True, text=True)
+        # A refusal is one of the step, not of a command that it runs wrongly.
+        expect((result.returncode == 0, result.stderr), ("::error::" not in result.stdout, ""))
+        return result.returncode == 0
+
+    write("1.0.0-alpha.1", {})
+    released = run_git(repository, "rev-parse", "HEAD").strip()
+    manifest = files["Cargo.toml"].format("1.0.0")
+    accepted: dict[str, str] = {}
+    for changes, expected in (
+        (accepted, True),
+        ({"schema/theme.schema.json": '{\n  "id": "1.0.0"\n}\n'}, True),
+        ({"scripts/tool.py": 'print(2)\nversion = "1"\n'}, False),
+        ({"scripts/tool.py": 'print(1)\nversion = "2"\n'}, False),
+        ({"tools/Cargo.lock": 'version = "2"\n'}, False),
+        ({"README.md": files["README.md"].format("1.0.0") + "\0\n"}, False),
+        ({"Cargo.toml": manifest.replace('"1.0.0"\n', '"1.0.0"\0evil\n')}, False),
+        ({"Cargo.toml": manifest + "evil = 1\n", "README.md": "\0\n" + files["README.md"].format("1.0.0")}, False),
+        ({"new.toml": 'version = "1.0.0"\n'}, False),
+        ({"Cargo.toml": manifest.replace("lto = true\n", "")}, False),
+        ({"Cargo.toml": manifest + "++ evil\n"}, False),
+        ({"Cargo.toml": manifest + '[patch.crates-io]\nserde = { git = "https://example.org" }\n'}, False),
+        ({"etc/theme.toml": reference.format("1.0.0").replace("pamburus", "other") + 'name = "theme"\n'}, False),
+    ):
+        run_git(repository, "checkout", "-q", "--detach", released)
+        write("1.0.0", changes)
+        expect((changes, check(released)), (changes, expected))
+    # The checkout prefers a branch and `git show` a tag, so only the commit itself may name the prepared one.
+    run_git(repository, "checkout", "-q", "--detach", released)
+    write("1.0.0", {})
+    run_git(repository, "tag", "prepared")
+    for version, expected in (("1.0.0", True), ("1.0.1", False), ("1.x[$(touch evil)].0", False)):
+        expect((version, check(released, version=version)), (version, expected))
+    expect((repository / "evil").exists(), expected=False)
+    expect(check(released, "prepared"), expected=False)
+    run_git(repository, "checkout", "-q", "-b", "prepared", released)
+    write("1.0.0", {"scripts/tool.py": "print(2)\n"})
+    expect(check(released, "prepared"), expected=False)
+    expect(check(released, run_git(repository, "rev-parse", "refs/tags/prepared").strip()), expected=False)
+    run_git(repository, "checkout", "-q", "--detach", released)
+    write("1.0.0", {})
+    (repository / "scripts/tool.py").chmod(0o755)
+    run_git(repository, "commit", "-a", "--amend", "--no-edit")
+    expect(check(released), expected=False)
+    run_git(repository, "checkout", "-q", "--detach", released)
+    run_git(repository, "commit", "--allow-empty", "-m", "another commit")
+    write("1.0.0", {})
+    expect(check(released), expected=False)
 
 
 def test_uploads(directory: Path, manifest: Path, digests: dict[str, str]) -> None:
@@ -236,8 +396,8 @@ def release_repository(root: Path) -> tuple[Path, str, str]:
     # The release steps have to find the badges of the real README, here as it is on develop.
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     (repository / "README.md").write_text(readme, encoding="utf-8")
-    for helper in ("build/ci/check-release-promotion.sh", BADGES_SCRIPT):
-        (repository / helper).parent.mkdir(parents=True)
+    for helper in ("build/ci/check-release-promotion.sh", BADGES_SCRIPT, VERSION_SCRIPT):
+        (repository / helper).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(ROOT / helper, repository / helper)
     subprocess.run([sys.executable, BADGES_SCRIPT, "develop"], cwd=repository, check=True)
     run_git(repository, "add", ".")
@@ -614,8 +774,9 @@ def publication_repository(root: Path, target: str, stage_ref: str) -> tuple[Pat
         latest = run_git(repository, "rev-parse", "HEAD").strip()
         run_git(repository, "checkout", "--detach", prepared)
     run_git(repository, "push", "origin", f"{latest}:refs/heads/master", f"{latest}:refs/tags/latest")
-    (repository / "Cargo.toml").write_text("version = '0.36.7'\n", encoding="utf-8")
-    (repository / "Cargo.lock").touch()
+    (repository / "Cargo.toml").write_text(f'[workspace.package]\nversion = "{VERSION}"\n', encoding="utf-8")
+    lock = f'[[package]]\nname = "hl"\nversion = "{VERSION}"\n'
+    (repository / "Cargo.lock").write_text(lock, encoding="utf-8")
     prepare_badges(repository)
     run_git(repository, "add", ".")
     run_git(repository, "commit", "-m", "Release hashes")
@@ -637,7 +798,6 @@ def test_publication(
     branch_ref = f"refs/heads/{target}"
     attempts = root / "publication-attempts"
     stubs = r"""
-    cargo() { printf "version = '0.37.0-alpha.0'\n" > Cargo.toml; }
     git() {
         if [[ -n "${ADVANCED_SHA:-}" && "$1" == ls-remote && "${5:-}" == refs/heads/release-stage-123 ]]; then
             command git --git-dir "$TEST_REMOTE" update-ref "$ADVANCED_REF" "$ADVANCED_SHA" "$TAG_SHA"
@@ -740,11 +900,13 @@ def test_publication(
 def assert_prepared_promotion_policy(
     repository: Path, command: list[str], env: dict[str, str], base: str, prepared: str
 ) -> None:
-    """A concurrent edit on stable must not change the in-flight release policy."""
+    """A concurrent edit on the target must not change the scripts of the in-flight release."""
     run_git(repository, "checkout", "--detach", base)
     (repository / "build/ci/check-release-promotion.sh").write_text("exit 89\n", encoding="utf-8")
-    run_git(repository, "commit", "-am", "Change policy for later releases")
-    run_git(repository, "push", "origin", "HEAD:refs/heads/stable")
+    for script in (BADGES_SCRIPT, VERSION_SCRIPT):
+        (repository / script).write_text("raise SystemExit(89)\n", encoding="utf-8")
+    run_git(repository, "commit", "-am", "Change the scripts for later releases")
+    run_git(repository, "push", "origin", f"HEAD:refs/heads/{env['TARGET_BRANCH']}")
     run_git(repository, "checkout", "--detach", prepared)
     subprocess.run(
         command,
@@ -777,16 +939,15 @@ def assert_master_promotion_gate(repository: Path, command: list[str], env: dict
 def assert_upload_gate(repository: Path, upload: str, command: list[str], env: dict[str, str], base: str) -> None:
     """The real upload step must block all public ref writes on verification failure."""
     verifier = repository / "scripts/verify-release-assets.py"
-    verifier.parent.mkdir(exist_ok=True)
     verifier.write_text(
-        r"""#!/bin/sh
-expected="sync $GITHUB_REPOSITORY $RELEASE_ID $RELEASE_TAG $TAG_SHA"
-[ "$*" = "$expected $RUNNER_TEMP/release-binaries $RUNNER_TEMP/release-asset-digests.json" ] || exit 99
-exit 87
+        """import os, sys
+names = ("GITHUB_REPOSITORY", "RELEASE_ID", "RELEASE_TAG", "TAG_SHA")
+temp = os.environ["RUNNER_TEMP"]
+files = [f"{temp}/release-binaries", f"{temp}/release-asset-digests.json"]
+sys.exit(87 if sys.argv[1:] == ["sync", *(os.environ[name] for name in names), *files] else 99)
 """,
         encoding="utf-8",
     )
-    verifier.chmod(0o755)
     failed = subprocess.run(
         [*command[:-1], f"(\n{upload}\n)\n{command[-1]}"],
         cwd=repository,
@@ -863,6 +1024,8 @@ def assert_develop_transition(
     """Preserving the version tag alone cannot replace the next-minor transition."""
     transition = run_git(repository, "rev-parse", "HEAD").strip()
     expect(run_git(repository, "log", "-1", "--format=%s").strip(), "chore(release): start version 0.37.0-alpha.0")
+    for name in ("Cargo.toml", "Cargo.lock"):
+        expect('version = "0.37.0-alpha.0"\n' in run_git(repository, "show", f"HEAD:{name}"), expected=True)
     for revision, branch in ((commit, "master"), (f"{transition}^", "stable"), (transition, "develop")):
         expect_badges(repository, revision, branch)
     prior_stable = run_git(repository, "rev-parse", f"{env['PREPARED_SHA']}^").strip()
@@ -1068,10 +1231,9 @@ def test_retry_routing(jobs: dict[str, Any]) -> None:
             "github": {"ref_name": "develop"},
             "steps": {"history": {"outputs": history}},
         }
-        expect(
-            [retry_gate(step["if"], context) for step in finalization],
-            [should_finalize] * (len(finalization) - 1) + [should_dispatch],
-        )
+        for step in finalization:
+            dispatches = "HUB_TOKEN" in step.get("env", {}) or step.get("id") == "generate-hub-token"
+            expect(retry_gate(step["if"], context), should_dispatch if dispatches else should_finalize)
 
 
 def test_notes_routing(steps: list[dict[str, Any]]) -> None:
@@ -1109,6 +1271,7 @@ def test_workflow(root: Path) -> None:
     jobs = workflow["jobs"]
     preparation = jobs["prepare-release"]
     subject = preparation["env"]["PREPARATION_SUBJECT"]
+    test_credentials(jobs)
     test_retry_routing(jobs)
     test_notes_routing(preparation["steps"])
     steps = jobs["finalize-release"]["steps"]
@@ -1116,7 +1279,12 @@ def test_workflow(root: Path) -> None:
     download_notes = next(step for step in steps if step["name"] == "Download staged release notes")
     expect(stage_notes["with"]["name"], download_notes["with"]["name"])
     names = [step["name"] for step in steps]
+    test_prepared_changes(root / "prepared", next(step for step in steps if step["name"] == CHECK))
+    # No script of the prepared commit runs before the check of it.
+    expect(any("scripts/" in step.get("run", "") for step in steps[: names.index(CHECK)]), expected=False)
     gates = [
+        "Generate GitHub App Token for action-hub",
+        CHECK,
         "Verify staged assets and generate Nix binary hashes",
         "Stage and verify the release commit",
         "Find or create the draft for the verified commit",
@@ -1134,17 +1302,18 @@ def test_workflow(root: Path) -> None:
     regenerated_root.mkdir()
     verify = next(step["run"] for step in preparation["steps"] if step["name"] == "Check regenerated preparation")
     test_regenerated_preparation(regenerated_root, prepare["notes"], verify)
-    test_stage_commit(root, steps[indices[1]]["run"])
-    test_release_identity(root, steps[indices[2]]["run"])
-    test_draft_creation(root, steps[indices[2]]["run"])
+    test_stage_commit(root, steps[indices[3]]["run"])
+    test_release_identity(root, steps[indices[4]]["run"])
+    test_draft_creation(root, steps[indices[4]]["run"])
     test_retry_history(root, prepare["history"])
     cleanup_root = root / "cleanup"
     cleanup_root.mkdir()
     cleanup = next(step["run"] for step in preparation["steps"] if step["name"] == "Remove stale release preparation")
     test_stale_cleanup(cleanup_root, cleanup, subject)
-    publication = (steps[indices[3]]["run"], steps[indices[4]]["run"])
+    publication = (steps[indices[5]]["run"], steps[indices[6]]["run"])
     test_publication(root / "stable-publication", publication, "stable", VERSION, change_live_helper=False)
-    test_publication(root / "prepared-promotion-policy", publication, "stable", VERSION, change_live_helper=True)
+    for target in ("stable", "develop"):
+        test_publication(root / f"prepared-scripts-{target}", publication, target, VERSION, change_live_helper=True)
     test_publication(root / "develop-publication", publication, "develop", VERSION, change_live_helper=False)
     test_publication(
         root / "prerelease-publication", publication, "develop", f"{VERSION}-alpha.1", change_live_helper=False
@@ -1162,6 +1331,8 @@ def main() -> None:
         manifest = directory.parent / "manifest.json"
         digests = test_staging(directory, manifest)
         test_uploads(directory, manifest, digests)
+        test_nix_format()
+        test_next_version(root / "next-version")
 
 
 if __name__ == "__main__":

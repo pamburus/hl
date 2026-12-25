@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.12"
-# dependencies = ["pyyaml==6.0.5", "types-pyyaml==6.0.12.20261206"]
+# dependencies = []
 # ///
 """Record the staged release's digests and verify the uploaded archives."""
 
@@ -16,8 +16,6 @@ import tarfile
 import zipfile
 from pathlib import Path, PurePosixPath
 from typing import Any
-
-import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -49,10 +47,15 @@ def check_archive(path: Path) -> None:
     sys.exit(f"Invalid release archive {path.name}: missing or corrupt binary")
 
 
+def nix_expression(version: str, hashes: dict[str, str]) -> str:
+    """Write the hashes of a version as nixfmt formats them."""
+    lines = "".join(f'    "{name}" = "{digest}";\n' for name, digest in sorted(hashes.items()))
+    return f'{{\n  "{version}" = {{\n{lines}  }};\n}}\n'
+
+
 def stage(directory: Path, version: str, manifest: Path) -> None:
-    """Verify the build matrix and compute the release and Nix digests."""
-    workflow = yaml.safe_load((ROOT / ".github/workflows/build.yml").read_text(encoding="utf-8"))
-    matrix = workflow["jobs"]["build"]["strategy"]["matrix"]
+    """Verify the archives of the build matrix, read as JSON, and write the release digests and print the Nix ones."""
+    matrix = json.load(sys.stdin)
     asset_by_target = {entry["name"]: entry["asset"] for entry in matrix["include"]}
     expected = {asset_by_target[target] for target in matrix["name"]}
     if not expected or len(expected) != len(matrix["name"]):
@@ -81,7 +84,7 @@ def stage(directory: Path, version: str, manifest: Path) -> None:
             hashes[name] = "sha256-" + base64.b64encode(checksum.digest()).decode("ascii")
 
     manifest.write_text(json.dumps(digests), encoding="utf-8")
-    print(json.dumps({version: hashes}))
+    print(nix_expression(version, hashes), end="")
 
 
 def api(*args: str) -> str:

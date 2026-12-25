@@ -278,12 +278,16 @@ jobs:
     permissions:
       contents: read
 
+  # This job has the credentials that publish the release, so it sets up no tools, and runs only the scripts of the
+  # repository and what the runner has. The scripts need nothing but Python.
   finalize-release:
     name: Finalize
     permissions:
       actions: read
-      contents: write
     runs-on: ubuntu-24.04
+    environment:
+      name: automation
+      deployment: false
     needs: [prepare-release, build]
     if: >-
       !cancelled() && needs.prepare-release.result == 'success' && needs.prepare-release.outputs.finalized != 'true' &&
@@ -301,7 +305,20 @@ jobs:
           client-id: ${{ secrets.APP_CLIENT_ID }}
           private-key: ${{ secrets.APP_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
-          repositories: ${{ github.event.repository.name }},action-hub
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+
+      # Before anything is published, so that missing access to the other repository is noticed in time.
+      - name: Generate GitHub App Token for action-hub
+        if: steps.history.outputs.finalized != 'true' && steps.history.outputs.dispatched != 'true'
+        id: generate-hub-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ secrets.APP_CLIENT_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: action-hub
+          permission-actions: write
 
       - name: Checkout repository
         if: steps.history.outputs.finalized != 'true'
@@ -311,20 +328,49 @@ jobs:
           ref: ${{ needs.prepare-release.outputs.prepared-sha }}
           fetch-depth: 0
 
-      # For the version of develop after the release.
-      - name: Setup cargo-edit
-        if: steps.history.outputs.finalized != 'true' && github.ref_name == 'develop'
-        uses: ./.github/actions/setup-tool
-        with:
-          tool: cargo-edit
-
-      - name: Install Nix
+      # Outside tools made this commit in the first job, and this job runs the scripts in it. The outputs of that job are
+      # no more to be trusted than the commit: a name could mean another commit here than in the checkout.
+      - name: Check what the prepared commit changes
         if: steps.history.outputs.finalized != 'true'
-        uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
-
-      - name: Setup uv
-        if: steps.history.outputs.finalized != 'true'
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        run: |
+          # A command that fails in a substitution below has to fail the step.
+          shopt -s inherit_errexit
+          if [[ "$(git rev-parse HEAD)" != "${PREPARED_SHA:?}" ]]; then
+            echo "::error::The prepared commit is not the one checked out"
+            exit 1
+          fi
+          if [[ "$(git show -s --format=%P "$PREPARED_SHA")" != "${GITHUB_SHA:?}" ]]; then
+            echo "::error::The prepared commit does not follow the released one"
+            exit 1
+          fi
+          if [[ ! "${VERSION:?}" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] ||
+              ! grep -Fxq "version = \"$VERSION\"" Cargo.toml; then
+            echo "::error::The prepared commit has another version than the release"
+            exit 1
+          fi
+          DIFF=(git diff --no-ext-diff --no-textconv --no-renames --no-color "$GITHUB_SHA" "$PREPARED_SHA")
+          SCHEMAS='*.schema.json'
+          UNEXPECTED=$(
+            # Files that are added or removed, or have another mode.
+            "${DIFF[@]}" --summary
+            "${DIFF[@]}" --name-only -- . ':!*.toml' ":!$SCHEMAS" ':!/Cargo.lock' ':!/README.md'
+            # A zero byte would end the line for some versions of awk, and make grep take its input as binary.
+            "${DIFF[@]}" --unified=0 --text -- . ":!$SCHEMAS" | tr '\0' '\1' | awk '
+              /^diff --git / { header = 1 }
+              /^@@ / { header = 0; next }
+              !header { print substr($0, 2) }
+            ' | { grep --text -vE "${EXPECTED_LINE:?}" || (( $? == 1 )); }
+          )
+          if [[ -n "$UNEXPECTED" ]]; then
+            echo "::error::The prepared commit changes more than versions, schema references and badges"
+            exit 1
+          fi
+        env:
+          PREPARED_SHA: ${{ needs.prepare-release.outputs.prepared-sha }}
+          VERSION: ${{ needs.prepare-release.outputs.version }}
+          EXPECTED_LINE: >-
+            ^(version = "[0-9A-Za-z.-]+"|\[(ci|cov)-img\]: https://[^ ]+|#:schema
+            (https://raw\.githubusercontent\.com/pamburus/hl/[^/ ]+|\.\.(/\.\.)*)/schema/json/[a-z0-9.-]+)$
 
       - name: Download staged release archives
         if: steps.history.outputs.finalized != 'true'
@@ -344,11 +390,9 @@ jobs:
       - name: Verify staged assets and generate Nix binary hashes
         if: steps.history.outputs.finalized != 'true'
         run: |
-          HASHES=$(scripts/verify-release-assets.py stage "${VERSION:?}" \
-            "${RUNNER_TEMP:?}/release-binaries" "$RUNNER_TEMP/release-asset-digests.json")
-          nix profile add nixpkgs#nixfmt
-          HASHES="$HASHES" nix eval --impure --expr 'builtins.fromJSON (builtins.getEnv "HASHES")' | \
-            nixfmt - > nix/binary-hashes.nix
+          yq --output-format=json '.jobs.build.strategy.matrix' .github/workflows/build.yml |
+            python3 scripts/verify-release-assets.py stage "${VERSION:?}" "${RUNNER_TEMP:?}/release-binaries" \
+              "$RUNNER_TEMP/release-asset-digests.json" > nix/binary-hashes.nix
         env:
           VERSION: ${{ needs.prepare-release.outputs.version }}
 
@@ -443,7 +487,7 @@ jobs:
       - name: Upload and verify the release archives
         if: steps.history.outputs.finalized != 'true'
         run: |
-          scripts/verify-release-assets.py sync "${GITHUB_REPOSITORY:?}" "${RELEASE_ID:?}" \
+          python3 scripts/verify-release-assets.py sync "${GITHUB_REPOSITORY:?}" "${RELEASE_ID:?}" \
             "${RELEASE_TAG:?}" "${TAG_SHA:?}" \
             "${RUNNER_TEMP:?}/release-binaries" "$RUNNER_TEMP/release-asset-digests.json"
         env:
@@ -511,8 +555,10 @@ jobs:
             fetch_commit "$STABLE_SHA"
           fi
 
-          # Use one policy revision even if the target moves between preparation and publication.
+          # Use one revision of the scripts even if the target moves between preparation and publication.
           PROMOTION_CHECK=$(git show "${PREPARED_SHA:?}:build/ci/check-release-promotion.sh")
+          SET_BADGES=$(git show "$PREPARED_SHA:scripts/set-readme-badges.py")
+          SET_VERSION=$(git show "$PREPARED_SHA:scripts/set-release-version.py")
           if [[ -z "$TAGGED" ]]; then
             bash -s -- "$TAG_SHA" "$IS_PRERELEASE" <<< "$PROMOTION_CHECK" >/dev/null
           fi
@@ -528,7 +574,7 @@ jobs:
               # The release commit points the README badges at master. develop merges this commit too, so that the change
               # stays on stable in later forward merges.
               git checkout --detach "$TAG_SHA"
-              scripts/set-readme-badges.py stable
+              python3 - stable <<< "$SET_BADGES"
               git add README.md
               git commit -m "chore(release): show the badges of stable"
               RELEASED=$(git rev-parse HEAD)
@@ -545,8 +591,8 @@ jobs:
             if [[ "$ADVANCE_STABLE" == "true" ]]; then
               IFS=. read -r MAJOR MINOR _ <<< "${VERSION:?}"
               NEXT="${MAJOR:?}.$((MINOR + 1)).0-alpha.0"
-              cargo set-version --package hl "${NEXT:?}"
-              scripts/set-readme-badges.py develop
+              python3 - "${NEXT:?}" <<< "$SET_VERSION"
+              python3 - develop <<< "$SET_BADGES"
               git add Cargo.toml Cargo.lock README.md
               git commit -m "chore(release): start version ${NEXT:?}" -m "Release-commit: $TAG_SHA"
               REFS+=("$RELEASED:refs/heads/stable")
@@ -606,13 +652,14 @@ jobs:
           IS_PRERELEASE=$(gh api "repos/${GITHUB_REPOSITORY:?}/releases/${RELEASE_ID:?}" --jq .prerelease)
 
           if [[ "${IS_PRERELEASE:?}" == "false" ]]; then
-            gh workflow run publish.yml \
+            GH_TOKEN="${HUB_TOKEN:?}" gh workflow run publish.yml \
               --repo "${{ github.repository_owner }}/action-hub" \
               --field package="${{ github.event.repository.name }}"
           fi
         env:
           RELEASE_ID: ${{ steps.draft.outputs.id }}
           GH_TOKEN: ${{ steps.generate-token.outputs.token }}
+          HUB_TOKEN: ${{ steps.generate-hub-token.outputs.token }}
 
   cleanup:
     name: Clean Up

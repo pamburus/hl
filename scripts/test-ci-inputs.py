@@ -863,7 +863,7 @@ def main(*, performance_shell: bool) -> None:
                 {"lint-files-test", "python", "python-scan", "readme-help", "spelling", "uv"},
             ),
             ("docs/nested/example.md", {"markdown", "spelling"}),
-            ("Cargo.lock", RUST),
+            ("Cargo.lock", RUST | {"release-assets-test", "uv"}),
             ("sample/cafe.log", RUST - {"rust-scan"}),
             ("scripts/perf-gate.py", {"inputs-test", "performance", "python", "python-scan", "spelling", "uv"}),
             ("scripts/bench-compare.py", {"bench-test", "inputs-test", "python", "python-scan", "spelling", "uv"}),
