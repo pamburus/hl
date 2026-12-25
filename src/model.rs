@@ -337,7 +337,7 @@ pub(crate) struct PredefinedField<'a> {
 #[derive(Debug)]
 enum PredefinedSource<'a> {
     Root {
-        raw: (&'a str, RawValue<'a>),
+        raw: (ObjectKey<'a>, RawValue<'a>),
         custom_index: usize,
     },
     Nested {
@@ -348,12 +348,12 @@ enum PredefinedSource<'a> {
 
 impl<'a> Record<'a> {
     #[inline]
-    pub fn fields(&self) -> impl Iterator<Item = &(&'a str, RawValue<'a>)> {
+    pub fn fields(&self) -> impl Iterator<Item = &(ObjectKey<'a>, RawValue<'a>)> {
         self.fields.iter()
     }
 
     #[inline]
-    pub fn fields_for_search(&self) -> impl Iterator<Item = &(&'a str, RawValue<'a>)> {
+    pub fn fields_for_search(&self) -> impl Iterator<Item = &(ObjectKey<'a>, RawValue<'a>)> {
         self.fields()
             .chain(self.predefined.iter().filter_map(|field| match &field.source {
                 PredefinedSource::Root { raw, .. } => Some(raw),
@@ -413,7 +413,49 @@ impl Sample for Record<'static> {
     }
 }
 
-pub type RecordFields<'a> = heapopt::Vec<(&'a str, RawValue<'a>), RECORD_EXTRA_CAPACITY>;
+pub struct RecordFields<'a>(heapopt::Vec<(ObjectKey<'a>, RawValue<'a>), RECORD_EXTRA_CAPACITY>);
+
+impl<'a> Default for RecordFields<'a> {
+    #[inline]
+    fn default() -> Self {
+        Self(heapopt::Vec::new())
+    }
+}
+
+impl<'a> RecordFields<'a> {
+    #[inline]
+    pub fn with_capacity(capacity: usize) -> Self {
+        Self(heapopt::Vec::with_capacity(capacity))
+    }
+
+    #[cfg(test)]
+    #[inline]
+    pub fn from_slice(fields: &[(&'a str, RawValue<'a>)]) -> Self {
+        Self(heapopt::Vec::from_iter(
+            fields.iter().map(|(key, value)| (ObjectKey::Borrowed(key), *value)),
+        ))
+    }
+
+    #[inline]
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    #[inline]
+    pub fn push(&mut self, item: (ObjectKey<'a>, RawValue<'a>)) {
+        self.0.push(item);
+    }
+
+    #[inline]
+    pub fn iter(&self) -> impl Iterator<Item = &(ObjectKey<'a>, RawValue<'a>)> + '_ {
+        self.0.iter()
+    }
+
+    #[inline]
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut (ObjectKey<'a>, RawValue<'a>)> + '_ {
+        self.0.iter_mut()
+    }
+}
 
 // ---
 
@@ -678,17 +720,17 @@ impl ParserSettings {
     }
 
     #[inline]
-    fn apply<'a>(&self, key: &'a str, value: RawValue<'a>, to: &mut Record<'a>, pc: &mut PriorityController) {
+    fn apply<'a>(&self, key: &ObjectKey<'a>, value: RawValue<'a>, to: &mut Record<'a>, pc: &mut PriorityController) {
         if !self.blocks[0].apply_match(self, key, value, to, pc, |record| PredefinedSource::Root {
-            raw: (key, value),
+            raw: (key.clone(), value),
             custom_index: record.fields.len(),
         }) {
-            self.push_custom((key, value), to);
+            self.push_custom((key.clone(), value), to);
         }
     }
 
-    fn push_custom<'a>(&self, field: (&'a str, RawValue<'a>), to: &mut Record<'a>) {
-        if !self.ignore.iter().any(|pattern| pattern.matches(field.0)) {
+    fn push_custom<'a>(&self, field: (ObjectKey<'a>, RawValue<'a>), to: &mut Record<'a>) {
+        if !self.ignore.iter().any(|pattern| pattern.matches(&field.0)) {
             to.fields.push(field);
         }
     }
@@ -706,7 +748,7 @@ impl ParserSettings {
             record.nested_predefined_count -= 1;
             return;
         };
-        if self.ignore.iter().any(|pattern| pattern.matches(displaced.0)) {
+        if self.ignore.iter().any(|pattern| pattern.matches(&displaced.0)) {
             return;
         }
         for slot in record.fields.iter_mut().skip(custom_index) {
@@ -723,7 +765,7 @@ impl ParserSettings {
     #[inline]
     fn apply_each<'a, 'i, I>(&self, items: I, to: &mut Record<'a>)
     where
-        I: IntoIterator<Item = &'i (&'a str, RawValue<'a>)>,
+        I: IntoIterator<Item = &'i (ObjectKey<'a>, RawValue<'a>)>,
         'a: 'i,
     {
         let mut pc = PriorityController::default();
@@ -733,7 +775,7 @@ impl ParserSettings {
     #[inline]
     fn apply_each_ctx<'a, 'i, I>(&self, items: I, to: &mut Record<'a>, pc: &mut PriorityController)
     where
-        I: IntoIterator<Item = &'i (&'a str, RawValue<'a>)>,
+        I: IntoIterator<Item = &'i (ObjectKey<'a>, RawValue<'a>)>,
         'a: 'i,
     {
         for (key, value) in items {
@@ -986,7 +1028,7 @@ pub struct RawRecord<'a> {
 
 impl<'a> RawRecord<'a> {
     #[inline]
-    pub fn fields(&self) -> impl Iterator<Item = &(&'a str, RawValue<'a>)> {
+    pub fn fields(&self) -> impl Iterator<Item = &(ObjectKey<'a>, RawValue<'a>)> {
         self.fields.iter()
     }
 
@@ -1021,7 +1063,7 @@ impl<'a> Deserialize<'a> for RawRecord<'a> {
 
 pub type RawRecordFields<'a> = ObjectFields<'a, RAW_RECORD_FIELDS_CAPACITY>;
 
-type ObjectFields<'a, const N: usize> = heapopt::Vec<(&'a str, RawValue<'a>), N>;
+type ObjectFields<'a, const N: usize> = heapopt::Vec<(ObjectKey<'a>, RawValue<'a>), N>;
 
 // ---
 
@@ -1243,7 +1285,7 @@ where
         self.target.clear();
         self.target.reserve(access.size_hint().unwrap_or(0));
 
-        while let Some((key, value)) = access.next_entry::<&'a str, &RV>()? {
+        while let Some((key, value)) = access.next_entry::<ObjectKey<'a>, &RV>()? {
             self.target.push((key, value.into()));
         }
 
@@ -1886,6 +1928,13 @@ impl std::ops::Deref for ObjectKey<'_> {
             Self::Borrowed(s) => s,
             Self::Owned(s) => s,
         }
+    }
+}
+
+impl AsRef<str> for ObjectKey<'_> {
+    #[inline]
+    fn as_ref(&self) -> &str {
+        self
     }
 }
 
