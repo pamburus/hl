@@ -4,8 +4,8 @@ name: Code Generation
 # The generated Cap'n Proto bindings are checked in, and the code they contain is tied to both the
 # `capnpc` crate and the Cap'n Proto compiler that produced them — each records its version in the
 # generated header. A dependency update that moves `capnpc` therefore leaves the checked-in sources
-# stale, and the build script refuses to accept them. Changed bindings are uploaded for the
-# separate write-back job.
+# stale, and the build script refuses to accept them. This workflow has no credentials: it uploads
+# changed bindings, and write-back-capnp.yml commits them to the branch of the update.
 #
 # The compiler comes from the nixpkgs revision pinned in `flake.lock` rather than from the runner
 # image, because its version is embedded verbatim in the generated output. An unpinned compiler would
@@ -13,9 +13,6 @@ name: Code Generation
 # against the same pinned compiler, so a contributor reproducing this locally gets the same bytes.
 
 "on":
-  push:
-    branches:
-      - "update-*"
   pull_request:
     types: [opened, synchronize, reopened, edited]
     branches: [develop, stable, "release/**"]
@@ -27,18 +24,15 @@ jobs:
   regenerate:
     name: Cap'n Proto
     if: >-
-      github.event_name == 'push' ||
-      (github.event.pull_request.head.repo.full_name == github.repository &&
-       github.event.pull_request.user.login == 'renovate[bot]' &&
-       startsWith(github.head_ref, 'renovate/'))
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      ((github.event.pull_request.user.login == 'renovate[bot]' && startsWith(github.head_ref, 'renovate/')) ||
+       (github.event.pull_request.user.login == 'missionis[bot]' && startsWith(github.head_ref, 'update-')))
     runs-on: ubuntu-26.04
-    outputs:
-      artifact-id: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
 
       - name: Install latest toolchain
@@ -72,9 +66,13 @@ jobs:
           mkdir "$RUNNER_TEMP/capnp"
           cp src/index_capnp.rs .build/capnp/index.capnp.json "$RUNNER_TEMP/capnp/"
           echo "changed=true" >> "$GITHUB_OUTPUT"
+          {
+            echo "The update makes the generated Cap'n Proto bindings stale."
+            echo
+            echo "Unless **Code Generation / Write Back** commits the new ones to the branch, run \`just regenerate-capnp\` there and commit the result."
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload changed bindings
-        id: upload
         if: steps.bindings.outputs.changed == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -82,79 +80,3 @@ jobs:
           path: ${{ runner.temp }}/capnp/
           if-no-files-found: error
           retention-days: 1
-
-  # This job handles the artifact as data and never checks out the source.
-  # Same-repository workflow revisions already have access to repository App secrets.
-  # The PR checks below govern when this workflow writes back to a Renovate branch.
-  commit:
-    name: Write back generated bindings
-    needs: regenerate
-    if: needs.regenerate.outputs.artifact-id != ''
-    runs-on: ubuntu-26.04
-    permissions:
-      pull-requests: read
-    defaults:
-      run:
-        shell: bash
-    env:
-      BRANCH: ${{ github.event.pull_request.head.ref || github.ref_name }}
-      SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-      PR_NUMBER: ${{ github.event.pull_request.number }}
-      BASE_BRANCH: ${{ github.event.pull_request.base.ref }}
-    steps:
-      - name: Download generated bindings
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          artifact-ids: ${{ needs.regenerate.outputs.artifact-id }}
-          path: ${{ runner.temp }}/capnp
-
-      - name: Prepare commit and verify the open Renovate PR
-        id: update
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          if [[ -n "$PR_NUMBER" ]]; then
-            eligible=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" |
-              jq --arg repo "$GITHUB_REPOSITORY" --arg sha "$SOURCE_SHA" --arg branch "$BRANCH" --arg base "$BASE_BRANCH" '
-                .state == "open" and .user.login == "renovate[bot]" and .head.repo.full_name == $repo and
-                .head.ref == $branch and .head.sha == $sha and .base.ref == $base
-              ')
-            if [[ "$eligible" != true ]]; then
-              exit 0
-            fi
-          fi
-
-          jq -n --arg repo "$GITHUB_REPOSITORY" --arg branch "$BRANCH" --arg sha "$SOURCE_SHA" \
-            --rawfile bindings "$RUNNER_TEMP/capnp/index_capnp.rs" \
-            --rawfile record "$RUNNER_TEMP/capnp/index.capnp.json" '
-              {
-                query: "mutation($input: CreateCommitOnBranchInput!) {
-                  createCommitOnBranch(input: $input) { commit { url } }
-                }",
-                variables: {input: {
-                  branch: {repositoryNameWithOwner: $repo, branchName: $branch},
-                  expectedHeadOid: $sha,
-                  message: {headline: "build(capnp): regenerate bindings for the updated toolchain"},
-                  fileChanges: {additions: [
-                    {path: "src/index_capnp.rs", contents: ($bindings | @base64)},
-                    {path: ".build/capnp/index.capnp.json", contents: ($record | @base64)}
-                  ]}
-                }}
-              }
-            ' > "$RUNNER_TEMP/capnp-commit.json"
-          echo "ready=true" >> "$GITHUB_OUTPUT"
-
-      - name: Generate GitHub App token
-        if: steps.update.outputs.ready == 'true'
-        id: generate-token
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
-        with:
-          client-id: ${{ secrets.APP_CLIENT_ID || secrets.APP_ID }}
-          private-key: ${{ secrets.APP_PRIVATE_KEY }}
-          permission-contents: write
-
-      - name: Commit bindings if the branch still has the generated head
-        if: steps.update.outputs.ready == 'true'
-        env:
-          GH_TOKEN: ${{ steps.generate-token.outputs.token }}
-        run: gh api graphql --input "$RUNNER_TEMP/capnp-commit.json" --jq '.data.createCommitOnBranch.commit.url'

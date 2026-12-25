@@ -94,6 +94,7 @@ allowed_paths=(
     .github/workflows/security-update.yml
     .github/workflows/sync-master-automation.yml
     .github/workflows/update.yml
+    .github/workflows/write-back-capnp.yml
     README.md
     build/ci/check-master-paths.sh
     build/ci/retarget-prs.sh
