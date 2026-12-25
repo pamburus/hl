@@ -6,6 +6,7 @@ use std::{
     fmt,
     iter::IntoIterator,
     marker::PhantomData,
+    num::IntErrorKind,
     ops::Range,
     str::FromStr,
     sync::Arc,
@@ -1380,7 +1381,14 @@ impl FromStr for Number {
         if s.contains('.') || s.contains('e') || s.contains('E') {
             Ok(Self::Float(s.parse().map_err(Error::from)?))
         } else {
-            Ok(Self::Integer(s.parse().map_err(Error::from)?))
+            match s.parse() {
+                Ok(value) => Ok(Self::Integer(value)),
+                // An integer too large for i128 is still a number, so compare it as a float.
+                Err(e) if matches!(e.kind(), IntErrorKind::PosOverflow | IntErrorKind::NegOverflow) => {
+                    Ok(Self::Float(s.parse().map_err(Error::from)?))
+                }
+                Err(e) => Err(e.into()),
+            }
         }
     }
 }

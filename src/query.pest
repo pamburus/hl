@@ -17,7 +17,7 @@ field_expr_filter   = { field_name ~ ws* ~ include_absent_flag? ~ ws* ~ (_ff_rhs
 field_exists_filter = { _op_exists ~ ws* ~ "(" ~ ws* ~ field_name ~ ws* ~ ")" }
 include_absent_flag = { "?" }
 
-_ff_rhs_num_1 = _{ _ff_num_op_1 ~ ws* ~ number ~ !simple_char }
+_ff_rhs_num_1 = _{ _ff_num_op_1 ~ ws* ~ number }
 _ff_rhs_num_n = _{ _ff_num_op_n ~ ws* ~ number_set }
 _ff_rhs_str_1 = _{ _ff_str_op_1 ~ ws* ~ string }
 _ff_rhs_str_n = _{ _ff_str_op_n ~ ws* ~ string_set }
@@ -114,7 +114,7 @@ simple_string = @{ simple_char+ }
 simple_char   = @{ (LETTER | NUMBER | "@" | "." | "_" | "-" | ":" | "/" | "!" | "#" | "%" | "$" | "*" | "+" | "?") }
 
 number = @{
-    "-"? ~ ("0" | ASCII_NONZERO_DIGIT ~ ASCII_DIGIT{,19}) ~ ("." ~ ASCII_DIGIT{,19})? ~ (^"e" ~ ("+" | "-")? ~ ASCII_DIGIT{1, 4})?
+    "-"? ~ ("0" | ASCII_NONZERO_DIGIT ~ ASCII_DIGIT*) ~ ("." ~ ASCII_DIGIT*)? ~ (^"e" ~ ("+" | "-")? ~ ASCII_DIGIT+)? ~ !simple_char
 }
 
 ws = _{ (" " | "\t" | "\r" | "\n") }

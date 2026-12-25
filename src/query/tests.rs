@@ -543,6 +543,17 @@ fn test_query_not_like(#[case] raw_query: &str, #[case] input: &str, #[case] sho
 #[case::number_in_parens("(.v = 1)", r#"{"v":1}"#, true)]
 #[case::number_before_and(".v = 1 and .w = 2", r#"{"v":1,"w":2}"#, true)]
 #[case::number_before_symbolic_and(".v=1&&.w=2", r#"{"v":1.0,"w":2}"#, true)]
+#[case::long_fraction(".n = 0.0001234567890123456789", r#"{"n":0.00012345678901234567890}"#, true)]
+#[case::long_fraction_other(".n = 0.0001234567890123456789", r#"{"n":0.0001234567891}"#, false)]
+#[case::long_integer(
+    ".n = 1234567890123456789012345678901234567890",
+    r#"{"n":1234567890123456789012345678901234567890}"#,
+    true
+)]
+#[case::long_integer_ne(".n != 1234567890123456789012345678901234567890", r#"{"n":5}"#, true)]
+#[case::number_matches_float(".status = 200", r#"{"status":200.0}"#, true)]
+#[case::quoted_is_string(".version = \"1.20\"", r#"{"version":1.2}"#, false)]
+#[case::long_integer_gt(".n > 1234567890123456789012345678901234567890", r#"{"n":1e40}"#, true)]
 fn test_query_unquoted_value_starting_with_digit(
     #[case] raw_query: &str,
     #[case] input: &str,
@@ -557,4 +568,10 @@ fn test_query_unquoted_value_starting_with_digit(
 fn test_query_ordering_operator_rejects_non_number() {
     assert!(Query::parse(".dur > 10ms").is_err());
     assert!(Query::parse(".ip >= 10.0.0.1").is_err());
+}
+
+#[test]
+fn test_query_ordering_operator_error_asks_for_number() {
+    let err = Query::parse(".dur > 10ms").err().unwrap().to_string();
+    assert!(err.contains("expected number"), "{err}");
 }
