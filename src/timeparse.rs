@@ -256,6 +256,15 @@ fn use_custom_format(s: &str, format: &DateTimeFormat, now: &DateTime<Tz>, tz: &
             }
             Item::UnixTimestamp(flags) => {
                 add_format_item(&mut buf, b"s", flags)?;
+                // A Unix timestamp is a whole instant: it needs no other part
+                // and no offset, and must not be shifted to the offset of `now`.
+                has_year = true;
+                has_month = true;
+                has_day = true;
+                has_hour = true;
+                has_minute = true;
+                has_second = true;
+                has_offset = true;
             }
             Item::TimeZoneOffset((flags, precision)) => {
                 let format: &[u8] = match precision {

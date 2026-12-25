@@ -181,6 +181,36 @@ fn test_use_custom_format_weekday() {
     );
 }
 
+// Structured Logs, Timestamp Output Format Consistency: `--time-format` gives the
+// format of `--since` and `--until`, `%s` included.
+#[test]
+fn test_use_custom_format_unix_timestamp() {
+    let tz = Tz::IANA(chrono_tz::Europe::Belgrade);
+    let ts = |s| ts(s, &tz);
+    let now = ts("2024-01-16T00:00:00Z");
+
+    assert_eq!(
+        use_custom_format("1705316400", &format("%s"), &now, &tz),
+        Some(ts("2024-01-15T11:00:00Z"))
+    );
+    assert_eq!(
+        use_custom_format("1705316400.250", &format("%s.%3N"), &now, &tz),
+        Some(ts("2024-01-15T11:00:00.250Z"))
+    );
+
+    // A timestamp names an instant: the offset of the current time doesn't move it.
+    let summer = ts("2024-07-01T00:00:00Z");
+    assert_eq!(
+        use_custom_format("1705316400", &format("%s"), &summer, &tz),
+        Some(ts("2024-01-15T11:00:00Z"))
+    );
+    // Nor does a timestamp later than the current time.
+    assert_eq!(
+        use_custom_format("1720000000", &format("%s"), &now, &tz),
+        Some(ts("2024-07-03T09:46:40Z"))
+    );
+}
+
 #[test]
 fn test_rfc3339_weak() {
     let tz = Tz::IANA(chrono_tz::Europe::Belgrade);
