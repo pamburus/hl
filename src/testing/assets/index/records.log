@@ -22,6 +22,9 @@ ts="" time=1704067200 level="" PRIORITY=3
 # Escapes
 {"ts":"2024-01-01T00:00:00\u005a","level":"\u0069nfo"}
 {"\u0074s":"2024-01-01T00:00:00Z"}
+{"a\u0062":1,"a\"b":2,"c\n":3,"plain":4}
+{"a\"b":1,"c\n":2,"msg":"x"}
+"a\"b"=1 msg=x
 ts="2024-01-01 00:00:00" level="info"
 ts='2024-01-01 00:00:00' level='info'
 

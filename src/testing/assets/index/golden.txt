@@ -782,6 +782,9 @@ ts="" time=1704067200 level="" PRIORITY=3 => valid=1 invalid=0 ts=2024-01-01T00:
 {"__REALTIME_TIMESTAMP":"1704067200000000","PRIORITY":"4"} => valid=1 invalid=0 ts=2024-01-01T00:00:00Z warning has-timestamps
 {"ts":"2024-01-01T00:00:00\u005a","level":"\u0069nfo"} => valid=1 invalid=0
 {"\u0074s":"2024-01-01T00:00:00Z"} => valid=1 invalid=0 ts=2024-01-01T00:00:00Z has-timestamps
+{"a\u0062":1,"a\"b":2,"c\n":3,"plain":4} => valid=1 invalid=0
+{"a\"b":1,"c\n":2,"msg":"x"} => valid=1 invalid=0
+"a\"b"=1 msg=x => valid=1 invalid=0
 ts="2024-01-01 00:00:00" level="info" => valid=1 invalid=0 ts=2024-01-01T00:00:00Z info has-timestamps
 ts='2024-01-01 00:00:00' level='info' => valid=0 invalid=1
   {"ts":"2024-01-01T00:00:00Z","level":"info"}   => valid=0 invalid=1
@@ -1332,6 +1335,9 @@ ts="" time=1704067200 level="" PRIORITY=3 => valid=1 invalid=0
 {"__REALTIME_TIMESTAMP":"1704067200000000","PRIORITY":"4"} => valid=1 invalid=0
 {"ts":"2024-01-01T00:00:00\u005a","level":"\u0069nfo"} => valid=1 invalid=0
 {"\u0074s":"2024-01-01T00:00:00Z"} => valid=1 invalid=0 ts=2024-01-01T00:00:00Z has-timestamps
+{"a\u0062":1,"a\"b":2,"c\n":3,"plain":4} => valid=1 invalid=0
+{"a\"b":1,"c\n":2,"msg":"x"} => valid=1 invalid=0
+"a\"b"=1 msg=x => valid=1 invalid=0
 ts="2024-01-01 00:00:00" level="info" => valid=1 invalid=0 ts=2024-01-01T00:00:00Z has-timestamps
 ts='2024-01-01 00:00:00' level='info' => valid=0 invalid=1
   {"ts":"2024-01-01T00:00:00Z","level":"info"}   => valid=0 invalid=1
@@ -1890,6 +1896,9 @@ ts="" time=1704067200 level="" PRIORITY=3 => valid=1 invalid=0
 {"__REALTIME_TIMESTAMP":"1704067200000000","PRIORITY":"4"} => valid=1 invalid=0
 {"ts":"2024-01-01T00:00:00\u005a","level":"\u0069nfo"} => valid=1 invalid=0
 {"\u0074s":"2024-01-01T00:00:00Z"} => valid=1 invalid=0
+{"a\u0062":1,"a\"b":2,"c\n":3,"plain":4} => valid=1 invalid=0
+{"a\"b":1,"c\n":2,"msg":"x"} => valid=1 invalid=0
+"a\"b"=1 msg=x => valid=1 invalid=0
 ts="2024-01-01 00:00:00" level="info" => valid=1 invalid=0
 ts='2024-01-01 00:00:00' level='info' => valid=0 invalid=1
   {"ts":"2024-01-01T00:00:00Z","level":"info"}   => valid=0 invalid=1
@@ -4014,6 +4023,9 @@ ts="" time=1704067200 level="" PRIORITY=3 => valid=1 invalid=0
 {"__REALTIME_TIMESTAMP":"1704067200000000","PRIORITY":"4"} => valid=1 invalid=0
 {"ts":"2024-01-01T00:00:00\u005a","level":"\u0069nfo"} => valid=1 invalid=0
 {"\u0074s":"2024-01-01T00:00:00Z"} => valid=1 invalid=0 ts=2024-01-01T00:00:00Z has-timestamps
+{"a\u0062":1,"a\"b":2,"c\n":3,"plain":4} => valid=1 invalid=0
+{"a\"b":1,"c\n":2,"msg":"x"} => valid=1 invalid=0
+"a\"b"=1 msg=x => valid=1 invalid=0
 ts="2024-01-01 00:00:00" level="info" => valid=1 invalid=0 ts=2024-01-01T00:00:00Z has-timestamps
 ts='2024-01-01 00:00:00' level='info' => valid=0 invalid=1
   {"ts":"2024-01-01T00:00:00Z","level":"info"}   => valid=0 invalid=1
@@ -4122,6 +4134,9 @@ ts="" time=1704067200 level="" PRIORITY=3 => valid=0 invalid=1
 {"__REALTIME_TIMESTAMP":"1704067200000000","PRIORITY":"4"} => valid=1 invalid=0 ts=2024-01-01T00:00:00Z warning has-timestamps
 {"ts":"2024-01-01T00:00:00\u005a","level":"\u0069nfo"} => valid=1 invalid=0
 {"\u0074s":"2024-01-01T00:00:00Z"} => valid=1 invalid=0 ts=2024-01-01T00:00:00Z has-timestamps
+{"a\u0062":1,"a\"b":2,"c\n":3,"plain":4} => valid=1 invalid=0
+{"a\"b":1,"c\n":2,"msg":"x"} => valid=1 invalid=0
+"a\"b"=1 msg=x => valid=0 invalid=1
 ts="2024-01-01 00:00:00" level="info" => valid=0 invalid=1
 ts='2024-01-01 00:00:00' level='info' => valid=0 invalid=1
   {"ts":"2024-01-01T00:00:00Z","level":"info"}   => valid=1 invalid=0 ts=2024-01-01T00:00:00Z info has-timestamps
@@ -4230,6 +4245,9 @@ ts="" time=1704067200 level="" PRIORITY=3 => valid=1 invalid=0 ts=2024-01-01T00:
 {"__REALTIME_TIMESTAMP":"1704067200000000","PRIORITY":"4"} => valid=0 invalid=1
 {"ts":"2024-01-01T00:00:00\u005a","level":"\u0069nfo"} => valid=0 invalid=1
 {"\u0074s":"2024-01-01T00:00:00Z"} => valid=0 invalid=1
+{"a\u0062":1,"a\"b":2,"c\n":3,"plain":4} => valid=0 invalid=1
+{"a\"b":1,"c\n":2,"msg":"x"} => valid=0 invalid=1
+"a\"b"=1 msg=x => valid=1 invalid=0
 ts="2024-01-01 00:00:00" level="info" => valid=1 invalid=0 ts=2024-01-01T00:00:00Z info has-timestamps
 ts='2024-01-01 00:00:00' level='info' => valid=0 invalid=1
   {"ts":"2024-01-01T00:00:00Z","level":"info"}   => valid=0 invalid=1
@@ -4336,6 +4354,9 @@ ts="" time=1704067200 level="" PRIORITY=3 => valid=1 invalid=0 ts=2024-01-01T00:
 {"__REALTIME_TIMESTAMP":"1704067200000000","PRIORITY":"4"} => valid=1 invalid=0 ts=2024-01-01T00:00:00Z warning has-timestamps
 {"ts":"2024-01-01T00:00:00\u005a","level":"\u0069nfo"} => valid=1 invalid=0
 {"\u0074s":"2024-01-01T00:00:00Z"} => valid=1 invalid=0 ts=2024-01-01T00:00:00Z has-timestamps
+{"a\u0062":1,"a\"b":2,"c\n":3,"plain":4} => valid=1 invalid=0
+{"a\"b":1,"c\n":2,"msg":"x"} => valid=1 invalid=0
+"a\"b"=1 msg=x => valid=1 invalid=0
 ts="2024-01-01 00:00:00" level="info" => valid=1 invalid=0 ts=2024-01-01T00:00:00Z info has-timestamps
 ts='2024-01-01 00:00:00' level='info' => valid=0 invalid=1
   {"ts":"2024-01-01T00:00:00Z","level":"info"}   => valid=0 invalid=1
@@ -4544,6 +4565,9 @@ ts="" time=1704067200 level="" PRIORITY=3 => valid=1 invalid=0 ts=2024-01-01T00:
 {"__REALTIME_TIMESTAMP":"1704067200000000","PRIORITY":"4"} => valid=1 invalid=0 warning
 {"ts":"2024-01-01T00:00:00\u005a","level":"\u0069nfo"} => valid=1 invalid=0
 {"\u0074s":"2024-01-01T00:00:00Z"} => valid=1 invalid=0 ts=2024-01-01T00:00:00Z has-timestamps
+{"a\u0062":1,"a\"b":2,"c\n":3,"plain":4} => valid=1 invalid=0
+{"a\"b":1,"c\n":2,"msg":"x"} => valid=1 invalid=0
+"a\"b"=1 msg=x => valid=1 invalid=0
 ts="2024-01-01 00:00:00" level="info" => valid=1 invalid=0 ts=2024-01-01T00:00:00Z info has-timestamps
 ts='2024-01-01 00:00:00' level='info' => valid=0 invalid=1
   {"ts":"2024-01-01T00:00:00Z","level":"info"}   => valid=0 invalid=1
@@ -4752,6 +4776,9 @@ ts="" time=1704067200 level="" PRIORITY=3 => valid=1 invalid=0 ts=1970-01-20T17:
 {"__REALTIME_TIMESTAMP":"1704067200000000","PRIORITY":"4"} => valid=1 invalid=0 ts=+55969-09-28T00:00:00Z warning has-timestamps
 {"ts":"2024-01-01T00:00:00\u005a","level":"\u0069nfo"} => valid=1 invalid=0
 {"\u0074s":"2024-01-01T00:00:00Z"} => valid=1 invalid=0 ts=2024-01-01T00:00:00Z has-timestamps
+{"a\u0062":1,"a\"b":2,"c\n":3,"plain":4} => valid=1 invalid=0
+{"a\"b":1,"c\n":2,"msg":"x"} => valid=1 invalid=0
+"a\"b"=1 msg=x => valid=1 invalid=0
 ts="2024-01-01 00:00:00" level="info" => valid=1 invalid=0 ts=2024-01-01T00:00:00Z info has-timestamps
 ts='2024-01-01 00:00:00' level='info' => valid=0 invalid=1
   {"ts":"2024-01-01T00:00:00Z","level":"info"}   => valid=0 invalid=1
@@ -4960,6 +4987,9 @@ ts="" time=1704067200 level="" PRIORITY=3 => valid=1 invalid=0 ts=1970-01-01T00:
 {"__REALTIME_TIMESTAMP":"1704067200000000","PRIORITY":"4"} => valid=1 invalid=0 ts=2024-01-01T00:00:00Z warning has-timestamps
 {"ts":"2024-01-01T00:00:00\u005a","level":"\u0069nfo"} => valid=1 invalid=0
 {"\u0074s":"2024-01-01T00:00:00Z"} => valid=1 invalid=0 ts=2024-01-01T00:00:00Z has-timestamps
+{"a\u0062":1,"a\"b":2,"c\n":3,"plain":4} => valid=1 invalid=0
+{"a\"b":1,"c\n":2,"msg":"x"} => valid=1 invalid=0
+"a\"b"=1 msg=x => valid=1 invalid=0
 ts="2024-01-01 00:00:00" level="info" => valid=1 invalid=0 ts=2024-01-01T00:00:00Z info has-timestamps
 ts='2024-01-01 00:00:00' level='info' => valid=0 invalid=1
   {"ts":"2024-01-01T00:00:00Z","level":"info"}   => valid=0 invalid=1
@@ -5168,6 +5198,9 @@ ts="" time=1704067200 level="" PRIORITY=3 => valid=1 invalid=0 ts=1970-01-01T00:
 {"__REALTIME_TIMESTAMP":"1704067200000000","PRIORITY":"4"} => valid=1 invalid=0 ts=1970-01-20T17:21:07.200Z warning has-timestamps
 {"ts":"2024-01-01T00:00:00\u005a","level":"\u0069nfo"} => valid=1 invalid=0
 {"\u0074s":"2024-01-01T00:00:00Z"} => valid=1 invalid=0 ts=2024-01-01T00:00:00Z has-timestamps
+{"a\u0062":1,"a\"b":2,"c\n":3,"plain":4} => valid=1 invalid=0
+{"a\"b":1,"c\n":2,"msg":"x"} => valid=1 invalid=0
+"a\"b"=1 msg=x => valid=1 invalid=0
 ts="2024-01-01 00:00:00" level="info" => valid=1 invalid=0 ts=2024-01-01T00:00:00Z info has-timestamps
 ts='2024-01-01 00:00:00' level='info' => valid=0 invalid=1
   {"ts":"2024-01-01T00:00:00Z","level":"info"}   => valid=0 invalid=1
@@ -5276,6 +5309,9 @@ ts="" time=1704067200 level="" PRIORITY=3 => valid=1 invalid=0 ts=2024-01-01T00:
 {"__REALTIME_TIMESTAMP":"1704067200000000","PRIORITY":"4"} => valid=1 invalid=0 ts=2024-01-01T00:00:00Z warning has-timestamps
 {"ts":"2024-01-01T00:00:00\u005a","level":"\u0069nfo"} => valid=1 invalid=0
 {"\u0074s":"2024-01-01T00:00:00Z"} => valid=1 invalid=0 ts=2024-01-01T00:00:00Z has-timestamps
+{"a\u0062":1,"a\"b":2,"c\n":3,"plain":4} => valid=1 invalid=0
+{"a\"b":1,"c\n":2,"msg":"x"} => valid=1 invalid=0
+"a\"b"=1 msg=x => valid=1 invalid=0
 ts="2024-01-01 00:00:00" level="info" => valid=1 invalid=0 ts=2024-01-01T00:00:00Z info has-timestamps
 ts='2024-01-01 00:00:00' level='info' => valid=0 invalid=1
   {"ts":"2024-01-01T00:00:00Z","level":"info"}   => valid=0 invalid=1
@@ -5384,6 +5420,9 @@ ts="" time=1704067200 level="" PRIORITY=3 => valid=1 invalid=0 ts=2024-01-01T00:
 {"__REALTIME_TIMESTAMP":"1704067200000000","PRIORITY":"4"} => valid=1 invalid=0 ts=2024-01-01T00:00:00Z warning has-timestamps
 {"ts":"2024-01-01T00:00:00\u005a","level":"\u0069nfo"} => valid=1 invalid=0
 {"\u0074s":"2024-01-01T00:00:00Z"} => valid=1 invalid=0 ts=2024-01-01T00:00:00Z has-timestamps
+{"a\u0062":1,"a\"b":2,"c\n":3,"plain":4} => valid=1 invalid=0
+{"a\"b":1,"c\n":2,"msg":"x"} => valid=1 invalid=0
+"a\"b"=1 msg=x => valid=1 invalid=0
 ts="2024-01-01 00:00:00" level="info" => valid=1 invalid=0 ts=2024-01-01T00:00:00Z info has-timestamps
 ts='2024-01-01 00:00:00' level='info' => valid=0 invalid=1
   {"ts":"2024-01-01T00:00:00Z","level":"info"}   => valid=0 invalid=1
@@ -5492,6 +5531,9 @@ ts="" time=1704067200 level="" PRIORITY=3 => valid=1 invalid=0 ts=2024-01-01T00:
 {"__REALTIME_TIMESTAMP":"1704067200000000","PRIORITY":"4"} => valid=1 invalid=0 ts=2024-01-01T00:00:00Z warning has-timestamps
 {"ts":"2024-01-01T00:00:00\u005a","level":"\u0069nfo"} => valid=1 invalid=0
 {"\u0074s":"2024-01-01T00:00:00Z"} => valid=1 invalid=0 ts=2024-01-01T00:00:00Z has-timestamps
+{"a\u0062":1,"a\"b":2,"c\n":3,"plain":4} => valid=1 invalid=0
+{"a\"b":1,"c\n":2,"msg":"x"} => valid=1 invalid=0
+"a\"b"=1 msg=x => valid=1 invalid=0
 ts="2024-01-01 00:00:00" level="info" => valid=1 invalid=0 ts=2024-01-01T00:00:00Z info has-timestamps
 ts='2024-01-01 00:00:00' level='info' => valid=0 invalid=1
   {"ts":"2024-01-01T00:00:00Z","level":"info"}   => valid=0 invalid=1
@@ -5600,6 +5642,9 @@ ts="" time=1704067200 level="" PRIORITY=3 => valid=1 invalid=0 ts=2024-01-01T00:
 {"__REALTIME_TIMESTAMP":"1704067200000000","PRIORITY":"4"} => valid=1 invalid=0 ts=2024-01-01T00:00:00Z warning has-timestamps
 {"ts":"2024-01-01T00:00:00\u005a","level":"\u0069nfo"} => valid=1 invalid=0
 {"\u0074s":"2024-01-01T00:00:00Z"} => valid=1 invalid=0 ts=2024-01-01T00:00:00Z has-timestamps
+{"a\u0062":1,"a\"b":2,"c\n":3,"plain":4} => valid=1 invalid=0
+{"a\"b":1,"c\n":2,"msg":"x"} => valid=1 invalid=0
+"a\"b"=1 msg=x => valid=1 invalid=0
 ts="2024-01-01 00:00:00" level="info" => valid=1 invalid=0 ts=2024-01-01T00:00:00Z info has-timestamps
 ts='2024-01-01 00:00:00' level='info' => valid=0 invalid=1
   {"ts":"2024-01-01T00:00:00Z","level":"info"}   => valid=0 invalid=1
@@ -5708,6 +5753,9 @@ ts="" time=1704067200 level="" PRIORITY=3 => valid=0 invalid=1
 {"__REALTIME_TIMESTAMP":"1704067200000000","PRIORITY":"4"} => valid=1 invalid=0 ts=2024-01-01T00:00:00Z warning has-timestamps
 {"ts":"2024-01-01T00:00:00\u005a","level":"\u0069nfo"} => valid=1 invalid=0
 {"\u0074s":"2024-01-01T00:00:00Z"} => valid=1 invalid=0 ts=2024-01-01T00:00:00Z has-timestamps
+{"a\u0062":1,"a\"b":2,"c\n":3,"plain":4} => valid=1 invalid=0
+{"a\"b":1,"c\n":2,"msg":"x"} => valid=1 invalid=0
+"a\"b"=1 msg=x => valid=0 invalid=1
 ts="2024-01-01 00:00:00" level="info" => valid=0 invalid=1
 ts='2024-01-01 00:00:00' level='info' => valid=0 invalid=1
   {"ts":"2024-01-01T00:00:00Z","level":"info"}   => valid=0 invalid=1
