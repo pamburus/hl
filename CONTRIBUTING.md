@@ -156,6 +156,10 @@ Maintainers also close a pull request when the replies indicate unattended autom
 - **Cite the restored requirement** when a fix brings the program back into line with a specification that already describes the correct behavior.
 - **Update documentation**: If your changes affect user-facing behavior
 - **Add tests**: For new features or bug fixes when applicable, placed and written as the [Test Placement Requirements](.specify/memory/constitution.md#v-test-first-development--quality) of the constitution say: which tests are unit tests and which are integration tests, where each goes, and where their helpers go. A test of changed behavior should name the requirement or scenario it checks.
+- **Reuse the build caches in tests**: A test MUST NOT force a full rebuild, because that is slow and loads the machine heavily, most of all when several run at once. A test that runs Cargo builds in the target directory of the working tree, and never:
+  - builds in a fresh target directory when the working tree already has one with build caches
+  - clears build caches, for example with `cargo clean`
+  - bypasses them in another way, for example by turning off the compiler cache with `RUSTC_WRAPPER=""`
 - **Keep the PR description clear**: Explain the problem and your solution
 
 ### Unrelated Issues

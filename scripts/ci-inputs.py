@@ -101,6 +101,7 @@ CHECK_TESTS = {
         "build/ci/check-release-promotion.sh",
         ".github/actions/prepare-release/action.yml",
         "scripts/*release-assets.py",
+        "scripts/record-released-schemas.py",
         "scripts/set-readme-badges.py",
         "scripts/set-release-version.py",
         "Cargo.toml",

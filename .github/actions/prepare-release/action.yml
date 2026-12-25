@@ -92,9 +92,10 @@ runs:
         # Matches both:
         # - Relative: #:schema (../)+schema/...
         # - Absolute: #:schema https://raw.githubusercontent.com/${{ github.repository }}/[ref]/schema/...
+        #   A fork has the lines of pamburus/hl until its own first release, and the build expects them to name the fork.
         find . -name "*.toml" -type f -exec grep -l "#:schema" {} \; | while read -r file; do
           echo "Updating schema reference in ${file}"
-          sed -i.bak -E 's|#:schema ((\.\./)+\|https://raw\.githubusercontent\.com/${{ github.repository }}/[^/]+/)schema/|#:schema https://raw.githubusercontent.com/${{ github.repository }}/v'"${VERSION}"'/schema/|g' "${file}"
+          sed -i.bak -E 's|#:schema ((\.\./)+\|https://raw\.githubusercontent\.com/(${{ github.repository }}\|pamburus/hl)/[^/]+/)schema/|#:schema https://raw.githubusercontent.com/${{ github.repository }}/v'"${VERSION}"'/schema/|g' "${file}"
           rm -f "${file}.bak"
         done
       env:
@@ -116,6 +117,13 @@ runs:
             )
           ' "${file}" > "${file}.tmp" && mv "${file}.tmp" "${file}"
         done
+      env:
+        VERSION: ${{ steps.update-version.outputs.version }}
+
+    # After the references inside the schemas have changed, so that the hashes are those of the released files.
+    - name: Record the schemas of the release
+      shell: bash -euo pipefail {0}
+      run: scripts/record-released-schemas.py "https://raw.githubusercontent.com/${GITHUB_REPOSITORY:?}/v${VERSION:?}/schema/json/"
       env:
         VERSION: ${{ steps.update-version.outputs.version }}
 

@@ -350,27 +350,42 @@ jobs:
           fi
           DIFF=(git diff --no-ext-diff --no-textconv --no-renames --no-color "$GITHUB_SHA" "$PREPARED_SHA")
           SCHEMAS='*.schema.json'
+          RECORD=/schema/released.toml
+          # Prints the changed lines of the given files that do not match a pattern.
+          unexpected_lines() {
+            # A fork can have a dot in its name, which would match any character.
+            local repository="${GITHUB_REPOSITORY//./[.]}"
+            local pattern="${1//REPOSITORY/$repository}"
+            shift
+            # A zero byte would end the line for some versions of awk, and make grep take its input as binary.
+            "${DIFF[@]}" --unified=0 --text -- "$@" | tr '\0' '\1' | awk '
+              /^diff --git / { header = 1 }
+              /^@@ / { header = 0; next }
+              !header { print substr($0, 2) }
+            ' | { grep --text -vE "$pattern" || (( $? == 1 )); }
+          }
           UNEXPECTED=$(
             # Files that are added or removed, or have another mode.
             "${DIFF[@]}" --summary
             "${DIFF[@]}" --name-only -- . ':!*.toml' ":!$SCHEMAS" ':!/Cargo.lock' ':!/README.md'
-            # A zero byte would end the line for some versions of awk, and make grep take its input as binary.
-            "${DIFF[@]}" --unified=0 --text -- . ":!$SCHEMAS" | tr '\0' '\1' | awk '
-              /^diff --git / { header = 1 }
-              /^@@ / { header = 0; next }
-              !header { print substr($0, 2) }
-            ' | { grep --text -vE "${EXPECTED_LINE:?}" || (( $? == 1 )); }
+            unexpected_lines "${EXPECTED_LINE:?}" . ":!$SCHEMAS" ":!$RECORD"
+            unexpected_lines "${EXPECTED_RECORD_LINE:?}" ":$RECORD"
           )
           if [[ -n "$UNEXPECTED" ]]; then
-            echo "::error::The prepared commit changes more than versions, schema references and badges"
+            echo "::error::The prepared commit changes more than versions, schema references, the released schemas and badges"
             exit 1
           fi
         env:
           PREPARED_SHA: ${{ needs.prepare-release.outputs.prepared-sha }}
           VERSION: ${{ needs.prepare-release.outputs.version }}
+          # A fork starts with the references of pamburus/hl, and its preparation points them at the fork. The step puts the
+          # name of the repository in place of REPOSITORY.
           EXPECTED_LINE: >-
             ^(version = "[0-9A-Za-z.-]+"|\[(ci|cov)-img\]: https://[^ ]+|#:schema
-            (https://raw\.githubusercontent\.com/pamburus/hl/[^/ ]+|\.\.(/\.\.)*)/schema/json/[a-z0-9.-]+)$
+            (https://raw\.githubusercontent\.com/(pamburus/hl|REPOSITORY)/[^/ ]+|\.\.(/\.\.)*)/schema/json/[a-z0-9.-]+)$
+          EXPECTED_RECORD_LINE: >-
+            ^(url = "https://raw\.githubusercontent\.com/(pamburus/hl|REPOSITORY)/[^/" ]+/schema/json/"|"[a-z0-9.-]+"
+            = "[0-9a-f]{64}")$
 
       - name: Download staged release archives
         if: steps.history.outputs.finalized != 'true'

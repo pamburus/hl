@@ -14,6 +14,7 @@
 /*.log.zst
 /target
 /.build/cargo-capnp
+/.build/replaced
 
 # devenv
 .direnv

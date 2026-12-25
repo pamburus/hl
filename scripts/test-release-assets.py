@@ -29,9 +29,12 @@ from lib.git import isolated_env, run_git
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/verify-release-assets.py"
 BADGES_SCRIPT = "scripts/set-readme-badges.py"
+RECORD_SCRIPT = "scripts/record-released-schemas.py"
+RECORD = "schema/released.toml"
 VERSION_SCRIPT = "scripts/set-release-version.py"
 CHECK = "Check what the prepared commit changes"
 REPOSITORY = "pamburus/hl"
+SCHEMA_URL = f"https://raw.githubusercontent.com/{REPOSITORY}/{{}}/schema/json/"
 RELEASE_ID = 123
 RELEASE = f"repos/{REPOSITORY}/releases/{RELEASE_ID}"
 VERSION = "0.36.7"
@@ -214,6 +217,7 @@ def test_prepared_changes(repository: Path, step: dict[str, Any]) -> None:
         "README.md": "[ci-img]: https://example.org/badge.svg?branch={}\nText\n",
         "etc/theme.toml": reference + 'name = "theme"\n',
         "schema/theme.schema.json": '{{"id": "{}"}}\n',
+        RECORD: f'url = "{SCHEMA_URL}"\n\n[sha256]\n"theme.schema.v1.json" = "{COMMIT[:32] * 2}"\n',
         "scripts/tool.py": 'print(1)\nversion = "1"\n',
         "tools/Cargo.lock": 'version = "1"\n',
     }
@@ -225,12 +229,13 @@ def test_prepared_changes(repository: Path, step: dict[str, Any]) -> None:
         run_git(repository, "add", ".")
         run_git(repository, "commit", "-m", version)
 
-    def check(released: str, prepared: str = "", version: str = "1.0.0") -> bool:
-        env = isolated_env() | {
+    def check(released: str, prepared: str = "", version: str = "1.0.0", repo: str = REPOSITORY) -> bool:
+        env = isolated_env() | {name: step["env"][name] for name in ("EXPECTED_LINE", "EXPECTED_RECORD_LINE")}
+        env |= {
+            "GITHUB_REPOSITORY": repo,
             "PREPARED_SHA": prepared or run_git(repository, "rev-parse", "HEAD").strip(),
             "VERSION": version,
             "GITHUB_SHA": released,
-            "EXPECTED_LINE": step["env"]["EXPECTED_LINE"],
         }
         command = ["bash", "-euo", "pipefail", "-c", step["run"]]
         result = subprocess.run(command, cwd=repository, env=env, check=False, capture_output=True, text=True)
@@ -241,10 +246,18 @@ def test_prepared_changes(repository: Path, step: dict[str, Any]) -> None:
     write("1.0.0-alpha.1", {})
     released = run_git(repository, "rev-parse", "HEAD").strip()
     manifest = files["Cargo.toml"].format("1.0.0")
+    record = files[RECORD].format("v1.0.0")
     accepted: dict[str, str] = {}
     for changes, expected in (
         (accepted, True),
         ({"schema/theme.schema.json": '{\n  "id": "1.0.0"\n}\n'}, True),
+        ({RECORD: record.replace("aaaa", "bbbb")}, True),
+        ({RECORD: record.replace("pamburus", "other")}, False),
+        ({RECORD: record + 'evil = "1"\n'}, False),
+        # The lines of the record belong only there.
+        ({"etc/theme.toml": files["etc/theme.toml"].format("1.0.0") + record.splitlines()[0] + "\n"}, False),
+        ({"etc/theme.toml": files["etc/theme.toml"].format("1.0.0") + record.splitlines()[-1] + "\n"}, False),
+        ({RECORD: record + files["etc/theme.toml"].format("1.0.0").splitlines()[0] + "\n"}, False),
         ({"scripts/tool.py": 'print(2)\nversion = "1"\n'}, False),
         ({"scripts/tool.py": 'print(1)\nversion = "2"\n'}, False),
         ({"tools/Cargo.lock": 'version = "2"\n'}, False),
@@ -260,6 +273,19 @@ def test_prepared_changes(repository: Path, step: dict[str, Any]) -> None:
         run_git(repository, "checkout", "-q", "--detach", released)
         write("1.0.0", changes)
         expect((changes, check(released)), (changes, expected))
+    # The first release of a fork replaces the references of this repository, and only with its own.
+    fork = "someone/hl.fork"
+    names = ("etc/theme.toml", RECORD)
+    for changed, referenced, repo, expected in (
+        (names, fork, fork, True),
+        (names, fork, REPOSITORY, False),
+        (names, fork, "other/hl.fork", False),
+        (names[:1], "someone/hlXfork", fork, False),
+        (names[1:], "someone/hlXfork", fork, False),
+    ):
+        run_git(repository, "checkout", "-q", "--detach", released)
+        write("1.0.0", {name: files[name].format("1.0.0").replace(REPOSITORY, referenced) for name in changed})
+        expect((changed, referenced, repo, check(released, repo=repo)), (changed, referenced, repo, expected))
     # The checkout prefers a branch and `git show` a tag, so only the commit itself may name the prepared one.
     run_git(repository, "checkout", "-q", "--detach", released)
     write("1.0.0", {})
@@ -281,6 +307,40 @@ def test_prepared_changes(repository: Path, step: dict[str, Any]) -> None:
     run_git(repository, "commit", "--allow-empty", "-m", "another commit")
     write("1.0.0", {})
     expect(check(released), expected=False)
+
+
+def test_released_schemas(root: Path) -> None:
+    """Record the schemas as they are when the action has pinned them, whatever their line endings are."""
+    action = yaml.safe_load((ROOT / ".github/actions/prepare-release/action.yml").read_text(encoding="utf-8"))
+    steps = {step["name"]: step for step in action["runs"]["steps"]}
+    names = list(steps)
+    pin = "Update schema references in TOML files"
+    step = "Record the schemas of the release"
+    expect(names.index("Update schema references in JSON schema files") < names.index(step), expected=True)
+
+    schemas = root / "schema/json"
+    schemas.mkdir(parents=True)
+    (root / "scripts").mkdir()
+    shutil.copy(ROOT / RECORD_SCRIPT, root / RECORD_SCRIPT)
+    (schemas / "a.schema.json").write_bytes(b"{\r\n}\r\n")
+    (schemas / "b.schema.v1.json").write_bytes(b"{\n}")
+    theme = root / "theme.toml"
+    # A fork starts with the references of this repository. Both steps have to agree on the URL there too.
+    for repository in ("someone/fork", REPOSITORY):
+        theme.write_text(f"#:schema {SCHEMA_URL.format('v0.36.6')}a.schema.json\n", encoding="utf-8")
+        env = isolated_env() | {"GITHUB_REPOSITORY": repository, "VERSION": VERSION}
+        for name in (pin, step):
+            command = steps[name]["run"].replace("${{ github.repository }}", repository)
+            subprocess.run(
+                ["bash", "-euo", "pipefail", "-c", command], cwd=root, env=env, check=True, capture_output=True
+            )
+        url = tomllib.loads((root / RECORD).read_text(encoding="utf-8"))["url"]
+        expect(theme.read_text(encoding="utf-8"), f"#:schema {url}a.schema.json\n")
+    digest = hashlib.sha256(b"{\n}\n").hexdigest()
+    expect(
+        tomllib.loads((root / RECORD).read_text(encoding="utf-8")),
+        {"url": SCHEMA_URL.format(TAG), "sha256": {"a.schema.json": digest, "b.schema.v1.json": digest}},
+    )
 
 
 def test_uploads(directory: Path, manifest: Path, digests: dict[str, str]) -> None:
@@ -1332,6 +1392,7 @@ def main() -> None:
         digests = test_staging(directory, manifest)
         test_uploads(directory, manifest, digests)
         test_nix_format()
+        test_released_schemas(root / "released-schemas")
         test_next_version(root / "next-version")
 
 

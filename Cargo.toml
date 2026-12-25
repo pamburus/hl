@@ -17,6 +17,7 @@ workspace = true
 members = [
   ".",
   "crates/encstr",
+  "crates/fswap",
   "crates/heapopt",
   "crates/lifecycle",
   "crates/mline",
@@ -64,6 +65,7 @@ enumset-serde = "0.1"
 env_logger = "0.11"
 flate2 = "~1.1"
 fnv = "~1.0"
+fswap = { path = "./crates/fswap" }
 heapless = "0.9"
 heapopt = { path = "./crates/heapopt" }
 hex = "0.4"
@@ -95,6 +97,7 @@ rand = "0.10"
 regex = "~1.13"
 rstest = "0.27"
 rust-embed = "~8.14"
+rustix = { version = "~1.1", features = ["fs"] }
 semver = "~1.0"
 serde = { version = "~1.0", features = ["derive"] }
 serde-logfmt = "0.1"
@@ -248,20 +251,13 @@ wildmatch.workspace = true
 anyhow.workspace = true
 capnpc.workspace = true
 const-str.workspace = true
+fswap.workspace = true
 hex.workspace = true
 json.workspace = true
 semver.workspace = true
 serde.workspace = true
 sha2.workspace = true
 toml.workspace = true
-
-# Use native-tls on Windows ARM64 to avoid ring/clang requirement
-# Use rustls (default) on all other platforms
-[target.'cfg(all(target_os = "windows", target_arch = "aarch64"))'.build-dependencies]
-ureq = { version = "~3.5", default-features = false, features = ["gzip", "native-tls", "platform-verifier"] }
-
-[target.'cfg(not(all(target_os = "windows", target_arch = "aarch64")))'.build-dependencies]
-ureq = "~3.5"
 
 # Pin pest's stack helper to a Rust 1.86-compatible version. Pest does not use it on musl.
 [target.'cfg(not(target_env = "musl"))'.dependencies]
