@@ -36,6 +36,8 @@ A release from `develop` replaces the latest release, so it MUST include every c
 
 The CI and coverage badges of the README show the branch it is on. The release commit becomes the tip of `master`, so it points them at `master`. The workflow adds a commit on `stable` that points them back at `stable`, and after a release from `develop`, the commit that starts the next version points them back at `develop`. Releases from `release/*` branches leave them as they are.
 
+The job that publishes the release runs in the `automation` environment, which allows only the branches it lists. Before the first release from a new `release/*` branch, add that branch to the deployment branches of the environment, and remove it when the line is no longer maintained. Otherwise the job fails before it changes anything, and can be rerun once the branch is allowed. That job sets up no tools: it runs scripts of the repository with the Python of the runner, so these scripts MUST NOT have dependencies. It first checks that the prepared commit follows the released one and changes only versions, schema references and badges, so a step that makes the preparation change anything else needs a change of that check too.
+
 ### Retrying a release run
 
 Rerun the original workflow run. A full rerun reuses the preparation branch and staged notes. Before a

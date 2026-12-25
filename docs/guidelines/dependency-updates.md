@@ -12,7 +12,7 @@ Renovate opens pull requests against `stable` and `develop`. Updates to shared t
 | Breaking Actions or tool changes, including 0.x minor migrations, and develop-only tools | `develop` |
 | Runner labels | Saturday batches by image family, following Actions and tool branch routing |
 | Rust toolchains | Review manually on the branch that can use the change |
-| Shared Nix inputs | The weekly flake workflow targets `stable`. Review compatibility before merging. |
+| Shared Nix inputs | `stable`, through the weekly `flake.lock` refresh by Renovate, which auto-merges after the required checks |
 
 For ordinary direct crates.io dependencies on `stable`, use a tilde requirement for crates at 1.0 or later (such as `foo = "~1.2"`) and the major and minor for 0.x crates (such as `bar = "0.15"`). Both forms allow patches within the current minor series. Keep intentional pins and preserve any higher minimum the code needs, such as `"~1.2.3"` or `"0.15.4"`. When reviewing a maintenance PR, keep direct crates on their existing minor series even if an older manifest requirement allows more. Cargo can update transitive minors within their own requirements.
 
