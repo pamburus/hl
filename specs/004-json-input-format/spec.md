@@ -256,6 +256,7 @@ Line → Prefix Extraction (optional) → Format Detection → JSON Parsing → 
 **Query Filtering Type Requirements:**
 
 - Numeric comparisons (>, <, >=, <=, =, !=) require the field to be numeric. If the field cannot be parsed as a number, the record fails the filter.
+- An unquoted value after `=` or `!=` is a number only if the whole value is one. A value that only starts with a number, such as `10.0.0.1`, `550e8400-e29b`, `10ms` or `01234`, is compared as a string, as with `in` and `like`. The ordering operators (>, <, >=, <=) accept only numbers, so `.dur > 10ms` is a parse error.
 - String-based field filtering has no type requirements; values are compared as strings regardless of their JSON type.
 
 ## Configuration & CLI
@@ -320,6 +321,7 @@ allow_prefix = false
 - JSON with very long field value (> 1MB)
 - JSON with Unicode characters
 - JSON with escaped characters in strings
+- Query with an unquoted value that starts with a number but is not one, such as `.ip = 10.0.0.1`: the field is compared with the string
 - Duplicate field names in JSON: each key/value pair is preserved independently in order of appearance; filtering uses OR logic (record passes if any duplicate key matches filter)
 - Line with multiple JSON objects (not one per line): fallback to next format or treated as raw
 - Malformed JSON (missing closing brace, trailing comma, etc.): fallback to next format or treated as raw
