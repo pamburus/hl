@@ -74,7 +74,10 @@ scripts/cliff-merged-pr.py                   review=high
 scripts/forward-merge.py                     review=high
 scripts/label-resolved-issues.py             review=high
 scripts/publish-forward-merge-conflict.py    review=high
+scripts/set-readme-badges.py                 review=high
+scripts/set-release-version.py               review=high
 scripts/sync-issue-statuses.py               review=high
+scripts/verify-release-assets.py             review=high
 scripts/lib/**                               review=high
 
 # Tests and their data keep the default level, also under the paths above
