@@ -16,29 +16,11 @@ from collections import Counter
 from pathlib import Path
 from urllib.error import URLError
 
-from lib.cargo import CRATES_IO, index_entries
+from lib.cargo import CRATES_IO, Vulnerability, audit, index_entries
 from semver import Version
 
 LOCKFILE = Path("Cargo.lock")
 USER_AGENT = "hl-cargo-audit-fix (https://github.com/pamburus/hl)"
-
-
-def audit(*, fetch: bool = False) -> set[tuple[str, str, str]]:
-    """Read advisory IDs and affected package versions, distinguishing findings from audit errors."""
-    args = ["cargo", "audit", "--json"]
-    if not fetch:
-        args.append("--no-fetch")
-    result = subprocess.run(args, check=False, capture_output=True)
-    # Cargo audit uses status 1 for both advisories and some operational failures.
-    if result.returncode not in (0, 1) or (result.returncode == 1 and not result.stdout.strip()):
-        if result.stderr:
-            print(result.stderr.decode(errors="replace").rstrip(), file=sys.stderr)
-        result.check_returncode()
-    report = json.loads(result.stdout)
-    return {
-        (item["advisory"]["id"], item["package"]["name"], item["package"]["version"])
-        for item in report["vulnerabilities"]["list"]
-    }
 
 
 def rust_version(value: str) -> tuple[int, ...]:
@@ -78,9 +60,7 @@ def packages() -> Counter[tuple[str, str | None, str]]:
     )
 
 
-def try_patch(
-    name: str, old: str, new: str, findings: set[tuple[str, str, str]], msrv: str
-) -> set[tuple[str, str, str]]:
+def try_patch(name: str, old: str, new: str, findings: set[Vulnerability], msrv: str) -> set[Vulnerability]:
     """Keep the new lockfile only if the patch clears a finding and builds at the MSRV."""
     expected = packages()
     key = (name, CRATES_IO, old)
