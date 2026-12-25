@@ -43,6 +43,7 @@ AUDIT = ("Cargo.lock", "scripts/check-new-vulnerabilities.py", "scripts/lib/carg
 CHECK_TESTS = {
     "audit-test": (
         "scripts/*audit-fix.py",
+        "scripts/*check-lockfile-update.py",
         "scripts/*check-new-vulnerabilities.py",
         "scripts/lib/*",
         "scripts/fixtures/*",

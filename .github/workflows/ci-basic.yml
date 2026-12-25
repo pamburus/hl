@@ -514,12 +514,13 @@ jobs:
           scripts/test-label-resolved-issues.py
           scripts/test-sync-issue-statuses.py
 
-      - name: Test the Cargo security updater and the vulnerability check
+      - name: Test the Cargo security updater and the checks of the lockfile
         if: ${{ !cancelled() && steps.uv.outcome == 'success' && steps.inputs.outputs.changed-audit-test != 'false' }}
         timeout-minutes: 2
         run: |
           scripts/test-cargo-audit-fix.py
           scripts/test-check-new-vulnerabilities.py
+          scripts/test-check-lockfile-update.py
 
       - name: Setup cargo-audit
         id: cargo-audit
