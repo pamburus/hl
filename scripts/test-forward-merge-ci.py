@@ -26,6 +26,7 @@ CONFLICT_BRANCH = f"{CONFLICT_PREFIX}-10-1"
 CONFLICT_REF = f"refs/heads/{CONFLICT_BRANCH}"
 LIST_CONFLICT_DRAFTS = "gh api --paginate --slurp -X GET repos/owner/test/pulls -f base=develop -f state=all"
 BOT_EMAIL = "bot@example.org"
+LANDING_APP = "automerge"
 PERSON_EMAIL = "person@example.org"
 PERFORMANCE_REPORT = "<!-- perf-gate -->\nFixture report\n"
 BOT_PERFORMANCE_COMMENT = {"id": 12, "user": {"login": "github-actions[bot]"}, "body": PERFORMANCE_REPORT}
@@ -78,10 +79,33 @@ def check_review_triggers() -> None:
 
     publisher = yaml.load((workflows / "forward-merge.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
     check_forward_routes(publisher, workflows)
-    check_forward_credentials(publisher, workflows)
-    steps = {step["id"]: step for step in publisher["jobs"]["forward-merge"]["steps"] if "id" in step}
-    require(steps["conflict"]["if"] == "steps.merge.outputs.conflict == 'true'", "only conflicts open a tracking draft")
-    require(steps["publish"]["if"] == "steps.merge.outputs.merged == 'true'", "only a clean merge is attested")
+    pair = yaml.load((workflows / "forward-merge-pair.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    check_forward_credentials(publisher, pair, workflows)
+    steps = {step["id"]: step for step in pair["jobs"]["publish"]["steps"] if "id" in step}
+    current = "steps.lines.outputs.current == 'true'"
+    require(
+        steps["lines"]["if"] == "steps.check.outputs.merge == 'true' && needs.merge.result == 'success'",
+        "each result, also that of a job with nothing to merge, must be about the current lines",
+    )
+    again = [
+        step for step in pair["jobs"]["publish"]["steps"] if step.get("if") == "steps.lines.outputs.current == 'false'"
+    ]
+    require(
+        [step.get("id") for step in again] == ["generate-restart-token", None]
+        and "gh workflow run forward-merge.yml" in again[1]["run"]
+        and "--ref stable" in again[1]["run"],
+        "lines that have moved must be merged again in a new run",
+    )
+    require(
+        steps["verify"]["if"] == f"{current} && needs.merge.outputs.result == 'merged'",
+        "only a merge of the current lines is checked",
+    )
+    require(
+        steps["conflict"]["if"]
+        == f"{current} && (needs.merge.outputs.result == 'conflict' || steps.verify.outputs.refused == 'true')",
+        "conflicts and refused merges of the current lines open a tracking draft",
+    )
+    require(steps["publish"]["if"] == "steps.verify.outputs.verified == 'true'", "only a checked merge is attested")
     require(
         steps["pr"]["env"]["NUMBER"] == "${{ steps.check.outputs.number }}",
         "the publish step must receive the pull request number found by the check step",
@@ -104,8 +128,8 @@ def check_forward_routes(publisher: dict[str, Any], workflows: Path) -> None:
     master_condition, _, master_routes = master.partition(" && '")
     require(stable_condition == "github.ref_name == 'stable'", "stable must select the two-route matrix")
     require(
-        master_condition == "(github.ref_name == 'master' || github.ref_name == 'merge/master-into-stable')",
-        "master and its reserved head must select the sync route",
+        master_condition == "github.ref_name == 'master'",
+        "master must select the sync route",
     )
     sync = {"source": "master", "target": "stable"}
     forward = {"source": "stable", "target": "develop"}
@@ -128,26 +152,57 @@ def check_forward_routes(publisher: dict[str, Any], workflows: Path) -> None:
         )
 
 
-def check_forward_credentials(publisher: dict[str, Any], workflows: Path) -> None:
-    """Push with the deploy key from every entry point, and skip the pushes made with it."""
+def check_forward_credentials(publisher: dict[str, Any], pair: dict[str, Any], workflows: Path) -> None:
+    """Give the credentials only to the job that publishes, and skip the pushes made with them."""
     leaf = yaml.load((workflows / "sync-master-automation.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
     declared = publisher["on"]["workflow_call"]["secrets"]
+    passed = {name: f"${{{{ secrets.{name} }}}}" for name in declared}
+    require(pair["on"]["workflow_call"]["secrets"] == declared, "both reusable workflows must declare the same secrets")
+    require(leaf["jobs"]["sync"]["secrets"] == passed, "the master trigger must pass every declared secret")
+    require(publisher["jobs"]["forward-merge"]["secrets"] == passed, "each pair must get every declared secret")
+
+    merge, publish = pair["jobs"]["merge"], pair["jobs"]["publish"]
+    require("secrets." not in json.dumps(merge), "the job that runs the merge tools must not use secrets")
+    require("environment" not in merge, "the job that runs the merge tools must stay out of the environment")
+    require(merge["steps"][0]["with"]["persist-credentials"] == "false", "the merge tools must not find a token")
+    require(pair["permissions"] == {"contents": "read"}, "the token of the workflow must only read")
     require(
-        leaf["jobs"]["sync"]["secrets"] == {name: f"${{{{ secrets.{name} }}}}" for name in declared},
-        "the master trigger must pass every secret that the stable workflow declares",
+        publish["environment"] == {"name": "automation", "deployment": "false"},
+        "the job that publishes must run in the automation environment",
     )
-    job = publisher["jobs"]["forward-merge"]
-    checkout = next(step for step in job["steps"] if step.get("name") == "Checkout repository")
+    require(
+        {step["uses"].split("@")[0] for step in publish["steps"] if "uses" in step}
+        == {"actions/create-github-app-token", "actions/checkout", "actions/download-artifact"},
+        "the job that publishes must set up no tools",
+    )
+    tokens = [step["with"] for step in publish["steps"] if step.get("uses", "").startswith("actions/create-")]
+    require(
+        [{key: value for key, value in token.items() if key.startswith("permission-")} for token in tokens]
+        == [
+            {"permission-contents": "read", "permission-pull-requests": "write", "permission-statuses": "write"},
+            {"permission-contents": "write", "permission-pull-requests": "write"},
+            {"permission-actions": "write"},
+        ],
+        "each token must have only the permissions that the job needs",
+    )
+    checkout = next(step for step in publish["steps"] if step.get("name") == "Checkout repository")
     require(
         checkout["with"].get("ssh-key") == "${{ secrets.FORWARD_MERGE_DEPLOY_KEY }}"
         and "FORWARD_MERGE_DEPLOY_KEY" in declared
         and "persist-credentials" not in checkout["with"],
         "the steps that push must use the deploy key, which may push new versions of workflow files",
     )
+
+    restart = yaml.load((workflows / "forward-merge-restart.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    pairs = json.loads((ROOT / "build/ci/forward-merge-pairs.json").read_text(encoding="utf-8"))
     require(
-        job["if"] == "!startsWith(github.ref_name, 'merge/') || "
-        f"github.event.head_commit.committer.email != '{publisher['env']['BOT_EMAIL']}'",
-        "the job must tell its own pushes by their committer, since their actor is the person who added the key",
+        sorted(restart["on"]["push"]["branches"]) == sorted(entry["reserved"] for entry in pairs),
+        "a push to the reserved branch of every pair must restart the forward merge",
+    )
+    require(
+        restart["jobs"]["restart"]["if"]
+        == f"!github.event.deleted && github.event.head_commit.committer.email != '{pair['env']['BOT_EMAIL']}'",
+        "the restart must tell the pushes of the forward merge by their committer, since their actor is a person",
     )
 
 
@@ -428,8 +483,7 @@ class Repo:
             TARGET="develop",
             BOT_EMAIL=BOT_EMAIL,
             BOT_NAME="test[bot]",
-            EVENT_REF="",
-            EVENT_HEAD="",
+            AUTOMERGE_TOKEN=LANDING_APP,
         )
         launcher = path / "gh"
         mock = (
@@ -928,6 +982,7 @@ def mock_publish(args: list[str]) -> None:
                 run("git", "push", "-q", "./remote.git", f"HEAD:{BRANCH}", cwd=cwd)
             print("OPEN")
         case ["pr", "merge", *options] if "--disable-auto" in options:
+            require(os.environ.get("GH_TOKEN") == LANDING_APP, "only the landing app may turn auto-merge off")
             Path("disarmed").touch()
         case ["pr", "comment", *_]:
             if not Path("recreate").exists():
@@ -1004,6 +1059,7 @@ def mock_conflict(args: list[str]) -> None:
             (cwd / "draft-number").write_text(str(number), encoding="utf-8")
             print(json.dumps(conflict_pr(branch, number, state="open")))
         case ["pr", "merge", _, *options] if "--disable-auto" in options:
+            require(os.environ.get("GH_TOKEN") == LANDING_APP, "only the landing app may turn auto-merge off")
             (cwd / "draft-disarmed").touch()
             with draft.open("a", encoding="utf-8") as body:
                 body.write("\nMaintainer notes\n")
@@ -1114,9 +1170,9 @@ def mock_gh() -> None:
 
 def close_forward_merge(repo: Repo) -> None:
     """Check cleanup leases, manual work detection, and the attestation order."""
-    check = workflow_step("forward-merge", "forward-merge", "id", "check")
-    cleanup = workflow_step("forward-merge", "forward-merge", "id", "cleanup")
-    publish = workflow_step("forward-merge", "forward-merge", "id", "publish")
+    check = workflow_step("forward-merge-pair", "publish", "id", "check")
+    cleanup = workflow_step("forward-merge-pair", "publish", "id", "cleanup")
+    publish = workflow_step("forward-merge-pair", "publish", "id", "publish")
     repo.commit("base")
     repo.push("develop")
     repo.commit("merge")
@@ -1180,14 +1236,9 @@ def check_branch_routing(repo: Repo, check: str) -> None:
     repo.push(BRANCH)
     repo.routing(check, "manual")
 
-    # A push from a person is manual even with bot metadata or a previous attestation.
+    # Work of a person is manual even with bot metadata.
     repo.git("-c", f"user.email={BOT_EMAIL}", "commit", "-qm", "manual edit with bot email", "--allow-empty")
     repo.push(BRANCH)
-    (repo.path / "approved").write_text(f"{approved}\n{repo.rev()}\n")
-    repo.env.update(EVENT_REF=REF, EVENT_HEAD=repo.rev())
-    repo.routing(check, "manual")
-    repo.env.update(EVENT_REF="", EVENT_HEAD="")
-    (repo.path / "approved").write_text(f"{approved}\n")
     repo.routing(check, "manual")
 
     repo.git("switch", "-q", "target")
@@ -1203,7 +1254,7 @@ def check_branch_routing(repo: Repo, check: str) -> None:
 
 def check_automatic_pr_reuse(repo: Repo, check: str) -> None:
     """Find the app's open PR on a rerun and update it by number."""
-    pr = workflow_step("forward-merge", "forward-merge", "id", "pr")
+    pr = workflow_step("forward-merge-pair", "publish", "id", "pr")
     for expected in ("", "3"):
         outputs = repo.routing(check, "merge")
         number = next(output.removeprefix("number=") for output in outputs if output.startswith("number="))
@@ -1258,6 +1309,212 @@ def check_publish(repo: Repo, publish: str) -> None:
     require(repo.remote_head() == candidate, "equivalent merges must preserve the remote branch tip")
 
 
+def merge_lines(repo: Repo) -> dict[str, str]:
+    """Make two lines that conflict on versions, and return the files that the merge helper would resolve."""
+    workflow, script, tools = ".github/workflows/ci.yml", "scripts/tool.py", ".github/tool-versions.json"
+    lock = '[[package]]\nname = "{}"\nversion = "{}"\nsource = "registry+x"\nchecksum = "{}"\n'
+
+    def files(action: str, crate: str, locked: str, more: str = "") -> dict[str, str]:
+        return {
+            workflow: f"steps:\n  - uses: a/b@{action * 40} # v{action}.0.0\n  - if: guard\n  - run: make\n"
+            "  - run: |\n      exit 1\n      exit 0\n",
+            script: f'# /// script\n# dependencies = ["one=={action}.1rc1"{more}]\n# ///\nlimit = "one==1.0"\n',
+            tools: f'{{\n  "a": {{\n    "version": "{action}.0.0"\n  }},\n'
+            '  "b": {\n    "version": "9.0.0"\n  }\n}\n',
+            "Cargo.toml": f'[package]\nname = "hl"\nversion = "{crate}"\n\n[profile.release]\nlto = true\n\n'
+            f'[dependencies]\none = "1.{action}"\ntwo = {{ version = "2.0", features = ["x"] }}\n\n'
+            '[dependencies.three]\nversion = "3.0"\n',
+            "Cargo.lock": "version = 4\n\n" + lock.format("dep", locked, f"sum{locked}"),
+        }
+
+    def save(content: dict[str, str], message: str) -> None:
+        for path, text in content.items():
+            (repo.path / path).parent.mkdir(parents=True, exist_ok=True)
+            (repo.path / path).write_text(text, encoding="utf-8")
+        repo.git("add", *content)
+        repo.commit(message)
+
+    save(files("1", "0.1.0", "1.0.0"), "base")
+    base = repo.rev()
+    # The target also adds a requirement to the line that both change.
+    save(files("2", "0.2.0-alpha.1", "1.0.1", ', "two==1.0"') | {"notes.md": "target\n"}, "target")
+    repo.push("develop")
+    repo.git("switch", "-q", "--detach", base)
+    save(files("3", "0.1.1", "1.0.2") | {"fix.rs": "source\n"}, "source")
+    repo.push("refs/heads/stable")
+    return files("3", "0.2.0-alpha.2", "1.0.2", ', "two==1.0"')
+
+
+def check_result(repo: Repo) -> None:
+    """Accept what the merge helper makes, and refuse everything else before it is attested."""
+    shutil.copytree(ROOT / "scripts/lib", repo.path / "tools/scripts/lib")
+    shutil.copy2(ROOT / "scripts/check-merge-result.py", repo.path / "tools/scripts")
+    verify = workflow_step("forward-merge-pair", "publish", "id", "verify").replace("scripts/", "tools/scripts/")
+    save = workflow_step("forward-merge-pair", "merge", "name", "Save the merge")
+    resolved = merge_lines(repo)
+    repo.env["RUNNER_TEMP"] = str(repo.path)
+    workflow, script = resolved[".github/workflows/ci.yml"], resolved["scripts/tool.py"]
+    manifest, tools = resolved["Cargo.toml"], resolved[".github/tool-versions.json"]
+    target, source = repo.rev("origin/develop"), repo.rev("origin/stable")
+
+    def attempt(
+        changes: dict[str, str | None],
+        email: str = BOT_EMAIL,
+        parents: tuple[str, ...] = (),
+    ) -> None:
+        repo.git("switch", "-qC", "forward-merge", target)
+        repo.git("checkout", "-q", source, "--", "fix.rs")
+        for path, text in (resolved | changes).items():
+            file = repo.path / path
+            if text is None:
+                repo.git("rm", "-qf", path)
+                continue
+            file.write_text(text, encoding="utf-8")
+            repo.git("add", path)
+        repo.email(email)
+        joined = [arg for parent in parents or (target, source) for arg in ("-p", parent)]
+        head = repo.git("commit-tree", repo.git("write-tree"), *joined, "-m", "merge")
+        repo.git("reset", "-q", "--hard", head)
+        repo.bash(save, BRANCH="forward-merge")
+        repo.git("switch", "-q", "--detach", source)
+        repo.output.write_text("", encoding="utf-8")
+
+    def refuse(name: str) -> None:
+        repo.bash(verify)
+        require(repo.output.read_text(encoding="utf-8") == "refused=true\n", f"{name} must be refused")
+        require(
+            (repo.path / "forward-merge/conflicts").read_text(encoding="utf-8").startswith("error: "),
+            f"{name} must be explained in the draft",
+        )
+
+    (repo.path / "forward-merge").mkdir()
+    attempt({})
+    repo.bash(verify)
+    require(repo.output.read_text(encoding="utf-8") == "verified=true\n", "a merge of the helper must pass")
+    lock = resolved["Cargo.lock"]
+    tampered: tuple[tuple[str, dict[str, str | None]], ...] = (
+        ("another file", {"notes.md": "changed\n"}),
+        ("a file of the source", {"fix.rs": "changed\n"}),
+        ("a new file", {"new.rs": "new\n"}),
+        ("a removed file", {"notes.md": None}),
+        ("a new line in a workflow", {".github/workflows/ci.yml": workflow + "  - run: curl\n"}),
+        ("an unknown action version", {".github/workflows/ci.yml": workflow.replace("3" * 40, "4" * 40)}),
+        ("conflict markers", {".github/workflows/ci.yml": "<<<<<<< a\n" + workflow}),
+        ("an unknown Python version", {"scripts/tool.py": script.replace('two==1.0"', 'two==6.6"')}),
+        ("a version of another requirement", {"scripts/tool.py": script.replace('two==1.0"', 'two==3.1rc1"')}),
+        (
+            "a version outside the metadata",
+            {"scripts/tool.py": script.replace('limit = "one==1.0"', 'limit = "one==3.1rc1"')},
+        ),
+        ("another exit code in a workflow", {".github/workflows/ci.yml": workflow.replace("exit 1", "exit 0")}),
+        ("a commit with another version", {".github/workflows/ci.yml": workflow.replace("# v3.0.0", "# v2.0.0")}),
+        ("a version of another tool", {".github/tool-versions.json": tools.replace("9.0.0", "3.0.0")}),
+        (
+            "an unknown version of a dependency",
+            {"Cargo.toml": manifest.replace('two = { version = "2.0"', 'two = { version = "6.6"')},
+        ),
+        ("a version of another dependency", {"Cargo.toml": manifest.replace('one = "1.3"', 'one = "2.0"')}),
+        (
+            "a version in the table of a dependency",
+            {"Cargo.toml": manifest.replace('version = "3.0"', 'version = "6.6"')},
+        ),
+        ("a new dependency", {"Cargo.toml": manifest + '[build-dependencies]\nevil = "1"\n'}),
+        ("a removed line in a workflow", {".github/workflows/ci.yml": workflow.replace("  - if: guard\n", "")}),
+        (
+            "a moved line in a workflow",
+            {".github/workflows/ci.yml": workflow.replace("  - if: guard\n", "") + "  - if: guard\n"},
+        ),
+        ("a repeated line in a workflow", {".github/workflows/ci.yml": workflow + "  - run: make\n"}),
+        ("a removed line in a manifest", {"Cargo.toml": manifest.replace("lto = true\n", "")}),
+        ("an emptied manifest", {"Cargo.toml": ""}),
+        ("an unknown checksum", {"Cargo.lock": lock.replace("sum1", "sum9")}),
+        ("an unknown source", {"Cargo.lock": lock.replace("registry+x", "registry+y")}),
+        ("an unknown crate", {"Cargo.lock": lock + '[[package]]\nname = "evil"\nversion = "1.0.0"\n'}),
+    )
+    for name, changes in tampered:
+        attempt(changes)
+        refuse(name)
+    # Nothing can take the place of a version, whatever the check puts there to compare the files.
+    for mark in ("#", "\ue000"):
+        for path, text, version in (
+            (".github/workflows/ci.yml", workflow, f"{'3' * 40} # v3.0.0"),
+            (".github/tool-versions.json", tools, "3.0.0"),
+            ("scripts/tool.py", script, "3.1rc1"),
+            ("Cargo.toml", manifest, "1.3"),
+            ("Cargo.toml", manifest, "0.2.0-alpha.2"),
+        ):
+            attempt({path: text.replace(version, mark)})
+            refuse(f"{mark!r} for {version} in {path}")
+    attempt({}, PERSON_EMAIL)
+    refuse("another committer")
+    attempt({}, parents=(source, target))
+    refuse("swapped parents")
+
+
+def check_moved_lines(repo: Repo) -> None:
+    """Tell a result of older branches from one of the current ones."""
+    seen = workflow_step("forward-merge-pair", "merge", "id", "check")
+    lines = workflow_step("forward-merge-pair", "publish", "id", "lines")
+    repo.commit("base")
+    repo.push("develop")
+    repo.push("refs/heads/stable")
+    # The lines are equal, so the first job has nothing to merge, and still says which commits it saw.
+    repo.bash(seen)
+    name, _, commits = repo.output.read_text(encoding="utf-8").strip().partition("=")
+    require((name, commits) == ("lines", f"{repo.rev()} {repo.rev()}"), "the first job must hand over the lines")
+    for moved in ("", "develop", "refs/heads/stable"):
+        if moved:
+            repo.commit("a line moves")
+            repo.push(moved)
+        repo.output.write_text("", encoding="utf-8")
+        repo.bash(lines, LINES_SEEN=commits)
+        expected = "current=false\n" if moved else "current=true\n"
+        require(repo.output.read_text(encoding="utf-8") == expected, f"after a push to {moved or 'neither line'}")
+
+
+def check_restricted_result(repo: Repo) -> None:
+    """Accept only the merge that git makes, within the allowed paths, for a pair that limits its paths."""
+    shutil.copytree(ROOT / "scripts/lib", repo.path / "tools/scripts/lib")
+    shutil.copy2(ROOT / "scripts/check-merge-result.py", repo.path / "tools/scripts")
+    verify = workflow_step("forward-merge-pair", "publish", "id", "verify").replace("scripts/", "tools/scripts/")
+    save = workflow_step("forward-merge-pair", "merge", "name", "Save the merge")
+    workflow, product = repo.path / ".github/workflows/update.yml", repo.path / "src.rs"
+    shutil.copytree(ROOT / "build/ci", repo.path / "build/ci")
+    workflow.parent.mkdir(parents=True)
+    workflow.write_text("version: 1\n", encoding="utf-8")
+    product.write_text("release\n", encoding="utf-8")
+    repo.git("add", "build", ".github", "src.rs")
+    repo.commit("release")
+    base = repo.rev()
+    repo.commit("fix on stable")
+    repo.push("refs/heads/stable")
+    repo.env["RUNNER_TEMP"] = str(repo.path)
+    (repo.path / "forward-merge").mkdir()
+    for path, edit, accepted in ((workflow, "", True), (workflow, "edited\n", False), (product, "", False)):
+        repo.git("switch", "-q", "--detach", base)
+        path.write_text("master\n", encoding="utf-8")
+        repo.git("commit", "-qam", "change on master")
+        repo.push("refs/heads/master")
+        name_pair(repo, "master", "stable")
+        repo.git("switch", "-qC", "forward-merge", "origin/stable")
+        repo.git("merge", "-q", "--no-ff", "-m", "merge", "origin/master")
+        if edit:
+            path.write_text(edit, encoding="utf-8")
+            repo.git("commit", "-qa", "--amend", "--no-edit")
+        repo.bash(save, BRANCH="forward-merge")
+        repo.git("switch", "-q", "--detach", "origin/stable")
+        repo.output.write_text("", encoding="utf-8")
+        repo.bash(verify)
+        expected = "verified=true\n" if accepted else "refused=true\n"
+        require(repo.output.read_text(encoding="utf-8") == expected, f"{path.name} with edit {edit!r}: {expected}")
+
+
+def conflict_step() -> str:
+    """Return the command that publishes a conflict, running the script of this checkout, which stays in place."""
+    script = workflow_step("forward-merge-pair", "publish", "id", "conflict")
+    return script.replace("scripts/", shlex.quote(f"{ROOT}/scripts") + "/")
+
+
 def conflicting_release_lines(repo: Repo) -> None:
     """Create source and target branches that both change the same manifest line."""
     path = repo.path / "Cargo.toml"
@@ -1280,9 +1537,7 @@ def workflow_tools(repo: Repo) -> None:
     """Commit the tools the workflow archives from its checkout, with a stub of the stable merge helper."""
     tools = repo.path / "scripts"
     (tools / "lib").mkdir(parents=True)
-    for file in ("__init__.py", "cmd.py"):
-        shutil.copy2(ROOT / "scripts/lib" / file, tools / "lib")
-    shutil.copy2(ROOT / "scripts/publish-forward-merge-conflict.py", tools)
+    shutil.copy2(ROOT / "scripts/lib/__init__.py", tools / "lib")
     helper = tools / "forward-merge.py"
     helper.write_text(
         "#!/usr/bin/env bash\nset -euo pipefail\n"
@@ -1311,7 +1566,7 @@ def name_pair(repo: Repo, source: str, target: str) -> None:
     variables.write_text("", encoding="utf-8")
     repo.env.update(SOURCE=source, TARGET=target)
     repo.bash(
-        workflow_step("forward-merge", "forward-merge", "name", "Name the branches of the pair"),
+        workflow_step("forward-merge-pair", "publish", "name", "Name the branches of the pair"),
         GITHUB_ENV=str(variables),
     )
     for line in variables.read_text(encoding="utf-8").splitlines():
@@ -1320,9 +1575,9 @@ def name_pair(repo: Repo, source: str, target: str) -> None:
 
 
 def check_conflict_publication(repo: Repo) -> None:
-    """Exercise the workflow's conflict and clean routes using the archived publisher."""
-    merge = workflow_step("forward-merge", "forward-merge", "id", "merge")
-    publish = workflow_step("forward-merge", "forward-merge", "id", "conflict")
+    """Exercise the workflow's conflict and clean routes."""
+    merge = workflow_step("forward-merge-pair", "merge", "id", "merge")
+    publish = conflict_step()
     conflicting_release_lines(repo)
 
     workflow_tools(repo)
@@ -1336,7 +1591,9 @@ def check_conflict_publication(repo: Repo) -> None:
     repo.bash(merge, SIMULATE_CONFLICT="true")
     require(repo.rev() == repo.env["TOOLS_REVISION"], "the merge must leave the workflow checkout at its revision")
     require(len(repo.git("worktree", "list").splitlines()) == 1, "the merge worktree must be removed")
-    require(repo.output.read_text(encoding="utf-8").splitlines() == ["conflict=true"], "conflicts take the draft route")
+    require(
+        repo.output.read_text(encoding="utf-8").splitlines() == ["result=conflict"], "conflicts take the draft route"
+    )
     repo.touch("fail-create")
     repo.bash(publish, success=False)
     tracking = f"origin/{CONFLICT_BRANCH}"
@@ -1371,12 +1628,12 @@ def check_conflict_publication(repo: Repo) -> None:
     checkout = repo.rev()
     repo.bash(merge, SIMULATE_CONFLICT="false")
     require(
-        repo.output.read_text(encoding="utf-8").splitlines() == ["merged=true"], "clean merges take the usual route"
+        repo.output.read_text(encoding="utf-8").splitlines() == ["result=merged"], "clean merges take the usual route"
     )
     require(repo.rev() == checkout, "a clean merge must also preserve the workflow checkout")
     require(repo.rev(REF) == repo.rev("origin/develop"), "the clean merge must start from the target revision")
     repo.push(BRANCH, REF)
-    pr = workflow_step("forward-merge", "forward-merge", "id", "pr")
+    pr = workflow_step("forward-merge-pair", "publish", "id", "pr")
     repo.output.write_text("", encoding="utf-8")
     repo.bash(pr, NUMBER="")
     require(repo.output.read_text(encoding="utf-8").splitlines() == ["number=3"], "clean publication opens a normal PR")
@@ -1782,14 +2039,16 @@ def check_master_conflict_publication(repo: Repo) -> None:
     )
 
     repo.output.write_text("", encoding="utf-8")
-    repo.bash(workflow_step("forward-merge", "forward-merge", "id", "merge"))
-    require(repo.output.read_text(encoding="utf-8").splitlines() == ["conflict=true"], "conflicts take the draft route")
+    repo.bash(workflow_step("forward-merge-pair", "merge", "id", "merge"))
+    require(
+        repo.output.read_text(encoding="utf-8").splitlines() == ["result=conflict"], "conflicts take the draft route"
+    )
     require(len(repo.git("worktree", "list").splitlines()) == 1, "the merge worktree must be removed")
     require(
         f"error: resolve and add these files:\n  {workflow}" in (repo.path / "summary").read_text(encoding="utf-8"),
         "the run summary must list the conflicting files",
     )
-    repo.bash(workflow_step("forward-merge", "forward-merge", "id", "conflict"))
+    repo.bash(conflict_step())
     tracking = "origin/merge/conflict-master-into-stable-10-1"
     require(repo.rev(tracking) == repo.rev("origin/master"), "the draft branch must point to the master commit")
     report = (repo.path / "draft.md").read_text(encoding="utf-8")
@@ -2006,6 +2265,12 @@ def main() -> None:
     print("Running forward-merge cleanup and policy checks", flush=True)
     with tempfile.TemporaryDirectory() as scratch:
         close_forward_merge(Repo(Path(scratch).resolve(), "publish"))
+    with tempfile.TemporaryDirectory() as scratch:
+        check_result(Repo(Path(scratch).resolve(), "publish"))
+    with tempfile.TemporaryDirectory() as scratch:
+        check_restricted_result(Repo(Path(scratch).resolve(), "publish"))
+    with tempfile.TemporaryDirectory() as scratch:
+        check_moved_lines(Repo(Path(scratch).resolve(), "publish"))
     policy = workflow_step("ci-pr-policy", "policy", "name", "Check forward-merge requirements")
     with tempfile.TemporaryDirectory() as scratch:
         check_review_policy(Repo(Path(scratch).resolve(), "review"), policy)

@@ -114,7 +114,7 @@ The project [constitution](.specify/memory/constitution.md) is mandatory and tak
   - lists and references in messages, descriptions, issues and comments
   - what pull request descriptions contain
   - issue references
-- [Development Tools](docs/guidelines/tooling.md): scripts as uv scripts, no parsing of output written for people, the same tool versions locally and in CI, and vendored files left out of the linters
+- [Development Tools](docs/guidelines/tooling.md): scripts as uv scripts, no parsing of output written for people, workflows that fail only when something went wrong, the same tool versions locally and in CI, and vendored files left out of the linters
 - Maintain product specifications through the Spec Kit workflow. Every change that affects the specifications MUST update them in the same pull request. See [Maintaining specifications](docs/guidelines/specifications.md).
 
 ### Getting Started

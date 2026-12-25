@@ -1,6 +1,6 @@
 # Development Tools
 
-These rules apply to the scripts of the repository, the just recipes, and the tools that they and the CI workflows run.
+These rules apply to the scripts of the repository, the just recipes, the GitHub Actions workflows, and the tools that they run.
 
 ## Scripts
 
@@ -19,6 +19,17 @@ Group related library modules into packages by responsibility. Keep module names
 ## Machine-Readable Interfaces
 
 Scripts, recipes and workflows MUST NOT parse output that a tool writes for people, such as help text, messages, progress lines and formatted reports. They MUST get information through an interface the tool provides for programs, such as JSON output, a documented terse or porcelain format, exit codes or a library API. When a tool offers no such interface for some information, they MUST NOT depend on that information. They take it from their own options or configuration instead.
+
+## Workflow Results
+
+A failed workflow run MUST mean that something went wrong. A workflow MUST NOT fail in a situation that is part of its normal work, even when a person has to act on it. It handles the situation and succeeds:
+
+- When it can go on by itself, it does. For example, when a branch moves during a forward merge, the workflow starts a new run for the current branches.
+- When it needs a person, it asks for one where they will see it. For example, when a forward merge has conflicts that it cannot resolve, the workflow opens a draft pull request.
+
+A run that succeeds without finishing its work MUST NOT rely on another run to finish it, unless that run is certain to happen.
+
+A check of a change, such as a test, a linter or a policy check, fails when it finds a problem in the change, since reporting that is its purpose. Any workflow MUST fail on what is not part of its normal work, such as a broken tool, a refused request or a result that fails verification.
 
 ## Tools in CI and Locally
 
