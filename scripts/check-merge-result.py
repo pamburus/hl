@@ -10,7 +10,6 @@ Git merges the two lines again, and the merge may differ from that only where th
 - in `Cargo.toml` and in files that conflict and hold dependency pins, only the versions of
   dependencies differ, and each is one that a side has for the same dependency, or that of a crate of the workspace
 - in `Cargo.lock`, each package from a registry or a repository is one that a side locks
-- nowhere at all when the pair limits its paths
 
 The script needs only git and Python, so that the job that publishes runs no tool from elsewhere.
 """
@@ -91,16 +90,13 @@ def check_commit(head: str, target: str, source: str, email: str) -> None:
         raise ResultError(msg)
 
 
-def check_tree(head: str, target: str, source: str, *, exact: bool) -> None:
-    """Check the files of the merge, which must be those that git makes if `exact` is set."""
+def check_tree(head: str, target: str, source: str) -> None:
+    """Check that the files of the merge are those that git makes, but for versions."""
     # Git exits with status 1 when the merge has conflicts.
     tree, *conflicts = fields(
         checked_git("merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", target, source, statuses=(0, 1))
     )
     changed = changed_files(tree, head)
-    if exact and (changed or conflicts):
-        msg = "the merge differs from the one that git makes"
-        raise ResultError(msg)
     if not changed and not conflicts:
         return
     base = checked_git("merge-base", "--all", target, source).split()
@@ -131,11 +127,10 @@ def main() -> None:
     parser.add_argument("--target", required=True, help="the full hash of the first parent")
     parser.add_argument("--source", required=True, help="the full hash of the second parent")
     parser.add_argument("--email", required=True, help="the email of the author and the committer")
-    parser.add_argument("--exact", action="store_true", help="accept only the tree that git makes")
     args = parser.parse_args()
     try:
         check_commit(args.head, args.target, args.source, args.email)
-        check_tree(args.head, args.target, args.source, exact=args.exact)
+        check_tree(args.head, args.target, args.source)
     except (GitError, ResultError) as error:
         sys.exit(f"error: {error}")
 

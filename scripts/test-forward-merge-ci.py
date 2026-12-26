@@ -1628,21 +1628,24 @@ def conflicting_release_lines(repo: Repo) -> None:
     repo.push("refs/heads/stable")
 
 
-def workflow_tools(repo: Repo) -> None:
-    """Commit the tools the workflow archives from its checkout, with a stub of the stable merge helper."""
+def workflow_tools(repo: Repo, *, real: bool = False) -> None:
+    """Commit the tools the workflow archives from its checkout, with a stub of the helper unless `real` is set."""
     tools = repo.path / "scripts"
-    (tools / "lib").mkdir(parents=True)
-    shutil.copy2(ROOT / "scripts/lib/__init__.py", tools / "lib")
+    shutil.copytree(ROOT / "scripts/lib", tools / "lib", ignore=shutil.ignore_patterns("__pycache__"))
     helper = tools / "forward-merge.py"
-    helper.write_text(
-        "#!/usr/bin/env bash\nset -euo pipefail\n"
-        '[[ "$(git symbolic-ref --short HEAD)" == "${BRANCH}" ]]\n'
-        '[[ "$(git rev-parse HEAD)" == "$(git rev-parse "origin/${TARGET}")" ]]\n'
-        'if [[ "${SIMULATE_CONFLICT}" == true ]]; then\n'
-        "  printf 'error: resolve and add these files:\\n  Cargo.toml\\n' >&2\n  exit 3\nfi\n",
-        encoding="utf-8",
-    )
-    helper.chmod(0o755)
+    if real:
+        shutil.copy2(ROOT / "scripts/forward-merge.py", helper)
+    else:
+        helper.write_text(
+            "#!/usr/bin/env bash\nset -euo pipefail\n"
+            '[[ "$(git symbolic-ref --short HEAD)" == "${BRANCH}" ]]\n'
+            '[[ "$(git rev-parse HEAD)" == "$(git rev-parse "origin/${TARGET}")" ]]\n'
+            'if [[ "${SIMULATE_CONFLICT}" == true ]]; then\n'
+            "  printf 'error: resolve and add these files:\\n  Cargo.toml\\n' >&2\n  exit 3\nfi\n",
+            encoding="utf-8",
+        )
+        helper.chmod(0o755)
+    shutil.copy2(ROOT / "scripts/check-merge-result.py", tools)
     shutil.copytree(ROOT / "build/ci", repo.path / "build/ci")
     repo.git("add", "scripts", "build")
     repo.commit("fixture workflow tools")
@@ -2125,7 +2128,7 @@ def check_master_conflict_publication(repo: Repo) -> None:
     repo.git("switch", "-q", "--detach", release)
     path.write_text("version: stable\n", encoding="utf-8")
     repo.git("commit", "-qam", "automation on stable")
-    workflow_tools(repo)
+    workflow_tools(repo, real=True)
     repo.push("refs/heads/stable")
     name_pair(repo, "master", "stable")
     require(
@@ -2150,6 +2153,47 @@ def check_master_conflict_publication(repo: Repo) -> None:
     report = (repo.path / "draft.md").read_text(encoding="utf-8")
     for expected in ("Changes from `master` need a manual merge into `stable`.", workflow, repo.rev("origin/master")):
         require(expected in report, f"draft report must include {expected}")
+
+
+def check_master_versions(repo: Repo) -> None:
+    """Merge master into stable when both have a new version of an action, and leave the other conflicts to a person."""
+    workflow = ".github/workflows/update.yml"
+    text = (
+        "name: {}\njobs:\n  a:\n    steps:\n      - uses: actions/checkout@{} # v{}\n      - run: a\n      - run: {}\n"
+    )
+    workflow_tools(repo, real=True)
+    release = commit_files(repo, repo.rev(), {workflow: text.format("a", "1" * 40, "7.0.0", "b")})
+    repo.push("refs/tags/latest")
+    newer, older = ("3" * 40, "7.0.2"), ("2" * 40, "7.0.1")
+    step = workflow_step("forward-merge-pair", "merge", "id", "merge")
+    save = workflow_step("forward-merge-pair", "merge", "name", "Save the merge")
+    verify = workflow_step("forward-merge-pair", "publish", "id", "verify")
+    name_pair(repo, "master", "stable")
+    # Master changes something else in the file too, which stays.
+    for master, stable, expected in (
+        (text.format("a", *newer, "c"), text.format("a", *older, "b"), text.format("a", *newer, "c")),
+        (text.format("a", *older, "c"), text.format("a", *newer, "b"), text.format("a", *newer, "c")),
+        (text.format("m", *newer, "b"), text.format("s", *older, "b"), None),
+        # The same release with another commit.
+        (text.format("a", "4" * 40, "7.0.1", "b"), text.format("a", *older, "b"), None),
+    ):
+        commit_files(repo, release, {workflow: master})
+        repo.push("refs/heads/master")
+        commit_files(repo, release, {workflow: stable})
+        repo.push("refs/heads/stable")
+        repo.output.write_text("", encoding="utf-8")
+        repo.bash(step, BRANCH="forward-merge")
+        result = "merged" if expected else "conflict"
+        require(repo.output.read_text(encoding="utf-8") == f"result={result}\n", f"the merge must be {result}")
+        if expected is None:
+            continue
+        repo.bash(save, BRANCH="forward-merge")
+        require(repo.git("show", f"forward-merge:{workflow}") + "\n" == expected, "the newer version must win")
+        repo.output.write_text("", encoding="utf-8")
+        repo.bash(verify)
+        require(
+            repo.output.read_text(encoding="utf-8") == "verified=true\n", "the choice of a version must be accepted"
+        )
 
 
 def master_review_fixture(repo: Repo) -> tuple[str, str, str, str, str]:
@@ -2689,6 +2733,8 @@ def main() -> None:
         check_conflict_publication(Repo(Path(scratch).resolve(), "conflict"))
     with tempfile.TemporaryDirectory() as scratch:
         check_master_conflict_publication(Repo(Path(scratch).resolve(), "conflict"))
+    with tempfile.TemporaryDirectory() as scratch:
+        check_master_versions(Repo(Path(scratch).resolve(), "publish"))
     print("Passed forward-merge conflict publication checks")
 
 

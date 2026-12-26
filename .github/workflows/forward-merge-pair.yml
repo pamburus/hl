@@ -343,12 +343,11 @@ jobs:
             "+refs/heads/forward-merge:refs/heads/${BRANCH:?}"
           head="$(git rev-parse "refs/heads/${BRANCH}")"
           check() {
-            local args=("$head" --target "$target" --source "$source" --email "${BOT_EMAIL:?}")
             if [[ -n "${PATHS_CHECK:-}" ]]; then
               bash "build/ci/${PATHS_CHECK}" "$target" "$head" --sync || return
-              args+=(--exact)
             fi
-            python3 scripts/check-merge-result.py "${args[@]}"
+            python3 scripts/check-merge-result.py "$head" --target "$target" --source "$source" \
+              --email "${BOT_EMAIL:?}"
           }
           if check 2> "${RUNNER_TEMP}/forward-merge/conflicts"; then
             echo "verified=true" >> "$GITHUB_OUTPUT"
