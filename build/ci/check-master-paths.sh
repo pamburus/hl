@@ -2,6 +2,7 @@
 
 set -euo pipefail
 
+# Exits with 3 when it refuses a path, and with another status when it fails.
 base=${1:?base commit required}
 head=${2:?head commit required}
 mode=${3:-}
@@ -66,11 +67,15 @@ while IFS= read -r -d '' metadata; do
     case "$metadata" in
         ':100644 100644 '*' M' | ':100755 100755 '*' M' | \
             ':000000 100644 '*' A' | ':000000 100755 '*' A' | ':100644 000000 '*' D' | ':100755 000000 '*' D')
-            if jq -e --arg path "$path" "$allowed | any(. == \$path)" "$owners" >/dev/null; then
-                continue
-            fi
+            status=0
+            jq -e --arg path "$path" "$allowed | any(. == \$path)" "$owners" >/dev/null || status=$?
+            case "$status" in
+                0) continue ;;
+                1) ;;
+                *) exit 1 ;;
+            esac
             ;;
     esac
     printf 'Ineligible change: %q (%s)\n' "$path" "$metadata" >&2
-    exit 1
+    exit 3
 done < "$changes"
