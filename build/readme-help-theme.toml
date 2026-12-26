@@ -1,4 +1,4 @@
-# One Double from termframe v0.11.1. The renderer accepts RGBA backgrounds,
+# One Double from termframe v0.12.0. The renderer accepts RGBA backgrounds,
 # although the schema for that release only allows RGB.
 
 

@@ -1,6 +1,6 @@
-#:schema https://raw.githubusercontent.com/pamburus/termframe/v0.11.1/schema/json/window-style.schema.json
+#:schema https://raw.githubusercontent.com/pamburus/termframe/v0.12.0/schema/json/window-style.schema.json
 
-# Compact window style from termframe v0.11.1.
+# Compact window style from termframe v0.12.0.
 
 [window]
 margin = 8
