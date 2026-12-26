@@ -18,7 +18,7 @@ it on, from `master` through `stable` to `develop`.
 | Owner | Files |
 | --- | --- |
 | `master` | Repository automation that does not depend on the code of hl, and the configuration, forms and agent files that GitHub and hosted services read from the default branch |
-| `stable` | Workflows that build, test or release the code of hl, and the README |
+| `stable` | Workflows that build, test or release the code of hl |
 | `develop` | Workflows for code that exists only there |
 
 - The list MUST name every workflow, and each file under one owner.
@@ -35,9 +35,22 @@ it on, from `master` through `stable` to `develop`.
   `stable` goes to a maintainer. The next release brings all of them to
   `master`. Remove the exception then.
 
-Until `master` has the current versions of the files that it owns, change them
-where they are up to date, as before. The check that rejects a change on another
-branch follows once it does.
+Once `stable` has [`check-file-owners.py`](../../scripts/check-file-owners.py),
+the `PR / Policy` check runs it from there, with the list of `stable`. It
+rejects a PR to `stable` or `develop` that changes a file of another owner, and
+names the branch to change it on:
+
+- Only the commits of the PR itself count, not what they merge from `master`,
+  `stable`, `develop` or a release line.
+- A PR may change the versions of dependencies on any branch, because a forward
+  merge resolves them. An action MUST stay pinned to a commit.
+- The files under `until-next-release` alone have no owner to check.
+- Do not merge several branches at once in a PR that changes such a file. Git
+  does not show what such a merge changes, so the check rejects it.
+
+If a new file reaches `master` before its entry has reached `stable`, every
+sync fails. Remove the file from `master` in a PR and keep its entry. Once the
+sync has carried the entry into `stable`, add the file again.
 
 ## Changes on master
 
