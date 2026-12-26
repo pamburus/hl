@@ -7,6 +7,15 @@
 mod config;
 mod selection;
 
+#[cfg(unix)]
+mod unix;
+#[cfg(unix)]
+use unix as imp;
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+use windows as imp;
+
 #[cfg(test)]
 mod tests;
 
@@ -50,6 +59,8 @@ where
                 log::debug!("pager process exited: {}", result.status);
                 if result.is_success() {
                     Ok(())
+                } else if imp::is_killed(result.status) {
+                    Err(Error::PagerKilled)
                 } else {
                     let exit_code = result.exit_code().unwrap_or(141);
                     Err(Error::PagerFailed {

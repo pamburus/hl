@@ -53,6 +53,9 @@ pub enum Error {
     #[error("pager {} exited with code {exit_code}", quote_command(.command).hlq())]
     PagerFailed { command: Vec<String>, exit_code: i32 },
 
+    #[error("pager killed")]
+    PagerKilled,
+
     #[error("failed to wait for pager process: {source}")]
     WaitFailed {
         #[source]
