@@ -93,7 +93,7 @@ heapless = "0.9"
 heapopt = { path = "./crates/heapopt" }
 hex = "0.4"
 humantime = "~2.4"
-itertools = "0.15"
+itertools = "0.16"
 itoa = { version = "~1.0", default-features = false }
 json = { package = "serde_json", version = "~1.0", features = ["raw_value"] }
 known-folders = "~1.4"
