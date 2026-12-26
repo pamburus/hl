@@ -10,7 +10,7 @@ permissions:
 jobs:
   prepare:
     name: Prepare release
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     outputs:
       release: v${{ steps.prepare.outputs.version }}
       patch: ${{ steps.patch.outputs.patch }}
