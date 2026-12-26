@@ -568,6 +568,14 @@ jobs:
         timeout-minutes: 2
         run: scripts/test-wait-pr.py
 
+      # The policy uses the check and the list of stable, so a mistake in them must show here, before they land there.
+      - name: Check which jobs use the automation environment, and test that check
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' && steps.inputs.outputs.changed-environment-test != 'false' }}
+        timeout-minutes: 2
+        run: |
+          build/ci/check-automation-environment.py .github/workflows
+          build/ci/test-check-automation-environment.py
+
       - name: Check pull request retargeting
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.inputs.outputs.changed-retarget-test != 'false' }}
         timeout-minutes: 2

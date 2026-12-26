@@ -71,11 +71,7 @@ def check_review_triggers() -> None:
         other.get("if") == "${{ !cancelled() }}" and not other.get("needs"),
         "Test / Other must run independently of release-only jobs",
     )
-    require(
-        policy["jobs"]["policy"]["if"]
-        == "github.event.pull_request.user.type != 'Bot' || startsWith(github.head_ref, 'merge/')",
-        "PR / Policy must check the forward merges that the app opens",
-    )
+    require("if" not in policy["jobs"]["policy"], "PR / Policy must check the workflows in the PRs of bots too")
 
     publisher = yaml.load((workflows / "forward-merge.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
     check_forward_routes(publisher, workflows)
@@ -2370,10 +2366,16 @@ def check_policy_revision(repo: Repo) -> None:
             "the guard must check the event's actual target branch",
         )
         available = "steps.revision.outputs.available == 'true'"
-        human = f"{available} && github.event.pull_request.user.type != 'Bot'"
+        human = "github.event.pull_request.user.type != 'Bot'"
         require(
-            [step.get("if") for step in steps[steps.index(guard) + 1 :]] == [available, human, human],
-            "policy must run only when the event commits are available",
+            [step.get("if") for step in steps[steps.index(guard) + 1 :]]
+            == [
+                f"{available} && ({human} || startsWith(github.head_ref, 'merge/'))",
+                available,
+                available,
+                f"{available} && {human}",
+            ],
+            "policy must run only when the event commits are available, and also check the workflows of bots",
         )
         for outcome, event_head, event_base, live, expected in (
             ("success", head, base, None, "available"),
