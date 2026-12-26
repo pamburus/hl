@@ -29,7 +29,7 @@ jobs:
       contents: write
       issues: read
       actions: read
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     env:
       PREPARATION_SUBJECT: '^chore\(release\): bump version to ([0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?)$'
     outputs:
@@ -284,7 +284,7 @@ jobs:
     name: Finalize
     permissions:
       actions: read
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     environment:
       name: automation
       deployment: false
@@ -678,7 +678,7 @@ jobs:
 
   cleanup:
     name: Clean Up
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: write
     needs: [prepare-release, finalize-release]
