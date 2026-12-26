@@ -83,6 +83,7 @@ contrib/bin/regenerate-capnp.sh              review=high
 scripts/cargo-audit-fix.py                   review=high
 scripts/cargo-update-filter.py               review=high
 scripts/cargo-update-to-table.py             review=high
+scripts/check-file-owners.py                 review=high
 scripts/check-lockfile-update.py             review=high
 scripts/check-merge-result.py                review=high
 scripts/cliff-merged-pr.py                   review=high
