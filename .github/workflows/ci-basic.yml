@@ -430,8 +430,16 @@ jobs:
         timeout-minutes: 2
         run: uv run --with-requirements scripts/check-pr-issues.py --script scripts/test-check-pr-issues.py
 
+      # Only sets ruff up, which the next step runs, as the recipe does.
+      - name: Setup ruff
+        id: ruff
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.inputs.outputs.changed-python != 'false' }}
+        uses: ./.github/actions/setup-tool
+        with:
+          tool: ruff
+
       - name: Lint Python scripts
-        if: ${{ !cancelled() && steps.uv.outcome == 'success' && steps.inputs.outputs.changed-python != 'false' }}
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' && steps.ruff.outcome == 'success' && steps.inputs.outputs.changed-python != 'false' }}
         timeout-minutes: 5
         run: scripts/lint-python.py
 
