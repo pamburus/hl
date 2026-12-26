@@ -56,6 +56,7 @@ CHECK_TESTS = {
         "scripts/lib/jsonl.py",
         "scripts/lib/worktree.py",
     ),
+    "environment-test": ("build/ci/*automation-environment.*",),
     "inputs-test": (
         "scripts/*ci-inputs.py",
         "scripts/bench-compare.py",

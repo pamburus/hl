@@ -31,6 +31,27 @@ A run that succeeds without finishing its work MUST NOT rely on another run to f
 
 A check of a change, such as a test, a linter or a policy check, fails when it finds a problem in the change, since reporting that is its purpose. Any workflow MUST fail on what is not part of its normal work, such as a broken tool, a refused request or a result that fails verification.
 
+## The Automation Environment
+
+The `automation` environment holds the credentials that publish releases, push branches, open pull requests and set commit statuses. [`automation-environment.json`](../../build/ci/automation-environment.json) lists the jobs that may use it, by workflow file. A job uses it when it runs in it, or when it calls a workflow with a job that does.
+
+The `PR / Policy` check runs [`check-automation-environment.py`](../../build/ci/check-automation-environment.py) on every pull request, and fails with the name of each job that uses the environment without being on the list. It also refuses a job whose use it cannot rule out:
+
+- one that takes the name of its environment from an expression
+- one that calls a workflow of another repository or another revision
+
+The check and the list come from the `stable` branch, whatever the target of the pull request. The [workflow that runs them](../../.github/workflows/ci-pr-policy.yml) comes from the pull request itself, and the check does not look at what a listed job does. A maintainer MUST therefore review with care each change of that workflow and of a listed job.
+
+A job belongs on the list only when all of these hold:
+
+- It publishes something that the token of the workflow cannot publish, such as a commit status that a ruleset expects from the app, or a push that has to start other workflows.
+- It runs no code from outside the repository except pinned actions, and does not build, install or test anything. A job without credentials does that work and hands over the result.
+- It checks what another job hands over before publishing it.
+
+A job that only calls a workflow with such a job belongs on the list too, when it passes nothing from outside the repository.
+
+Add the entry in a pull request of its own to `stable`, before the one with the job, and explain there how the job meets these conditions. A maintainer MUST review each addition. Remove an entry only after the job is gone from `master` and every [release line](branches-and-versioning.md#branches), because the check would otherwise fail for every pull request to a branch that still has it.
+
 ## Tools in CI and Locally
 
 These rules apply to the tools that check or format the files of the repository, such as the linters, to git-cliff, which renders the release notes, and to every other tool that both a just recipe and a CI workflow install, such as cargo-edit, rustfilt and cargo-audit. The Rust toolchain and its components, such as Clippy and rustfmt, come from `rust-toolchain.toml`, or from the latest nightly toolchain for rustfmt, both locally and in CI, and the Nix tools come from `flake.lock`.
