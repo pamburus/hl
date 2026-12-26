@@ -239,7 +239,7 @@ High-performance log viewer and processor that transforms logs in JSON and logfm
     </picture>
 </p>
 
-See other [screenshots](https://github.com/pamburus/hl-extra/blob/2c4f333bb466b306019ab8644f5b4b9d40200a2d/screenshot/README.md#current-mode)
+See other [screenshots](https://github.com/pamburus/hl-extra/blob/bc11f580ed209990d3d89b91718105747a7579b7/screenshot/README.md#current-mode)
 
 ## Features and usage
 
