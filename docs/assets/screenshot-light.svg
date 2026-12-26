@@ -1,51 +1,72 @@
 <svg height="441.6" width="961.6" xmlns="http://www.w3.org/2000/svg">
 <g transform="translate(32,16)">
-<filter filterUnits="userSpaceOnUse" height="449.6" id="tf6ae2e1fd-shadow" width="969.6" x="-36" y="-24">
+<filter filterUnits="userSpaceOnUse" height="449.6" id="tf042c0467-shadow" width="969.6" x="-36" y="-24">
 <feGaussianBlur stdDeviation="12"/>
 </filter>
-<rect fill="#00000066" filter="url(#tf6ae2e1fd-shadow)" height="377.6" rx="16" ry="16" width="897.6" x="0" y="12"/>
+<rect fill="#00000066" filter="url(#tf042c0467-shadow)" height="377.6" rx="16" ry="16" width="897.6" x="0" y="12"/>
 <rect fill="#fafafa" height="377.6" rx="16" ry="16" width="897.6"/>
-<clipPath id="tf6ae2e1fd-header">
+<clipPath id="tf042c0467-header">
 <rect height="32" width="897.6"/>
 </clipPath>
-<rect clip-path="url(#tf6ae2e1fd-header)" fill="#ffffff" height="64" rx="16" ry="16" width="897.6"/>
-<line stroke="#0000001a" stroke-width="0.5" x1="0" x2="897.6" y1="32" y2="32"/><text dominant-baseline="central" fill="#4c4c4c" font-family="system-ui, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica Neue, Arial, sans-serif" font-size="13" font-weight="bold" text-anchor="middle" x="448.8" y="16">hl sample/cafe.log</text>
+<rect clip-path="url(#tf042c0467-header)" fill="#ffffff" height="64" rx="16" ry="16" width="897.6"/>
+<line stroke="#0000001a" stroke-width="0.5" x1="0" x2="897.6" y1="32" y2="32"/><text dominant-baseline="central" fill="#4c4c4c" font-family="system-ui, &apos;-apple-system&apos;, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica Neue, Arial, sans-serif" font-size="13" font-weight="bold" text-anchor="middle" x="448.8" y="16">hl sample/cafe.log</text>
 <g>
-<filter height="134%" id="tf6ae2e1fd-blur-22b69353" width="134%" x="-17%" y="-17%">
+<filter height="134%" id="tf042c0467-blur-22b69353" width="134%" x="-17%" y="-17%">
 <feGaussianBlur stdDeviation="0.6"/>
 </filter>
-<circle cx="16" cy="18.75" fill="#fa948c33" filter="url(#tf6ae2e1fd-blur-22b69353)" r="5.5"/>
-<circle cx="39" cy="18.75" fill="#fdd56033" filter="url(#tf6ae2e1fd-blur-22b69353)" r="5.5"/>
-<circle cx="62" cy="18.75" fill="#a6e08b33" filter="url(#tf6ae2e1fd-blur-22b69353)" r="5.5"/>
-<circle cx="16" cy="16" fill="#fa6c62" r="7"/>
-<clipPath id="tf6ae2e1fd-clip-06cab632">
+<circle cx="16" cy="18.75" fill="#fa948c33" filter="url(#tf042c0467-blur-22b69353)" r="5.5"/>
+<circle cx="39" cy="18.75" fill="#fdd56033" filter="url(#tf042c0467-blur-22b69353)" r="5.5"/>
+<circle cx="62" cy="18.75" fill="#a6e08b33" filter="url(#tf042c0467-blur-22b69353)" r="5.5"/>
+<circle cx="16" cy="16" fill="#fc6d63" r="7"/>
+<clipPath id="tf042c0467-clip-06cab632">
 <circle cx="16" cy="16" r="7"/>
 </clipPath>
-<filter height="122%" id="tf6ae2e1fd-blur-0d5db02f" width="124%" x="-12%" y="-11%">
-<feGaussianBlur stdDeviation="0.38"/>
-</filter>
-<filter height="304%" id="tf6ae2e1fd-blur-cb234f59" width="212%" x="-56%" y="-102%">
-<feGaussianBlur stdDeviation="2.57"/>
-</filter>
-<g clip-path="url(#tf6ae2e1fd-clip-06cab632)">
-<ellipse cx="16" cy="16" fill="none" filter="url(#tf6ae2e1fd-blur-0d5db02f)" rx="6.9" ry="7.4" stroke="#c30303e7" stroke-width="0.8"/>
-<ellipse cx="16" cy="20.1" fill="#f1d7d773" filter="url(#tf6ae2e1fd-blur-cb234f59)" rx="6.9" ry="3.8"/>
+<radialGradient id="tf042c0467-g-efd0848a">
+<stop offset="22%" stop-color="#f58e87"/>
+<stop offset="100%" stop-color="#f58e87" stop-opacity="0"/>
+</radialGradient>
+<radialGradient id="tf042c0467-g-f28dbedc">
+<stop offset="87%" stop-color="#c10000" stop-opacity="0"/>
+<stop offset="90%" stop-color="#c10000" stop-opacity="0.19"/>
+<stop offset="97%" stop-color="#c10000"/>
+</radialGradient>
+<g clip-path="url(#tf042c0467-clip-06cab632)">
+<ellipse cx="16" cy="20.1" fill="url(#tf042c0467-g-efd0848a)" rx="11" ry="7.5"/>
+<ellipse cx="16" cy="16" fill="url(#tf042c0467-g-f28dbedc)" rx="7" ry="7.9"/>
 </g>
-<circle cx="39" cy="16" fill="#febe17" r="7"/>
-<clipPath id="tf6ae2e1fd-clip-b1523847">
+<circle cx="39" cy="16" fill="#fcba27" r="7"/>
+<clipPath id="tf042c0467-clip-b1523847">
 <circle cx="39" cy="16" r="7"/>
 </clipPath>
-<g clip-path="url(#tf6ae2e1fd-clip-b1523847)">
-<ellipse cx="39" cy="16" fill="none" filter="url(#tf6ae2e1fd-blur-0d5db02f)" rx="6.9" ry="7.4" stroke="#a21203fd" stroke-width="0.8"/>
-<ellipse cx="39" cy="20.1" fill="#fcfade71" filter="url(#tf6ae2e1fd-blur-cb234f59)" rx="6.9" ry="3.8"/>
+<radialGradient id="tf042c0467-g-a67da72c">
+<stop offset="22%" stop-color="#ffd949"/>
+<stop offset="100%" stop-color="#ffd949" stop-opacity="0"/>
+</radialGradient>
+<radialGradient id="tf042c0467-g-24e5372c">
+<stop offset="87%" stop-color="#970000" stop-opacity="0"/>
+<stop offset="90%" stop-color="#970000" stop-opacity="0.19"/>
+<stop offset="97%" stop-color="#970000" stop-opacity="0.92"/>
+</radialGradient>
+<g clip-path="url(#tf042c0467-clip-b1523847)">
+<ellipse cx="39" cy="20.1" fill="url(#tf042c0467-g-a67da72c)" rx="11" ry="7.5"/>
+<ellipse cx="39" cy="16" fill="url(#tf042c0467-g-24e5372c)" rx="7" ry="7.9"/>
 </g>
-<circle cx="62" cy="16" fill="#70d141" r="7"/>
-<clipPath id="tf6ae2e1fd-clip-326e2783">
+<circle cx="62" cy="16" fill="#63ce2c" r="7"/>
+<clipPath id="tf042c0467-clip-326e2783">
 <circle cx="62" cy="16" r="7"/>
 </clipPath>
-<g clip-path="url(#tf6ae2e1fd-clip-326e2783)">
-<ellipse cx="62" cy="16" fill="none" filter="url(#tf6ae2e1fd-blur-0d5db02f)" rx="6.9" ry="7.4" stroke="#054f04e9" stroke-width="0.8"/>
-<ellipse cx="62" cy="20.1" fill="#faeafa7c" filter="url(#tf6ae2e1fd-blur-cb234f59)" rx="6.9" ry="3.8"/>
+<radialGradient id="tf042c0467-g-783026ea">
+<stop offset="22%" stop-color="#a5df87"/>
+<stop offset="100%" stop-color="#a5df87" stop-opacity="0"/>
+</radialGradient>
+<radialGradient id="tf042c0467-g-23c43e26">
+<stop offset="87%" stop-color="#005000" stop-opacity="0"/>
+<stop offset="90%" stop-color="#005000" stop-opacity="0.19"/>
+<stop offset="97%" stop-color="#005000" stop-opacity="0.95"/>
+</radialGradient>
+<g clip-path="url(#tf042c0467-clip-326e2783)">
+<ellipse cx="62" cy="20.1" fill="url(#tf042c0467-g-783026ea)" rx="11" ry="7.5"/>
+<ellipse cx="62" cy="16" fill="url(#tf042c0467-g-23c43e26)" rx="7" ry="7.9"/>
 </g>
 </g>
 <svg class="terminal" font-family="JetBrains Mono, Fira Code, Cascadia Code, Source Code Pro, Consolas, Menlo, Monaco, DejaVu Sans Mono, monospace" font-size="12" height="345.6" width="897.6" y="32">
