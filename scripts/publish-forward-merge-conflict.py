@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import TypedDict, cast
 
 from lib.cmd import SHOWN, UTF8, output, succeeds, try_output, warn
+from lib.merge.route import conflict_branches
 
 WITHDRAWAL = "Withdrawn because the branch changed during publication. The branch was preserved."
 REPORT_LOCATION = "See the forward-merge workflow run summaries for later attempts."
@@ -130,7 +131,7 @@ def target_pulls(repo: str, target: str) -> list[PullRequest]:
 
 def conflict_drafts(pulls: list[PullRequest], prefix: str) -> list[PullRequest]:
     """Select the conflict drafts of the branch pair."""
-    names = re.compile(rf"{re.escape(prefix)}(?:-[0-9]+-[0-9]+)?")
+    names = conflict_branches(prefix)
     return [pr for pr in pulls if names.fullmatch(pr["head"]["ref"])]
 
 
