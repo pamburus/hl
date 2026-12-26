@@ -16,8 +16,8 @@ current=$(gh api "repos/$repo/pulls/$number" --jq '
 [[ -n "$current" ]] || exit 0
 IFS=$'\t' read -r head_ref same_repo <<< "$current"
 
-# Reserved branches request the master path. Its required check decides eligibility.
-if [[ "$same_repo" == true && "$head_ref" == automation/master/* ]]; then
+# Reserved branches, and those of Renovate for master, request the master path. Its required check decides eligibility.
+if [[ "$same_repo" == true && ( "$head_ref" == automation/master/* || "$head_ref" == renovate/master-* ) ]]; then
     exit 0
 fi
 

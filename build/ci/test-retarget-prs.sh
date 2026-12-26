@@ -86,8 +86,11 @@ write_pull_request 7 fix/closed fork/hl master closed
 
 write_pull_request 8 automation/master/renovate owner/hl master open
 write_pull_request 9 automation/master/renovate fork/hl master open
+write_pull_request 10 renovate/master-actions owner/hl master open
+write_pull_request 11 renovate/master-actions fork/hl master open
+write_pull_request 12 renovate/stable-actions owner/hl master open
 
-for number in {1..9}; do
+for number in {1..12}; do
     bash "$script" owner/hl "$number"
 done > "$test_dir/actual"
 diff -u - "$test_dir/actual" <<'EOF'
@@ -103,6 +106,10 @@ edit 5
 comment 5
 edit 9
 comment 9
+edit 11
+comment 11
+edit 12
+comment 12
 EOF
 
 status=0
