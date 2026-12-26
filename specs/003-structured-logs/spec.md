@@ -466,7 +466,7 @@ For details on each feature, see their respective specifications.
 **Field Extraction:**
 
 - Field name matching is performed once per record during processing
-- Matching is sequential (stops at first match per field type)
+- Each field of the record is looked up once by its name; when several aliases match the same predefined field, one is chosen as described under Multiple Matches in [Field Extraction Behavior](#field-extraction-behavior)
 - Timestamp parsing happens only for extracted timestamp fields
 
 **Typical Performance:**
