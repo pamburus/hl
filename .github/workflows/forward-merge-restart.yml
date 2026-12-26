@@ -19,7 +19,7 @@ jobs:
     if: >-
       !github.event.deleted &&
       github.event.head_commit.committer.email != '234988995+missionis[bot]@users.noreply.github.com'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       actions: write
     steps:

@@ -50,7 +50,7 @@ env:
 jobs:
   merge:
     name: Prepare
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     outputs:
       result: ${{ steps.merge.outputs.result }}
       lines: ${{ steps.check.outputs.lines }}
@@ -157,7 +157,7 @@ jobs:
     needs: merge
     # A merge that failed still leaves manual work on the reserved branch to protect.
     if: ${{ !cancelled() }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     environment:
       name: automation
       deployment: false
