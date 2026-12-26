@@ -47,7 +47,9 @@ def installed(name: str) -> str:
     return path
 
 
-def _run(args: tuple[str, ...], *, quiet: bool, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+def _run(
+    args: tuple[str, ...], *, quiet: bool, env: dict[str, str] | None = None, timeout: float | None = None
+) -> subprocess.CompletedProcess[str]:
     """Run a command and capture its output, after what has been printed to stdout, in `env` if it is given."""
     sys.stdout.flush()
     return subprocess.run(
@@ -56,16 +58,22 @@ def _run(args: tuple[str, ...], *, quiet: bool, env: dict[str, str] | None = Non
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL if quiet else None,
         env=env,
+        timeout=timeout,
         **UTF8,
     )
 
 
-def try_output(*args: str, quiet: bool = False) -> str | None:
-    """Return the output of a command, or None if it fails.
+def try_output(*args: str, quiet: bool = False, timeout: float | None = None) -> str | None:
+    """Return the output of a command, or None if it fails or takes longer than `timeout` seconds.
 
     The command writes its errors to stderr, unless `quiet` is set.
     """
-    proc = _run(args, quiet=quiet)
+    try:
+        proc = _run(args, quiet=quiet, timeout=timeout)
+    except subprocess.TimeoutExpired as error:
+        if not quiet:
+            warn(str(error))
+        return None
     return proc.stdout if proc.returncode == 0 else None
 
 
