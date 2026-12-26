@@ -199,7 +199,8 @@ jobs:
         shell: bash
         env:
           CARGO_BUILD_WARNINGS: deny
-          HL_PENDING_SCHEMA_BASE: https://raw.githubusercontent.com/${{ github.repository }}/${{ inputs.release }}/schema/json/
+          # A release is built from its sources as they are, so the preparation has to leave nothing to update.
+          HL_DEFAULTS: check
         run: echo ${{ matrix.target }} | xargs -n 1 ${{ env.CARGO }} "$CARGO_COMMAND" --release --locked --verbose --target
 
       - name: Sign

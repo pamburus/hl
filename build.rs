@@ -5,15 +5,14 @@ use std::fs::{self, File};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
-use std::time::{Duration, Instant};
 
 // third-party imports
 use anyhow::{Context, Result, anyhow};
 use const_str::join;
+use fswap::Outcome;
 use semver::Version;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use ureq::{Proxy, ProxyProtocol, tls};
 
 const DEFAULTS_DIR: &str = "etc/defaults";
 const THEME_DIR: &str = join!(&[DEFAULTS_DIR, "themes"], "/");
@@ -23,9 +22,20 @@ const THEME_SCHEMA_PATH: &str = join!(&[JSON_SCHEMA_DIR, "theme.schema.v1.json"]
 const CAPNP_DIR: &str = SCHEMA_DIR;
 const SRC_DIR: &str = "src";
 const INDEX_GOLDEN_FILE: &str = "src/testing/assets/index/golden.txt";
-const BUILD_CAPNP_DIR: &str = ".build/capnp";
-const MAX_FETCH_ATTEMPTS: u32 = 3;
-const BASE_FETCH_TIMEOUT: Duration = Duration::from_secs(2);
+const BUILD_DIR: &str = ".build";
+const REPLACED_DIR: &str = join!(&[BUILD_DIR, "replaced"], "/");
+const BUILD_CAPNP_DIR: &str = join!(&[BUILD_DIR, "capnp"], "/");
+const SCHEMA_ORIGIN: &str = "https://raw.githubusercontent.com/";
+const REGENERATE_CAPNP_VAR: &str = "HL_REGENERATE_CAPNP";
+const DEFAULTS_MODE_VAR: &str = "HL_DEFAULTS";
+const RELEASED_SCHEMAS_FILE: &str = join!(&[SCHEMA_DIR, "released.toml"], "/");
+/// The directories with the TOML files whose `#:schema` lines the build keeps current: the defaults, and the test themes,
+/// whose lines the preparation of a release pins as well.
+const SCHEMA_USER_DIRS: [&str; 3] = [
+    DEFAULTS_DIR,
+    "src/testing/assets/themes",
+    "src/testing/assets/fixtures/themes",
+];
 
 fn main() -> ExitCode {
     if let Err(e) = run() {
@@ -37,15 +47,14 @@ fn main() -> ExitCode {
 
 fn run() -> Result<()> {
     build_capnp()?;
-    set_git_build_info()?;
     let theme_version = set_theme_version()?;
     set_index_version()?;
-
-    println!("cargo:rerun-if-env-changed=HL_REFRESH_DEFAULTS");
-    if env::var("HL_REFRESH_DEFAULTS").as_deref() == Ok("1") {
-        update_schema_directives()?;
-        update_theme_versions(&theme_version)?;
+    // A regeneration can run in a container as another user, which would then own the files that it replaces.
+    if env::var_os(REGENERATE_CAPNP_VAR).is_none() {
+        refresh_defaults(&theme_version)?;
     }
+    // After the update, so that the version shows that the checkout has changed.
+    set_git_build_info()?;
 
     Ok(())
 }
@@ -177,8 +186,8 @@ fn set_git_build_info() -> Result<()> {
 }
 
 fn build_capnp() -> Result<()> {
-    println!("cargo:rerun-if-env-changed=HL_REGENERATE_CAPNP");
-    let regenerate = env::var_os("HL_REGENERATE_CAPNP").is_some();
+    println!("cargo:rerun-if-env-changed={REGENERATE_CAPNP_VAR}");
+    let regenerate = env::var_os(REGENERATE_CAPNP_VAR).is_some();
     let generator = capnpc_version();
 
     for filename in ["index.capnp"] {
@@ -250,316 +259,251 @@ fn build_capnp() -> Result<()> {
     Ok(())
 }
 
-fn update_schema_directives() -> Result<()> {
-    println!("cargo:rerun-if-env-changed=HL_PENDING_SCHEMA_BASE");
-    println!("cargo:rerun-if-changed={DEFAULTS_DIR}");
-    println!("cargo:rerun-if-changed={JSON_SCHEMA_DIR}");
-    let pending_schema_base = env::var("HL_PENDING_SCHEMA_BASE").ok();
-
-    // Build middleware chain: cache wraps retry wraps fetch
-    let fetch_hash = with_cache(with_retry(fetch_and_hash_url, MAX_FETCH_ATTEMPTS));
-
-    // Process all TOML files in etc/defaults recursively
-    update_toml_schema_urls_in_dir(Path::new(DEFAULTS_DIR), pending_schema_base.as_deref(), &fetch_hash)?;
-    Ok(())
+/// Reports whether the build only checks the default TOML files instead of updating them.
+fn only_check_defaults() -> Result<bool> {
+    println!("cargo:rerun-if-env-changed={DEFAULTS_MODE_VAR}");
+    match env::var_os(DEFAULTS_MODE_VAR) {
+        None => Ok(false),
+        Some(value) if value.is_empty() => Ok(false),
+        Some(value) if value == "check" => Ok(true),
+        Some(value) => Err(anyhow!(
+            "Unexpected value {value:?} of {DEFAULTS_MODE_VAR}: set it to `check`, or unset it to update the files"
+        )),
+    }
 }
 
-fn update_toml_schema_urls_in_dir(
-    dir: &Path,
-    pending_schema_base: Option<&str>,
-    fetch_hash: &impl Fn(&str) -> Result<Hash>,
-) -> Result<()> {
-    for entry in fs::read_dir(dir).map_err(|e| anyhow!("Failed to read directory {}: {}", dir.display(), e))? {
-        let entry = entry.map_err(|e| anyhow!("Failed to read directory entry: {}", e))?;
-        let path = entry.path();
+/// Keeps the `#:schema` lines and the theme versions of the TOML files current, without using the network.
+///
+/// Files that are already right are not written, so a build of a release leaves the sources alone. A build of any commit
+/// that passed the check also works when they are read-only.
+fn refresh_defaults(theme_version: &str) -> Result<()> {
+    let only_check = only_check_defaults()?;
+    let schemas = ReleasedSchemas::load()?;
 
-        if path.is_dir() {
-            update_toml_schema_urls_in_dir(&path, pending_schema_base, fetch_hash)?;
-        } else if path.extension().and_then(|s| s.to_str()) == Some("toml") {
-            update_toml_schema_url(&path, pending_schema_base, fetch_hash)?;
+    let mut files = Vec::new();
+    for dir in SCHEMA_USER_DIRS {
+        println!("cargo:rerun-if-changed={dir}");
+        collect_toml_files(Path::new(dir), &mut files)?;
+    }
+    files.sort();
+
+    let mut outdated = Vec::new();
+    for path in files {
+        let content = fswap::read(&path, Path::new(REPLACED_DIR))
+            .map_err(anyhow::Error::from)
+            .and_then(|content| Ok(String::from_utf8(content)?))
+            .with_context(|| format!("Failed to read TOML file {}", path.display()))?;
+        let (updated, changes) = update_lines(&path, &content, &schemas, theme_version, only_check)?;
+        if changes.is_empty() {
+            continue;
         }
-    }
-    Ok(())
-}
-
-fn update_toml_schema_url(
-    toml_path: &Path,
-    pending_schema_base: Option<&str>,
-    fetch_hash: &impl Fn(&str) -> Result<Hash>,
-) -> Result<()> {
-    const SCHEMA_PREFIX: &str = "#:schema ";
-
-    let content = fs::read_to_string(toml_path)
-        .map_err(|e| anyhow!("Failed to read TOML file {}: {}", toml_path.display(), e))?;
-
-    // Find the #:schema directive
-    let schema_line = content.lines().find(|line| line.trim().starts_with(SCHEMA_PREFIX));
-
-    let Some(schema_line) = schema_line else {
-        return Ok(());
-    };
-
-    let schema_url = schema_line
-        .trim()
-        .strip_prefix(SCHEMA_PREFIX)
-        .ok_or_else(|| anyhow!("Invalid schema directive in {}", toml_path.display()))?
-        .trim();
-
-    // If it's already a relative path, nothing to do
-    if !schema_url.starts_with("http://") && !schema_url.starts_with("https://") {
-        return Ok(());
-    }
-
-    // Extract the schema file name from the URL
-    let schema_filename = schema_url
-        .rsplit('/')
-        .next()
-        .ok_or_else(|| anyhow!("Invalid schema URL: {}", schema_url))?;
-
-    // Find the local schema file
-    let local_schema_path = find_local_schema_file(schema_filename)?;
-
-    // Release preparation points these URLs at the tag that will publish this checkout's schemas.
-    // Keep the directives for the packaged defaults without fetching the unpublished tag.
-    if pending_schema_base.and_then(|base| schema_url.strip_prefix(base)) == Some(schema_filename) {
-        return Ok(());
-    }
-
-    // Fetch remote hash with caching and retry
-    let remote_hash = match fetch_hash(schema_url) {
-        Ok(hash) => hash,
-        Err(e) => {
-            // Remote fetch failed after retries - log warning and skip update
-            println!(
-                "cargo:warning=failed to fetch schema for {}: {}, skipped update",
-                toml_path.display(),
-                e
-            );
-            return Ok(());
+        if only_check {
+            outdated.extend(changes);
+            continue;
         }
-    };
-
-    // Compare sha256 hashes
-    let local_hash = text_file_hash(&local_schema_path)?;
-
-    // If hashes match, no need to update
-    if remote_hash == local_hash {
-        return Ok(());
-    }
-
-    // Hashes differ - replace with relative path
-    let relative_path = calculate_relative_path(toml_path, &local_schema_path)?;
-    let new_schema_line = format!("#:schema {}", relative_path);
-
-    // Only update if different
-    if schema_line.trim() == new_schema_line.trim() {
-        return Ok(());
-    }
-
-    // Replace the schema directive
-    rewrite_file_lines(toml_path, |line| {
-        if line.trim().starts_with(SCHEMA_PREFIX) {
-            new_schema_line.clone()
-        } else {
-            line.to_string()
-        }
-    })
-}
-
-fn find_local_schema_file(filename: &str) -> Result<PathBuf> {
-    let schema_dir = Path::new(JSON_SCHEMA_DIR);
-    let schema_path = schema_dir.join(filename);
-
-    if schema_path.exists() {
-        Ok(schema_path)
-    } else {
-        Err(anyhow!("Local schema file not found: {}", schema_path.display()))
-    }
-}
-
-/// Middleware that adds retry logic with exponential backoff delay and timeout.
-fn with_retry<F>(fetch: F, max_attempts: u32) -> impl Fn(&str) -> Result<Hash>
-where
-    F: Fn(&str, u32) -> Result<Hash>,
-{
-    move |url: &str| {
-        let mut last_error = None;
-        for attempt in 1..=max_attempts {
-            match fetch(url, attempt) {
-                Ok(hash) => return Ok(hash),
-                Err(e) => {
-                    if attempt < max_attempts {
-                        let delay_ms = 125 * (1 << (attempt - 1));
-                        println!(
-                            "cargo:warning=retrying {}, attempt {}/{}, delay {}ms",
-                            url, attempt, max_attempts, delay_ms
-                        );
-                        std::thread::sleep(Duration::from_millis(delay_ms));
-                    }
-                    last_error = Some(e);
+        if let Err(error) = replace_file(&path, &content, &updated) {
+            // Without a way to replace a file safely, it is up to the contributor. The check finds what is left to do.
+            let unsupported = |error: &std::io::Error| error.kind() == std::io::ErrorKind::Unsupported;
+            if error.downcast_ref().is_some_and(unsupported) {
+                for change in &changes {
+                    println!("cargo:warning=files cannot be updated safely on this file system, {change}");
                 }
+                continue;
             }
+            // A commit that passed the check also builds where the sources cannot be written.
+            let current = fswap::read(&path, Path::new(REPLACED_DIR));
+            let untouched = current.is_ok_and(|current| current == content.as_bytes());
+            if untouched
+                && update_lines(&path, &content, &schemas, theme_version, true)?
+                    .1
+                    .is_empty()
+            {
+                println!(
+                    "cargo:warning=could not update {}, which is still right: {error}",
+                    path.display()
+                );
+                continue;
+            }
+            return Err(error.context(format!(
+                "Failed to update a file for the schemas in {JSON_SCHEMA_DIR}. It is outdated:\n  {}",
+                changes.join("\n  ")
+            )));
         }
-        Err(last_error.unwrap_or_else(|| anyhow!("no attempts configured for fetching {url}")))
+        println!(
+            "cargo:warning=updated {} for the schemas in {JSON_SCHEMA_DIR}, the replaced file is in {REPLACED_DIR}",
+            path.display()
+        );
     }
+
+    if !outdated.is_empty() {
+        return Err(anyhow!(
+            "Some TOML files are outdated for the schemas in {JSON_SCHEMA_DIR}:\n  {}\n\
+             Run `just check` without {DEFAULTS_MODE_VAR} set, which updates them, and commit the result.",
+            outdated.join("\n  "),
+        ));
+    }
+
+    Ok(())
 }
 
-/// Middleware that caches results (both successful and failed) by URL.
-fn with_cache<F>(fetch: F) -> impl Fn(&str) -> Result<Hash>
-where
-    F: Fn(&str) -> Result<Hash>,
-{
-    let cache = std::sync::Mutex::new(HashMap::<String, Result<Hash, String>>::new());
-    move |url: &str| {
-        let mut cache = cache
-            .lock()
-            .map_err(|_| anyhow!("schema download cache lock is poisoned"))?;
-        if let Some(cached) = cache.get(url) {
-            return cached.clone().map_err(|e| anyhow!("{}", e));
+/// Returns the content that a TOML file has to have, and a description of each line that differs from it.
+fn update_lines(
+    path: &Path,
+    content: &str,
+    schemas: &ReleasedSchemas,
+    theme_version: &str,
+    only_check: bool,
+) -> Result<(String, Vec<String>)> {
+    let theme_version = (path.parent() == Some(Path::new(THEME_DIR))).then_some(theme_version);
+    let mut updated = String::with_capacity(content.len());
+    let mut changes = Vec::new();
+    for (index, line) in content.split_inclusive('\n').enumerate() {
+        let text = line.trim_end_matches(['\r', '\n']);
+        match current_line(path, text, schemas, theme_version, only_check)? {
+            Some(current) if current != text => {
+                changes.push(format!("{}:{}: expected `{current}`", path.display(), index + 1));
+                updated.push_str(&current);
+                updated.push_str(&line[text.len()..]);
+            }
+            _ => updated.push_str(line),
         }
-        let result = fetch(url);
-        cache.insert(url.to_string(), result.as_ref().copied().map_err(|e| e.to_string()));
-        result
     }
+    Ok((updated, changes))
 }
 
-fn fetch_and_hash_url(url: &str, attempt: u32) -> Result<Hash> {
-    let timeout = BASE_FETCH_TIMEOUT * (1 << (attempt - 1));
-
-    eprintln!("hl: fetching {} (timeout: {}s)", url, timeout.as_secs());
-
-    let start = Instant::now();
-    let agent = {
-        let mut config = ureq::Agent::config_builder()
-            .timeout_global(Some(timeout))
-            .tls_config(tls_config());
-        let proxy = url.starts_with("https://").then(https_proxy).flatten();
-        if let Some(proxy) = proxy {
-            config = config.proxy(Some(proxy));
+/// Returns what a line has to be if it is a `#:schema` line for a schema of hl or a theme version, and `None` for others.
+fn current_line(
+    path: &Path,
+    line: &str,
+    schemas: &ReleasedSchemas,
+    theme_version: Option<&str>,
+    only_check: bool,
+) -> Result<Option<String>> {
+    if let Some(reference) = line.trim().strip_prefix("#:schema ") {
+        let Some(name) = hl_schema_name(reference.trim()) else {
+            return Ok(None);
+        };
+        let current = schemas.reference(name, path)?;
+        // A file that a release did not contain, such as one merged while the release was running, still has the reference
+        // that was right before it. The check accepts that, and the next build updates it.
+        let reference = reference.trim();
+        if only_check && (reference == relative_reference(name, path) || names_other_release(reference, &current)) {
+            return Ok(None);
         }
-        config.build().new_agent()
+        return Ok(Some(format!("#:schema {current}")));
+    }
+    Ok(theme_version
+        .filter(|_| line.starts_with("version = \""))
+        .map(|version| format!("version = \"{version}\"")))
+}
+
+/// Returns the path of a schema of the checkout from the directory of a file, which names the right schema at any time.
+fn relative_reference(name: &str, from: &Path) -> String {
+    let depth = from.parent().map_or(0, |dir| dir.components().count());
+    format!("{}{JSON_SCHEMA_DIR}/{name}", "../".repeat(depth))
+}
+
+/// Reports whether two URLs differ only in the release whose tag they name.
+fn names_other_release(reference: &str, current: &str) -> bool {
+    let split = |url: &str| {
+        let mut parts: Vec<_> = url
+            .strip_prefix(SCHEMA_ORIGIN)?
+            .split('/')
+            .map(str::to_string)
+            .collect();
+        let tag = (parts.len() > 2).then(|| parts.remove(2))?;
+        Version::parse(tag.strip_prefix('v')?).ok()?;
+        Some(parts)
     };
+    split(reference).is_some_and(|parts| Some(parts) == split(current))
+}
 
-    let result = agent.get(url).call();
-    let elapsed = start.elapsed();
+/// Returns the file name of the schema that a `#:schema` line refers to, if it is one of `schema/json`.
+///
+/// The URL may name any repository, because a fork releases its schemas from its own.
+fn hl_schema_name(reference: &str) -> Option<&str> {
+    let (dir, name) = reference.rsplit_once('/')?;
+    let dir = match dir.strip_prefix(SCHEMA_ORIGIN) {
+        // The owner, the repository and the tag come before the directory.
+        Some(rest) => rest.splitn(4, '/').nth(3)?,
+        None => dir.trim_start_matches("../"),
+    };
+    (dir == JSON_SCHEMA_DIR).then_some(name)
+}
 
-    match result {
-        Ok(mut response) => {
-            eprintln!("hl: fetched {} in {:.2}s", url, elapsed.as_secs_f64());
-            text_reader_hash(BufReader::new(response.body_mut().as_reader()))
+/// The record of the schemas of the latest release, which only the preparation of a release changes.
+#[derive(Deserialize)]
+struct ReleasedSchemas {
+    /// The URL of the directory with the schemas at the tag of the release, with a slash at the end.
+    url: String,
+    /// The hashes of the schemas by file name, as [`text_file_hash`] makes them.
+    sha256: HashMap<String, String>,
+}
+
+impl ReleasedSchemas {
+    fn load() -> Result<Self> {
+        println!("cargo:rerun-if-changed={RELEASED_SCHEMAS_FILE}");
+        println!("cargo:rerun-if-changed={JSON_SCHEMA_DIR}");
+        let content = fs::read_to_string(RELEASED_SCHEMAS_FILE)
+            .with_context(|| format!("Failed to read {RELEASED_SCHEMAS_FILE}"))?;
+        toml::from_str(&content).with_context(|| format!("Failed to parse {RELEASED_SCHEMAS_FILE}"))
+    }
+
+    /// Returns how the file at `from` has to refer to a schema: by its URL while it is as released, else by its path.
+    fn reference(&self, name: &str, from: &Path) -> Result<String> {
+        let hash = text_file_hash(&Path::new(JSON_SCHEMA_DIR).join(name))
+            .with_context(|| format!("Failed to read the schema that {} refers to", from.display()))?;
+        if self.sha256.get(name) == Some(&hex::encode(hash)) {
+            return Ok(format!("{}{name}", self.url));
         }
-        Err(e) => {
-            eprintln!("hl: failed to fetch {} in {:.2}s: {}", url, elapsed.as_secs_f64(), e);
-            Err(anyhow!("{}", e))
-        }
+        Ok(relative_reference(name, from))
     }
 }
 
-fn https_proxy() -> Option<Proxy> {
-    ["HTTPS_PROXY", "https_proxy"].into_iter().find_map(|name| {
-        let proxy = Proxy::new(&env::var(name).ok()?).ok()?;
-        // A manually configured SOCKS proxy panics without ureq's SOCKS feature.
-        if !matches!(proxy.protocol(), ProxyProtocol::Http | ProxyProtocol::Https) {
-            return None;
+fn collect_toml_files(dir: &Path, files: &mut Vec<PathBuf>) -> Result<()> {
+    for entry in fs::read_dir(dir).with_context(|| format!("Failed to read directory {}", dir.display()))? {
+        let entry = entry?;
+        // Hidden files are not ours, such as the dangling symlink with which Emacs marks a file that has unsaved changes, and
+        // the files that macOS keeps next to others for their attributes on some file systems.
+        if entry.file_name().to_string_lossy().starts_with('.') {
+            continue;
         }
-        let mut builder = Proxy::builder(proxy.protocol()).host(proxy.host()).port(proxy.port());
-        if let Some(username) = proxy.username() {
-            builder = builder.username(username);
+        let path = entry.path();
+        if path.is_dir() {
+            collect_toml_files(&path, files)?;
+        } else if path.extension().is_some_and(|ext| ext == "toml") {
+            files.push(path);
         }
-        if let Some(password) = proxy.password() {
-            builder = builder.password(password);
-        }
-        // Attach bypass rules to the proxy so ureq also checks redirected requests.
-        if let Ok(bypass) = env::var("NO_PROXY").or_else(|_| env::var("no_proxy")) {
-            for entry in bypass.split(',').map(str::trim) {
-                builder = builder.no_proxy(entry);
-            }
-        }
-        builder.build().ok()
-    })
+    }
+    Ok(())
 }
 
-// On Windows ARM64, use native-tls to avoid ring/clang requirement
-#[cfg(all(target_os = "windows", target_arch = "aarch64"))]
-fn tls_config() -> tls::TlsConfig {
-    tls::TlsConfig::builder()
-        .provider(tls::TlsProvider::NativeTls)
-        .root_certs(tls::RootCerts::PlatformVerifier)
-        .build()
+/// Replaces a file unless it was saved meanwhile, such as in an editor, and leaves it alone if another build running at the
+/// same time has already written the same update.
+///
+/// The replaced file is kept, because an editor that has it open may still write to it.
+fn replace_file(path: &Path, old: &str, new: &str) -> Result<()> {
+    fs::create_dir_all(REPLACED_DIR)?;
+    match fswap::replace(path, old.as_bytes(), new.as_bytes(), Path::new(REPLACED_DIR))? {
+        Outcome::Replaced | Outcome::AlreadyNew => Ok(()),
+        Outcome::Changed => Err(anyhow!(
+            "The file changed while the build was updating it. Build again."
+        )),
+    }
 }
 
-#[cfg(not(all(target_os = "windows", target_arch = "aarch64")))]
-fn tls_config() -> tls::TlsConfig {
-    tls::TlsConfig::builder().build()
-}
-
+/// Hashes the lines of a text file, so that the hash is the same with any line endings.
+///
+/// The preparation of a release computes the same hash in `scripts/record-released-schemas.py`.
 fn text_file_hash(path: &Path) -> Result<Hash> {
     let file = File::open(path).map_err(|e| anyhow!("Failed to open {}: {}", path.display(), e))?;
-    text_reader_hash(file)
-}
-
-fn text_reader_hash<R: std::io::Read>(reader: R) -> Result<Hash> {
     let mut hasher = Sha256::new();
-    for line in BufReader::new(reader).lines() {
+    for line in BufReader::new(file).lines() {
         let line = line.map_err(|e| anyhow!("Failed to read line for hashing: {}", e))?;
         hasher.update(line);
         hasher.update(b"\n");
     }
     Ok(hasher.finalize().into())
-}
-
-fn rewrite_file_lines<F>(path: &Path, transform: F) -> Result<()>
-where
-    F: Fn(&str) -> String,
-{
-    let content = fs::read_to_string(path).map_err(|e| anyhow!("Failed to read file {}: {}", path.display(), e))?;
-
-    let new_content: String = content.lines().map(transform).collect::<Vec<_>>().join("\n");
-
-    let new_content = if content.ends_with('\n') {
-        format!("{}\n", new_content)
-    } else {
-        new_content
-    };
-
-    fs::write(path, new_content).map_err(|e| anyhow!("Failed to write file {}: {}", path.display(), e))?;
-
-    Ok(())
-}
-
-fn calculate_relative_path(from: &Path, to: &Path) -> Result<String> {
-    let from_dir = from
-        .parent()
-        .ok_or_else(|| anyhow!("Failed to get parent directory of {}", from.display()))?;
-
-    let from_components: Vec<_> = from_dir.components().collect();
-    let to_components: Vec<_> = to.components().collect();
-
-    // Find common prefix length
-    let common_len = from_components
-        .iter()
-        .zip(to_components.iter())
-        .take_while(|(a, b)| a == b)
-        .count();
-
-    // Build relative path
-    let up_levels = from_components.len() - common_len;
-    let mut rel_path = String::new();
-
-    for _ in 0..up_levels {
-        rel_path.push_str("../");
-    }
-
-    for component in &to_components[common_len..] {
-        if let std::path::Component::Normal(comp) = component {
-            if !rel_path.is_empty() && !rel_path.ends_with('/') {
-                rel_path.push('/');
-            }
-            rel_path.push_str(comp.to_str().ok_or_else(|| anyhow!("Invalid path component"))?);
-        }
-    }
-
-    Ok(rel_path)
 }
 
 fn set_theme_version() -> Result<String> {
@@ -590,48 +534,6 @@ fn set_index_version() -> Result<()> {
     let hash = text_file_hash(Path::new(INDEX_GOLDEN_FILE))
         .context("Restore the golden file of the sort index from git, then run `just generate` to update it.")?;
     println!("cargo:rustc-env=HL_BUILD_INDEX_VERSION={}", hex::encode(&hash[..8]));
-
-    Ok(())
-}
-
-fn update_theme_versions(schema_version: &str) -> Result<()> {
-    const VERSION_PREFIX: &str = "version = \"";
-
-    let themes_dir = Path::new(THEME_DIR);
-    let expected_version_line = format!("version = \"{}\"", schema_version);
-
-    for entry in fs::read_dir(themes_dir)
-        .map_err(|e| anyhow!("Failed to read themes directory {}: {}", themes_dir.display(), e))?
-    {
-        let entry = entry.map_err(|e| anyhow!("Failed to read directory entry: {}", e))?;
-        let path = entry.path();
-
-        if path.extension().and_then(|s| s.to_str()) != Some("toml") {
-            continue;
-        }
-
-        let content =
-            fs::read_to_string(&path).map_err(|e| anyhow!("Failed to read theme file {}: {}", path.display(), e))?;
-
-        // Check if version needs updating
-        let version_needs_update = content
-            .lines()
-            .any(|line| line.starts_with(VERSION_PREFIX) && line != expected_version_line);
-
-        // Only update files if version differs
-        if !version_needs_update {
-            continue;
-        }
-
-        // Update version line
-        rewrite_file_lines(&path, |line| {
-            if line.starts_with(VERSION_PREFIX) {
-                expected_version_line.clone()
-            } else {
-                line.to_string()
-            }
-        })?;
-    }
 
     Ok(())
 }

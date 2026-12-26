@@ -19,8 +19,8 @@ PREVIEW_COLUMNS = 112
 
 def cli_help(color: str, columns: int) -> bytes:
     """Capture help with a fixed wrap width and without a terminal or user settings."""
-    # Clap can display values of environment-backed arguments in the help.
-    env = {key: value for key, value in git_env().items() if not key.startswith("HL_")}
+    # Clap can display values of environment-backed arguments in the help. HL_DEFAULTS is for the build script.
+    env = {key: value for key, value in git_env().items() if not key.startswith("HL_") or key == "HL_DEFAULTS"}
     env["COLUMNS"] = str(columns)
     result = subprocess.run(
         [
