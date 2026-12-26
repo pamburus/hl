@@ -1,57 +1,84 @@
 <svg height="441.6" width="961.6" xmlns="http://www.w3.org/2000/svg">
 <g transform="translate(32,16)">
-<filter filterUnits="userSpaceOnUse" height="449.6" id="tff763e03a-shadow" width="969.6" x="-36" y="-24">
+<filter filterUnits="userSpaceOnUse" height="449.6" id="tfc121bcfb-shadow" width="969.6" x="-36" y="-24">
 <feGaussianBlur stdDeviation="12"/>
 </filter>
-<rect fill="#000000b3" filter="url(#tff763e03a-shadow)" height="377.6" rx="16" ry="16" width="897.6" x="0" y="12"/>
+<rect fill="#000000b3" filter="url(#tfc121bcfb-shadow)" height="377.6" rx="16" ry="16" width="897.6" x="0" y="12"/>
 <rect fill="#282c34" height="377.6" rx="16" ry="16" width="897.6"/>
-<clipPath id="tff763e03a-header">
+<clipPath id="tfc121bcfb-header">
 <rect height="32" width="897.6"/>
 </clipPath>
-<rect clip-path="url(#tff763e03a-header)" fill="#2a2a2d" height="64" rx="16" ry="16" width="897.6"/>
-<line stroke="#00000066" stroke-width="0.5" x1="0" x2="897.6" y1="32" y2="32"/><text dominant-baseline="central" fill="#9f9fa1" font-family="system-ui, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica Neue, Arial, sans-serif" font-size="13" font-weight="bold" text-anchor="middle" x="448.8" y="16">hl sample/cafe.log</text>
+<rect clip-path="url(#tfc121bcfb-header)" fill="#2a2a2d" height="64" rx="16" ry="16" width="897.6"/>
+<line stroke="#00000066" stroke-width="0.5" x1="0" x2="897.6" y1="32" y2="32"/><text dominant-baseline="central" fill="#9f9fa1" font-family="system-ui, &apos;-apple-system&apos;, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica Neue, Arial, sans-serif" font-size="13" font-weight="bold" text-anchor="middle" x="448.8" y="16">hl sample/cafe.log</text>
 <g>
-<circle cx="16" cy="16" fill="#f6594e" r="7"/>
-<clipPath id="tff763e03a-clip-06cab632">
+<circle cx="16" cy="16" fill="#f54e46" r="7"/>
+<clipPath id="tfc121bcfb-clip-06cab632">
 <circle cx="16" cy="16" r="7"/>
 </clipPath>
-<filter id="tff763e03a-blur-50861fe4">
-<feGaussianBlur stdDeviation="0.23"/>
-</filter>
-<filter id="tff763e03a-blur-8d5c01f3">
-<feGaussianBlur stdDeviation="0.33"/>
-</filter>
-<filter height="362%" id="tff763e03a-blur-77903a28" width="184%" x="-42%" y="-131%">
-<feGaussianBlur stdDeviation="2"/>
-</filter>
-<filter height="226%" id="tff763e03a-blur-eaa0e88c" width="130%" x="-15%" y="-63%">
-<feGaussianBlur stdDeviation="1.16"/>
-</filter>
-<g clip-path="url(#tff763e03a-clip-06cab632)">
-<ellipse cx="16" cy="18.2" fill="none" filter="url(#tff763e03a-blur-50861fe4)" rx="9" ry="9.1" stroke="#fffffc" stroke-width="1"/>
-<ellipse cx="16" cy="14.25" fill="none" filter="url(#tff763e03a-blur-8d5c01f3)" rx="8.6" ry="8.6" stroke="#fffffc" stroke-width="1"/>
-<ellipse cx="16" cy="21.2" fill="#fc9e9466" filter="url(#tff763e03a-blur-77903a28)" rx="7.3" ry="2.3"/>
-<ellipse cx="16" cy="9.1" fill="#f4d5c413" filter="url(#tff763e03a-blur-eaa0e88c)" rx="12" ry="2.8"/>
+<radialGradient id="tfc121bcfb-g-e18cb382">
+<stop offset="40%" stop-color="#ef6961"/>
+<stop offset="100%" stop-color="#ef6961" stop-opacity="0"/>
+</radialGradient>
+<radialGradient id="tfc121bcfb-g-a92465a6">
+<stop offset="0%" stop-color="#fb6a5c"/>
+<stop offset="100%" stop-color="#fb6a5c" stop-opacity="0"/>
+</radialGradient>
+<radialGradient id="tfc121bcfb-g-2f71c568">
+<stop offset="87%" stop-color="#fffdf9" stop-opacity="0"/>
+<stop offset="90%" stop-color="#fffdf9" stop-opacity="0.4"/>
+<stop offset="96%" stop-color="#fffdf9" stop-opacity="0.7"/>
+</radialGradient>
+<g clip-path="url(#tfc121bcfb-clip-06cab632)">
+<ellipse cx="16" cy="20" fill="url(#tfc121bcfb-g-e18cb382)" rx="5.35" ry="5.45"/>
+<ellipse cx="16" cy="8" fill="url(#tfc121bcfb-g-a92465a6)" rx="15" ry="5.9"/>
+<ellipse cx="16" cy="17.4" fill="url(#tfc121bcfb-g-2f71c568)" rx="8.2" ry="8.6"/>
+<ellipse cx="16" cy="14.6" fill="url(#tfc121bcfb-g-2f71c568)" rx="8.2" ry="8.6"/>
 </g>
-<circle cx="39" cy="16" fill="#fcbe02" r="7"/>
-<clipPath id="tff763e03a-clip-b1523847">
+<circle cx="39" cy="16" fill="#fcb300" r="7"/>
+<clipPath id="tfc121bcfb-clip-b1523847">
 <circle cx="39" cy="16" r="7"/>
 </clipPath>
-<g clip-path="url(#tff763e03a-clip-b1523847)">
-<ellipse cx="39" cy="18.2" fill="none" filter="url(#tff763e03a-blur-50861fe4)" rx="9" ry="9.1" stroke="#fefeb8fe" stroke-width="1"/>
-<ellipse cx="39" cy="14.25" fill="none" filter="url(#tff763e03a-blur-8d5c01f3)" rx="8.6" ry="8.6" stroke="#fdfdbcfe" stroke-width="1"/>
-<ellipse cx="39" cy="21.2" fill="#fdfc307f" filter="url(#tff763e03a-blur-77903a28)" rx="7.3" ry="2.3"/>
-<ellipse cx="39" cy="9.1" fill="#f7f74725" filter="url(#tff763e03a-blur-eaa0e88c)" rx="12" ry="2.8"/>
+<radialGradient id="tfc121bcfb-g-658bf6b4">
+<stop offset="40%" stop-color="#fece2e"/>
+<stop offset="100%" stop-color="#fece2e" stop-opacity="0"/>
+</radialGradient>
+<radialGradient id="tfc121bcfb-g-d4ef172c">
+<stop offset="0%" stop-color="#fdb800"/>
+<stop offset="100%" stop-color="#fdb800" stop-opacity="0"/>
+</radialGradient>
+<radialGradient id="tfc121bcfb-g-849a8139">
+<stop offset="87%" stop-color="#f9ff91" stop-opacity="0"/>
+<stop offset="89%" stop-color="#f9ff91" stop-opacity="0.46"/>
+<stop offset="94%" stop-color="#f9ff91" stop-opacity="0.77"/>
+</radialGradient>
+<g clip-path="url(#tfc121bcfb-clip-b1523847)">
+<ellipse cx="39" cy="20" fill="url(#tfc121bcfb-g-658bf6b4)" rx="5.35" ry="5.45"/>
+<ellipse cx="39" cy="8" fill="url(#tfc121bcfb-g-d4ef172c)" rx="15" ry="5.9"/>
+<ellipse cx="39" cy="17.4" fill="url(#tfc121bcfb-g-849a8139)" rx="8.2" ry="8.6"/>
+<ellipse cx="39" cy="14.6" fill="url(#tfc121bcfb-g-849a8139)" rx="8.2" ry="8.6"/>
 </g>
-<circle cx="62" cy="16" fill="#1fbd09" r="7"/>
-<clipPath id="tff763e03a-clip-326e2783">
+<circle cx="62" cy="16" fill="#00bb00" r="7"/>
+<clipPath id="tfc121bcfb-clip-326e2783">
 <circle cx="62" cy="16" r="7"/>
 </clipPath>
-<g clip-path="url(#tff763e03a-clip-326e2783)">
-<ellipse cx="62" cy="18.2" fill="none" filter="url(#tff763e03a-blur-50861fe4)" rx="9" ry="9.1" stroke="#ddfec6fe" stroke-width="1"/>
-<ellipse cx="62" cy="14.25" fill="none" filter="url(#tff763e03a-blur-8d5c01f3)" rx="8.6" ry="8.6" stroke="#dcfec0fc" stroke-width="1"/>
-<ellipse cx="62" cy="21.2" fill="#5cfc4972" filter="url(#tff763e03a-blur-77903a28)" rx="7.3" ry="2.3"/>
-<ellipse cx="62" cy="9.1" fill="#5df75027" filter="url(#tff763e03a-blur-eaa0e88c)" rx="12" ry="2.8"/>
+<radialGradient id="tfc121bcfb-g-7cab9ce8">
+<stop offset="40%" stop-color="#4ec538"/>
+<stop offset="100%" stop-color="#4ec538" stop-opacity="0"/>
+</radialGradient>
+<radialGradient id="tfc121bcfb-g-caca8ae0">
+<stop offset="0%" stop-color="#6bca39"/>
+<stop offset="100%" stop-color="#6bca39" stop-opacity="0"/>
+</radialGradient>
+<radialGradient id="tfc121bcfb-g-31132a17">
+<stop offset="87%" stop-color="#cbffac" stop-opacity="0"/>
+<stop offset="89%" stop-color="#cbffac" stop-opacity="0.46"/>
+<stop offset="94%" stop-color="#cbffac" stop-opacity="0.77"/>
+</radialGradient>
+<g clip-path="url(#tfc121bcfb-clip-326e2783)">
+<ellipse cx="62" cy="20" fill="url(#tfc121bcfb-g-7cab9ce8)" rx="5.35" ry="5.45"/>
+<ellipse cx="62" cy="8" fill="url(#tfc121bcfb-g-caca8ae0)" rx="15" ry="5.9"/>
+<ellipse cx="62" cy="17.4" fill="url(#tfc121bcfb-g-31132a17)" rx="8.2" ry="8.6"/>
+<ellipse cx="62" cy="14.6" fill="url(#tfc121bcfb-g-31132a17)" rx="8.2" ry="8.6"/>
 </g>
 </g>
 <svg class="terminal" font-family="JetBrains Mono, Fira Code, Cascadia Code, Source Code Pro, Consolas, Menlo, Monaco, DejaVu Sans Mono, monospace" font-size="12" height="345.6" width="897.6" y="32">
