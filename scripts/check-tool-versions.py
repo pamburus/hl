@@ -9,19 +9,25 @@ Such an action takes no version input: its own version decides the version of th
 names it in `bundled-by`, and this script reads the version that each pinned commit of the action in the workflows
 bundles, so that an update of the action fails CI until the versions file has the version it bundles. That keeps the
 recipes, which run the tool at the version in the file, at the version that CI runs.
+
+It reads the files of the actions with `gh`, which needs to be authenticated, such as with GH_TOKEN in CI.
 """
 
 import json
 import re
 import sys
-import urllib.request
+import time
 from collections.abc import Callable
 from pathlib import Path
 
+from lib.cmd import try_output, warn
 from lib.versions import tool_versions
 
 ROOT = Path(__file__).absolute().parent.parent
-TIMEOUT = 30
+# The seconds that a download may take, and those to wait after each failed one but the last, so that a short outage of
+# GitHub does not fail CI. All attempts for two files fit into the two minutes that CI gives this script.
+TIMEOUT = 10
+DELAYS = (2, 5, 10)
 
 
 def package_dependency(name: str) -> Callable[[str], str | None]:
@@ -53,17 +59,22 @@ BUNDLED: dict[str, tuple[str, Callable[[str], str | None]]] = {
 
 def pinned_commits(action: str) -> set[str]:
     """Return the commits of an action that the workflows and the local actions use."""
-    files = [*(ROOT / ".github" / "workflows").glob("*.yml"), *(ROOT / ".github" / "actions").glob("*/action.yml")]
+    github = ROOT / ".github"
+    files = [path for name in ("workflows/*", "actions/*/action") for path in github.glob(f"{name}.y*ml")]
     pattern = re.compile(rf"^\s*(?:-\s+)?uses:\s+{re.escape(action)}@([0-9a-f]{{40}})\b", re.MULTILINE)
     return {sha for path in files for sha in pattern.findall(path.read_text(encoding="utf-8"))}
 
 
-def fetch(action: str, sha: str, path: str) -> str:
-    """Return a file of an action at a commit."""
-    url = f"https://raw.githubusercontent.com/{action}/{sha}/{path}"
-    with urllib.request.urlopen(url, timeout=TIMEOUT) as response:
-        text: str = response.read().decode("utf-8")
-        return text
+def fetch(action: str, sha: str, path: str) -> str | None:
+    """Return a file of an action at a commit, or None if it cannot be downloaded, after `gh` has printed why."""
+    endpoint = f"repos/{action}/contents/{path}?ref={sha}"
+    command = ("gh", "api", "--hostname=github.com", "--header=Accept: application/vnd.github.raw", endpoint)
+    for delay in DELAYS:
+        if (text := try_output(*command, timeout=TIMEOUT)) is not None:
+            return text
+        warn(f"Cannot download {path} of {action}@{sha}, trying again in {delay} seconds")
+        time.sleep(delay)
+    return try_output(*command, timeout=TIMEOUT)
 
 
 def check(tool: str, version: str, action: str) -> bool:
@@ -78,8 +89,11 @@ def check(tool: str, version: str, action: str) -> bool:
     path, read = BUNDLED[action]
     ok = True
     for sha in sorted(commits):
-        bundled = read(fetch(action, sha, path))
-        if bundled != version:
+        text = fetch(action, sha, path)
+        if text is None:
+            print(f"❌ {tool}: cannot download {path} of {action}@{sha}")
+            ok = False
+        elif (bundled := read(text)) != version:
             print(f"❌ {tool}: {action}@{sha} bundles {bundled}, while .github/tool-versions.json has {version}")
             ok = False
     if ok:
