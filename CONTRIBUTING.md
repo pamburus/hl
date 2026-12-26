@@ -280,6 +280,14 @@ just test test-name -- --nocapture
 After changing CLI help or how hl shows logs by default, such as its default theme, run `just readme-help` and commit the updated files in `docs/assets/`: the help previews, the plain-text help and the log screenshots.
 Run `just check-readme-help` to verify the assets the same way CI does.
 
+### Updating the theme gallery
+
+The README links to a gallery with a screenshot of each built-in theme, which is kept in [hl-extra](https://github.com/pamburus/hl-extra). The link names a commit of that repository, so that each version of hl shows the gallery that matches it. To update the gallery, for example after adding or changing a theme:
+
+1. Run `just screenshots`. It clones `hl-extra` to `extra/`, which git ignores, if it is not there yet. An existing clone is used as it is, so update it to the latest `main` first. Removing the worktree of hl removes the clone in it too, so push your work in it before that.
+2. Open a pull request with the changes in `extra/` in `hl-extra`.
+3. Once it is merged, change the commit in the link in `README.md` to the one that landed on `main`.
+
 ### Running Benchmarks
 
 ```bash

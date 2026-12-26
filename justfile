@@ -358,7 +358,7 @@ changes since="auto" until="HEAD": (setup ["git-cliff", "bat"])
 previous-tag:
     @echo {{ previous-tag }}
 
-[doc('Create the screenshots of the theme gallery in extra/')]
+[doc('Create the screenshots of the theme gallery in extra/, a clone of hl-extra that is made if missing')]
 screenshots: build
     @contrib/bin/screenshot.py light {{ quote(screenshot-sample) }}
     @contrib/bin/screenshot.py dark {{ quote(screenshot-sample) }}
