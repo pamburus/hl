@@ -931,6 +931,7 @@ def main(*, performance_shell: bool) -> None:
                 "build/ci/check-automation-environment.py",
                 {"environment-test", "forward", "python", "python-scan", "spelling", "uv"},
             ),
+            (".github/renovate.json", {"forward", "spelling"}),
             ("scripts/check-file-owners.py", {"forward", "python", "python-scan", "spelling", "uv"}),
             (
                 "scripts/forward-merge.py",

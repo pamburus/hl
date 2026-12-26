@@ -140,6 +140,7 @@ INPUTS = {
     "actions": (".github/workflows/*", ".github/actions/*", ".github/codeql/*"),
     "coverage": (*RUST, "benches/bench/*", "codecov.yml", "build/ci/*coverage.*", "contrib/bin/setup.py", "justfile"),
     "forward": (
+        ".github/renovate.json",
         "scripts/forward-merge.py",
         "scripts/check-file-owners.py",
         "scripts/check-forward-merge.py",
