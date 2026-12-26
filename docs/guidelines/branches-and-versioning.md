@@ -14,6 +14,7 @@ A release line is `develop`, `stable` or a `release/*` branch.
 
 Choose the target branch by patch-release scope and the functionality the change needs.
 
+* **Files with an owner branch.** Change a file that [`workflow-owners.json`](../../build/ci/workflow-owners.json) gives to a branch on that branch, whatever the rules below say. See [Ownership](master-automation.md#ownership).
 * **Stable.** Target `stable` with patch-level fixes for bugs present there, tooling and test improvements that leave production code untouched, performance improvements to existing behavior, and development guideline changes. The change must fit a patch release and land without adding a new feature. The forward merge carries these changes to `develop`. For a fix also needed on an older supported release line, start on the oldest supported line that needs it.
 * **Develop.** Target `develop` with new features and changes that substantially depend on functionality available only on `develop`. Assess that dependency for each performance improvement, benchmark, stress test, and integration test.
 * **Small prerequisites.** If a change otherwise fits `stable` and needs only a small prerequisite from `develop`, pause before choosing a target. Identify the prerequisite, assess whether a focused backport would make the change viable on `stable`, and recommend an option. Ask the requester or maintainer to choose between backporting the prerequisite and targeting `develop`.
@@ -166,8 +167,14 @@ git merge --no-ff origin/master
 # After resolving the conflicts
 git add <files>
 git commit
-bash build/ci/check-master-paths.sh origin/stable HEAD --sync
+policy=$(mktemp -d)
+git archive origin/stable build/ci | tar -x -C "$policy"
+bash "$policy/build/ci/check-master-paths.sh" origin/stable HEAD --sync
 ```
+
+The check runs from `stable`, as in CI, because the merge can bring another list of these paths. It can also refuse a merge without conflicts, and stops at the first path that `master` may not change. Restore each such file with `git checkout origin/stable -- <file>`, or remove it with `git rm <file>` if `stable` does not have it. Then run `git commit --amend --no-edit` and the check again.
+
+Do not restore a file that the list on `master` gives to `master` and only the list on `stable` does not yet. The merge would count the change as merged, and no later sync would bring it again. Undo the change on `master` first, and make it again once the entry has reached `stable`, as [Ownership](master-automation.md#ownership) describes for a new file.
 
 Replace `<conflict-draft-branch>` with the exact head branch of the open draft. If its fetched tip is an ancestor of the new merge, run `git push origin HEAD:refs/heads/<conflict-draft-branch>`.
 
