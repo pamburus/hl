@@ -3,7 +3,7 @@
 **Feature Name:** Logfmt Input Format Support  
 **Feature ID:** 005-logfmt-input-format  
 **Status:** Existing Implementation (Documented)  
-**Last Updated:** 2026-10-21  
+**Last Updated:** 2026-12-25
 
 ## Clarifications
 
@@ -17,7 +17,7 @@
 ### Session 2026-10-21
 
 - Q: Should keys that are not valid bare keys be accepted when quoted, as some writers (e.g. Go `log/slog`) produce them? → A: Yes. A key that starts with `"` is a quoted string with the same syntax and escapes as a quoted value (JSON string syntax), e.g. `"user name"=alice`, `"items[0]"=1`, `""=x`. The set of characters allowed in bare keys is unchanged and stays strict, so characters like `{`, `[`, `(`, `,` and `'` are still rejected in bare keys. This keeps logfmt distinguishable from JSON and plain text, and avoids compatibility obligations for input no logfmt spec defines.
-- Q: What happens to a quoted key that contains escape sequences? → A: Like a JSON key with escape sequences, the line is not parsed as a record and follows the raw content fallback strategy. Quoted keys without escape sequences are fully supported.
+- Q: What happens to a quoted key that contains escape sequences? → A: The quoted key is unescaped the same way as a JSON key with escape sequences, and the line is parsed as a record. For example, `"a\"b"=1` yields the field key `a"b`.
 
 ## Overview
 
@@ -159,7 +159,7 @@ This feature works with line-delimited logfmt records where each line contains s
 
 - Bare keys are non-empty and must not contain control characters, space, `"`, `'`, `(`, `)`, `,`, `;`, `<`, `=`, `>`, `[`, `\`, `]`, `^`, `` ` ``, `{`, `|`, `}` or DEL; non-ASCII characters are allowed
 - Quoted keys are enclosed in double quotes and follow the same rules as quoted values, so they can contain any character and can be empty (e.g. `"user name"=alice`, `""=x`)
-- A quoted key that contains escape sequences makes the line fall back to raw content, the same as a JSON key with escape sequences
+- Escape sequences in a quoted key are decoded, the same as in a JSON key with escape sequences (e.g. `"a\"b"=1` yields the key `a"b`)
 - Values follow the key after an `=` character
 - In the logfmt standard, all values are semantically strings
 - Unquoted values are terminated by whitespace or end of line
@@ -275,7 +275,7 @@ input_format = "auto"    # or: "json", "logfmt"
 - Type preservation: unquoted `true` inferred as boolean, `false` inferred as boolean, `null` inferred as null, `"null"` treated as string literal
 - Quoted keys (`"user name"=alice`, `"items[0]"=1`, `""=x`): parsed, key text extracted without quotes, filterable like bare keys
 - Bare keys with disallowed characters (`{a=1`, `a[0]=1`, `a,b=1`): rejected
-- Quoted key with escape sequences (`"a\"b"=1`): line falls back to raw content
+- Quoted key with escape sequences (`"a\"b"=1`): parsed, key decoded to `a"b`, same as a JSON key with escape sequences
 
 ### Integration Tests
 

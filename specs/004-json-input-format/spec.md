@@ -3,7 +3,7 @@
 **Feature Name:** JSON Input Format Support  
 **Feature ID:** 004-json-input-format
 **Status:** Existing Implementation (Documented)
-**Last Updated:** 2025-11-02
+**Last Updated:** 2026-12-25
 
 ## Clarifications
 
@@ -320,6 +320,7 @@ allow_prefix = false
 - JSON with very long field value (> 1MB)
 - JSON with Unicode characters
 - JSON with escaped characters in strings
+- JSON with escape sequences in field names (e.g. `{"a\"b":1}`): parsed, the field name is decoded like a string value, so the key is `a"b`
 - Duplicate field names in JSON: each key/value pair is preserved independently in order of appearance; filtering uses OR logic (record passes if any duplicate key matches filter)
 - Line with multiple JSON objects (not one per line): fallback to next format or treated as raw
 - Malformed JSON (missing closing brace, trailing comma, etc.): fallback to next format or treated as raw

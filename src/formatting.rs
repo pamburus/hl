@@ -490,7 +490,11 @@ impl RecordFormatter {
             //
             let mut some_fields_hidden = false;
             let x_fields = take(&mut fs.extra_fields);
-            for (k, v) in x_fields.iter().chain(rec.fields()) {
+            for (k, v) in x_fields
+                .iter()
+                .map(|(k, v)| (*k, v))
+                .chain(rec.fields().map(|(k, v)| (k.as_ref(), v)))
+            {
                 if !self.hide_empty_fields || !v.is_empty() {
                     let result = fs.transact(s, |fs, s| {
                         match self.format_field(s, k, *v, fs, Some(&self.fields), Some(&self.predefined_fields)) {

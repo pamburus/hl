@@ -57,6 +57,31 @@ fn test_raw_record_parser_default() {
 }
 
 #[test]
+fn test_raw_record_parser_json_escaped_field_names() {
+    let parser = RawRecordParser::new().format(Some(InputFormat::Json));
+    let mut stream = parser.parse(br#"{"a\u0062":1,"a\"b":2,"c\n":3,"plain":4}"#);
+    let rec = stream.next().unwrap().unwrap();
+    let fields: Vec<_> = rec
+        .record
+        .fields()
+        .map(|(key, value)| (key.as_ref(), value.raw_str()))
+        .collect();
+    assert_eq!(fields, [("ab", "1"), ("a\"b", "2"), ("c\n", "3"), ("plain", "4")]);
+    assert!(stream.next().is_none());
+}
+
+#[test]
+fn test_parse_json_escaped_field_names_are_unescaped() {
+    let record = parse(r#"{"a\"b":1,"ms\u0067":"hello"}"#);
+    assert_eq!(record.message.map(|x| x.raw_str()), Some(r#""hello""#));
+    let fields: Vec<_> = record
+        .fields()
+        .map(|(key, value)| (key.as_ref(), value.raw_str()))
+        .collect();
+    assert_eq!(fields, [("a\"b", "1")]);
+}
+
+#[test]
 fn test_raw_value_auto() {
     let value = RawValue::auto("123");
     assert_eq!(value, RawValue::Number("123"));
@@ -342,7 +367,7 @@ fn test_parse_single_word() {
 #[test]
 fn test_parse_logfmt_quoted_keys() {
     let record = parse(r#""user name"=alice "items[0]"=1 ""=x v=2"#);
-    let field_keys: Vec<&str> = record.fields().map(|(k, _)| *k).collect();
+    let field_keys: Vec<&str> = record.fields().map(|(k, _)| k.as_ref()).collect();
     assert_eq!(field_keys, vec!["user name", "items[0]", "", "v"]);
 }
 
@@ -357,15 +382,16 @@ fn test_field_filter_logfmt_quoted_key() {
 
 #[test]
 fn test_parse_logfmt_quoted_key_with_escape() {
-    // Keys are borrowed from the input, so a key that needs unescaping is rejected,
-    // the same way as a JSON key with escape sequences.
-    assert!(try_parse(r#""a\"b"=1"#).is_err());
+    // Escaped quoted keys are decoded into an owned key, the same way as JSON keys.
+    let record = parse(r#""a\"b"=1"#);
+    let keys: Vec<&str> = record.fields().map(|(k, _)| k.as_ref()).collect();
+    assert_eq!(keys, vec!["a\"b"]);
 }
 
 #[test]
 fn test_parse_logfmt_non_ascii_bare_key_and_value() {
     let record = parse("café=crème naïve=1");
-    let fields: Vec<(&str, &str)> = record.fields().map(|(k, v)| (*k, v.raw_str())).collect();
+    let fields: Vec<(&str, &str)> = record.fields().map(|(k, v)| (k.as_ref(), v.raw_str())).collect();
     assert_eq!(fields, vec![("café", "crème"), ("naïve", "1")]);
 }
 
@@ -662,7 +688,10 @@ fn test_nested_predefined_fields(#[case] input: &[u8], #[case] expected: Option<
     let record = parser.parse(&record.record);
     assert_eq!(record.message.map(|x| x.raw_str()), expected);
     assert_eq!(
-        record.fields_for_search().map(|(key, _)| *key).collect::<Vec<_>>(),
+        record
+            .fields_for_search()
+            .map(|(key, _)| key.as_ref())
+            .collect::<Vec<_>>(),
         ["some"]
     );
 }
@@ -678,7 +707,7 @@ fn test_ignore_pattern() {
     let record = RawRecord::parser().parse(input).next().unwrap().unwrap();
     let record = parser.parse(&record.record);
 
-    let field_keys: Vec<&str> = record.fields().map(|(k, _)| *k).collect();
+    let field_keys: Vec<&str> = record.fields().map(|(k, _)| k.as_ref()).collect();
     assert!(!field_keys.contains(&"secret"));
     assert!(!field_keys.contains(&"password123"));
     assert!(field_keys.contains(&"visible"));
@@ -1091,7 +1120,10 @@ fn test_multiple_timestamp_matches_preserve_unused_alias(
             .map(|(_, value)| value.raw_str()),
         ignore.is_empty().then_some("1704067200"),
     );
-    assert_eq!(record.fields().map(|(key, _)| *key).collect::<Vec<_>>(), custom_keys);
+    assert_eq!(
+        record.fields().map(|(key, _)| key.as_ref()).collect::<Vec<_>>(),
+        custom_keys
+    );
     assert!(
         FieldFilter::parse(&format!(".{winner}=1704153600"))
             .unwrap()
@@ -1116,7 +1148,10 @@ fn test_level_fallback_preserves_displaced_alias(#[case] input: &[u8], #[case] e
     let raw = RawRecord::parser().parse(input).next().unwrap().unwrap();
     let record = parser.parse(&raw.record);
     assert_eq!(record.level, Some(Level::Warning));
-    let fields: Vec<_> = record.fields().map(|(key, value)| (*key, value.raw_str())).collect();
+    let fields: Vec<_> = record
+        .fields()
+        .map(|(key, value)| (key.as_ref(), value.raw_str()))
+        .collect();
     assert_eq!(fields, expected);
 }
 
@@ -1132,7 +1167,7 @@ fn test_displaced_alias_keeps_custom_field_order(#[case] input: &str) {
     let raw = RawRecord::parser().parse(input.as_bytes()).next().unwrap().unwrap();
     let record = parser.parse(&raw.record);
     assert_eq!(
-        record.fields().map(|(key, _)| *key).collect::<Vec<_>>(),
+        record.fields().map(|(key, _)| key.as_ref()).collect::<Vec<_>>(),
         ["@timestamp", "request"]
     );
 }
