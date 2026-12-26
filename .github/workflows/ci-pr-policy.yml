@@ -72,6 +72,19 @@ jobs:
           git archive refs/remotes/origin/stable build/ci | tar -x -C "$policy"
           bash "$policy/build/ci/check-forward-merge-review.sh"
 
+      - name: Check that each file is changed on the branch that owns it
+        if: steps.revision.outputs.available == 'true'
+        run: |
+          # The check and its lists come from protected stable, like the policy above.
+          policy="$(mktemp -d)"
+          git archive refs/remotes/origin/stable build/ci scripts | tar -x -C "$policy"
+          # Only until stable has the check. Remove this once it does.
+          if [[ ! -f "$policy/scripts/check-file-owners.py" ]]; then
+            echo '::notice::The stable branch does not have this check yet.'
+            exit 0
+          fi
+          python3 "$policy/scripts/check-file-owners.py"
+
       - name: Install uv
         if: steps.revision.outputs.available == 'true'
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2

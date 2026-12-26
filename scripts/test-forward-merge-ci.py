@@ -2224,11 +2224,221 @@ def check_master_review_policy(repo: Repo, policy_step: str) -> None:
     check_policy_loaders(repo, feature, stable)
 
 
+def check_ownership(repo: Repo, step: str) -> None:
+    """Refuse a listed file on a branch that does not own it, except for its versions and in forward merges."""
+    event(repo, "HEAD", "HEAD", "feature")
+    for name in ("build/ci", "scripts/lib"):
+        shutil.copytree(ROOT / name, repo.path / name, ignore=shutil.ignore_patterns("__pycache__"))
+    repo.git("add", "build", "scripts")
+    repo.commit("no check")
+    repo.push("refs/heads/stable")
+    require("does not have this check yet" in repo.bash(step), "a stable without the check must not fail the PRs")
+
+    owned, built, tested = (f".github/workflows/{name}.yml" for name in ("update", "ci-basic", "ci-stress-test"))
+    action = "jobs:\n  a:\n    steps:\n      - uses: actions/checkout@{} # v{}\n"
+    old, new = action.format("1" * 40, "7.0.0"), action.format("2" * 40, "7.0.1")
+    more = old + "# more\n"
+    shutil.copy2(ROOT / "scripts/check-file-owners.py", repo.path / "scripts")
+    for path in (owned, built, tested, "README.md", "scripts/check-pr-issues.py"):
+        file = repo.path / path
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(old, encoding="utf-8")
+    repo.git("add", "build", "scripts", ".github", "README.md")
+    repo.commit("check")
+    base = repo.rev()
+    for target in ("stable", "develop"):
+        repo.push(f"refs/heads/{target}")
+
+    def change(files: dict[str, str | None], mode: int = 0o644) -> str:
+        return commit_files(repo, base, files, mode)
+
+    edited, updated = change({owned: more}), change({owned: new})
+    build, stress = change({built: more}), change({tested: more})
+    permissive = change(
+        {
+            owned: more,
+            "build/ci/workflow-owners.json": '{"master": [], "stable": [], "develop": []}\n',
+            "scripts/check-file-owners.py": "",
+            "lib/__init__.py": "raise SystemExit(0)\n",
+        }
+    )
+    reserved, conflict = "merge/stable-into-develop", "merge/conflict-stable-into-develop"
+    manual = "merge/manual-stable-into-develop/fix"
+    for head, target, branch, fork, owner in (
+        (edited, "develop", "feature", False, "master"),
+        (edited, "stable", "feature", False, "master"),
+        (edited, "develop", "feature", True, "master"),
+        (permissive, "develop", "feature", False, "master"),
+        (build, "develop", "feature", False, "stable"),
+        (build, "stable", "feature", False, ""),
+        (stress, "stable", "feature", False, "develop"),
+        (stress, "develop", "feature", False, ""),
+        (change({owned: None}), "develop", "feature", False, "master"),
+        (change({owned: None, "moved.yml": old}), "develop", "feature", False, "master"),
+        # Files of the exceptions until the next release, and those that the list does not name.
+        (change({"README.md": "more\n", "src.rs": "product\n"}), "develop", "feature", False, ""),
+        # A forward merge resolves versions, but nothing else.
+        (updated, "develop", "feature", False, ""),
+        (updated, "stable", "renovate/actions", False, ""),
+        (change({owned: new + "# more\n"}), "develop", "feature", False, "master"),
+        (change({owned: new}, mode=0o755), "develop", "feature", False, "master"),
+        (change({owned: action.format("\ue000", "7.0.1")}), "develop", "feature", False, "master"),
+        # An action stays pinned to a commit.
+        (change({owned: action.format("main", "7.0.1")}), "develop", "feature", False, "master"),
+        # The branches of a pair have a check of their own, which applies only to the target of the pair.
+        (edited, "develop", reserved, False, ""),
+        (edited, "develop", conflict, False, ""),
+        (edited, "develop", f"{conflict}-10-1", False, ""),
+        (edited, "develop", manual, False, ""),
+        (edited, "develop", f"{conflict}-fix", False, "master"),
+        (edited, "develop", manual, True, "master"),
+        (edited, "stable", manual, False, "master"),
+        # Only the targets of the pairs have owners to check.
+        (edited, "release/0.35", "feature", False, ""),
+        (edited, "master", "feature", False, ""),
+    ):
+        # The checkout of a PR has its files.
+        repo.git("switch", "-q", "--detach", head)
+        event(repo, head, base, branch, fork=fork, target=target)
+        output = repo.bash(step, success=not owner)
+        expected = f"belongs to {owner}. Change it in a pull request to {owner}, not to {target}." if owner else ""
+        require(expected in output, f"{branch} at {head} into {target}: expected {expected or 'success'}")
+
+    repo.push("refs/heads/develop", edited)
+    check_ownership_events(repo, step, change({"src.rs": "product\n"}))
+    check_ownership_origin(repo, step, base, owned)
+    check_ownership_history(repo, step, base, owned)
+
+
+def check_ownership_origin(repo: Repo, step: str, base: str, owned: str) -> None:
+    """Attribute to a pull request only what its own commits change, and not what it merges from another line."""
+    text = (repo.path / owned).read_text(encoding="utf-8")
+
+    def commit(start: str, name: str, content: str) -> str:
+        return commit_files(repo, start, {name: content})
+
+    def check(head: str, target: str, *, success: bool) -> None:
+        event(repo, head, base, "feature", target=target)
+        output = repo.bash(step, success=success)
+        require(success or f"{owned!r} belongs to master" in output, "the message must name the file and its owner")
+
+    synced = commit(base, owned, text + "# synced\n")
+    repo.push("refs/heads/stable", synced)
+    repo.push("refs/heads/develop", commit(base, "develop.rs", "develop\n"))
+    develop = repo.rev()
+    feature = merge_revisions(repo, commit(develop, "feature.rs", "feature\n"), synced)
+    check(feature, "develop", success=True)
+    edited = commit(feature, owned, text + "# synced\n# edited\n")
+    check(edited, "develop", success=False)
+    # The branch and its target have two common ancestors once the target has merged the same line.
+    repo.push("refs/heads/develop", merge_revisions(repo, develop, synced))
+    check(feature, "develop", success=True)
+    check(edited, "develop", success=False)
+
+    # Git leaves out what a merge of several branches changes, and its warning about it hides the next file.
+    others = [commit(develop, f"{name}.rs", "other\n") for name in ("first", "second")]
+    repo.git("switch", "-q", "--detach", edited)
+    repo.git("merge", "-q", *others, "-m", "octopus")
+    event(repo, repo.rev(), base, "feature")
+    require("Merge them one at a time" in repo.bash(step, success=False), "a merge of several branches must be refused")
+
+    # A fix of an older release line, on its way to stable.
+    released = commit(base, owned, "# released\n" + text)
+    repo.push("refs/heads/release/0.35", released)
+    forward = merge_revisions(repo, synced, released)
+    check(forward, "stable", success=True)
+    # A merge can hold a change of its own.
+    (repo.path / owned).write_text("# smuggled\n" + text, encoding="utf-8")
+    repo.git("add", owned)
+    repo.git("commit", "-q", "--amend", "--no-edit")
+    check(repo.rev(), "stable", success=False)
+
+
+def check_ownership_history(repo: Repo, step: str, base: str, owned: str) -> None:
+    """Judge each commit of a pull request, whatever the target has done to the file since."""
+    text = repo.git("show", f"{base}:{owned}") + "\n"
+    edit, bump, other = text + "# edited\n", text.replace("1" * 40, "2" * 40), text.replace("1" * 40, "3" * 40)
+
+    def commit(start: str, files: dict[str, str | None]) -> str:
+        return commit_files(repo, start, files)
+
+    def merged(start: str, source: str, files: dict[str, str | None]) -> str:
+        return commit(merge_revisions(repo, start, source), files)
+
+    other_file = ".github/workflows/nix-update.yml"
+    renamed = commit(base, {owned: None, other_file: text})
+    synced = commit(base, {owned: "# synced\n" + text})
+    bumped = commit(base, {owned: other})
+    reverted = commit(commit(base, {owned: edit}), {owned: text})
+    for name, target, stable, head, success in (
+        ("an edit of a file that the target has renamed", renamed, base, commit(base, {owned: edit}), False),
+        (
+            "an edit that attributes keep out of the merge",
+            synced,
+            base,
+            commit(base, {owned: edit, ".gitattributes": f"{owned} -merge\n"}),
+            False,
+        ),
+        ("an edit that is reverted", base, base, reverted, True),
+        ("an edit that a version replaces", base, base, commit(commit(base, {owned: edit}), {owned: bump}), True),
+        ("a reverted edit before a merge of stable", base, synced, merged(reverted, synced, {}), True),
+        ("a version that the target has changed too", bumped, base, commit(base, {owned: bump}), True),
+        (
+            "a version after a merge of stable",
+            base,
+            synced,
+            merged(commit(base, {"src.rs": "product\n"}), synced, {owned: "# synced\n" + bump}),
+            True,
+        ),
+        # Here stable trails develop, so that the older content is that of another line.
+        ("an edit that undoes one of the target", synced, base, commit(synced, {owned: text}), False),
+        ("a file of the target that is removed", renamed, base, commit(renamed, {other_file: None}), False),
+        ("an edit after a merge of stable", base, synced, merged(reverted, synced, {owned: edit}), False),
+    ):
+        repo.push("refs/heads/develop", target)
+        repo.push("refs/heads/stable", stable)
+        repo.git("switch", "-q", "--detach", head)
+        event(repo, head, base, "feature")
+        output = repo.bash(step, success=success)
+        require(success or "belongs to master" in output, f"{name} must {'pass' if success else 'be refused'}")
+
+
+def check_ownership_events(repo: Repo, step: str, head: str) -> None:
+    """Check a head whose target has moved, one of a deleted fork, and one that is missing."""
+    event(repo, head, head, "feature")
+    # What the target got after the branch started is not a change of the PR.
+    repo.bash(step)
+    # A deleted fork has no repository.
+    pull = json.loads((repo.path / "event.json").read_text(encoding="utf-8"))
+    pull["pull_request"]["head"]["repo"] = None
+    repo.write("event.json", pull)
+    repo.bash(step)
+    pull["pull_request"]["head"]["sha"] = "a" * 40
+    repo.write("event.json", pull)
+    repo.bash(step, success=False)
+
+
 def commit_file(repo: Repo, name: str, text: str = "product\n") -> str:
     """Commit a file on top of the current revision."""
     (repo.path / name).write_text(text, encoding="utf-8")
     repo.git("add", name)
     repo.commit(name)
+    return repo.rev()
+
+
+def commit_files(repo: Repo, start: str, files: dict[str, str | None], mode: int = 0o644) -> str:
+    """Commit files on top of a revision, on a detached head, and remove those without a text."""
+    repo.git("switch", "-q", "--detach", start)
+    for name, text in files.items():
+        if text is None:
+            repo.git("rm", "-q", name)
+            continue
+        file = repo.path / name
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(text, encoding="utf-8")
+        file.chmod(mode)
+        repo.git("add", name)
+    repo.commit("change")
     return repo.rev()
 
 
@@ -2388,6 +2598,7 @@ def check_policy_revision(repo: Repo) -> None:
                 f"{available} && ({human} || startsWith(github.head_ref, 'merge/'))",
                 available,
                 available,
+                available,
                 f"{available} && {human}",
             ],
             "policy must run only when the event commits are available, and also check the workflows of bots",
@@ -2464,12 +2675,14 @@ def main() -> None:
     with tempfile.TemporaryDirectory() as scratch:
         check_moved_lines(Repo(Path(scratch).resolve(), "publish"))
     policy = workflow_step("ci-pr-policy", "policy", "name", "Check forward-merge requirements")
+    for check in (check_review_policy, check_master_review_policy, check_moved_target):
+        with tempfile.TemporaryDirectory() as scratch:
+            check(Repo(Path(scratch).resolve(), "review"), policy)
+    ownership = workflow_step(
+        "ci-pr-policy", "policy", "name", "Check that each file is changed on the branch that owns it"
+    )
     with tempfile.TemporaryDirectory() as scratch:
-        check_review_policy(Repo(Path(scratch).resolve(), "review"), policy)
-    with tempfile.TemporaryDirectory() as scratch:
-        check_master_review_policy(Repo(Path(scratch).resolve(), "review"), policy)
-    with tempfile.TemporaryDirectory() as scratch:
-        check_moved_target(Repo(Path(scratch).resolve(), "review"), policy)
+        check_ownership(Repo(Path(scratch).resolve(), "review"), ownership)
     print("Passed forward-merge cleanup and policy checks")
     print("Running forward-merge conflict publication checks", flush=True)
     with tempfile.TemporaryDirectory() as scratch:
