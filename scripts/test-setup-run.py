@@ -70,7 +70,8 @@ BINSTALL_TOOLCHAIN = tool_versions()["cargo-binstall"]["rust-toolchain"]
 # and $PRINTED, if it is set, or $PRINTED_<directory> for a fake in that directory, and exits with $VERSION_STATUS, and
 # `--help` prints $HELP and exits with 2, as markdownlint-cli2 does. Fake cargo installs cargo-binstall, uv and just as
 # copies of itself, and, for `binstall --root <dir>`, $FAKE_BIN into the bin directory of <dir>. Fake cargo runs
-# `cargo <name> --version` with cargo-<name> on PATH, if there is one, as cargo does.
+# `cargo <name> --version` with cargo-<name> on PATH, if there is one, as cargo does. Fake `gh repo clone` makes a
+# directory with .git, also when it fails, as git does when it is stopped during the checkout.
 FAKE = """
 import os, shutil, subprocess, sys
 from pathlib import Path
@@ -115,6 +116,8 @@ elif me.stem == "cargo-binstall":
         destination = Path(args[1]) / "bin" / os.environ["FAKE_BIN"]
     elif args[0].startswith("just@"):
         destination = me.with_name("just")
+elif me.stem == "gh" and args[:2] == ["repo", "clone"]:
+    (Path(args[3]) / ".git").mkdir(parents=True)
 # Each file of the fake, which on Windows has a batch file next to it.
 if destination is not None:
     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -187,8 +190,11 @@ exec "$FAKE_PYTHON" "$0" "$@"
 
     def run_in(self, inherited: Mapping[str, str], *args: str | Path, **env: str) -> subprocess.CompletedProcess[str]:
         """Run a command as `run` does, in an environment that it inherits other than the one of this test."""
-        # The tools directory and the store of the caller, such as the ones that the justfile gives, are left out.
-        variables = {name: value for name, value in inherited.items() if not name.startswith("HL_TOOLS_")}
+        # The tools directory and the store of the caller, such as the ones that the justfile gives, and the
+        # directory of the gallery are left out.
+        variables = {
+            name: value for name, value in inherited.items() if not name.startswith(("HL_TOOLS_", "HL_EXTRA_"))
+        }
         variables |= {
             "PATH": str(self.dir),
             "CALLS": str(self.calls),
@@ -409,41 +415,66 @@ def copy_setup(repo: Path) -> Path:
 
 
 def check_screenshot(fakes: Fakes, tmp: Path) -> bool:
-    """Check that the screenshot command installs and renders with pinned termframe and isolated config."""
+    """Check when the screenshot command clones the gallery, and that it renders with termframe as pinned."""
     fakes.reset()
-    for command in ("cargo-binstall", "termframe"):
+    for command in ("cargo-binstall", "gh", "termframe"):
         fakes.add(command)
     repo = tmp / "screenshot"
     script = copy_setup(repo).with_name("screenshot.py")
     shutil.copy2(ROOT / "contrib" / "bin" / "screenshot.py", script)
+    clone = "gh repo clone pamburus/hl-extra "
     version = tool_version("termframe")
-    tools = repo / ".tools" / GIVEN / "bin"
-    proc = fakes.run(
-        sys.executable,
-        script,
-        "dark",
-        "cafe.log",
-        "hl-dark",
-        HL_TOOLS_PLATFORM=GIVEN,
-        HL_TOOLS_STORE=str(repo / "store"),
-        TERMFRAME_CONFIG=str(repo / "missing.toml"),
-        FAKE_BIN="termframe",
-        PRINTED=version,
-        PRINTED_fakes="0.0.0",
-    )
-    match fakes.recorded():
-        case [install, render]:
-            expected_calls = (
-                f"termframe@{version}" in install and render.startswith("termframe --config - ") and " -- " in render
-            )
-        case _:
-            expected_calls = False
-    return check(
-        proc,
-        fakes,
-        "screenshots install the pinned termframe and pass embedded config before the wrapped command",
-        ok=proc.returncode == 0 and (tools / "termframe").is_file() and expected_calls,
-    )
+    install = f"termframe@{version}"
+    extra = repo / "extra"
+
+    def run(**env: str) -> tuple[subprocess.CompletedProcess[str], list[str]]:
+        fakes.calls.unlink(missing_ok=True)
+        proc = fakes.run(
+            sys.executable,
+            script,
+            "dark",
+            "cafe.log",
+            "hl-dark",
+            HL_TOOLS_PLATFORM=GIVEN,
+            HL_TOOLS_STORE=str(repo / "store"),
+            TERMFRAME_CONFIG=str(repo / "missing.toml"),
+            FAKE_BIN="termframe",
+            PRINTED=version,
+            PRINTED_fakes="0.0.0",
+            **env,
+        )
+        return proc, fakes.recorded()
+
+    def render(message: str, expected: list[str], extra: Path, **env: str) -> bool:
+        proc, calls = run(**env)
+        image = extra / "screenshot" / "hl-dark" / "dark.svg"
+        expected = [*expected, f" -o {image} -- "]
+        ok = (
+            proc.returncode == 0
+            and len(calls) == len(expected)
+            and all(part in call for part, call in zip(expected, calls, strict=True))
+            and calls[-1].startswith("termframe --config - ")
+            and (extra / ".git").is_dir()
+            and (repo / ".tools" / GIVEN / "bin" / "termframe").is_file()
+        )
+        return check(proc, fakes, message, ok=ok)
+
+    proc, calls = run(FAKE_STATUS="1")
+    left = extra.exists() or any(repo.glob("*.tmp"))
+    # A shallow clone could not be pushed to a fork that is behind.
+    partial = len(calls) == 1 and calls[0].startswith(clone) and calls[0].endswith(" -- --filter=blob:none")
+    failed = proc.returncode != 0 and partial
+    ok = check(proc, fakes, "screenshots leave nothing of a clone that fails", ok=failed and not left)
+    (extra / "screenshot").mkdir(parents=True)
+    proc, calls = run()
+    refused = proc.returncode != 0 and str(extra) in proc.stdout and not calls
+    ok &= check(proc, fakes, "screenshots refuse files that are not a clone of the gallery", ok=refused)
+    (extra / "screenshot").rmdir()
+    ok &= render("screenshots clone the gallery and install the pinned termframe", [clone, install], extra)
+    ok &= render("screenshots use the clone of the gallery that is there", [], extra)
+    other = tmp / "other" / "gallery"
+    message = "screenshots clone the gallery to the directory in HL_EXTRA_DIR"
+    return ok & render(message, [clone], other, HL_EXTRA_DIR=str(other))
 
 
 def check_platform(fakes: Fakes, tmp: Path) -> bool:
