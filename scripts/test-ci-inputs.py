@@ -859,8 +859,12 @@ def main(*, performance_shell: bool) -> None:
             ("docs/assets/help-dark.svg", {"readme-help", "spelling"}),
             ("docs/assets/help-light.svg", {"readme-help", "spelling"}),
             ("docs/assets/help.txt", {"readme-help", "spelling"}),
+            ("docs/assets/screenshot-dark.svg", {"readme-help", "spelling"}),
+            ("docs/assets/screenshot-light.svg", {"readme-help", "spelling"}),
             ("build/readme-help.toml", {"readme-help", "rust", "spelling"}),
             ("build/readme-help-theme.toml", {"readme-help", "rust", "spelling"}),
+            ("build/screenshot.toml", {"readme-help", "rust", "spelling"}),
+            ("build/termframe-fonts.toml", {"readme-help", "rust", "spelling"}),
             (
                 "scripts/readme-help.py",
                 {"lint-files-test", "python", "python-scan", "readme-help", "spelling", "uv"},

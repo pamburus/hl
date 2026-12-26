@@ -362,7 +362,7 @@ changes since="auto" until="HEAD": (setup ["git-cliff", "bat"])
 previous-tag:
     @echo {{ previous-tag }}
 
-[doc('Create screenshots')]
+[doc('Create the screenshots of the theme gallery in extra/')]
 screenshots: build
     @contrib/bin/screenshot.py light {{ quote(screenshot-sample) }}
     @contrib/bin/screenshot.py dark {{ quote(screenshot-sample) }}
@@ -399,11 +399,11 @@ usage *args: build
 usage-long *args: build
     @./target/debug/hl --config - --help=long {{ args }}
 
-[doc('Generate the README help previews and plain-text help')]
+[doc('Generate the README help previews, plain-text help and log screenshots')]
 readme-help: (setup "build")
     uv run --script scripts/readme-help.py
 
-[doc('Check that the README help assets match the current CLI, without changing the checkout')]
+[doc('Check that the README help and log screenshots match the current CLI, without changing the checkout')]
 [env("HL_DEFAULTS", "check")]
 check-readme-help: (setup "build")
     uv run --script scripts/readme-help.py --check
