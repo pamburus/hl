@@ -968,6 +968,7 @@ def main(*, performance_shell: bool) -> None:
                     "nix",
                     "release",
                     "rust-scan",
+                    "stress",  # only `develop` has this group
                     "versions-test",
                 },
             ),
