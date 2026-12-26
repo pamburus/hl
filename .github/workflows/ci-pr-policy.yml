@@ -20,8 +20,6 @@ defaults:
 jobs:
   policy:
     name: PR / Policy
-    # The app opens forward merges from merge/ branches. Other bots skip the policy.
-    if: github.event.pull_request.user.type != 'Bot' || startsWith(github.head_ref, 'merge/')
     runs-on: ubuntu-26.04
 
     steps:
@@ -61,8 +59,11 @@ jobs:
           echo '::error::The checkout does not contain the commits for this pull request event.'
           exit 1
 
+      # The app opens forward merges from merge/ branches. The PRs of other bots need no such check.
       - name: Check forward-merge requirements
-        if: steps.revision.outputs.available == 'true'
+        if: >-
+          steps.revision.outputs.available == 'true' &&
+          (github.event.pull_request.user.type != 'Bot' || startsWith(github.head_ref, 'merge/'))
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -72,11 +73,29 @@ jobs:
           bash "$policy/build/ci/check-forward-merge-review.sh"
 
       - name: Install uv
-        if: steps.revision.outputs.available == 'true' && github.event.pull_request.user.type != 'Bot'
+        if: steps.revision.outputs.available == 'true'
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
-          cache-dependency-glob: scripts/check-pr-issues.py
+          cache-dependency-glob: |
+            build/ci/check-automation-environment.py
+            scripts/check-pr-issues.py
+
+      # The checkout is the merge of the PR into its base, so these are the workflows as they would land.
+      - name: Check which jobs use the automation environment
+        if: steps.revision.outputs.available == 'true'
+        run: |
+          # The check and its list come from protected stable, so that a PR cannot allow a job by changing them. This
+          # workflow itself comes from the PR, so changes of it need a careful review.
+          policy="$(mktemp -d)"
+          git archive refs/remotes/origin/stable build/ci | tar -x -C "$policy"
+          check="$policy/build/ci/check-automation-environment.py"
+          # Only until stable has the check. Remove this once it does.
+          if [[ ! -f "$check" ]]; then
+            echo '::notice::The stable branch does not have this check yet, so the one of this PR runs.'
+            check=build/ci/check-automation-environment.py
+          fi
+          uv run --no-config --script "$check" .github/workflows
 
       - name: Check issue references and follow-up actions
         if: steps.revision.outputs.available == 'true' && github.event.pull_request.user.type != 'Bot'
