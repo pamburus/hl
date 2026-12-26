@@ -92,12 +92,15 @@ release path.
    reports the result. The same App already publishes release updates and
    forward merge attestations, so its existing credentials remain trusted.
    GitHub blocks `pull_request_target` by default for affected public
-   repositories. Scope an [Actions event policy][events] to the router and gate
-   workflow paths and verify both start.
+   repositories. Set up the two [Actions event policies][events] that
+   [the rules of the trigger](tooling.md#the-pull_request_target-trigger)
+   describe, and verify that the router and the gate start. Verify the blocking
+   policy too: while it also covers the gate, an edit of a PR to `master` must
+   not start the gate.
 3. Before opening the general path, exercise both an eligible head and a
    product head under the reserved prefix. Confirm the status is attached to
    the current PR head and GitHub recognizes Missionis as its publisher.
-   Configure strict up-to-date checks, require `master-automation-paths`
+   Configure strict up-to-date checks, require `PR / Master Automation`
    from Missionis, require at least one independent approval and dismiss
    stale approvals. Keep Missionis's bypass scoped to the release rules that
    need it. A missing check, a failed run or a check from another publisher
