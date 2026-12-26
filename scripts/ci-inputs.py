@@ -13,15 +13,15 @@ from pathlib import Path
 from lib.shell import has_shell_shebang
 
 # Here '*' can match across directories. Paths are relative to the checkout root.
-SHARED = (
+SHARED_TOOLS = (
     ".github/actions/*",
-    ".github/workflows/*",
     ".github/tool-versions.json",
     ".gitattributes",
     "*/.gitattributes",
     "scripts/ci-inputs.py",
     "scripts/lib/shell.py",
 )
+SHARED = (*SHARED_TOOLS, ".github/workflows/*")
 CARGO = ("*.rs", "*/Cargo.toml", "Cargo.toml", "*/Cargo.lock", "Cargo.lock", ".cargo/*", "rust-toolchain*")
 RUST = (*CARGO, "src/*", "crates/*", "tests/*", "etc/*", "schema/*", ".build/capnp/*", "sample/*")
 RUST_SCAN = (*CARGO, "schema/*", ".build/capnp/*", ".github/codeql/*")
@@ -185,6 +185,18 @@ INPUTS = {
         "contrib/bin/setup.py",
         *LINT_HELPERS,
     ),
+    # The rehearsal is by far the most expensive check, so it names its workflows and skips the changes of others.
+    "release": (
+        *RUST,
+        *SHARED_TOOLS,
+        "*.toml",
+        "README.md",
+        "scripts/cliff-merged-pr.py",
+        "scripts/record-released-schemas.py",
+        "scripts/set-readme-badges.py",
+        ".github/workflows/build.yml",
+        ".github/workflows/ci-release.yml",
+    ),
     "rust": (
         *RUST,
         "benches/bench/*",
@@ -283,7 +295,7 @@ def changed_groups(base: str, head: str) -> set[str] | None:
         return None
     paths, symlinks_changed = changes
     if matches(paths, SHARED):
-        return set(INPUTS)
+        return {group for group in INPUTS if group != "release" or matches(paths, INPUTS[group])}
     affected = {group for group, patterns in INPUTS.items() if matches(paths, patterns)}
     # A tracked alias can hide the path the linter reads from the Git diff.
     if paths and not {"shell", "yaml"} <= affected:
