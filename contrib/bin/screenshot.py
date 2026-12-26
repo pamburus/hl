@@ -91,9 +91,13 @@ def main() -> None:
     args = parser.parse_args()
 
     if args.theme == "all":
+        # A directory that does not exist hides the custom themes of the user, except on Windows, where hl does not read
+        # this variable. To be replaced with a filter of --list-themes: https://github.com/pamburus/hl/issues/2686
+        env = os.environ | {"XDG_CONFIG_HOME": str(HL_SRC / "target" / "no-config")}
         themes = subprocess.run(
             [str(HL), f"--list-themes={args.mode}"],
             check=True,
+            env=env,
             stdout=subprocess.PIPE,
             encoding="utf-8",
             errors="surrogateescape",

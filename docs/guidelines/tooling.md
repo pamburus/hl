@@ -8,6 +8,8 @@ A new script of the repository MUST be a [uv script](../../scripts/README.md#pyt
 
 The exception is a script that runs where uv is not available, such as [`contrib/bin/regenerate-capnp.sh`](../../contrib/bin/regenerate-capnp.sh), which runs inside `nix shell` with only the tools it needs.
 
+A Python script SHOULD pass changes of the environment to the subprocess that needs them, such as with `env=os.environ | {"NAME": value}`. It changes `os.environ` only when a change is meant for everything that the script runs from then on.
+
 ### Python file names
 
 Executable Python entry points MUST use lowercase kebab-case file names, such as `forward-merge.py`.
