@@ -133,7 +133,7 @@ fn test_nested_objects() {
         ts: Some(Timestamp::new("2000-01-02T03:04:05.123Z")),
         message: Some(RawValue::String(EncodedString::json(r#""tm""#))),
         level: Some(Level::Debug),
-        logger: Some("tl"),
+        logger: Some(EncodedString::raw("tl")),
         caller: Caller::with_name("tc"),
         fields: RecordFields::from_slice(&[("k_a", RawValue::from(RawObject::Json(ka)))]),
         ..Default::default()
@@ -781,15 +781,45 @@ fn test_nested_hidden_fields_no_flatten() {
 fn test_caller() {
     let rec = Record {
         caller: Caller {
-            name: "test_function",
-            file: "test_file.rs",
-            line: "42",
+            name: Some(EncodedString::raw("test_function")),
+            file: Some(EncodedString::raw("test_file.rs")),
+            line: Some(EncodedString::raw("42")),
         },
         ..Default::default()
     };
 
     let result = format_no_color(&rec);
     assert_eq!(&result, " -> test_function @ test_file.rs:42", "{}", result);
+}
+
+#[rstest]
+#[case::tab(r"x\ty", "x\ty")]
+#[case::quote(r#"x\"y"#, r#"x"y"#)]
+#[case::windows_path(r"C:\\a.rs", r"C:\a.rs")]
+#[case::unicode(r"\u0078\ud83d\ude00", "x\u{1f600}")]
+#[case::newline(r"x\ny\\z", r"x\ny\\z")]
+#[case::terminal_escape(r"\u001b[31mx", r"\u001b[31mx")]
+#[case::c1_control(r"\u009b31mx", r"\u009b31mx")]
+#[case::lone_surrogate(r"x\ud800", r"x\ud800")]
+#[case::literal_control("C:\\\\x\u{9b}31m\u{7f}", r"C:\\x\u009b31m\u007f")]
+fn test_escaped_logger_and_caller(#[case] escaped: &str, #[case] shown: &str) {
+    let quoted = format!("\"{escaped}\"");
+    let text = Some(EncodedString::json(&quoted));
+    let rec = Record {
+        message: Some(EncodedString::raw("m").into()),
+        logger: text,
+        caller: Caller {
+            name: text,
+            file: text,
+            line: text,
+        },
+        ..Default::default()
+    };
+
+    assert_eq!(
+        format_no_color(&rec),
+        format!("{shown}: m -> {shown} @ {shown}:{shown}")
+    );
 }
 
 #[test]
@@ -1306,7 +1336,7 @@ fn test_caller_file_line() {
     let format = |file, line| {
         let rec = Record {
             message: Some(EncodedString::raw("m").into()),
-            caller: Caller { file, line, name: "" },
+            caller: Caller::with_file_line(file, line),
             ..Default::default()
         };
 

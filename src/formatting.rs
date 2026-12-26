@@ -1,5 +1,6 @@
 // std imports
 use std::{
+    io::Write,
     mem::{replace, take},
     ops::{Deref, DerefMut, Range},
     sync::Arc,
@@ -12,7 +13,7 @@ use itertools::izip;
 use unicode_width::UnicodeWidthStr;
 
 // workspace imports
-use encstr::EncodedString;
+use encstr::{AnyEncodedString, EncodedString};
 
 // local imports
 use crate::{
@@ -37,6 +38,44 @@ use string::{DynMessageFormat, ExtendedSpaceAction, Format, KeyQuoting, ValueFor
 // ---
 
 type Buf = Vec<u8>;
+
+// ---
+
+/// Appends decoded `text` without quotes.
+///
+/// Text with escape sequences that has control characters other than tabs or cannot be decoded is appended as it is
+/// written in the input, with its literal control characters escaped, so that it neither breaks the line nor controls
+/// the terminal.
+#[inline]
+fn push_text(buf: &mut Buf, text: EncodedString<'_>) {
+    let EncodedString::Json(text) = text else {
+        buf.extend_from_slice(text.source().as_bytes());
+        return;
+    };
+
+    let source = text.source();
+    let source = &source[1..source.len() - 1];
+    if memchr::memchr(b'\\', source.as_bytes()).is_none() {
+        buf.extend_from_slice(source.as_bytes());
+        return;
+    }
+
+    let printable = |ch: char| ch == '\t' || !ch.is_control();
+    if text.chars().all(|ch| ch.is_ok_and(printable)) {
+        text.decode(buf)
+            .expect("text whose characters are all valid must decode");
+        return;
+    }
+
+    for ch in source.chars() {
+        if printable(ch) {
+            write!(buf, "{ch}")
+        } else {
+            write!(buf, "\\u{:04x}", u32::from(ch))
+        }
+        .expect("writing to a vector must succeed");
+    }
+}
 
 // ---
 
@@ -457,9 +496,7 @@ impl RecordFormatter {
             if let Some(logger) = rec.logger {
                 fs.add_element(|| s.batch(|buf| buf.push(b' ')));
                 s.element(Element::Logger, |s| {
-                    s.element(Element::LoggerInner, |s| {
-                        s.batch(|buf| buf.extend_from_slice(logger.as_bytes()))
-                    });
+                    s.element(Element::LoggerInner, |s| s.batch(|buf| push_text(buf, logger)));
                     s.batch(|buf| buf.extend_from_slice(self.punctuation.logger_name_separator.as_bytes()));
                     fs.first_line_used = true;
                 });
@@ -600,17 +637,19 @@ impl RecordFormatter {
             });
             s.element(Element::CallerInner, |s| {
                 s.batch(|buf| {
-                    if !caller.name.is_empty() {
-                        buf.extend(caller.name.as_bytes());
+                    if let Some(name) = caller.name {
+                        push_text(buf, name);
                     }
-                    if !caller.file.is_empty() || !caller.line.is_empty() {
-                        if !caller.name.is_empty() {
+                    if caller.file.is_some() || caller.line.is_some() {
+                        if caller.name.is_some() {
                             buf.extend(self.punctuation.caller_name_file_separator.as_bytes());
                         }
-                        buf.extend(caller.file.as_bytes());
-                        if !caller.line.is_empty() {
+                        if let Some(file) = caller.file {
+                            push_text(buf, file);
+                        }
+                        if let Some(line) = caller.line {
                             buf.push(b':');
-                            buf.extend(caller.line.as_bytes());
+                            push_text(buf, line);
                         }
                     }
                 });
