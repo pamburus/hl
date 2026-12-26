@@ -5,18 +5,21 @@
 # ///
 """Makes screenshots of a sample in extra/screenshot/<theme>/<mode>.svg with termframe, for one theme or all of a mode.
 
-Sets up the pinned termframe executable before rendering.
+Clones https://github.com/pamburus/hl-extra to extra/ if it is not there yet, and sets up the pinned termframe
+executable before rendering. HL_EXTRA_DIR names another directory for the clone.
 """
 
 import argparse
 import os
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 from setup import run, setup_termframe, tools_bin
 
 HL_SRC = Path(__file__).absolute().parent.parent.parent
+EXTRA = HL_SRC / (os.environ.get("HL_EXTRA_DIR") or "extra")
 HL = HL_SRC / "target" / "debug" / ("hl.exe" if sys.platform == "win32" else "hl")
 
 # The termframe themes that match the hl themes, which use the theme of build/screenshot.toml otherwise.
@@ -34,12 +37,31 @@ def bold(text: str) -> str:
     return f"\x1b[1m{text}\x1b[m"
 
 
+def clone_extra() -> None:
+    """Clone hl-extra unless there is a clone already, which is used as it is, since it may hold unfinished work."""
+    if (EXTRA / ".git").exists():
+        return
+    if EXTRA.exists():
+        try:
+            EXTRA.rmdir()
+        except OSError:
+            sys.exit(f"{EXTRA} is in the way: it is not a clone of hl-extra and not an empty directory")
+    EXTRA.parent.mkdir(parents=True, exist_ok=True)
+    # Git leaves an incomplete clone behind when it is stopped during the checkout, so the clone gets its name last.
+    with tempfile.TemporaryDirectory(prefix="extra-", suffix=".tmp", dir=EXTRA.parent) as tmp:
+        clone = Path(tmp) / "clone"
+        # With gh, the remote uses the protocol that the user has set up for pushing. The old screenshots, which take
+        # most of the download, are left out, but not their commits: a fork that is behind refuses a shallow clone.
+        run("gh", "repo", "clone", "pamburus/hl-extra", str(clone), "--", "--filter=blob:none")
+        clone.rename(EXTRA)
+
+
 def screenshot(mode: str, sample: str, theme: str, termframe_theme: str | None) -> None:
     """Make the screenshot of a sample in a mode with a theme, or exit with the status of termframe if it fails."""
     if termframe_theme == "auto":
         termframe_theme = TERMFRAME_THEMES.get(theme)
 
-    out = HL_SRC / "extra" / "screenshot" / theme
+    out = EXTRA / "screenshot" / theme
     out.mkdir(parents=True, exist_ok=True)
 
     message = f"generating screenshot for {bold(sample)} sample and {bold(mode)} mode with {bold(theme)} theme"
@@ -79,6 +101,8 @@ def main() -> None:
         help="the termframe theme, or auto for the one that matches the hl theme (default: auto)",
     )
     args = parser.parse_args()
+
+    clone_extra()
 
     if args.theme == "all":
         # A directory that does not exist hides the custom themes of the user, except on Windows, where hl does not read
