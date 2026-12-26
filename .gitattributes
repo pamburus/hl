@@ -12,8 +12,9 @@ src/testing/assets/fixtures/delimiter/** -text
 # Keep the line endings of the inputs of the sort index test, because the index stores positions in them
 src/testing/assets/index/inputs/** -text
 
-# Keep generated README help byte-for-byte comparable on all platforms
+# Keep generated README help and log screenshots byte-for-byte comparable on all platforms
 docs/assets/help* text eol=lf
+docs/assets/screenshot-*.svg text eol=lf
 
 # Keep LF line endings in the generated golden file of the sort index, so that generating it on Windows changes only the
 # lines that differ. GitHub collapses the diffs of generated files.
