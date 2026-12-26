@@ -19,8 +19,7 @@ from setup import run, setup_termframe, tools_bin
 HL_SRC = Path(__file__).absolute().parent.parent.parent
 HL = HL_SRC / "target" / "debug" / ("hl.exe" if sys.platform == "win32" else "hl")
 
-DEFAULT_TERMFRAME_THEME = "one-double"
-# The termframe themes that match the hl themes, which use the default termframe theme otherwise.
+# The termframe themes that match the hl themes, which use the theme of build/screenshot.toml otherwise.
 TERMFRAME_THEMES = {
     "ayu-dark-24": "ayu",
     "ayu-light-24": "ayu-light",
@@ -28,9 +27,6 @@ TERMFRAME_THEMES = {
     "one-dark-24": "one-half-dark",
     "one-light-24": "one-half-light",
 }
-FONT_FAMILY = (
-    "JetBrains Mono, Fira Code, Cascadia Code, Source Code Pro, Consolas, Menlo, Monaco, DejaVu Sans Mono, monospace"
-)
 
 
 def bold(text: str) -> str:
@@ -38,33 +34,27 @@ def bold(text: str) -> str:
     return f"\x1b[1m{text}\x1b[m"
 
 
-def screenshot(mode: str, sample: str, theme: str, termframe_theme: str) -> None:
+def screenshot(mode: str, sample: str, theme: str, termframe_theme: str | None) -> None:
     """Make the screenshot of a sample in a mode with a theme, or exit with the status of termframe if it fails."""
     if termframe_theme == "auto":
-        termframe_theme = TERMFRAME_THEMES.get(theme, DEFAULT_TERMFRAME_THEME)
+        termframe_theme = TERMFRAME_THEMES.get(theme)
 
     out = HL_SRC / "extra" / "screenshot" / theme
     out.mkdir(parents=True, exist_ok=True)
 
     message = f"generating screenshot for {bold(sample)} sample and {bold(mode)} mode with {bold(theme)} theme"
-    if termframe_theme != DEFAULT_TERMFRAME_THEME:
+    if termframe_theme:
         message += f" and {bold(termframe_theme)} termframe theme"
     print(message, flush=True)
 
     run(
         "termframe",
-        "--config",
-        "-",
+        *("--config", "-"),
+        *("--config", str(HL_SRC / "build" / "termframe-fonts.toml")),
+        *("--config", str(HL_SRC / "build" / "screenshot.toml")),
         f"--title=hl sample/{sample}",
         f"--mode={mode}",
-        *("-W", "122"),
-        *("-H", "23"),
-        f"--theme={termframe_theme}",
-        f"--font-family={FONT_FAMILY}",
-        "--faint-font-weight=200",
-        "--faint-opacity=0.6",
-        "--font-size=12",
-        "--embed-fonts=true",
+        *([f"--theme={termframe_theme}"] if termframe_theme else []),
         *("-o", str(out / f"{mode}.svg")),
         "--",
         str(HL),

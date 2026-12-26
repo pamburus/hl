@@ -233,9 +233,9 @@ High-performance log viewer and processor that transforms logs in JSON and logfm
 
 <p align="center">
     <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/pamburus/hl-extra/2aa39acff1a856c95e3e25cd29b953233dd91b0c/screenshot/uni/dark.svg" />
-    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/pamburus/hl-extra/2aa39acff1a856c95e3e25cd29b953233dd91b0c/screenshot/uni/light.svg" />
-    <img alt="screenshot" src="https://hl-uni.tiiny.site/dark.svg" />
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshot-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/screenshot-light.svg" />
+    <img alt="screenshot" src="docs/assets/screenshot-dark.svg" />
     </picture>
 </p>
 
