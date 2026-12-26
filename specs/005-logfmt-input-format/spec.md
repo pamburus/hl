@@ -230,7 +230,7 @@ Line → Format Detection → Logfmt Parsing → Record Fields → Downstream Fe
 
 **Filtering Behavior (Type Inference NOT Applied):**
 
-- Field filtering (`-f` option): All values are compared as strings (exact match, substring, wildcard, regex). Type inference does not affect filtering.
+- Field filtering (`-f` option): All values are compared as strings (exact match, substring, regex). Type inference does not affect filtering.
 - Query filtering (`-q` option): Numeric operators (=, !=, >, <, >=, <=) require the field value to be parseable as a number. If parsing fails, the record does not pass the filter. Type inference is not used for this determination.
 - Example: `unquoted_count=200` and `quoted_count="200"` both fail numeric filtering in query mode if the underlying value cannot be converted to a number (they're both strings in logfmt)
 - String representation is always used for filtering and comparisons, consistent with JSON input format
