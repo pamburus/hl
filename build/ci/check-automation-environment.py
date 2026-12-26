@@ -3,7 +3,7 @@
 # requires-python = ">=3.12"
 # dependencies = ["pyyaml==6.0.5", "types-pyyaml==6.0.12.20261217"]
 # ///
-"""Check that only the listed jobs use the `automation` environment, which holds the credentials of the automation.
+"""Check that only the listed jobs use the `automation` environment, and only two workflows `pull_request_target`.
 
 Usage:
   check-automation-environment.py WORKFLOWS
@@ -14,6 +14,11 @@ this script uses nothing else of the repository. A listed job does not have to e
 
 A job uses the environment when it names it, or when it calls a workflow of the directory with a job that uses it. What
 cannot be read from the directory counts as a use too: a name from an expression, and a called workflow from elsewhere.
+
+A workflow on `pull_request_target` runs with the trust of the default branch for a pull request of anyone, so it must
+not run code of the pull request. The two that may use the trigger call no other workflow and no action of the work
+tree, check out only the commit of the default branch, and take no value from an expression into a script, because the
+text of a pull request could add commands to it. The check cannot see what their scripts fetch.
 """
 
 import json
@@ -26,6 +31,10 @@ import yaml
 ENVIRONMENT = "automation"
 ALLOWED = Path(__file__).resolve().with_name("automation-environment.json")
 LOCAL = "./.github/workflows/"
+TRIGGER = "pull_request_target"
+# An Actions policy of the repository allows the trigger for the same files.
+TRIGGERED = ("ci-master-paths.yml", "retarget-opened-pr.yml")
+CHECKOUT_INPUTS = {"ref": "${{ github.sha }}", "persist-credentials": "false"}
 
 # A job by its workflow file and its name.
 type Job = tuple[str, str]
@@ -72,29 +81,76 @@ def find_uses(workflows: dict[str, Jobs]) -> dict[Job, str]:
     return uses
 
 
-def load_jobs(path: Path) -> Jobs:
-    """Read the jobs of a workflow with all scalars as strings, or exit if it is not one."""
+def untrusted_use(job: dict[str, Any]) -> str | None:
+    """Say how a job on the trigger could run code of a pull request, if it could."""
+    steps = job.get("steps")
+    if "uses" in job or not isinstance(steps, list) or not all(isinstance(step, dict) for step in steps):
+        return "has steps that this check cannot read"
+    for step in steps:
+        action = str(step.get("uses", ""))
+        # GitHub ignores the case of the names of actions.
+        if action.casefold().startswith("actions/checkout@"):
+            if step.get("with") != CHECKOUT_INPUTS:
+                return f"must check out with exactly these inputs: {CHECKOUT_INPUTS}"
+        elif action.startswith("."):
+            return f"uses {action!r} from the work tree"
+        inputs = step.get("with")
+        # The input with this name is the script of actions/github-script.
+        scripts = [step.get("run"), inputs.get("script") if isinstance(inputs, dict) else None]
+        if any("${{" in str(script) for script in scripts):
+            return "puts an expression into a script, which must take the value from its environment"
+    return None
+
+
+def check_trigger(file: str, workflow: dict[str, Any]) -> list[str]:
+    """Report how a workflow breaks the rules of the trigger, if it uses it."""
+    events = workflow.get("on")
+    names = events if isinstance(events, (dict, list)) else [events]
+    # Whatever GitHub makes of another case, it is not let through.
+    if TRIGGER not in {str(name).strip().casefold() for name in names}:
+        return []
+    if file not in TRIGGERED:
+        return [f"The workflow {file!r} uses {TRIGGER}, which only these may use: {', '.join(TRIGGERED)}."]
+    jobs: Jobs = workflow["jobs"]
+    return [
+        f"The job {name!r} of {file!r} runs on {TRIGGER} and {how}."
+        for name, job in jobs.items()
+        if (how := untrusted_use(job))
+    ]
+
+
+def load_workflow(path: Path) -> dict[str, Any]:
+    """Read a workflow with all scalars as strings, or exit if it is not one."""
     try:
         workflow: object = yaml.load(path.read_bytes(), Loader=yaml.BaseLoader)
     except (OSError, yaml.YAMLError) as error:
         sys.exit(f"Cannot read the workflow {path.name!r}: {error}")
-    jobs = workflow.get("jobs") if isinstance(workflow, dict) else None
-    if not isinstance(jobs, dict) or not all(isinstance(job, dict) for job in jobs.values()):
+    if (
+        not isinstance(workflow, dict)
+        or not isinstance(jobs := workflow.get("jobs"), dict)
+        or not all(isinstance(job, dict) for job in jobs.values())
+    ):
         sys.exit(f"Cannot read the jobs of the workflow {path.name!r}")
-    return jobs
+    return workflow
 
 
 def main() -> int:
-    """Report each job that uses the environment without being listed."""
+    """Report each job that uses the environment without being listed, and each misuse of the trigger."""
     if len(sys.argv) != 2:  # noqa: PLR2004 - the script and its argument
         sys.exit(__doc__)
     allowed = json.loads(ALLOWED.read_text(encoding="utf-8"))
     files = sorted(path for path in Path(sys.argv[1]).iterdir() if path.suffix in {".yml", ".yaml"})
     if not files:
         sys.exit(f"There are no workflows in {sys.argv[1]!r}")
+    workflows = {path.name: load_workflow(path) for path in files}
+    misused = [problem for file, workflow in workflows.items() for problem in check_trigger(file, workflow)]
+    for problem in misused:
+        print(problem, file=sys.stderr)
+    if misused:
+        print(f"See 'The {TRIGGER} Trigger' in docs/guidelines/tooling.md for the rules.", file=sys.stderr)
     refused = {
         job: how
-        for job, how in find_uses({path.name: load_jobs(path) for path in files}).items()
+        for job, how in find_uses({file: workflow["jobs"] for file, workflow in workflows.items()}).items()
         if job[1] not in allowed.get(job[0], [])
     }
     for (file, name), how in refused.items():
@@ -104,7 +160,7 @@ def main() -> int:
             f"See 'The Automation Environment' in docs/guidelines/tooling.md for when a job belongs in {ALLOWED.name}.",
             file=sys.stderr,
         )
-    return 1 if refused else 0
+    return 1 if refused or misused else 0
 
 
 if __name__ == "__main__":

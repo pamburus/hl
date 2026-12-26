@@ -135,6 +135,48 @@ class AutomationEnvironmentTest(TestCase):
                 expect(status, 1)
                 expect_message(errors, f"The job {name!r} of {file!r} ")
 
+    def test_only_two_workflows_may_use_the_trigger(self) -> None:
+        """Every way to write the trigger counts, and other triggers do not."""
+        target = "pull_request_target"
+        for on in (
+            target,
+            f"[push, {target}]",
+            f"{{{target}: {{branches: [master]}}}}",
+            f'"{target}"',
+            "Pull_Request_Target",
+        ):
+            text = workflow(plain="steps: [{run: a}]").replace("on: push", f"on: {on}")
+            with self.subTest(on=on):
+                expect(self.run_check({"ci-master-paths.yml": text, "retarget-opened-pr.yml": text}), (0, ""))
+                status, errors = self.run_check({"a.yml": text})
+                expect(status, 1)
+                expect_message(errors, "The workflow 'a.yml' uses pull_request_target")
+        text = workflow(plain=PLAIN).replace("on: push", "on: [pull_request, workflow_run]")
+        expect(self.run_check({"a.yml": text}), (0, ""))
+
+    def test_the_trigger_runs_only_code_of_the_default_branch(self) -> None:
+        """A checkout of anything else, an action of the work tree and a called workflow are refused."""
+        trusted = "ref: '${{ github.sha }}', persist-credentials: false"
+        for line, accepted in (
+            (f"steps: [{{uses: actions/checkout@a, with: {{{trusted}}}}}, {{run: a}}]", True),
+            ("steps: [{uses: actions/create-github-app-token@a}]", True),
+            ("steps: [{uses: actions/checkout@a}]", False),
+            ("steps: [{uses: Actions/Checkout@a, with: {ref: '${{ github.event.pull_request.head.sha }}'}}]", False),
+            (f"steps: [{{uses: actions/checkout@a, with: {{{trusted}, repository: fork/hl}}}}]", False),
+            (f"steps: [{{uses: actions/checkout@a, with: {{{trusted}, allow-unsafe-pr-checkout: true}}}}]", False),
+            ("steps: [{uses: ./.github/actions/a}]", False),
+            ("uses: ./.github/workflows/b.yml", False),
+            ("steps: a", False),
+            ("steps: [{run: 'echo $TITLE', env: {TITLE: '${{ github.event.pull_request.title }}'}}]", True),
+            ("steps: [{run: 'echo ${{ github.event.pull_request.title }}'}]", False),
+            ("steps: [{uses: actions/github-script@a, with: {script: 'f(`${{ github.head_ref }}`)'}}]", False),
+        ):
+            text = workflow(check=line).replace("on: push", "on: pull_request_target")
+            with self.subTest(line=line):
+                status, errors = self.run_check({"ci-master-paths.yml": text, "b.yml": workflow(plain=PLAIN)})
+                expect(status, 0 if accepted else 1)
+                expect_message(errors, "" if accepted else "The job 'check' of 'ci-master-paths.yml' runs on ")
+
     def test_what_is_not_a_workflow_fails(self) -> None:
         """The check never passes a file it cannot read, or a directory without workflows."""
         for text in ("jobs: [", "jobs: [publish]", "jobs: {publish: automation}", "on: push", ""):

@@ -2196,6 +2196,39 @@ def check_master_versions(repo: Repo) -> None:
         )
 
 
+def check_manual_versions(repo: Repo) -> None:
+    """Keep the ignored files, and merge nothing twice, when a person merges master with only the versions resolved."""
+    repo.commit("release")
+    release = repo.rev()
+    master = commit_files(repo, release, {"notes.txt": "master\n"})
+    stable = commit_files(repo, release, {".gitignore": "notes.txt\n"})
+    command = [str(ROOT / "scripts/forward-merge.py"), master, "--source-name", "master", "--into", "stable"]
+    command.append("--versions-only")
+
+    # The file appears right before the branch moves, when no earlier check of the script can see it.
+    notes = repo.path / "notes.txt"
+    tools = repo.path / ".git/late"
+    tools.mkdir()
+    git = tools / "git"
+    real = shutil.which("git", path=repo.env["PATH"])
+    git.write_text(
+        f'#!/usr/bin/env bash\n[[ "$1" != commit-tree ]] || echo local > notes.txt\nexec "{real}" "$@"\n',
+        encoding="utf-8",
+    )
+    git.chmod(0o755)
+    late = repo.env | {"PATH": f"{tools}{os.pathsep}{repo.env['PATH']}"}
+    run(*command, cwd=repo.path, env=late, success=False)
+    require(notes.read_text(encoding="utf-8") == "local\n", "the merge must not replace an ignored file")
+    require(repo.rev() == stable, "the merge must not start with an ignored file in the way")
+    notes.unlink()
+
+    run(*command, cwd=repo.path, env=repo.env)
+    merged = repo.rev()
+    require(repo.rev("HEAD^2") == master, "the merge must join master")
+    run(*command, cwd=repo.path, env=repo.env)
+    require(repo.rev() == merged, "a second merge must add no commit")
+
+
 def master_review_fixture(repo: Repo) -> tuple[str, str, str, str, str]:
     """Make master and stable lines with a resolution, one with a product change, and a feature for stable."""
     workflow = ".github/workflows/update.yml"
@@ -2710,14 +2743,9 @@ def main() -> None:
     print(result.stdout, end="", flush=True)
 
     print("Running forward-merge cleanup and policy checks", flush=True)
-    with tempfile.TemporaryDirectory() as scratch:
-        close_forward_merge(Repo(Path(scratch).resolve(), "publish"))
-    with tempfile.TemporaryDirectory() as scratch:
-        check_result(Repo(Path(scratch).resolve(), "publish"))
-    with tempfile.TemporaryDirectory() as scratch:
-        check_restricted_result(Repo(Path(scratch).resolve(), "publish"))
-    with tempfile.TemporaryDirectory() as scratch:
-        check_moved_lines(Repo(Path(scratch).resolve(), "publish"))
+    for scenario in (close_forward_merge, check_result, check_restricted_result, check_moved_lines):
+        with tempfile.TemporaryDirectory() as scratch:
+            scenario(Repo(Path(scratch).resolve(), "publish"))
     policy = workflow_step("ci-pr-policy", "policy", "name", "Check forward-merge requirements")
     for check in (check_review_policy, check_master_review_policy, check_moved_target):
         with tempfile.TemporaryDirectory() as scratch:
@@ -2733,8 +2761,9 @@ def main() -> None:
         check_conflict_publication(Repo(Path(scratch).resolve(), "conflict"))
     with tempfile.TemporaryDirectory() as scratch:
         check_master_conflict_publication(Repo(Path(scratch).resolve(), "conflict"))
-    with tempfile.TemporaryDirectory() as scratch:
-        check_master_versions(Repo(Path(scratch).resolve(), "publish"))
+    for scenario in (check_master_versions, check_manual_versions):
+        with tempfile.TemporaryDirectory() as scratch:
+            scenario(Repo(Path(scratch).resolve(), "publish"))
     print("Passed forward-merge conflict publication checks")
 
 
