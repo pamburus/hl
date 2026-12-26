@@ -9,6 +9,11 @@ RELEASE = re.compile(r"release/([0-9]+)\.([0-9]+)(?:\.[0-9]+|\.\*)?")
 type Line = tuple[int, int]
 
 
+def conflict_branches(prefix: str) -> re.Pattern[str]:
+    """Match the conflict branches of a pair: its prefix, alone or with the run and the attempt that opened a draft."""
+    return re.compile(rf"{re.escape(prefix)}(?:-[0-9]+-[0-9]+)?")
+
+
 def manifest_line(manifest: str) -> Line:
     """Read the major and minor of the hl workspace release."""
     version = tomllib.loads(manifest)["workspace"]["package"]["version"]
