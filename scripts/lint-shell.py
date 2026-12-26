@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.12"
-# dependencies = ["actionlint-py==1.7.12.25", "shellcheck-py==0.11.0.1"]
+# dependencies = ["actionlint-py==1.7.12.25", "shellcheck-py==0.12.0.1"]
 # ///
 """Lints the GitHub Actions workflows with actionlint and the shell scripts of the repository with shellcheck.
 
