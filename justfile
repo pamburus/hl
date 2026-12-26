@@ -213,6 +213,11 @@ test-forward-merge: (setup "cargo-edit")
     @scripts/test-forward-merge-ci.py
     @uv run --script scripts/test-forward-merge-check.py
 
+[doc('Preview open issues fixed in a release, or close them with --apply')]
+close-released-issues previous release mode="": check-uv
+    @git fetch --no-tags origin master
+    @scripts/label-resolved-issues.py pamburus/hl --close-released {{quote(previous)}} {{quote(release)}} {{ if mode == "" { "" } else { quote(mode) } }}
+
 [doc('Check which issues scripts/label-resolved-issues.py takes the resolved label from')]
 test-label-resolved-issues: check-uv
     @scripts/test-label-resolved-issues.py

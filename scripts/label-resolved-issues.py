@@ -7,7 +7,7 @@
 
 It also removes the label from issues whose closing commits have all been reverted.
 
-Usage: label-resolved-issues.py <owner/repo>
+Usage: label-resolved-issues.py <owner/repo> [--close-released PREVIOUS RELEASE [--apply]]
 
 Environment:
   LABEL          label to manage (default: resolved)
@@ -70,29 +70,35 @@ def commit_of(name: str) -> str | None:
 class Scan:
     """The issues that the commits on the release lines close, and those whose closing commits have been reverted."""
 
-    def __init__(self, repo: str) -> None:
-        """Find the commits released as cherry-picks in a repository, before the release lines are scanned."""
+    def __init__(self, repo: str, *, base: str = MASTER) -> None:
+        """Find the commit origins already included as cherry-picks in the baseline."""
+        self.base = base
         self.closing = closing_pattern(repo)
-        self.resolved: set[str] = set()
+        self.resolutions: set[tuple[str, str, str]] = set()
         self.reverted: set[str] = set()
         # Commits released as cherry-picks, for example when a backport to a release line made the latest release.
         log = output(
-            "git", "log", "-z", "--regexp-ignore-case", "--grep=cherry picked from commit", "--format=%B", MASTER
+            "git", "log", "-z", "--regexp-ignore-case", "--grep=cherry picked from commit", "--format=%B", self.base
         )
         self.released_origins = {match["hash"] for text in fields(log) for match in matches(CHERRY_PICK, text)}
 
+    @property
+    def resolved(self) -> set[str]:
+        """Return the issue numbers with at least one standing closing commit."""
+        return {number for number, _, _ in self.resolutions}
+
     def is_released(self, commit: str) -> bool:
         """Return whether a commit has been released, itself or as a cherry-pick."""
-        return commit in self.released_origins or succeeds("git", "merge-base", "--is-ancestor", commit, MASTER)
+        return commit in self.released_origins or succeeds("git", "merge-base", "--is-ancestor", commit, self.base)
 
     def branch(self, ref: str) -> None:
-        """Scan the commits of a release line that are not on master.
+        """Scan commits on a release line that are absent from the baseline.
 
         The walk starts from the newest commit, so that a revert is seen before the commits it reverts. A revert that is
         itself reverted has no effect.
         """
         cancelled: set[str] = set()
-        log = fields(output("git", "log", "-z", "--topo-order", "--format=%H%x00%B", f"{MASTER}..{ref}"))
+        log = fields(output("git", "log", "-z", "--topo-order", "--format=%H%x00%B", f"{self.base}..{ref}"))
         for commit, message in zip(log[::2], log[1::2], strict=False):
             identities = [commit, *(match["hash"] for match in matches(CHERRY_PICK, message))]
             if commit in cancelled:
@@ -118,7 +124,7 @@ class Scan:
             return
         released: set[str] = set()
         undone: set[str] = set()
-        kept: set[str] = set()
+        kept: dict[str, set[str]] = {}
         standing = cancelled_any = False
         for origin in origins:
             text = try_output("git", "log", "-1", "--format=%B", origin, quiet=True) or ""
@@ -128,17 +134,18 @@ class Scan:
                 undone |= collect_closed(self.closing, text)
                 cancelled_any = True
             else:
-                kept |= collect_closed(self.closing, text)
+                for number in collect_closed(self.closing, text):
+                    kept.setdefault(number, set()).add(origin)
                 standing = True
         for number in collect_closed(self.closing, message):
             if number in kept:
-                self.resolved.add(number)
+                self.resolutions.update((number, commit, origin) for origin in kept[number])
             elif number in released:
                 continue
             elif number in undone or (cancelled_any and not standing):
                 self.reverted.add(number)
             else:
-                self.resolved.add(number)
+                self.resolutions.add((number, commit, commit))
 
 
 def revert_targets(commit: str, message: str) -> list[str]:
@@ -186,11 +193,66 @@ def open_issues(repo: str, label: str) -> dict[str, bool]:
     return {number: labeled == "true" for number, labeled in (line.split() for line in listed.splitlines())}
 
 
+def close_released(repo: str, previous: str, release: str, *, apply: bool) -> int:
+    """Close never-closed issues with a surviving closing commit in the selected release."""
+    base, target, master = map(commit_of, (previous, release, MASTER))
+    if (
+        base is None
+        or target is None
+        or master is None
+        or base == target
+        or not succeeds("git", "merge-base", "--is-ancestor", base, target)
+        or not succeeds("git", "merge-base", "--is-ancestor", target, master)
+    ):
+        warn(f"Expected {previous} to precede {release}, with both available on {MASTER}")
+        return 1
+
+    shipped = Scan(repo, base=base)
+    shipped.branch(target)
+    standing = Scan(repo, base=base)
+    standing.branch(master)
+    surviving = {number for number, _, _ in shipped.resolutions & standing.resolutions}
+    candidates = surviving & open_issues(repo, "resolved").keys()
+    eligible = []
+    for number in by_number(candidates):
+        closures = output(
+            "gh",
+            "api",
+            "--paginate",
+            f"repos/{repo}/issues/{number}/timeline?per_page=100",
+            "--jq",
+            '.[] | select(.event == "closed" or .event == "reopened") | .event',
+        )
+        if closures.strip():
+            print(f"Skipping #{number}: previously closed or reopened")
+        else:
+            eligible.append(number)
+
+    edits = Edits(dry_run=not apply)
+    print(f"{len(eligible)} open issues with closing commits in {previous}..{release}")
+    for number in eligible:
+        edits.apply("gh", "issue", "close", number, f"--repo={repo}", "--reason=completed")
+    return int(edits.failed)
+
+
 def main() -> int:
-    """Label and unlabel the issues, and return the exit status."""
+    """Run the selected issue maintenance operation."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("repo", help="the repository, as <owner/repo>")
-    repo = parser.parse_args().repo
+    parser.add_argument("--close-released", nargs=2, metavar=("PREVIOUS", "RELEASE"))
+    parser.add_argument("--apply", action="store_true", help="close the issues listed by --close-released")
+    args = parser.parse_args()
+    repo = args.repo
+    if args.close_released:
+        previous, release = args.close_released
+        return close_released(repo, previous, release, apply=args.apply)
+    if args.apply:
+        parser.error("--apply requires --close-released")
+    return label_unreleased(repo)
+
+
+def label_unreleased(repo: str) -> int:
+    """Apply resolved labels and report the issues that lost them."""
     label = os.environ.get("LABEL") or "resolved"
     reopened = os.environ.get("REOPENED", "")
     edits = Edits(dry_run=os.environ.get("DRY_RUN") == "1")
@@ -204,22 +266,23 @@ def main() -> int:
         scan.branch(branch)
 
     issues = open_issues(repo, label)
+    resolved = scan.resolved
     # Open issues that lose the label in this run, which the issue status sync moves back.
     unlabeled: set[str] = set()
 
-    for number in by_number(scan.resolved):
+    for number in by_number(resolved):
         if issues.get(number) is False:
             print(f"Labeling #{number}")
             edits.apply("gh", "issue", "edit", number, f"--repo={repo}", f"--add-label={label}")
 
-    for number in by_number(scan.reverted - scan.resolved):
+    for number in by_number(scan.reverted - resolved):
         if issues.get(number):
             print(f"Unlabeling #{number}: its closing commits have been reverted")
             edits.apply("gh", "issue", "edit", number, f"--repo={repo}", f"--remove-label={label}")
             issues[number] = False
             unlabeled.add(number)
 
-    if reopened and reopened not in scan.resolved and issues.get(reopened):
+    if reopened and reopened not in resolved and issues.get(reopened):
         print(f"Unlabeling #{reopened}: it has been reopened and no unreleased commit closes it")
         edits.apply("gh", "issue", "edit", reopened, f"--repo={repo}", f"--remove-label={label}")
         unlabeled.add(reopened)
