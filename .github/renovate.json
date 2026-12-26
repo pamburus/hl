@@ -27,7 +27,7 @@
   "semanticCommits": "enabled",
   "semanticCommitType": "build",
   "semanticCommitScope": "deps",
-  "prConcurrentLimit": 1,
+  "prConcurrentLimit": 3,
   "minimumReleaseAge": "7 days",
   "automerge": false,
   "gitIgnoredAuthors": [
@@ -281,7 +281,7 @@
       ],
       "groupName": "Rust dependencies",
       "groupSlug": "rust-dependencies",
-      "prConcurrentLimit": 3,
+      "prConcurrentLimit": 0,
       "separateMinorPatch": false,
       "groupSingleUpdates": true
     },
@@ -412,7 +412,7 @@
       ],
       "groupName": "CI actions and tools",
       "groupSlug": "ci-actions-and-tools",
-      "prConcurrentLimit": 3,
+      "prConcurrentLimit": 0,
       "separateMinorPatch": false,
       "groupSingleUpdates": true
     },
@@ -435,6 +435,7 @@
         "github-runners"
       ],
       "groupName": "{{depName}} GitHub runners",
+      "prConcurrentLimit": 0,
       "separateMinorPatch": true,
       "schedule": [
         "* * * * 6"
