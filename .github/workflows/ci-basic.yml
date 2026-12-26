@@ -25,6 +25,10 @@ jobs:
       startsWith(github.base_ref, 'release/'))
     name: Test / Rust / ${{ matrix.platform }}
     runs-on: ${{ matrix.os }}
+    env:
+      # The build fails when the `#:schema` lines or the theme versions of the TOML files are outdated, and names them,
+      # instead of updating them. The check for uncommitted changes covers everything else that a build could write.
+      HL_DEFAULTS: check
     strategy:
       matrix:
         include:
@@ -87,7 +91,7 @@ jobs:
         with:
           tool: just
 
-      # The same recipe as `just ci`, which also checks the test theme against the schema of the checkout.
+      # The same recipe as `just ci`, which checks the files against the schemas of the checkout without downloads.
       - name: Validate TOML configs and themes with taplo and tombi
         if: *run_rust
         run: just check-schema test-check-toml
@@ -141,15 +145,6 @@ jobs:
           fi
 
           echo "✓ No uncommitted changes produced by build"
-
-      - name: Check default TOML freshness
-        if: *run_rust
-        run: |
-          just refresh-defaults
-          if ! git diff --exit-code -- etc/defaults; then
-            echo "::error::Run 'just refresh-defaults' and commit the updated defaults"
-            exit 1
-          fi
 
       - name: Run tests
         if: *run_rust

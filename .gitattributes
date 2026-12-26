@@ -19,6 +19,10 @@ docs/assets/help* text eol=lf
 # lines that differ. GitHub collapses the diffs of generated files.
 src/testing/assets/index/golden.txt text eol=lf linguist-generated
 
+# The record is valid only as a whole: its hashes are those of the schemas at its URL. When both sides of a merge have
+# changed it, git reports a conflict and keeps the file of the target instead of merging the lines.
+/schema/released.toml -merge
+
 # Review level, read by the review tooling from the target branch: a change gets a deeper review when it touches a
 # path marked `review=high`, and a lighter one when it touches only paths marked `review=low`. Later lines override
 # earlier ones, so the broad lines come first. Lowering the level of a path needs the maintainer's approval: removing
@@ -82,6 +86,7 @@ scripts/cliff-merged-pr.py                   review=high
 scripts/forward-merge.py                     review=high
 scripts/label-resolved-issues.py             review=high
 scripts/publish-forward-merge-conflict.py    review=high
+scripts/record-released-schemas.py           review=high
 scripts/set-readme-badges.py                 review=high
 scripts/set-release-version.py               review=high
 scripts/sync-issue-statuses.py               review=high

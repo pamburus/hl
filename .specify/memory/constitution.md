@@ -1,16 +1,15 @@
 <!--
 Sync Impact Report:
-- Version: 2.5.0 → 2.6.0
+- Version: 2.6.0 → 2.7.0
 - Modified Sections:
-  - V. Test-First Development & Quality, Test Placement Requirements: unit tests no longer interact with the OS or the environment, and every test that does is an integration test; unit tests do not wait for wall-clock time and mock time instead; the placement of tests of `mod.rs` and crate root modules is stated; the integration tests of each crate go to that crate.
-  - V. Test-First Development & Quality, Coverage Validation Requirements: code that interacts with the environment is covered by integration tests instead of being left uncovered.
-- Rationale: MINOR version bump. Requirements are added and extended; no principle is removed.
+  - V. Test-First Development & Quality, Schema Build Workflow: a build updates the embedded schema references and theme versions, so there is no separate recipe to run before validation; the updated files are committed with the schema.
+- Rationale: MINOR version bump. The workflow has a different first step; no principle is removed.
 - Templates requiring updates:
-  - ✅ plan-template.md: Compatible - no test placement rules
-  - ✅ spec-template.md: Compatible - no test placement rules
-  - ✅ tasks-template.md: Compatible - test paths are given per project
-- Follow-up TODOs: move the existing unit tests that use the file system to integration tests or to in-memory file systems, and replace the sleep in the lifecycle crate's unit tests with mocked time
-- Date: 2026-11-28
+  - ✅ plan-template.md: Compatible - no schema build workflow
+  - ✅ spec-template.md: Compatible - no schema build workflow
+  - ✅ tasks-template.md: Compatible - no schema build workflow
+- Follow-up TODOs: still open from 2.6.0: move the existing unit tests that use the file system to integration tests or to in-memory file systems, and replace the sleep in the lifecycle crate's unit tests with mocked time
+- Date: 2026-12-25
 -->
 
 # hl (High-performance Log viewer) Constitution
@@ -44,9 +43,9 @@ When modifying configuration file structure (`src/settings.rs`, `etc/defaults/co
 **Schema Build Workflow:**
 After updating schema files, the following workflow MUST be followed:
 
-1. Run `just refresh-defaults` to update embedded schema references
-2. After the refresh completes successfully, run `just ci` for validation
-3. This order is mandatory because the refresh recipe updates schema references that CI validates
+1. Run `just ci`. Its build updates the embedded schema references and theme versions, without network access, and the checks after it validate the result
+2. Commit the files that the build updated together with the schema
+3. Leave `schema/released.toml` as it is. It records the schemas of the latest release, and only the preparation of a release changes it
 
 This ensures:
 
@@ -154,4 +153,4 @@ This constitution supersedes all other practices and informal conventions. All P
 3. Documentation of rationale
 4. Migration plan for any breaking changes
 
-**Version**: 2.6.0 | **Ratified**: 2025-11-02 | **Last Amended**: 2026-11-28
+**Version**: 2.7.0 | **Ratified**: 2025-11-02 | **Last Amended**: 2026-12-25
