@@ -594,33 +594,6 @@ def check_main_worktree(fakes: Fakes, tmp: Path) -> bool:
     )
 
 
-def check_schema_uri(fakes: Fakes, just: str, tmp: Path) -> bool:
-    """Check that the schema check gives taplo the theme schema of a checkout with characters a URI or a shell reads.
-
-    The path goes as a URI that the shell passes as is.
-    """
-    # A backslash names a directory on Windows only.
-    checkout = tmp / ("hl #2% $HOME`x`" if WINDOWS else "hl #2% $HOME`x`\\")
-    checkout.mkdir()
-    shutil.copy2(ROOT / "justfile", checkout)
-    proc = subprocess.run(
-        [just, "--set", "repository-state", "none", "--dry-run", "--no-deps", "check-schema"],
-        check=False,
-        cwd=checkout,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        **UTF8,
-    )
-    uri = (checkout.resolve() / "schema" / "json" / "theme.schema.json").as_uri()
-    expected = f'taplo check --no-auto-config --schema "{uri}" src/testing/assets/themes/test.toml'
-    return check(
-        proc,
-        fakes,
-        "the schema check gives taplo the theme schema of a checkout with characters that a URI or a shell reads",
-        ok=proc.returncode == 0 and expected in proc.stdout.splitlines(),
-    )
-
-
 def check_unavailable(fakes: Fakes, just: str) -> bool:
     """Check the bash recipes that need a tool the recipes do not install, with only bash, git and sh on PATH."""
     ok = True
@@ -783,7 +756,6 @@ def main() -> int:
             and proc.returncode == 0
             and Path(first) == ROOT / ".tools" / Path(*given.stdout.strip().split("/")) / "bin",
         )
-        ok &= check_schema_uri(fakes, just, Path(work))
         ok &= check_uv_bootstrap(fakes, just)
 
         if not WINDOWS:

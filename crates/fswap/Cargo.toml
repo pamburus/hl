@@ -1,0 +1,17 @@
+[package]
+name = "fswap"
+version = "0.1.0"
+edition.workspace = true
+description = "Replacement of files that other programs may save at any moment, without losing their changes"
+repository.workspace = true
+license.workspace = true
+
+[dev-dependencies]
+rstest.workspace = true
+tempfile.workspace = true
+
+[target.'cfg(any(target_vendor = "apple", target_os = "android", target_os = "linux"))'.dependencies]
+rustix.workspace = true
+
+[lints]
+workspace = true

@@ -38,10 +38,6 @@ export HL_BINSTALL_CACHE := env("HL_BINSTALL_CACHE", justfile_directory() / ".to
 # The sample log that the screenshots show, `cafe.log` unless `SCREENSHOT_SAMPLE` names another
 screenshot-sample := env("SCREENSHOT_SAMPLE", "cafe.log")
 
-# The URI of the theme schema of the checkout, which taplo takes only as a URI, with each character of the path that a
-# URI or the shell reads escaped, so that a checkout path such as `hl #2` names the file
-theme-schema-uri := "file://" + (if os_family() == "windows" { "/" + replace(replace(replace(encode_uri_component(justfile_directory()), "%2F", "/"), "%5C", "/"), "%3A", ":") } else { replace(encode_uri_component(justfile_directory()), "%2F", "/") }) + "/schema/json/theme.schema.json"
-
 # The tracked files that are meant to be changed locally, which skip-ignored makes git skip
 ignored-tracked-files := ".vscode/settings.json"
 
@@ -200,7 +196,9 @@ test-release-notes: (setup "git-cliff")
 check-forward-merge pr-base remote="origin": (setup "cargo-edit")
     @uv run --script scripts/check-forward-merge.py --remote "$2" "$1"
 
-# The hosted checks use the destination's versions of the selected recipes.
+# The hosted checks use the destination's versions of the selected recipes. A build only checks the default TOML files
+# there, so that it reports a merge that leaves them outdated instead of updating them.
+[env("HL_DEFAULTS", "check")]
 [private]
 [positional-arguments]
 check-forward-merge-step destination-justfile:
@@ -295,9 +293,8 @@ check-automation-environment: check-uv
     @build/ci/test-check-automation-environment.py
 
 [doc('Validate files against their schemas')]
-check-schema: (run-tool "tombi" ["lint"]) (setup "schema")
+check-schema: (run-tool "tombi" ["lint", "--offline"]) (setup "schema")
     @scripts/check-toml.py
-    taplo check --no-auto-config --schema "{{ theme-schema-uri }}" src/testing/assets/themes/test.toml
 
 [doc('Test which TOML files Taplo validates')]
 test-check-toml: (setup "schema")
@@ -315,15 +312,11 @@ capnp-nix-docker := nix-docker-base + "-e CARGO_TARGET_DIR=/tmp/cargo-capnp " + 
 [doc("Regenerate the Cap'n Proto bindings with the pinned compiler")]
 regenerate-capnp: (nix-run-local-or-docker capnp-nix-docker "nix" ["shell", "--inputs-from", "path:.", "nixpkgs#capnproto", "nixpkgs#cargo", "nixpkgs#rustc", "nixpkgs#gcc", "--command", "contrib/bin/regenerate-capnp.sh"])
 
-[doc('Refresh the schema directives and theme versions in the default TOML files')]
-refresh-defaults: (setup "build")
-    HL_REFRESH_DEFAULTS=1 cargo check --locked
-
 [doc('Regenerate the golden file of the sort index, from which the build script derives the index version')]
 generate: (setup "build")
     cargo test --locked --test integration index::generate_golden_file -- --exact --ignored
 
-[doc("Check checkout integrity and regeneration using the installed Cap'n Proto compiler")]
+[doc("Check what a build changes in the checkout, and the regeneration using the installed Cap'n Proto compiler")]
 test-build-checkout: check-uv
     @scripts/test-build-checkout.py
 
@@ -406,7 +399,8 @@ usage-long *args: build
 readme-help: (setup "build")
     uv run --script scripts/readme-help.py
 
-[doc('Check that the README help assets match the current CLI')]
+[doc('Check that the README help assets match the current CLI, without changing the checkout')]
+[env("HL_DEFAULTS", "check")]
 check-readme-help: (setup "build")
     uv run --script scripts/readme-help.py --check
 

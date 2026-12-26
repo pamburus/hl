@@ -1,0 +1,10 @@
+# The schemas of the latest release, which the build script compares with those in the checkout to keep the `#:schema`
+# lines current. Only the preparation of a release changes this file, with scripts/record-released-schemas.py.
+
+url = "https://raw.githubusercontent.com/pamburus/hl/v0.36.8/schema/json/"
+
+[sha256]
+"config.schema.json" = "636c79f283bf968e1bd3fc592cf7e72b51ded4bbee11edfa3f78802a60b03cad"
+"theme.schema.json" = "d018e5e3e347c52c7a01261956ee6917a10b265e23180a671447bb67b9a4030a"
+"theme.schema.v0.json" = "6c452da104bd31caeba5ec1dd89dbbbda666da026c25e020ec080531efc4dd86"
+"theme.schema.v1.json" = "15508fd86dfec1e3e37a255778d38433940192dc1e560e1ca9d23725d301ac66"

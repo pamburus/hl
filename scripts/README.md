@@ -110,7 +110,7 @@ All bases build in turns in `target/base` in the same directory, so that depende
 
 Requires uv and valgrind, which runs on Linux only. Elsewhere, the script runs itself in a Docker container, keeping the Linux builds and toolchains in Docker volumes. The Docker fallback builds both binaries from source. To compare a supplied binary, run on Linux with Valgrind.
 
-Comparisons from one clone wait for a running Docker comparison before preparing another base checkout, even if its host process exits while Docker is launching. If Docker cannot remove an unfinished container, the next comparison retries cleanup on the original Docker daemon before preparing the checkout. Docker mounts the candidate worktree read-only. Run `just refresh-defaults` before the Docker comparison after changing a schema so that the generated schema references and theme versions are current.
+Comparisons from one clone wait for a running Docker comparison before preparing another base checkout, even if its host process exits while Docker is launching. If Docker cannot remove an unfinished container, the next comparison retries cleanup on the original Docker daemon before preparing the checkout. Docker mounts the candidate worktree read-only. After changing a schema, run `just check` before the Docker comparison, because the build updates the schema references and theme versions of the default TOML files, which it cannot do there.
 
 ## bench-compare.py
 
