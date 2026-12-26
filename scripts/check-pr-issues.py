@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.12"
-# dependencies = ["markdown-it-py==4.3.0"]
+# dependencies = ["markdown-it-py==4.4.0"]
 # ///
 """Check that a pull request and its commit footers account for the same issues."""
 

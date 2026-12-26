@@ -36,7 +36,7 @@ runs:
 
     - name: Install ${{ inputs.tool }}
       if: inputs.tool != 'cargo-binstall' && inputs.tool != 'ruff' && inputs.tool != 'tombi'
-      uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2.91.2
+      uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2.91.4
       with:
         tool: ${{ inputs.tool }}@${{ steps.version.outputs.version }}
 
@@ -67,7 +67,7 @@ runs:
 
     - name: Setup tombi
       if: inputs.tool == 'tombi'
-      uses: tombi-toml/setup-tombi@8b065414db3c89093b6300c6910167ffe30cd621 # v1.12.0
+      uses: tombi-toml/setup-tombi@9079b009e85fa0167f75ee1cdcae0bd5f581e506 # v1.12.1
       with:
         version: ${{ steps.version.outputs.version }}
       env:
