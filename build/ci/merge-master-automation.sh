@@ -12,16 +12,11 @@ latest=$(git rev-parse --verify 'refs/tags/latest^{commit}')
 git merge-base --is-ancestor "$latest" "$target"
 bash "$policy" "$latest" "$source" --history || exit 1
 if ! git merge --no-ff -m 'ci: merge master automation into stable' "$source"; then
-    if git rev-parse --verify -q MERGE_HEAD >/dev/null; then
-        # The same report as scripts/forward-merge.py gives, for the conflict draft.
-        {
-            echo 'error: resolve and add these files:'
-            git diff --name-only --diff-filter=U | sed 's/^/  /'
-        } >&2
-        git merge --abort
-        exit 3
-    fi
-    exit 1
+    git rev-parse --verify -q MERGE_HEAD >/dev/null || exit 1
+    git merge --abort
+    # Both lines can have a new version of the same action. The script takes the newer one, and exits with the status 3
+    # for any other conflict.
+    "$(dirname "$0")/../../scripts/forward-merge.py" "$source" --source-name master --into stable --versions-only
 fi
 
 # Check the resulting stable tree too, including Git's automatic conflict resolution.
