@@ -211,6 +211,8 @@ git add <files>
 
 The script reads the versions and the locked packages of each line with `cargo metadata`, with all the features on, in temporary worktrees, and never parses `Cargo.toml` or `Cargo.lock` itself. Requires uv, cargo, cargo-edit, which `just bump` uses too, and git 2.40 or newer, for `git merge-tree --merge-base`.
 
+With `--versions-only`, the script merges two lines with the same crates, as `master` into `stable`. It resolves only the dependency pins, as above, and makes the merge commit. If anything else conflicts, it exits with status 3 and leaves the branch as it was. The merge of `master` into `stable` uses it when git finds a conflict.
+
 [`test-forward-merge.py`](test-forward-merge.py) runs the script on a repository with two release lines, in each of the cases above, and checks the result. It runs with `just test-forward-merge`, which `just ci` leaves out because it takes minutes, and the repository checks workflow runs it. It needs crates.io.
 
 ## check-merge-result.py
@@ -222,7 +224,7 @@ Checks a forward merge that another job made before the forward-merge workflow p
 
 The commit must have the two lines as its parents, and the bot as its author and committer. `test-forward-merge.py` runs this script on the merges that `forward-merge.py` makes, so that the two stay in step.
 
-With `--exact`, as for `master` into `stable`, it accepts no difference. It needs only git and Python 3.12. The job that publishes runs it with `python3`, so that it installs nothing. The tests of the workflow in `test-forward-merge-ci.py` cover it.
+The merge of `master` into `stable` changes no manifest and no lock file, because `check-master-paths.sh` refuses such a merge before this check. The script needs only git and Python 3.12. The job that publishes runs it with `python3`, so that it installs nothing. The tests of the workflow in `test-forward-merge-ci.py` cover it.
 
 ## Coverage builds
 

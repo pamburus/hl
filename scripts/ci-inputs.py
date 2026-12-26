@@ -120,6 +120,10 @@ CHECK_TESTS = {
         "build/ci/verified-forward-merge.sh",
         "build/ci/forward-merge-pairs.json",
         "build/ci/workflow-owners.json",
+        "scripts/forward-merge.py",
+        "scripts/lib/cmd.py",
+        "scripts/lib/git.py",
+        "scripts/lib/merge/*",
     ),
     "setup-test": (
         "scripts/test-setup-run.py",
