@@ -333,6 +333,19 @@ status=0
 bash "$sync" "$copied" > "$test_dir/actual" 2>&1 || status=$?
 [[ "$status" == 3 && "$(git rev-parse HEAD)" == "$candidate" ]]
 grep -q 'Ineligible change: README.md' "$test_dir/actual"
+# A check that breaks after the merge is a failure, and not a refusal that a person resolves.
+mkdir "$test_dir/broken"
+cp "$script_dir"/{check-master-paths,merge-master-automation}.sh "$script_dir/workflow-owners.json" "$test_dir/broken"
+cat > "$test_dir/broken/jq" <<'EOF'
+#!/usr/bin/env bash
+[[ "$*" != *'.master | any'* ]] || exit 5
+exec "$REAL_JQ" "$@"
+EOF
+chmod +x "$test_dir/broken/jq"
+status=0
+REAL_JQ=$(command -v jq) PATH="$test_dir/broken:$PATH" bash "$test_dir/broken/merge-master-automation.sh" "$owned" \
+    > "$test_dir/actual" 2>&1 || status=$?
+[[ "$status" == 1 && "$(git rev-parse HEAD)" == "$candidate" ]]
 
 printf 'stable automation\n' > .github/renovate.json
 git commit -qam 'Conflicting stable automation'
