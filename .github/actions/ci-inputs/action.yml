@@ -65,6 +65,9 @@ outputs:
   changed-readme-help:
     description: Whether inputs in the readme-help group changed
     value: ${{ steps.detect.outcome == 'success' && steps.detect.outputs.changed-readme-help || '' }}
+  changed-release:
+    description: Whether inputs in the release group changed
+    value: ${{ steps.detect.outcome == 'success' && steps.detect.outputs.changed-release || '' }}
   changed-release-assets-test:
     description: Whether inputs in the release-assets-test group changed
     value: ${{ steps.detect.outcome == 'success' && steps.detect.outputs.changed-release-assets-test || '' }}

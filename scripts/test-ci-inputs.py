@@ -73,6 +73,7 @@ GROUPS = {
     "python",
     "python-scan",
     "readme-help",
+    "release",
     "release-assets-test",
     "release-notes-test",
     "retarget-test",
@@ -85,7 +86,7 @@ GROUPS = {
     "versions-test",
     "yaml",
 }
-RUST = {"coverage", "msrv", "nix", "performance", "readme-help", "rust", "rust-scan", "spelling"}
+RUST = {"coverage", "msrv", "nix", "performance", "readme-help", "release", "rust", "rust-scan", "spelling"}
 
 
 def stage_symlink(repo: Path, name: str, target: str) -> None:
@@ -141,6 +142,31 @@ def check_symlinks(repo: Path, base: str) -> None:
     check(repo, link_base, head, {"shell", "spelling", "uv"})
 
 
+def check_rehearsal() -> None:
+    """Rehearse the release unless its inputs are unchanged, and report each required check exactly once."""
+    build, rehearsal = (
+        yaml.load((GITHUB / "workflows" / name).read_text(encoding="utf-8"), Loader=yaml.BaseLoader)["jobs"]
+        for name in ("build.yml", "ci-release.yml")
+    )
+    prepare, rehearse, unchanged = (rehearsal[name] for name in ("prepare", "rehearse", "unchanged"))
+    changed = "steps.inputs.outputs.changed-release"
+    steps = {step["name"]: step.get("if") for step in prepare["steps"]}
+    expected: tuple[tuple[object, object], ...] = (
+        (prepare["outputs"]["changed"], f"${{{{ {changed} }}}}"),
+        (steps["Prepare release"], f"{changed} != 'false'"),
+        (steps["Pass the prepared files to the release matrix"], f"{changed} != 'false'"),
+        (rehearse["if"], "needs.prepare.outputs.changed != 'false'"),
+        (unchanged["if"], "needs.prepare.outputs.changed == 'false'"),
+        (build["build"]["name"], "Compile for ${{ matrix.name }}"),
+        (unchanged["name"], f"${{{{ format('{rehearse['name']} / Compile for {{0}}', matrix.name) }}}}"),
+        (unchanged["strategy"]["matrix"]["name"], build["build"]["strategy"]["matrix"]["name"]),
+    )
+    for actual, value in expected:
+        if actual != value:
+            message = f"The release rehearsal must have {value!r}, got {actual!r}"
+            raise AssertionError(message)
+
+
 def check_workflow_outputs(root: Path) -> None:
     """Protect the detector output bindings and the build gates."""
     action = yaml.load((GITHUB / "actions/ci-inputs/action.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
@@ -153,6 +179,7 @@ def check_workflow_outputs(root: Path) -> None:
         message = "The CI inputs action must forward each detector output by name on success"
         raise AssertionError(message)
 
+    check_rehearsal()
     basic = yaml.load((GITHUB / "workflows/ci-basic.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
     other = basic["jobs"]["other"]
     if other.get("name") != "Test / Other" or other.get("if") != "${{ !cancelled() }}" or "needs" in other:
@@ -854,16 +881,16 @@ def main(*, performance_shell: bool) -> None:
 
         for name, expected in (
             (None, set()),
-            ("README.md", {"markdown", "readme-help", "release-assets-test", "spelling", "uv"}),
+            ("README.md", {"markdown", "readme-help", "release", "release-assets-test", "spelling", "uv"}),
             ("docs/assets/help-dark.svg", {"readme-help", "spelling"}),
             ("docs/assets/help-light.svg", {"readme-help", "spelling"}),
             ("docs/assets/help.txt", {"readme-help", "spelling"}),
             ("docs/assets/screenshot-dark.svg", {"readme-help", "spelling"}),
             ("docs/assets/screenshot-light.svg", {"readme-help", "spelling"}),
-            ("build/readme-help.toml", {"readme-help", "rust", "spelling"}),
-            ("build/readme-help-theme.toml", {"readme-help", "rust", "spelling"}),
-            ("build/screenshot.toml", {"readme-help", "rust", "spelling"}),
-            ("build/termframe-fonts.toml", {"readme-help", "rust", "spelling"}),
+            ("build/readme-help.toml", {"readme-help", "release", "rust", "spelling"}),
+            ("build/readme-help-theme.toml", {"readme-help", "release", "rust", "spelling"}),
+            ("build/screenshot.toml", {"readme-help", "release", "rust", "spelling"}),
+            ("build/termframe-fonts.toml", {"readme-help", "release", "rust", "spelling"}),
             (
                 "scripts/readme-help.py",
                 {"lint-files-test", "python", "python-scan", "readme-help", "spelling", "uv"},
@@ -936,6 +963,10 @@ def main(*, performance_shell: bool) -> None:
             ("tools/extensionless-symlink", {"shell", "spelling", "uv"}),
             ("scripts/ci-inputs.py", GROUPS),
             (".github/workflows/build.yml", GROUPS),
+            (".github/workflows/ci-release.yml", GROUPS),
+            (".github/workflows/release.yml", GROUPS - {"release"}),
+            (".github/workflows/update.yml", GROUPS - {"release"}),
+            (".github/actions/prepare-release/action.yml", GROUPS),
             (".github/tool-versions.json", GROUPS),
         ):
             run_git(repo, "checkout", "-qB", "topic", base)
