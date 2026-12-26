@@ -166,7 +166,7 @@ INPUTS = {
     ),
     "markdown": ("*.md", ".markdownlint*"),
     "msrv": (*RUST, "benches/bench/*"),
-    "nix": (*RUST, "benches/bench/*", "*.nix", "nix/binary-assets.json", "flake.lock", ".gitmodules", "extra"),
+    "nix": (*RUST, "benches/bench/*", "*.nix", "nix/binary-assets.json", "flake.lock"),
     "performance": (
         *RUST,
         ".build/*",
