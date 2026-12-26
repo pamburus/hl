@@ -48,8 +48,8 @@ def dependencies(path: Path) -> tuple[str, ...] | None:
 def ruff_command() -> tuple[str, ...]:
     """Return the command that runs ruff at the version in the versions file.
 
-    That is the ruff found on PATH if it has that version, and otherwise `uv tool run`, which gets that version from
-    PyPI, as in CI.
+    That is the ruff found on PATH if it has that version, as in CI, where the action of ruff sets it up, and otherwise
+    `uv tool run`, which gets that version.
     """
     version = tool_version("ruff")
     found = try_output("ruff", "--version", quiet=True) if shutil.which("ruff") else None
