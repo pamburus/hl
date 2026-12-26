@@ -52,7 +52,7 @@ A job belongs on the list only when all of these hold:
 
 A job that only calls a workflow with such a job belongs on the list too, when it passes nothing from outside the repository.
 
-Add the entry in a pull request of its own to `stable`, before the one with the job, and explain there how the job meets these conditions. A maintainer MUST review each addition. Remove an entry only after the job is gone from `master` and every [release line](branches-and-versioning.md#branches), because the check would otherwise fail for every pull request to a branch that still has it.
+Add the entry in a pull request of its own to `master`, which [owns the list](master-automation.md#ownership), and explain there how the job meets these conditions. Open the one with the job only once the entry has reached `stable`, where the check reads the list. A maintainer MUST review each addition. Remove an entry only after the job is gone from `master` and every [release line](branches-and-versioning.md#branches), because the check would otherwise fail for every pull request to a branch that still has it.
 
 ## Tools in CI and Locally
 
