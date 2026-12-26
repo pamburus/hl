@@ -1,7 +1,7 @@
 # Rendering inputs for the log screenshots, both those of the README and those of the gallery in extra/.
 [terminal]
 width = 122
-height = 23
+height = "auto"
 
 [theme]
 dark = "one-double"
