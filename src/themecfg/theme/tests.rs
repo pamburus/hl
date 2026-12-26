@@ -1,4 +1,4 @@
-use std::{path::PathBuf, str::FromStr};
+use std::{borrow::Cow, path::PathBuf, str::FromStr};
 
 use strum::IntoEnumIterator;
 
@@ -945,4 +945,23 @@ fn test_empty_tags_allowed() {
     let theme = theme("v1-empty-tags");
 
     assert!(theme.tags.is_empty(), "Theme with empty tags array should have no tags");
+}
+
+#[test]
+fn test_stock_themes_are_embedded() {
+    // Without the `compression` feature, rust-embed returns `Cow::Borrowed` for
+    // embedded assets and `Cow::Owned` when reading from disk in debug builds.
+    let names: Vec<_> = super::Assets::iter().collect();
+    assert!(!names.is_empty(), "stock themes should be embedded");
+    for name in &names {
+        assert!(
+            matches!(name, Cow::Borrowed(_)),
+            "stock theme name {name:?} should be embedded rather than read from disk"
+        );
+        let file = super::Assets::get(name).expect("listed stock theme should exist");
+        assert!(
+            matches!(file.data, Cow::Borrowed(_)),
+            "stock theme {name:?} should be embedded rather than read from disk"
+        );
+    }
 }

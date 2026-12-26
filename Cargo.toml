@@ -96,7 +96,7 @@ pest_derive = "~2.9"
 rand = "0.10"
 regex = "~1.13"
 rstest = "0.27"
-rust-embed = "~8.14"
+rust-embed = { version = "~8.14", features = ["debug-embed"] }
 rustix = { version = "~1.1", features = ["fs"] }
 semver = "~1.0"
 serde = { version = "~1.0", features = ["derive"] }
@@ -128,7 +128,7 @@ wyhash = "0.6"
 yaml = { package = "yaml-peg", version = "~1.0" }
 
 [workspace.package]
-version = "0.36.9-alpha.8"
+version = "0.36.9-alpha.9"
 edition = "2024"
 repository = "https://github.com/pamburus/hl"
 license = "MIT"
