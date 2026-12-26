@@ -79,9 +79,11 @@
     "scripts/lib/jsonl.py",
     "scripts/lib/merge/__init__.py",
     "scripts/lib/merge/forms.py",
+    "scripts/lib/merge/owners.py",
     "scripts/lib/merge/paths.py",
     "scripts/lib/merge/pin.py",
     "scripts/lib/merge/route.py",
+    "scripts/lib/merge/versions.py",
     "scripts/publish-forward-merge-conflict.py",
     "scripts/sync-issue-statuses.py",
     "scripts/test-cargo-audit-fix.py",
@@ -104,8 +106,7 @@
     ".github/workflows/ci-release.yml",
     ".github/workflows/code-scanning.yml",
     ".github/workflows/regenerate-capnp.yml",
-    ".github/workflows/release.yml",
-    "README.md"
+    ".github/workflows/release.yml"
   ],
   "develop": [
     ".github/workflows/ci-stress-test.yml"
