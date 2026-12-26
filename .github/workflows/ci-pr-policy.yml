@@ -6,6 +6,8 @@ on:
 
 permissions:
   contents: read
+  pull-requests: read
+  statuses: read
 
 concurrency:
   group: ${{ github.workflow_ref }}-pr-${{ github.event.pull_request.number }}
@@ -18,21 +20,83 @@ defaults:
 jobs:
   policy:
     name: PR / Policy
-    if: github.event.pull_request.user.type != 'Bot'
     runs-on: ubuntu-24.04
 
     steps:
       - name: Checkout repository
+        id: checkout
+        continue-on-error: true
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Require the event commits unless the PR has merged
+        id: revision
+        env:
+          CHECKOUT_OUTCOME: ${{ steps.checkout.outcome }}
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
+        run: |
+          if [[ "$CHECKOUT_OUTCOME" == success ]] &&
+            git cat-file -e "${PR_HEAD}^{commit}" && git cat-file -e "${PR_BASE}^{commit}"; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # A squash merge can remove the event head from the refs fetched by checkout.
+          current=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER")
+          if jq -e --arg head "$PR_HEAD" --arg ref "$PR_BASE_REF" '
+            .state == "closed" and .merged == true and .head.sha == $head and .base.ref == $ref
+          ' <<< "$current" >/dev/null; then
+            echo "The pull request already merged. The event commits are no longer needed."
+            exit 0
+          fi
+
+          echo '::error::The checkout does not contain the commits for this pull request event.'
+          exit 1
+
+      # The app opens forward merges from merge/ branches. The PRs of other bots need no such check.
+      - name: Check forward-merge requirements
+        if: >-
+          steps.revision.outputs.available == 'true' &&
+          (github.event.pull_request.user.type != 'Bot' || startsWith(github.head_ref, 'merge/'))
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Shared policy lands on protected stable first, including when this PR installs it on develop.
+          policy="$(mktemp -d)"
+          git archive refs/remotes/origin/stable build/ci | tar -x -C "$policy"
+          bash "$policy/build/ci/check-forward-merge-review.sh"
+
       - name: Install uv
+        if: steps.revision.outputs.available == 'true'
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
-          cache-dependency-glob: scripts/check-pr-issues.py
+          cache-dependency-glob: |
+            build/ci/check-automation-environment.py
+            scripts/check-pr-issues.py
+
+      # The checkout is the merge of the PR into its base, so these are the workflows as they would land.
+      - name: Check which jobs use the automation environment
+        if: steps.revision.outputs.available == 'true'
+        run: |
+          # The check and its list come from protected stable, so that a PR cannot allow a job by changing them. This
+          # workflow itself comes from the PR, so changes of it need a careful review.
+          policy="$(mktemp -d)"
+          git archive refs/remotes/origin/stable build/ci | tar -x -C "$policy"
+          check="$policy/build/ci/check-automation-environment.py"
+          # Only until stable has the check. Remove this once it does.
+          if [[ ! -f "$check" ]]; then
+            echo '::notice::The stable branch does not have this check yet, so the one of this PR runs.'
+            check=build/ci/check-automation-environment.py
+          fi
+          uv run --no-config --script "$check" .github/workflows
 
       - name: Check issue references and follow-up actions
+        if: steps.revision.outputs.available == 'true' && github.event.pull_request.user.type != 'Bot'
         run: scripts/check-pr-issues.py

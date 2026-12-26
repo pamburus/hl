@@ -1,0 +1,13 @@
+# Rendering inputs for the README help previews.
+[terminal]
+height = "auto"
+
+[theme]
+dark = "build/readme-help-theme.toml"
+light = "build/readme-help-theme.toml"
+
+[window]
+style = "build/readme-help-window.toml"
+
+[font]
+family = ["JetBrains Mono", "monospace"]

@@ -21,7 +21,7 @@ just fix
 
 [`lint-spelling.py`](lint-spelling.py) checks the spelling of the files of the repository, including the hidden ones such as the workflows, with [typos](https://github.com/crate-ci/typos). The script gives typos the files of the repository by name, so that the developer's own ignore files leave none out, and [`.typos.toml`](../.typos.toml) lists the files it leaves out, such as those that speckit generates, and the words that are spelled so on purpose, each for the type of the files it occurs in. The CI workflow runs typos with its action, which finds the same files in a clean checkout, and the script runs the version that the action bundles, as set in [`.github/tool-versions.json`](../.github/tool-versions.json).
 
-[`check-tool-versions.py`](check-tool-versions.py) checks that each action that bundles a tool, and takes no version input, bundles the version of it in [`.github/tool-versions.json`](../.github/tool-versions.json), which the recipes run, by reading the files of the action at each commit the workflows pin. An update of such an action then fails CI until the versions file follows it. It is part of `just ci` (`just check-tool-versions`), and the repository checks workflow runs it.
+[`check-tool-versions.py`](check-tool-versions.py) checks that each action that bundles a tool, and takes no version input, bundles the version of it in [`.github/tool-versions.json`](../.github/tool-versions.json), which the recipes run, by reading the files of the action at each commit the workflows pin. It downloads them with `gh`, which needs to be authenticated, and tries again when that fails. An update of such an action then fails CI until the versions file follows it. It is part of `just ci` (`just check-tool-versions`), and the repository checks workflow runs it.
 
 [`lint-yaml.py`](lint-yaml.py) checks the YAML files of the repository with [yamllint](https://yamllint.readthedocs.io), as configured in [`.yamllint`](../.yamllint). It takes its files from the same list as `lint-python.py` and `lint-shell.py`. yamllint is pinned in the script, so `just lint-yaml` and the CI workflow run the same version.
 
@@ -80,9 +80,9 @@ Compares the number of instructions two builds of `hl` execute on the same input
 
 Following a file is left out, because how much `hl` reads per wakeup depends on timing.
 
-In pull requests to `stable` and `develop`, the `Performance / Gate` job builds the tested merge commit and compares it with its first parent. Both builds use the same Rust toolchain and generated inputs. The job skips builds and measurements when the performance inputs are unchanged, while still reporting the check. Pushes cache the release build for pull requests with the same base and build environment.
+In pull requests to `stable` and `develop`, the `Performance / Gate` job builds the tested merge commit and compares it with its first parent. Both builds use the same Rust toolchain and generated inputs. The job skips builds and measurements when the performance inputs are unchanged, while still reporting the check. Pushes cache the release build for pull requests with the same base and build environment. An update that needs no new measurement, such as an edit of the description or an unrelated label, reuses the verdict of the run that measured the same head, base and acceptance mode, waiting for it if it has not finished, also when the update's run is re-run. A re-run measures again when the acceptance label has changed since its update. To measure again otherwise, re-run the run that measured it.
 
-The job shows the counts in its summary and uploads a report for the `perf-gate-report` workflow to post on the pull request. If a run has no report, the reporter removes the previous comment when its head, base, or acceptance mode is stale. Comment updates and cleanup share a queue that preserves pending reports. A legacy passing comment on the same head and base is preserved when label history cannot establish its mode, such as when the comment update and label event share a timestamp. The comment workflow takes effect when it reaches `master`. Adding or removing `perf-regression-accepted` reruns the gate. With the label, the gate reports regressions without failing the check.
+The job shows the counts in its summary and uploads a report for the `perf-gate-report` workflow to post on the pull request. If a run has no report, the reporter removes the previous comment when its head, base, or acceptance mode is stale. Comment updates and cleanup share a queue that preserves pending reports. The comment links the run attempt that measured it, and a report never replaces one for the same head, base and mode from an attempt that started later. A legacy passing comment on the same head and base is preserved when label history cannot establish its mode, such as when the comment update and label event share a timestamp. The comment workflow takes effect when it reaches `master`. Adding or removing `perf-regression-accepted` reruns the gate. With the label, the gate reports regressions without failing the check.
 
 ### Comparing builds
 
@@ -110,18 +110,21 @@ All bases build in turns in `target/base` in the same directory, so that depende
 
 Requires uv and valgrind, which runs on Linux only. Elsewhere, the script runs itself in a Docker container, keeping the Linux builds and toolchains in Docker volumes. The Docker fallback builds both binaries from source. To compare a supplied binary, run on Linux with Valgrind.
 
-Comparisons from one clone wait for a running Docker comparison before preparing another base checkout, even if its host process exits while Docker is launching. If Docker cannot remove an unfinished container, the next comparison retries cleanup on the original Docker daemon before preparing the checkout. Docker mounts the candidate worktree read-only. Run `cargo build` before the Docker comparison after changing a schema so that the generated schema references and theme versions are current.
+Comparisons from one clone wait for a running Docker comparison before preparing another base checkout, even if its host process exits while Docker is launching. If Docker cannot remove an unfinished container, the next comparison retries cleanup on the original Docker daemon before preparing the checkout. Docker mounts the candidate worktree read-only. After changing a schema, run `just check` before the Docker comparison, because the build updates the schema references and theme versions of the default TOML files, which it cannot do there.
 
 ## bench-compare.py
 
 Compares the wall-clock time of the working tree's benchmarks with those at the merge base with the supplied revision. Run `just bench-compare` to use the recipe’s default base. For pull requests, set `base` using the [upstream target procedure](../CONTRIBUTING.md#performance). The comparison shows effects of caches, memory access and threads that instruction counts do not show. Timings on shared CI runners vary too much, so it runs locally only, on an otherwise idle machine.
 
-- **Base**: runs the benchmarks in the base worktree and saves them as a criterion baseline. The base worktree and its build are shared with `perf-gate` as described there, and the benchmarks of the base run under the same lock as the base builds.
-- **Head**: runs the benchmarks of the working tree with `--baseline-lenient`, so benchmarks the base does not have are measured without failing the run. Criterion decides whether a difference is beyond the noise.
-- **Benchmarks**: sets `HL_BENCH_NO_REFERENCE` for both runs. Revisions that honor it skip the reference benchmarks, which measure third-party code and language or library primitives. Older baselines still run matching reference benchmarks. Use a filter that selects workspace benchmarks to skip those references.
-- **Results**: kept in the `criterion` directory of the target directory of the working tree; the baseline of an earlier run is removed first.
-- **Reuse**: each run of the base benchmarks is also stored in `hl-bench-compare` in the git common directory, keyed by the base commit, a hash of the benchmark executable, which covers the toolchain, the build flags and the features, and the criterion arguments. With `--reuse-base`, or with `HL_BENCH_REUSE_BASE` set, a stored run with the same key is used instead of running the base benchmarks again, and its age is shown. It saves time when the working tree changes and the base does not, but the base was measured under the conditions of the machine back then. Stored runs older than 14 days are removed.
+- **Builds**: builds the benchmarks in the base worktree and in the working tree. The base worktree and its build are shared with `perf-gate` as described there, and the base builds under the same lock as the base builds of `perf-gate`. Both executables are then copied out of their target directories, so that the lock is not held while the benchmarks run, and a build there meanwhile, such as of an edited working tree, does not change what is measured.
+- **Benchmarks**: without a filter, compares only the pipeline benchmarks, which parse and format whole log samples, with the filter `--help` shows. A filter selects other benchmarks, and `--all` selects every one. Lists the selected benchmarks of both builds with criterion's `--list`, with the same filter and environment, and matches them by exact name. Benchmarks that only one revision has are reported separately and not measured. Sets `HL_BENCH_NO_REFERENCE` for both builds. Revisions that honor it skip the reference benchmarks, which measure third-party code and language or library primitives. Older bases still run matching reference benchmarks. Use a filter that selects workspace benchmarks to skip those references.
+- **Pairs**: measures one benchmark at a time, the base and the working tree back to back as a pair, until the benchmark is classified, then moves to the next one. Pairs come in rounds of two, the base first in one and the working tree first in the other, so that a steady drift of the machine's speed adds as much to both. Each run is a separate criterion run with a criterion directory of its own, and its time is criterion's median time of an iteration.
+- **Classification**: after each round from `--min-pairs` on, the mean of the logarithms of the pairs' time ratios, with a Student's t confidence interval, estimates the change. The benchmark is slower or faster when the interval lies beyond the noise threshold (`--threshold`), within noise when it lies inside it, and inconclusive when it reaches `--max-pairs` or `--max-seconds` first. Since the interval is checked after every round, each check runs at a confidence level raised by the number of checks the pair limit allows (Bonferroni), so that the classification keeps the overall `--confidence`. `scripts/bench-compare.py --help` shows the defaults of these options.
+- **Results**: after each benchmark, writes `report.md` and `details.json` to `--output`. The report has one signed percentage change of the elapsed time per benchmark, positive when slower, only for the benchmarks that are slower or faster, and counts the benchmarks of each classification. Until every benchmark is compared, the report and the details say they are incomplete. A filter that selects no benchmark both revisions have fails the run, and leaves the earlier results. Otherwise, the run removes them first. The details keep every benchmark: its classification, estimate, confidence interval and level, and the timings of each pair with the revision that went first, and the benchmarks that only one revision has. An end of an interval too wide for floating-point numbers is null.
+- **Duration**: unless `--max-seconds` ends it earlier, each benchmark takes at least `--min-pairs` pairs, each of which is a criterion run of both revisions. The default selection keeps it short, while `--all` can take hours. Shorter criterion runs save less time than the selection does, and make the pairs noisier, so that more benchmarks need the most pairs. Benchmark groups that set their own times keep them.
 - **Concurrency**: one run at a time in the clone, under a lock in the git common directory; another run fails right away. Separate clones run independently.
+
+The recipe takes the base, then a criterion filter or `--all`, and options, in any order, as `cargo bench` takes them. The filter and the options `--warm-up-time`, `--measurement-time` and `--sample-size` have criterion's names and meanings: the filter selects the benchmarks, and the options apply to every run. The script runs criterion itself, so it takes no other criterion arguments, and fails on them before it builds anything.
 
 ```bash
 # Compare with the merge base of the upstream pull request target
@@ -130,9 +133,11 @@ just bench-compare "$base"
 # Compare with another revision, only the benchmarks matching a criterion filter
 just bench-compare v0.36.5 timestamp
 
-# Reuse the stored run of the base benchmarks, if it has the same key
-HL_BENCH_REUSE_BASE=1 just bench-compare "$base"
+# Compare every benchmark, with a noise threshold of 3%
+just bench-compare "$base" --all --threshold 3
 ```
+
+[`test-bench-compare.py`](test-bench-compare.py) checks the classification with simulated timings: known speedups and slowdowns, unchanged and too noisy benchmarks, a steady drift, and the limits of pairs and time, and checks the report and the details. It is part of `just ci` (`just test-bench-compare`), and the repository checks workflow runs it.
 
 Requires [uv](https://docs.astral.sh/uv/), which runs the script.
 
@@ -207,6 +212,24 @@ git add <files>
 The script reads the versions and the locked packages of each line with `cargo metadata`, with all the features on, in temporary worktrees, and never parses `Cargo.toml` or `Cargo.lock` itself. Requires uv, cargo, cargo-edit, which `just bump` uses too, and git 2.40 or newer, for `git merge-tree --merge-base`.
 
 [`test-forward-merge.py`](test-forward-merge.py) runs the script on a repository with two release lines, in each of the cases above, and checks the result. It runs with `just test-forward-merge`, which `just ci` leaves out because it takes minutes, and the repository checks workflow runs it. It needs crates.io.
+
+## check-merge-result.py
+
+Checks a forward merge that another job made before the forward-merge workflow publishes it. Git merges the two lines again, and the script accepts only the differences that `forward-merge.py` makes:
+
+- in `Cargo.toml` and in conflicting files with dependency pins, versions that one of the lines has for the same dependency, and new versions of the workspace crates
+- in `Cargo.lock`, packages that one of the lines locks
+
+The commit must have the two lines as its parents, and the bot as its author and committer. `test-forward-merge.py` runs this script on the merges that `forward-merge.py` makes, so that the two stay in step.
+
+With `--exact`, as for `master` into `stable`, it accepts no difference. It needs only git and Python 3.12. The job that publishes runs it with `python3`, so that it installs nothing. The tests of the workflow in `test-forward-merge-ci.py` cover it.
+
+## Coverage builds
+
+`just coverage` and `just uncovered` build without debug information. They keep kache caching enabled but skip
+worktree seeding until kache ships a fix for [remapped source paths](https://github.com/kunobi-ninja/kache/issues/2290).
+If a report still shows paths under `/src/` from an earlier build, run `cargo clean --target-dir target/coverage`
+once and rerun coverage.
 
 ## coverage-diff-analysis.py
 

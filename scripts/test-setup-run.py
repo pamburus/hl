@@ -82,6 +82,10 @@ if me.stem == "cargo-binstall" and args == ["-V"]:
     sys.exit(int(me.parent.name != "bin" and "cargo-binstall" in os.environ.get("BROKEN", "").split()))
 if me.stem == "cargo" and len(args) == 2 and args[1] == "--version" and (sub := shutil.which(f"cargo-{args[0]}")):
     sys.exit(subprocess.run([sub, *args], check=False).returncode)
+if me.stem == "termframe" and args[:2] != ["--config", "-"]:
+    sys.exit("termframe would load " + os.environ["TERMFRAME_CONFIG"])
+if me.stem == "termframe" and args[-1:] != ["--version"] and me.parent.name != "bin":
+    sys.exit("the unpinned termframe was used to render")
 if args and args[-1] in ("--version", "--help"):
     if me.name in os.environ.get("BROKEN", "").split():
         sys.exit(1)
@@ -404,6 +408,44 @@ def copy_setup(repo: Path) -> Path:
     return repo / "contrib" / "bin" / "setup.py"
 
 
+def check_screenshot(fakes: Fakes, tmp: Path) -> bool:
+    """Check that the screenshot command installs and renders with pinned termframe and isolated config."""
+    fakes.reset()
+    for command in ("cargo-binstall", "termframe"):
+        fakes.add(command)
+    repo = tmp / "screenshot"
+    script = copy_setup(repo).with_name("screenshot.py")
+    shutil.copy2(ROOT / "contrib" / "bin" / "screenshot.py", script)
+    version = tool_version("termframe")
+    tools = repo / ".tools" / GIVEN / "bin"
+    proc = fakes.run(
+        sys.executable,
+        script,
+        "dark",
+        "cafe.log",
+        "hl-dark",
+        HL_TOOLS_PLATFORM=GIVEN,
+        HL_TOOLS_STORE=str(repo / "store"),
+        TERMFRAME_CONFIG=str(repo / "missing.toml"),
+        FAKE_BIN="termframe",
+        PRINTED=version,
+        PRINTED_fakes="0.0.0",
+    )
+    match fakes.recorded():
+        case [install, render]:
+            expected_calls = (
+                f"termframe@{version}" in install and render.startswith("termframe --config - ") and " -- " in render
+            )
+        case _:
+            expected_calls = False
+    return check(
+        proc,
+        fakes,
+        "screenshots install the pinned termframe and pass embedded config before the wrapped command",
+        ok=proc.returncode == 0 and (tools / "termframe").is_file() and expected_calls,
+    )
+
+
 def check_platform(fakes: Fakes, tmp: Path) -> bool:
     """Check which system and machine setup keeps the tools of, in a copy of the setup script without git.
 
@@ -552,33 +594,6 @@ def check_main_worktree(fakes: Fakes, tmp: Path) -> bool:
     )
 
 
-def check_schema_uri(fakes: Fakes, just: str, tmp: Path) -> bool:
-    """Check that the schema check gives taplo the theme schema of a checkout with characters a URI or a shell reads.
-
-    The path goes as a URI that the shell passes as is.
-    """
-    # A backslash names a directory on Windows only.
-    checkout = tmp / ("hl #2% $HOME`x`" if WINDOWS else "hl #2% $HOME`x`\\")
-    checkout.mkdir()
-    shutil.copy2(ROOT / "justfile", checkout)
-    proc = subprocess.run(
-        [just, "--set", "repository-state", "none", "--dry-run", "--no-deps", "check-schema"],
-        check=False,
-        cwd=checkout,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        **UTF8,
-    )
-    uri = (checkout.resolve() / "schema" / "json" / "theme.schema.json").as_uri()
-    expected = f'taplo check --no-auto-config --schema "{uri}" src/testing/assets/themes/test.toml'
-    return check(
-        proc,
-        fakes,
-        "the schema check gives taplo the theme schema of a checkout with characters that a URI or a shell reads",
-        ok=proc.returncode == 0 and expected in proc.stdout.splitlines(),
-    )
-
-
 def check_unavailable(fakes: Fakes, just: str) -> bool:
     """Check the bash recipes that need a tool the recipes do not install, with only bash, git and sh on PATH."""
     ok = True
@@ -717,6 +732,7 @@ def main() -> int:
         )
 
         ok &= check_stored(fakes, Path(work))
+        ok &= check_screenshot(fakes, Path(work))
         ok &= check_platform(fakes, Path(work))
         ok &= check_bat(fakes)
         ok &= check_binstall_bootstrap(fakes)
@@ -740,7 +756,6 @@ def main() -> int:
             and proc.returncode == 0
             and Path(first) == ROOT / ".tools" / Path(*given.stdout.strip().split("/")) / "bin",
         )
-        ok &= check_schema_uri(fakes, just, Path(work))
         ok &= check_uv_bootstrap(fakes, just)
 
         if not WINDOWS:

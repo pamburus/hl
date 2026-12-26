@@ -5,20 +5,21 @@
 # ///
 """Makes screenshots of a sample in extra/screenshot/<theme>/<mode>.svg with termframe, for one theme or all of a mode.
 
-termframe is installed with cargo if it is not found.
+Sets up the pinned termframe executable before rendering.
 """
 
 import argparse
-import shutil
+import os
 import subprocess
 import sys
 from pathlib import Path
 
+from setup import run, setup_termframe, tools_bin
+
 HL_SRC = Path(__file__).absolute().parent.parent.parent
 HL = HL_SRC / "target" / "debug" / ("hl.exe" if sys.platform == "win32" else "hl")
 
-DEFAULT_TERMFRAME_THEME = "one-double"
-# The termframe themes that match the hl themes, which use the default termframe theme otherwise.
+# The termframe themes that match the hl themes, which use the theme of build/screenshot.toml otherwise.
 TERMFRAME_THEMES = {
     "ayu-dark-24": "ayu",
     "ayu-light-24": "ayu-light",
@@ -26,9 +27,6 @@ TERMFRAME_THEMES = {
     "one-dark-24": "one-half-dark",
     "one-light-24": "one-half-light",
 }
-FONT_FAMILY = (
-    "JetBrains Mono, Fira Code, Cascadia Code, Source Code Pro, Consolas, Menlo, Monaco, DejaVu Sans Mono, monospace"
-)
 
 
 def bold(text: str) -> str:
@@ -36,62 +34,36 @@ def bold(text: str) -> str:
     return f"\x1b[1m{text}\x1b[m"
 
 
-def termframe() -> str:
-    """Return the termframe command, installing termframe if it is not found."""
-    if found := shutil.which("termframe"):
-        return found
-    install_root = HL_SRC / "target" / "termframe"
-    executable = install_root / "bin" / ("termframe.exe" if sys.platform == "win32" else "termframe")
-    if executable.is_file():
-        return str(executable)
-    status = subprocess.run(
-        ["cargo", "install", "--locked", "--root", str(install_root), "--git=https://github.com/pamburus/termframe"],
-        check=False,
-    ).returncode
-    if status != 0:
-        sys.exit(status)
-    return str(executable)
-
-
-def screenshot(mode: str, sample: str, theme: str, termframe_theme: str) -> None:
+def screenshot(mode: str, sample: str, theme: str, termframe_theme: str | None) -> None:
     """Make the screenshot of a sample in a mode with a theme, or exit with the status of termframe if it fails."""
     if termframe_theme == "auto":
-        termframe_theme = TERMFRAME_THEMES.get(theme, DEFAULT_TERMFRAME_THEME)
+        termframe_theme = TERMFRAME_THEMES.get(theme)
 
     out = HL_SRC / "extra" / "screenshot" / theme
     out.mkdir(parents=True, exist_ok=True)
 
     message = f"generating screenshot for {bold(sample)} sample and {bold(mode)} mode with {bold(theme)} theme"
-    if termframe_theme != DEFAULT_TERMFRAME_THEME:
+    if termframe_theme:
         message += f" and {bold(termframe_theme)} termframe theme"
     print(message, flush=True)
 
-    status = subprocess.run(
-        [
-            termframe(),
-            f"--title=hl sample/{sample}",
-            f"--mode={mode}",
-            *("-W", "122"),
-            *("-H", "23"),
-            f"--theme={termframe_theme}",
-            f"--font-family={FONT_FAMILY}",
-            "--faint-font-weight=200",
-            "--faint-opacity=0.6",
-            "--font-size=12",
-            "--embed-fonts=true",
-            *("-o", str(out / f"{mode}.svg")),
-            "--",
-            str(HL),
-            *("--config", "-"),
-            f"--theme={theme}",
-            "--time-format=%T",
-            "-P",
-            str(HL_SRC / "sample" / sample),
-        ],
-        check=False,
-    ).returncode
-    if status != 0:
-        sys.exit(status)
+    run(
+        "termframe",
+        *("--config", "-"),
+        *("--config", str(HL_SRC / "build" / "termframe-fonts.toml")),
+        *("--config", str(HL_SRC / "build" / "screenshot.toml")),
+        f"--title=hl sample/{sample}",
+        f"--mode={mode}",
+        *([f"--theme={termframe_theme}"] if termframe_theme else []),
+        *("-o", str(out / f"{mode}.svg")),
+        "--",
+        str(HL),
+        *("--config", "-"),
+        f"--theme={theme}",
+        "--time-format=%T",
+        "-P",
+        str(HL_SRC / "sample" / sample),
+    )
 
 
 def main() -> None:
@@ -109,15 +81,21 @@ def main() -> None:
     args = parser.parse_args()
 
     if args.theme == "all":
+        # A directory that does not exist hides the custom themes of the user, except on Windows, where hl does not read
+        # this variable. To be replaced with a filter of --list-themes: https://github.com/pamburus/hl/issues/2686
+        env = os.environ | {"XDG_CONFIG_HOME": str(HL_SRC / "target" / "no-config")}
         themes = subprocess.run(
             [str(HL), f"--list-themes={args.mode}"],
             check=True,
+            env=env,
             stdout=subprocess.PIPE,
             encoding="utf-8",
             errors="surrogateescape",
         ).stdout.split()
     else:
         themes = [args.theme]
+    os.environ["PATH"] = os.pathsep.join((str(tools_bin()), *os.get_exec_path()))
+    setup_termframe()
     for theme in themes:
         screenshot(args.mode, args.sample, theme, args.termframe_theme)
 

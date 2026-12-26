@@ -8,10 +8,15 @@
 import errno
 import os
 import shutil
+import socketserver
 import subprocess
 import tempfile
+import threading
 import unittest
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
+from typing import override
 from unittest.mock import call, patch
 
 from lib.cmd import UTF8, passes_file_batches
@@ -20,33 +25,37 @@ from lib.git import isolated_env, run_git
 ROOT = Path(__file__).absolute().parent.parent
 MALFORMED = "src/testing/assets/fixtures/themes/malformed.toml"
 UNKNOWN_ELEMENTS = "src/testing/assets/fixtures/themes/test-unknown-elements.toml"
-THEME_SCHEMA = "schema/json/theme.schema.json"
-SCHEMA_PROBE = "etc/defaults/themes/schema-probe.toml"
-NESTED_SCHEMA_PROBE = "etc/defaults/themes/nested/schema-probe.toml"
-TEST_THEME = "src/testing/assets/themes/test.toml"
+CONFIG = "etc/defaults/config.toml"
+THEME = "etc/defaults/themes/hl-dark.toml"
+TEST_THEMES = ("src/testing/assets/themes/test.toml", "src/testing/assets/fixtures/themes/test.toml")
+NESTED_THEME = "etc/defaults/themes/nested/theme.toml"
+# A file that uses a schema which is not in the repository.
+FOREIGN = "build/readme-help-window.toml"
+UNEXPECTED = "'unknown' was unexpected"
 
 
 def checkout(path: Path) -> None:
-    """Copy the schema recipe and its inputs, using a local theme schema without remote references."""
+    """Copy the schema recipe and its inputs, with the schemas of the repository and a file for each of them."""
     for name in (
         ".taplo.toml",
         "justfile",
+        "tombi.toml",
         "scripts/check-toml.py",
         "scripts/lib/cmd.py",
         "scripts/lib/git.py",
+        "schema/json/config.schema.json",
+        "schema/json/theme.schema.v0.json",
+        "schema/json/theme.schema.v1.json",
         MALFORMED,
+        CONFIG,
+        THEME,
+        FOREIGN,
+        *TEST_THEMES,
     ):
         dest = path / name
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(ROOT / name, dest)
-
-    for name in (THEME_SCHEMA, SCHEMA_PROBE):
-        (path / name).parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(ROOT / "schema/json/theme.schema.v0.json", path / THEME_SCHEMA)
     shutil.copy2(ROOT / MALFORMED, path / UNKNOWN_ELEMENTS)
-    theme = path / TEST_THEME
-    theme.parent.mkdir(parents=True)
-    theme.write_text('tags = ["dark"]\n', encoding="utf-8")
 
     ignored = path / ".claude/worktrees/nested"
     ignored.mkdir(parents=True)
@@ -56,36 +65,59 @@ def checkout(path: Path) -> None:
     run_git(path, "add", "--", ".gitignore", MALFORMED, UNKNOWN_ELEMENTS)
 
 
-def check_schema(path: Path) -> subprocess.CompletedProcess[str]:
-    """Run the Taplo part of the production schema recipe in a fixture checkout."""
+def add_unknown_key(path: Path) -> None:
+    """Add a key that no schema of hl allows after the `#:schema` line of a file."""
+    directive, rest = path.read_text(encoding="utf-8").split("\n", 1)
+    path.write_text(f"{directive}\nunknown = true\n{rest}", encoding="utf-8")
+
+
+def run_proxied(path: Path, *args: str, proxy: str) -> subprocess.CompletedProcess[str]:
+    """Run a command in a fixture checkout with all its requests going to a proxy."""
+    env = {name: value for name, value in isolated_env().items() if name.upper() != "NO_PROXY"}
+    for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
+        env |= {name: proxy, name.lower(): proxy}
     return subprocess.run(
-        ["just", "--set", "repository-state", "none", "--no-deps", "check-schema"],
-        check=False,
-        cwd=path,
-        env=isolated_env(),
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        **UTF8,
+        args, check=False, cwd=path, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **UTF8
     )
+
+
+@contextmanager
+def refusing_proxy() -> Iterator[tuple[str, list[str]]]:
+    """Run a proxy that refuses every request, and yield its URL and the requests it got."""
+    requests: list[str] = []
+
+    class Handler(socketserver.StreamRequestHandler):
+        @override
+        def handle(self) -> None:
+            requests.append(self.rfile.readline().decode(**UTF8))
+            self.wfile.write(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n")
+
+    with socketserver.ThreadingTCPServer(("127.0.0.1", 0), Handler) as server:
+        threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
+        try:
+            yield f"http://127.0.0.1:{server.server_address[1]}", requests
+        finally:
+            server.shutdown()
 
 
 class TaploFiles(unittest.TestCase):
     """Check the production recipe with intentionally malformed fixtures and new TOML files."""
 
     def _check_schema(self, path: Path, error: str = "") -> None:
-        proc = check_schema(path)
-        if proc.returncode != (1 if error else 0) or error not in proc.stdout:
-            self.fail(proc.stdout)
+        """Run the Taplo part of the recipe, which must download nothing whether or not it finds an error."""
+        with refusing_proxy() as (proxy, requests):
+            command = ("just", "--set", "repository-state", "none", "--no-deps", "check-schema")
+            proc = run_proxied(path, *command, proxy=proxy)
+        if (proc.returncode == 0) == bool(error) or error not in proc.stdout or requests:
+            self.fail(f"{requests}\n{proc.stdout}")
 
-    def test_git_files_and_theme_rules(self) -> None:
-        """Skip ignored and excluded fixtures, check visible paths, and apply the theme schema."""
+    def test_git_files(self) -> None:
+        """Skip ignored and excluded fixtures, and check the other files in any checkout path."""
         with tempfile.TemporaryDirectory() as tmp:
             for name in ("checkout", "checkout [lint]"):
                 with self.subTest(checkout=name):
                     path = Path(tmp) / name
                     checkout(path)
-                    probe = path / SCHEMA_PROBE
-                    shutil.copy2(path / TEST_THEME, probe)
                     self._check_schema(path)
 
                     visible = path / ("new [file].toml" if os.name == "nt" else "new [file]\rname.toml")
@@ -93,72 +125,71 @@ class TaploFiles(unittest.TestCase):
                     self._check_schema(path, "invalid TOML")
                     run_git(path, "add", "--", visible.name)
                     self._check_schema(path, "invalid TOML")
-                    visible.unlink()
+                    # A configuration of the user, which could exclude files, makes no difference.
+                    config = Path(tmp) / "taplo.toml"
+                    config.write_text('exclude = ["**"]\n', encoding="utf-8")
+                    with patch.dict(os.environ, TAPLO_CONFIG=str(config)):
+                        self._check_schema(path, "invalid TOML")
 
-                    probe.write_text("unknown = true\n", encoding="utf-8")
-                    self._check_schema(path, "'unknown' was unexpected")
-                    probe.unlink()
-
-                    nested_probe = path / NESTED_SCHEMA_PROBE
-                    nested_probe.parent.mkdir()
-                    nested_probe.write_text("unknown = true\n", encoding="utf-8")
-                    run_git(path, "add", "--", NESTED_SCHEMA_PROBE)
-                    self._check_schema(path, "'unknown' was unexpected")
-                    alternate = path / "alternate.taplo.toml"
-                    alternate.write_text(
-                        (path / ".taplo.toml").read_text(encoding="utf-8").split("[[rule]]", 1)[0],
-                        encoding="utf-8",
-                    )
-                    with patch.dict(os.environ, TAPLO_CONFIG=alternate.name):
-                        self._check_schema(path)
-                    nested_probe.unlink()
-
-                    permissive = path / "schema/json/permissive.json"
-                    permissive.write_text("{}", encoding="utf-8")
-                    probe.write_text(
-                        "#:schema ../../../schema/json/permissive.json\nunknown = true\n", encoding="utf-8"
-                    )
+    def test_schemas(self) -> None:
+        """Check each kind of file against its schema in the checkout, whatever its `#:schema` line names."""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "checkout"
+            checkout(path)
+            (path / NESTED_THEME).parent.mkdir()
+            for name in (CONFIG, THEME, NESTED_THEME, *TEST_THEMES):
+                with self.subTest(file=name):
+                    file = path / name
+                    shutil.copy2(ROOT / (THEME if name == NESTED_THEME else name), file)
                     self._check_schema(path)
-                    probe.unlink()
+                    add_unknown_key(file)
+                    self._check_schema(path, UNEXPECTED)
+                    file.write_text(file.read_text(encoding="utf-8").split("\n", 1)[1], encoding="utf-8")
+                    self._check_schema(path, UNEXPECTED)
+                    file.unlink()
+                    if name != NESTED_THEME:
+                        self._check_schema(path, "No file to check with")
+                        shutil.copy2(ROOT / name, file)
 
-                    # Rename through a distinct path so the case change also works on case-insensitive filesystems.
-                    (path / "etc").rename(path / "renamed-etc")
-                    (path / "renamed-etc").rename(path / "ETC")
-                    uppercase_probe = path / SCHEMA_PROBE.replace("etc/", "ETC/", 1)
-                    uppercase_probe.write_text("unknown = true\n", encoding="utf-8")
-                    self._check_schema(path)
+            unlisted = path / "src/testing/assets/fixtures/themes/new.toml"
+            shutil.copy2(ROOT / TEST_THEMES[0], unlisted)
+            self._check_schema(path, "new.toml uses theme.schema.v0.json")
+            unlisted.unlink()
 
-                    if name == "checkout":
-                        (path / TEST_THEME).write_text("unknown = true\n", encoding="utf-8")
-                        self._check_schema(path, "unknown")
+            # The schema decides, not the file: the same file fails once its schema no longer allows it.
+            (path / "schema/json/theme.schema.v1.json").write_text('{"required": ["missing"]}', encoding="utf-8")
+            self._check_schema(path, "missing")
 
-    @unittest.skipIf(os.name == "nt", "Unix paths with literal backslashes only")
-    def test_theme_rule_in_checkout_with_backslashes(self) -> None:
-        """Apply the configured theme schema when the checkout path contains backslashes."""
+    def test_proxy_notices_downloads(self) -> None:
+        """Verify that Taplo would send its downloads to the proxy with which the other tests notice them."""
+        with tempfile.TemporaryDirectory() as tmp, refusing_proxy() as (proxy, requests), patch.dict(os.environ):
+            # A configuration of the user could turn the schemas off.
+            os.environ.pop("TAPLO_CONFIG", None)
+            shutil.copy2(ROOT / FOREIGN, tmp)
+            run_proxied(Path(tmp), "taplo", "check", "--no-auto-config", Path(FOREIGN).name, proxy=proxy)
+            if "CONNECT raw.githubusercontent.com:443 HTTP/1.1" not in map(str.strip, requests):
+                self.fail(f"The proxy got no request for the schema: {requests}")
+
+    @unittest.skipIf(os.name == "nt", "Unix paths with characters that Windows does not allow in names")
+    def test_unusual_checkout_paths(self) -> None:
+        """Find the schemas and the files when the checkout path contains characters that URLs or globs interpret."""
         with tempfile.TemporaryDirectory() as tmp:
             names = (
-                r"check\out",
+                "hl #2% $HOME`x`\\",
                 r"check\out [lint]",
-                r"check\.\out",
                 r"check\..\out",
-                r"check\\out",
-                r"check#tag\out",
                 r"check\out?tag\more#end\fragment",
-                r"check\.?tag\out",
-                r"check\..#tag\out",
                 "check\\out\tname",
-                "check\\out\nname",
                 "check#tag\\out\rname",
+                "check{a,b}\nname",
             )
             for name in names:
                 with self.subTest(checkout=name):
                     path = Path(tmp) / name
                     checkout(path)
-                    probe = path / SCHEMA_PROBE
-                    shutil.copy2(path / TEST_THEME, probe)
                     self._check_schema(path)
-                    probe.write_text("unknown = true\n", encoding="utf-8")
-                    self._check_schema(path, "'unknown' was unexpected")
+                    add_unknown_key(path / THEME)
+                    self._check_schema(path, UNEXPECTED)
 
 
 class WindowsCommandLineTooLongError(OSError):

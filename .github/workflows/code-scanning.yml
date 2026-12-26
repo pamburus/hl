@@ -89,14 +89,15 @@ jobs:
         id: forward-merge
         if: >-
           steps.inputs.outputs[format('changed-{0}', matrix.inputs)] != 'false' &&
-          github.event.pull_request.base.ref == 'develop' &&
-          github.event.pull_request.head.ref == 'merge/stable-into-develop'
+          startsWith(github.event.pull_request.head.ref, 'merge/')
         shell: bash
         run: |
           # Shared policy lands on protected stable first, including when this PR installs it on develop.
+          # The policy accepts only the reserved branch of a forward-merge pair.
+          policy="$(mktemp -d)"
           if git fetch --no-tags --depth=1 origin refs/heads/stable &&
-             policy="$(git show FETCH_HEAD:build/ci/verified-forward-merge.sh)" &&
-             bash -c "$policy"; then
+             git archive FETCH_HEAD build/ci | tar -x -C "$policy" &&
+             bash "$policy/build/ci/verified-forward-merge.sh"; then
             echo "verified=true" >> "$GITHUB_OUTPUT"
           fi
         env:
@@ -113,7 +114,7 @@ jobs:
         if: &run_scan >-
           steps.inputs.outputs[format('changed-{0}', matrix.inputs)] != 'false' &&
           steps.forward-merge.outputs.verified != 'true'
-        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build-mode }}
@@ -145,6 +146,6 @@ jobs:
 
       - name: Run CodeQL analysis
         if: *run_scan
-        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           category: "/language:${{matrix.language}}"

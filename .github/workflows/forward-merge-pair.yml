@@ -1,0 +1,437 @@
+---
+name: Merge / Forward Pair
+
+# Merges one line into another for forward-merge.yml, which holds the concurrency group of the pair for both jobs.
+#
+# The first job makes the merge on a local branch made from the target: scripts/forward-merge.py merges
+# stable into develop, and build/ci/merge-master-automation.sh merges master into stable within the paths that
+# build/ci/check-master-paths.sh allows. It runs tools from elsewhere, so it has no credentials. The second job runs in
+# the automation environment and trusts nothing that the first one hands over: it checks the merge, attests and pushes it,
+# and keeps a pull request from the branch open with auto-merge, which lands it as a merge commit, as forward merges must.
+# It runs only git, the GitHub CLI and scripts of this repository without dependencies.
+#
+# When Git reports conflicts that need a person, the second job opens a tracking draft from the source commit.
+# A maintainer pushes the resolution to that draft and lands it after review.
+
+"on":
+  workflow_call:
+    inputs:
+      source:
+        type: string
+        required: true
+      target:
+        type: string
+        required: true
+    secrets:
+      APP_CLIENT_ID:
+        required: true
+      APP_PRIVATE_KEY:
+        required: true
+      AUTOMERGE_APP_CLIENT_ID:
+        required: true
+      AUTOMERGE_APP_PRIVATE_KEY:
+        required: true
+      FORWARD_MERGE_DEPLOY_KEY:
+        required: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash -euo pipefail {0}
+
+env:
+  BOT_NAME: missionis[bot]
+  BOT_EMAIL: 234988995+missionis[bot]@users.noreply.github.com
+  SOURCE: ${{ inputs.source }}
+  TARGET: ${{ inputs.target }}
+
+jobs:
+  merge:
+    name: Prepare
+    runs-on: ubuntu-24.04
+    outputs:
+      result: ${{ steps.merge.outputs.result }}
+      lines: ${{ steps.check.outputs.lines }}
+    env:
+      # The local branch of the merge. Only the second job knows the reserved branch.
+      BRANCH: forward-merge
+    steps:
+      # Keep the workflow revision checked out so local composite actions stay intact through their post steps.
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.source == 'master' && 'stable' || github.workflow_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      # The tools come from the checkout: a push to master runs this workflow from stable through the sync workflow,
+      # where the workflow revision is that of master.
+      - name: Note the revision of the tools
+        run: echo "TOOLS_REVISION=$(git rev-parse HEAD)" >> "${GITHUB_ENV}"
+
+      - name: Check what to merge
+        id: check
+        run: |
+          echo "lines=$(git rev-parse "origin/${TARGET:?}") $(git rev-parse "origin/${SOURCE:?}")" >> "$GITHUB_OUTPUT"
+          if git merge-base --is-ancestor "origin/${SOURCE}" "origin/${TARGET}"; then
+            echo "${SOURCE} is merged into ${TARGET}, nothing to do"
+          else
+            echo "merge=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install uv
+        if: steps.check.outputs.merge == 'true'
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+
+      # Only scripts/forward-merge.py, the merge helper of stable into develop, edits manifests.
+      - name: Setup cargo-edit
+        if: steps.check.outputs.merge == 'true' && inputs.source == 'stable'
+        uses: ./.github/actions/setup-tool
+        with:
+          tool: cargo-edit
+
+      - name: Merge
+        id: merge
+        if: steps.check.outputs.merge == 'true'
+        run: |
+          mkdir -p "${RUNNER_TEMP:?}/forward-merge"
+          git config --local user.name "${BOT_NAME:?}"
+          git config --local user.email "${BOT_EMAIL:?}"
+          # The helper and workflow share an exit status contract, even when develop has an older helper.
+          tools="$(mktemp -d)"
+          trap 'rm -rf -- "${tools}"' EXIT
+          git archive "${TOOLS_REVISION:?}" build/ci scripts/forward-merge.py scripts/lib | tar -x -C "${tools}"
+          git worktree add -B "${BRANCH:?}" "${tools}/merge" "origin/${TARGET:?}"
+          trap 'git worktree remove --force "${tools}/merge" && rm -rf -- "${tools}"' EXIT
+          status=0
+          (
+            cd "${tools}/merge" || exit
+            if [[ "$SOURCE" == master ]]; then
+              bash "${tools}/build/ci/merge-master-automation.sh" origin/master
+            else
+              "${tools}/scripts/forward-merge.py" "origin/${SOURCE:?}" --into "${TARGET:?}"
+            fi
+          ) 2> "${tools}/errors" || status=$?
+          cat "${tools}/errors" >&2
+          if (( status == 3 )); then
+            {
+              echo "## The merge of \`${SOURCE:?}\` into \`${TARGET:?}\` needs a person"
+              echo
+              echo '```text'
+              cat "${tools}/errors"
+              echo '```'
+              echo
+              echo "Resolve the merge on a separate branch as [the guidelines](${GITHUB_SERVER_URL:?}/${GITHUB_REPOSITORY:?}/blob/${TOOLS_REVISION:?}/docs/guidelines/branches-and-versioning.md#landing-an-app-created-conflict-pr) describe, and push the resolution to the conflict draft."
+            } >> "${GITHUB_STEP_SUMMARY}"
+            cp "${tools}/errors" "${RUNNER_TEMP}/forward-merge/conflicts"
+            echo "result=conflict" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+          if (( status )); then
+            exit "${status}"
+          fi
+          echo "result=merged" >> "${GITHUB_OUTPUT}"
+
+      - name: Save the merge
+        if: steps.merge.outputs.result == 'merged'
+        run: |
+          git bundle create "${RUNNER_TEMP:?}/forward-merge/merge.bundle" \
+            "refs/heads/${BRANCH:?}" "^origin/${SOURCE:?}" "^origin/${TARGET:?}"
+
+      - name: Upload the result
+        if: steps.merge.outputs.result != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: forward-merge-${{ inputs.source }}-into-${{ inputs.target }}
+          path: ${{ runner.temp }}/forward-merge/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  publish:
+    name: Publish
+    needs: merge
+    # A merge that failed still leaves manual work on the reserved branch to protect.
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    environment:
+      name: automation
+      deployment: false
+    steps:
+      # The app writes the attestation and opens the pull requests.
+      - name: Generate GitHub App Token
+        id: generate-token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ secrets.APP_CLIENT_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: read
+          permission-pull-requests: write
+          permission-statuses: write
+
+      # The later steps push the branches of the forward merge with the deploy key. GitHub refuses a push of the app when
+      # the merge makes a new version of a workflow file, and a push with the token of the workflow starts no checks.
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.source == 'master' && 'stable' || github.workflow_sha }}
+          ssh-key: ${{ secrets.FORWARD_MERGE_DEPLOY_KEY }}
+          fetch-depth: 0
+
+      - name: Name the branches of the pair
+        run: |
+          jq -er --arg source "${SOURCE:?}" --arg target "${TARGET:?}" '
+            .[] | select(.source == $source and .target == $target) |
+            "BRANCH=\(.reserved)", "CONFLICT_BRANCH_PREFIX=\(.conflict)", "MANUAL_BRANCH_PREFIX=\(.manual)",
+            "PATHS_CHECK=\(.paths // "")"
+          ' build/ci/forward-merge-pairs.json >> "${GITHUB_ENV}"
+          echo "TOOLS_REVISION=$(git rev-parse HEAD)" >> "${GITHUB_ENV}"
+
+      - name: Check what to publish
+        id: check
+        run: |
+          # List pull requests directly so a rerun can see the app's newly opened PR immediately.
+          pulls="$(gh api --paginate --slurp -X GET "repos/${REPO:?}/pulls" \
+            -f "head=${REPO%%/*}:${BRANCH:?}" -f "base=${TARGET:?}" -f state=open)"
+          number="$(jq -r --arg repo "$REPO" --arg head "$BRANCH" --arg base "$TARGET" --arg bot "${BOT_NAME:?}" '
+            first(.[][] | select(.head.repo.full_name == $repo and .head.ref == $head and
+              .base.ref == $base and .user.login == $bot) | .number) // empty
+          ' <<< "$pulls")"
+          echo "number=${number}" >> "${GITHUB_OUTPUT}"
+          head="$(git rev-parse --verify --quiet "origin/${BRANCH:?}^{commit}" || true)"
+          if [[ -n "$head" ]]; then
+            # Preserve all unique work the app cannot prove it generated.
+            unique="$(git rev-list -1 "$head" --not "origin/${SOURCE:?}" "origin/${TARGET:?}")"
+            if [[ -n "$unique" ]]; then
+              statuses="$(gh api --paginate --slurp "repos/${REPO}/commits/${head}/statuses")"
+              if ! jq -e --arg target "$TARGET" 'any(.[][]; .context == "forward-merge/automatic" and .state == "success" and
+                  .creator.id == 234988995 and (.description | startswith($target + ":")))' <<< "$statuses" >/dev/null; then
+                echo "manual=true" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+            fi
+          fi
+          if git merge-base --is-ancestor "origin/${SOURCE}" "origin/${TARGET}"; then
+            echo "${SOURCE} is merged into ${TARGET}, nothing to do"
+            if [[ -n "$number" ]]; then
+              echo "cleanup=true" >> "$GITHUB_OUTPUT"
+              echo "head=${head}" >> "$GITHUB_OUTPUT"
+            fi
+          else
+            echo "merge=true" >> "$GITHUB_OUTPUT"
+          fi
+        env:
+          GH_TOKEN: ${{ steps.generate-token.outputs.token }}
+          REPO: ${{ github.repository }}
+
+      # The app that lands the pull requests also turns their auto-merge off.
+      - name: Generate Auto-Merge GitHub App Token
+        id: generate-automerge-token
+        if: >-
+          steps.check.outputs.manual == 'true' || steps.check.outputs.cleanup == 'true' ||
+          steps.check.outputs.merge == 'true'
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ secrets.AUTOMERGE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AUTOMERGE_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Stop a bot pull request with manual changes
+        if: steps.check.outputs.manual == 'true'
+        run: |
+          if [[ -n "$NUMBER" ]]; then
+            if [[ "$(gh pr view "$NUMBER" --repo "$REPO" --json autoMergeRequest --jq '.autoMergeRequest != null')" == true ]]; then
+              GH_TOKEN="$AUTOMERGE_TOKEN" gh pr merge "$NUMBER" --repo "$REPO" --disable-auto
+            fi
+            gh pr close "$NUMBER" --repo "$REPO" --comment "Open a maintainer-authored pull request from ${MANUAL_BRANCH_PREFIX}<name>. The existing branch preserves your work."
+          fi
+          echo "::warning::${BRANCH} has manual changes. Follow the manual forward-merge instructions."
+        env:
+          GH_TOKEN: ${{ steps.generate-token.outputs.token }}
+          AUTOMERGE_TOKEN: ${{ steps.generate-automerge-token.outputs.token }}
+          REPO: ${{ github.repository }}
+          NUMBER: ${{ steps.check.outputs.number }}
+
+      - name: Close obsolete forward merge
+        id: cleanup
+        if: steps.check.outputs.cleanup == 'true'
+        run: |
+          ref="refs/heads/${BRANCH:?}"
+
+          # Even a bot-only branch can receive a person's push before the leased deletion.
+          auto_merge="$(gh pr view "$number" --repo "${REPO:?}" --json autoMergeRequest --jq '.autoMergeRequest != null')"
+          if [[ "$auto_merge" == true ]]; then
+            GH_TOKEN="${AUTOMERGE_TOKEN:?}" gh pr merge "$number" --repo "$REPO" --disable-auto
+          fi
+
+          if [[ -n "$head" ]]; then
+            gh pr comment "$number" --repo "$REPO" --body "\`${SOURCE:?}\` is merged into \`${TARGET}\` already."
+            git push --force-with-lease="${ref}:${head}" origin ":${ref}"
+          fi
+
+          # Closing by number could close a PR whose head was recreated after deletion.
+          state="$(gh pr view "$number" --repo "$REPO" --json state --jq .state)"
+          if [[ "$state" == OPEN ]]; then
+            echo "::warning::Pull request #${number} is still open. Check ${BRANCH} before closing it."
+          fi
+        env:
+          GH_TOKEN: ${{ steps.generate-token.outputs.token }}
+          AUTOMERGE_TOKEN: ${{ steps.generate-automerge-token.outputs.token }}
+          REPO: ${{ github.repository }}
+          number: ${{ steps.check.outputs.number }}
+          head: ${{ steps.check.outputs.head }}
+
+      # A directory of its own, since the runner keeps files that it runs commands from in the temporary directory.
+      - name: Download the result
+        if: steps.check.outputs.merge == 'true' && needs.merge.outputs.result != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: forward-merge-${{ inputs.source }}-into-${{ inputs.target }}
+          path: ${{ runner.temp }}/forward-merge
+
+      # Every result is about the commits that the first job saw, also when it had nothing to merge.
+      - name: Check that the lines have not moved
+        id: lines
+        if: steps.check.outputs.merge == 'true' && needs.merge.result == 'success'
+        run: |
+          if [[ "$(git rev-parse "origin/${TARGET:?}") $(git rev-parse "origin/${SOURCE:?}")" == "${LINES_SEEN:?}" ]]; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "current=false" >> "$GITHUB_OUTPUT"
+          fi
+        env:
+          LINES_SEEN: ${{ needs.merge.outputs.lines }}
+
+      # Not every push that moves a line starts a run, and a rerun of this job alone can replace the pending one.
+      - name: Generate Restart GitHub App Token
+        id: generate-restart-token
+        if: steps.lines.outputs.current == 'false'
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ secrets.AUTOMERGE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AUTOMERGE_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-actions: write
+
+      - name: Merge the moved lines in a new run
+        if: steps.lines.outputs.current == 'false'
+        run: |
+          gh workflow run forward-merge.yml --repo "${REPO:?}" --ref stable
+          echo "::notice::${SOURCE} or ${TARGET} has moved since the first job ran. A new run merges them again."
+        env:
+          GH_TOKEN: ${{ steps.generate-restart-token.outputs.token }}
+          REPO: ${{ github.repository }}
+
+      # A merge that the check refuses goes to a person, as a conflict does.
+      - name: Check the merge
+        id: verify
+        if: steps.lines.outputs.current == 'true' && needs.merge.outputs.result == 'merged'
+        run: |
+          target="$(git rev-parse "origin/${TARGET:?}")"
+          source="$(git rev-parse "origin/${SOURCE:?}")"
+          git -c fetch.fsckObjects=true fetch --no-tags "${RUNNER_TEMP:?}/forward-merge/merge.bundle" \
+            "+refs/heads/forward-merge:refs/heads/${BRANCH:?}"
+          head="$(git rev-parse "refs/heads/${BRANCH}")"
+          check() {
+            local args=("$head" --target "$target" --source "$source" --email "${BOT_EMAIL:?}")
+            if [[ -n "${PATHS_CHECK:-}" ]]; then
+              bash "build/ci/${PATHS_CHECK}" "$target" "$head" --sync || return
+              args+=(--exact)
+            fi
+            python3 scripts/check-merge-result.py "${args[@]}"
+          }
+          if check 2> "${RUNNER_TEMP}/forward-merge/conflicts"; then
+            echo "verified=true" >> "$GITHUB_OUTPUT"
+          else
+            cat "${RUNNER_TEMP}/forward-merge/conflicts" >&2
+            echo "refused=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Open or update the conflict draft
+        id: conflict
+        if: >-
+          steps.lines.outputs.current == 'true' &&
+          (needs.merge.outputs.result == 'conflict' || steps.verify.outputs.refused == 'true')
+        run: python3 scripts/publish-forward-merge-conflict.py
+        env:
+          GH_TOKEN: ${{ steps.generate-token.outputs.token }}
+          AUTOMERGE_TOKEN: ${{ steps.generate-automerge-token.outputs.token }}
+          REPO: ${{ github.repository }}
+
+      - name: Report the refused merge
+        if: steps.verify.outputs.refused == 'true'
+        run: |
+          echo "::error::The merge of ${SOURCE} into ${TARGET} has changes that the merge tools should not make. See the check of the merge, and make the merge by hand on the conflict draft."
+          exit 1
+
+      - name: Attest and push the automatic merge
+        if: steps.verify.outputs.verified == 'true'
+        run: |
+          head="$(git rev-parse "refs/heads/${BRANCH:?}")"
+          previous="$(git rev-parse --verify --quiet "origin/${BRANCH}" || true)"
+          if [[ -n "$previous" && "$(git log -1 --format='%T %P' "$head")" == "$(git log -1 --format='%T %P' "$previous")" ]]; then
+            # A fresh run reproduced the existing tree and parents without any manual edits.
+            head="$previous"
+          else
+            # Upload the object before writing its status, without starting PR checks before the proof exists.
+            staging="refs/heads/attest/forward-merge-${SOURCE}-${TARGET}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+            git push origin "${head}:${staging}"
+            trap 'git push --force-with-lease="${staging}:${head}" origin ":${staging}"' EXIT
+          fi
+          base="$(git rev-parse "${head}^1")"
+          gh api --method POST "repos/${REPO}/statuses/${head}" -f state=success \
+            -f context=forward-merge/automatic -f description="${TARGET}:${base}" \
+            -f target_url="${GITHUB_SERVER_URL}/${REPO}/actions/runs/${GITHUB_RUN_ID}" >/dev/null
+          if [[ "$head" != "$previous" ]]; then
+            git push --force-with-lease="refs/heads/${BRANCH}:${previous}" origin "${head}:refs/heads/${BRANCH}"
+          fi
+          echo "head=${head}" >> "${GITHUB_OUTPUT}"
+        id: publish
+        env:
+          GH_TOKEN: ${{ steps.generate-token.outputs.token }}
+          REPO: ${{ github.repository }}
+
+      # The title and the description are those of the merge commit on the branch, which the script writes. A push above
+      # updates the local copy of the branch too.
+      - name: Open or update the pull request
+        id: pr
+        if: steps.publish.outputs.head != ''
+        run: |
+          title="$(git log -1 --format=%s "origin/${BRANCH:?}")"
+          {
+            git log -1 --format=%b "origin/${BRANCH:?}"
+            echo
+            echo "Made by the forward-merge workflow, which updates it whenever \`${SOURCE:?}\` or \`${TARGET:?}\` moves."
+          } > /tmp/body.md
+          number="${NUMBER}"
+          if [[ -z "${number}" ]]; then
+            url="$(gh pr create --repo "${REPO:?}" --head "${BRANCH:?}" --base "${TARGET:?}" --title "${title}" --body-file /tmp/body.md)"
+            number="${url##*/}"
+          else
+            gh pr edit "${number}" --repo "${REPO:?}" --title "${title}" --body-file /tmp/body.md
+          fi
+          echo "number=${number}" >> "${GITHUB_OUTPUT}"
+        env:
+          GH_TOKEN: ${{ steps.generate-token.outputs.token }}
+          REPO: ${{ github.repository }}
+          NUMBER: ${{ steps.check.outputs.number }}
+
+      # A merge commit, as forward merges must land, so that the next one does not bring the same changes again.
+      - name: Enable auto-merge
+        if: steps.pr.outputs.number != ''
+        run: gh pr merge --auto --merge --match-head-commit "${HEAD_SHA:?}" "${NUMBER:?}" --repo "${REPO:?}"
+        env:
+          GH_TOKEN: ${{ steps.generate-automerge-token.outputs.token }}
+          REPO: ${{ github.repository }}
+          NUMBER: ${{ steps.pr.outputs.number }}
+          HEAD_SHA: ${{ steps.publish.outputs.head }}

@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.12"
-# dependencies = ["pyyaml==6.0.4", "types-pyyaml==6.0.12.20261206"]
+# dependencies = ["pyyaml==6.0.5", "types-pyyaml==6.0.12.20261217"]
 # ///
 """Verify CI input selection against real Git merge snapshots."""
 
@@ -17,7 +17,7 @@ import tempfile
 from collections.abc import Callable, Iterator
 from functools import partial
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 from unittest.mock import Mock, patch
 
 import yaml
@@ -53,14 +53,18 @@ def commit(repo: Path, message: str, *args: str) -> str:
 
 GROUPS = {
     "actions",
+    "audit",
     "audit-test",
+    "bench-test",
     "coverage",
+    "environment-test",
     "forward",
     "go",
     "inputs-test",
     "issues-test",
     "labels-test",
     "lint-files-test",
+    "lock-refresh-test",
     "markdown",
     "msrv",
     "nightly-test",
@@ -68,6 +72,7 @@ GROUPS = {
     "performance",
     "python",
     "python-scan",
+    "readme-help",
     "release-assets-test",
     "release-notes-test",
     "retarget-test",
@@ -80,7 +85,7 @@ GROUPS = {
     "versions-test",
     "yaml",
 }
-RUST = {"coverage", "msrv", "nix", "performance", "rust", "rust-scan", "spelling"}
+RUST = {"coverage", "msrv", "nix", "performance", "readme-help", "rust", "rust-scan", "spelling"}
 
 
 def stage_symlink(repo: Path, name: str, target: str) -> None:
@@ -90,20 +95,40 @@ def stage_symlink(repo: Path, name: str, target: str) -> None:
     run_git(repo, "update-index", "--add", "--cacheinfo", f"120000,{blob},{name}")
 
 
-def check_symlinks(repo: Path, base: str) -> None:
-    """Keep ShellCheck eligible for changes to a symlink or the file it aliases."""
+def check_alias(repo: Path, base: str, name: str, contents: tuple[str, str], groups: set[str]) -> None:
+    """Keep the linter eligible when the target of its tracked alias changes."""
     run_git(repo, "reset", "-q", "--hard", base)
-    (repo / "payload").write_text("echo hello\n", encoding="utf-8")
+    (repo / "payload").write_text(contents[0], encoding="utf-8")
     run_git(repo, "add", "--", "payload")
-    stage_symlink(repo, "alias.sh", "payload")
-    alias_base = commit(repo, "base with a shell alias")
+    common = commit(repo, "base with the lint input")
+    run_git(repo, "checkout", "-qB", "topic", common)
+    (repo / "payload").write_text(contents[1], encoding="utf-8")
+    run_git(repo, "add", "--", "payload")
+    if groups == {"shell", "yaml"}:
+        (repo / "changed.sh").write_text("echo hello\n", encoding="utf-8")
+        run_git(repo, "add", "--", "changed.sh")
+    head = commit(repo, "change the target of the lint input alias")
+    run_git(repo, "checkout", "-q", "base")
+    # Add the alias only on the base branch so the detector must inspect the tested merge tree.
+    stage_symlink(repo, name, "payload")
+    alias_base = commit(repo, "add a lint input alias on the base branch")
+    run_git(repo, "merge", "-q", "--no-ff", "--no-edit", head)
+    check(repo, alias_base, head, groups | {"spelling", "uv"})
+
+    run_git(repo, "reset", "-q", "--hard", alias_base)
     run_git(repo, "checkout", "-qB", "topic", alias_base)
-    (repo / "payload").write_text("echo changed\n", encoding="utf-8")
-    run_git(repo, "add", "--", "payload")
-    head = commit(repo, "change the target of the shell alias")
+    head = commit(repo, "empty topic with a lint input alias", "--allow-empty")
     run_git(repo, "checkout", "-q", "base")
     run_git(repo, "merge", "-q", "--no-ff", "--no-edit", head)
-    check(repo, alias_base, head, {"shell", "spelling", "uv"})
+    check(repo, alias_base, head, set())
+
+
+def check_symlinks(repo: Path, base: str) -> None:
+    """Keep linters eligible when Git paths do not describe all their inputs."""
+    check_alias(repo, base, "alias.sh", ("echo hello\n", "echo changed\n"), {"shell"})
+    for name in ("config.yaml", "config.yml", ".yamllint"):
+        check_alias(repo, base, name, ("rules: {}\n", "rules: [\n"), {"yaml"})
+    check_alias(repo, base, "config.yaml", ("rules: {}\n", "rules: [\n"), {"shell", "yaml"})
 
     run_git(repo, "reset", "-q", "--hard", base)
     stage_symlink(repo, "extensionless-alias", "shell-script")
@@ -129,9 +154,32 @@ def check_workflow_outputs(root: Path) -> None:
         raise AssertionError(message)
 
     basic = yaml.load((GITHUB / "workflows/ci-basic.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
-    inputs_test = next(step for step in basic["jobs"]["other"]["steps"] if step["name"] == "Test CI input selection")
+    other = basic["jobs"]["other"]
+    if other.get("name") != "Test / Other" or other.get("if") != "${{ !cancelled() }}" or "needs" in other:
+        message = "Test / Other must keep its required check name and run independently on pushes and pull requests"
+        raise AssertionError(message)
+
+    other_steps = {step["name"]: step for step in other["steps"]}
+    for name, step_id in (
+        ("Checkout repository", "checkout"),
+        ("Detect changed inputs", "inputs"),
+        ("Install uv", "uv"),
+        ("Install just", "just"),
+        ("Setup Rust cache", "help-cache"),
+        ("Install cargo-binstall", "help-binstall"),
+    ):
+        if other_steps[name].get("id") != step_id:
+            message = f"Test / Other: {name} must expose the ID {step_id} used by step conditions"
+            raise AssertionError(message)
+
+    inputs_test = other_steps["Test CI input selection"]
     if inputs_test["run"].strip() != "scripts/test-ci-inputs.py --performance-shell":
         message = "The Ubuntu CI input selection step must run the performance shell test"
+        raise AssertionError(message)
+
+    help_check = other_steps["Check generated help assets"]
+    if help_check["run"].strip() != "just check-readme-help":
+        message = "The README help step must check the assets for drift"
         raise AssertionError(message)
 
     evaluate = "steps.verdict.outputs.reuse != 'true' && steps.inputs.outputs.changed-performance != 'false'"
@@ -139,7 +187,29 @@ def check_workflow_outputs(root: Path) -> None:
         "steps.verdict.outputs.reuse != 'true' && github.event_name == 'pull_request' "
         "&& steps.inputs.outputs.changed-performance != 'false'"
     )
+    run_help = "steps.inputs.outputs.changed-readme-help != 'false'"
+    after_checkout = "!cancelled() && steps.checkout.outcome == 'success'"
+    after_uv = "!cancelled() && steps.uv.outcome == 'success'"
+    check_help = (
+        "!cancelled() && steps.just.outcome == 'success' && steps.help-cache.outcome == 'success' && "
+        f"steps.help-binstall.outcome == 'success' && {run_help}"
+    )
     for file, job, step, condition in (
+        ("ci-basic.yml", "other", "Setup Rust cache", f"{after_checkout} && {run_help}"),
+        ("ci-basic.yml", "other", "Install cargo-binstall", f"{after_checkout} && {run_help}"),
+        (
+            "ci-basic.yml",
+            "other",
+            "Install uv",
+            f"{after_checkout} && (steps.inputs.outputs.changed-uv != 'false' || {run_help})",
+        ),
+        (
+            "ci-basic.yml",
+            "other",
+            "Install just",
+            f"{after_uv} && (steps.inputs.outputs.changed-setup-test != 'false' || {run_help})",
+        ),
+        ("ci-basic.yml", "other", "Check generated help assets", check_help),
         ("ci-basic.yml", "test", "Run tests", "steps.inputs.outputs.changed-rust != 'false'"),
         (
             "ci-perf-gate.yml",
@@ -322,41 +392,37 @@ def check_performance_docker_base(script: dict[str, Any], root: Path) -> None:
 
 
 def check_bench_compare_lock(base: str) -> None:
-    """Hold the clone lock through the Criterion baseline and preserve it if checkout is refused."""
+    """Hold the clone lock through the base build only, and build and measure nothing if checkout is refused."""
     script = runpy.run_path(str(SCRIPT.with_name("bench-compare.py")))
     worktree = script["worktree"]
     common = worktree.common_dir()
     lock_path = common / worktree.LOCK
-    criterion = worktree.ROOT / "bench-target" / "criterion"
-    baseline = criterion / "example" / script["BASELINE"]
-    baseline.mkdir(parents=True)
-    expired = common / script["STORE"] / "expired"
-    expired.mkdir(parents=True)
-    os.utime(expired, (1, 1))
+    output: Path = worktree.ROOT / "bench-target" / "bench-compare"
     calls: list[str] = []
 
     def executable(src: Path, env: dict[str, str]) -> Path:
+        if src == worktree.ROOT:
+            require_lock_free(script, lock_path)
+            calls.append("build candidate")
+            exe = output.parent / "bench"
+            exe.parent.mkdir(parents=True, exist_ok=True)
+            exe.write_bytes(b"")
+            return exe
         require_lock_held(script, lock_path)
-        calls.append("build baseline")
+        calls.append("build base")
         Path(env["CARGO_TARGET_DIR"]).mkdir(parents=True, exist_ok=True)
         return src / ".git"
 
-    def bench(src: Path, _env: dict[str, str], *_args: str) -> None:
-        if src == worktree.ROOT:
-            flock = worktree.fcntl
-            with lock_path.open(encoding="utf-8") as lock:
-                flock.flock(lock, flock.LOCK_EX | flock.LOCK_NB)
-            calls.append("run candidate")
-        else:
-            require_lock_held(script, lock_path)
-            calls.append("run baseline")
+    def compare(base_build: BenchBuild, head: BenchBuild, *_args: object) -> None:
+        require_lock_free(script, lock_path)
+        require_private_executables(base_build, head)
+        calls.append("compare")
 
     cli_main = script["main"]
     pending = common / worktree.PENDING_USE
     with (
-        patch.object(sys, "argv", ["bench-compare.py", f"--base={base}"]),
-        patch.dict(os.environ, CARGO_TARGET_DIR=str(criterion.parent), HL_BENCH_REUSE_BASE=""),
-        patch.dict(cli_main.__globals__, executable=executable, bench=bench),
+        patch.object(sys, "argv", ["bench-compare.py", f"--base={base}", f"--output={output}"]),
+        patch.dict(cli_main.__globals__, executable=executable, compare=compare),
     ):
         pending.touch()
         try:
@@ -365,18 +431,46 @@ def check_bench_compare_lock(base: str) -> None:
             if "previous use is recorded" not in str(error):
                 raise
         else:
-            msg = "Criterion accepted a checkout still reserved by Docker"
+            msg = "bench-compare accepted a checkout still reserved by Docker"
             raise AssertionError(msg)
         finally:
             pending.unlink()
-        if not baseline.is_dir() or not expired.is_dir() or calls:
-            msg = "Criterion changed baseline data or ran benchmarks despite checkout refusal"
+        if calls:
+            msg = f"bench-compare built or measured despite checkout refusal: {calls}"
             raise AssertionError(msg)
 
         cli_main()
-    if calls != ["build baseline", "run baseline", "run candidate"] or baseline.exists() or expired.exists():
-        msg = f"Unexpected Criterion comparison phases or leftover baseline data: {calls}"
+    if calls != ["build base", "build candidate", "compare"]:
+        msg = f"Unexpected bench-compare phases: {calls}"
         raise AssertionError(msg)
+
+
+class BenchBuild(Protocol):
+    """A build of the benchmarks that bench-compare measures."""
+
+    exe: Path
+    src: Path
+
+
+def require_private_executables(base: BenchBuild, head: BenchBuild) -> None:
+    """Check that the builds run in their own worktrees, from copies that a rebuild there cannot replace."""
+    if base.src == head.src:
+        msg = "The base did not keep its worktree"
+        raise AssertionError(msg)
+    for build in (base, head):
+        if not build.exe.is_file() or build.exe.is_relative_to(build.src):
+            msg = f"bench-compare measures {build.exe}, where a build can replace it"
+            raise AssertionError(msg)
+    if base.exe == head.exe:
+        msg = "The base and the candidate share one executable"
+        raise AssertionError(msg)
+
+
+def require_lock_free(script: dict[str, Any], path: Path) -> None:
+    """Check that the lock file can be taken, so that nothing holds it."""
+    flock = script["worktree"].fcntl
+    with path.open(encoding="utf-8") as lock:
+        flock.flock(lock, flock.LOCK_EX | flock.LOCK_NB)
 
 
 def require_lock_held(script: dict[str, Any], path: Path) -> None:
@@ -622,7 +716,7 @@ def check_performance_routing(workflow: dict[str, Any]) -> None:
         msg = "The performance gate must keep its name and preserve the verdict for unrelated release PR updates"
         raise AssertionError(msg)
     special_conditions = {
-        "verdict": "env.EVALUATE == 'false' && github.run_attempt == 1",
+        "verdict": "env.EVALUATE == 'false'",
         "Report instruction counts": (
             "!cancelled() && github.event_name == 'pull_request' && hashFiles('perf-gate.md') != ''"
         ),
@@ -735,6 +829,18 @@ function scripts/perf-gate.py {
             raise AssertionError(msg)
 
 
+def commit_base_fixture(repo: Path) -> str:
+    """Commit the files shared by the merge fixtures."""
+    (repo / "src").mkdir()
+    source = repo / "src/lib.rs"
+    source.write_text("fn main() {}\n", encoding="utf-8")
+    (repo / "shell-script").write_text("#!/bin/bash\n", encoding="utf-8")
+    (repo / "build/ci").mkdir(parents=True)
+    (repo / "build/ci/check.sh").write_text("#!/bin/sh\n", encoding="utf-8")
+    run_git(repo, "add", "--", "src", "shell-script", "build/ci/check.sh")
+    return commit(repo, "base")
+
+
 def main(*, performance_shell: bool) -> None:
     """Exercise empty merges, independent groups, shared inputs and uncertain diffs."""
     with tempfile.TemporaryDirectory() as work:
@@ -744,25 +850,34 @@ def main(*, performance_shell: bool) -> None:
         run_git(root, "init", "-q", "--initial-branch=base", str(repo))
         # Stage a Git symlink without requiring OS symlink privileges.
         run_git(repo, "config", "core.symlinks", "false")
-        (repo / "src").mkdir()
-        source = repo / "src/lib.rs"
-        source.write_text("fn main() {}\n", encoding="utf-8")
-        (repo / "shell-script").write_text("#!/bin/bash\n", encoding="utf-8")
-        run_git(repo, "add", "--", "src", "shell-script")
-        base = commit(repo, "base")
+        base = commit_base_fixture(repo)
 
         for name, expected in (
             (None, set()),
-            ("README.md", {"markdown", "spelling"}),
+            ("README.md", {"markdown", "readme-help", "release-assets-test", "spelling", "uv"}),
+            ("docs/assets/help-dark.svg", {"readme-help", "spelling"}),
+            ("docs/assets/help-light.svg", {"readme-help", "spelling"}),
+            ("docs/assets/help.txt", {"readme-help", "spelling"}),
+            ("docs/assets/screenshot-dark.svg", {"readme-help", "spelling"}),
+            ("docs/assets/screenshot-light.svg", {"readme-help", "spelling"}),
+            ("build/readme-help.toml", {"readme-help", "rust", "spelling"}),
+            ("build/readme-help-theme.toml", {"readme-help", "rust", "spelling"}),
+            ("build/screenshot.toml", {"readme-help", "rust", "spelling"}),
+            ("build/termframe-fonts.toml", {"readme-help", "rust", "spelling"}),
+            (
+                "scripts/readme-help.py",
+                {"lint-files-test", "python", "python-scan", "readme-help", "spelling", "uv"},
+            ),
             ("docs/nested/example.md", {"markdown", "spelling"}),
-            ("Cargo.lock", RUST),
+            ("Cargo.lock", RUST | {"audit", "release-assets-test", "uv"}),
             ("sample/cafe.log", RUST - {"rust-scan"}),
             ("scripts/perf-gate.py", {"inputs-test", "performance", "python", "python-scan", "spelling", "uv"}),
-            ("scripts/bench-compare.py", {"inputs-test", "python", "python-scan", "spelling", "uv"}),
+            ("scripts/bench-compare.py", {"bench-test", "inputs-test", "python", "python-scan", "spelling", "uv"}),
             (
                 "scripts/lib/jsonl.py",
                 {
                     "audit-test",
+                    "bench-test",
                     "forward",
                     "inputs-test",
                     "issues-test",
@@ -778,9 +893,22 @@ def main(*, performance_shell: bool) -> None:
             ("src/new-line.rs" if sys.platform == "win32" else "src/new\nline.rs", RUST),
             ("benches/go/main.go", {"go", "spelling"}),
             ("nix/binary-assets.json", {"nix", "release-assets-test", "spelling", "uv"}),
+            (
+                "build/ci/check-release-promotion.sh",
+                {"forward", "release-assets-test", "retarget-test", "shell", "spelling", "uv"},
+            ),
+            ("build/ci/check-master-paths.sh", {"forward", "retarget-test", "shell", "spelling", "uv"}),
+            ("build/ci/automation-environment.json", {"environment-test", "forward", "spelling", "uv"}),
+            (
+                "build/ci/check-automation-environment.py",
+                {"environment-test", "forward", "python", "python-scan", "spelling", "uv"},
+            ),
+            ("build/ci/forward-merge-pairs.json", {"forward", "issues-test", "retarget-test", "spelling", "uv"}),
+            ("build/ci/workflow-owners.json", {"forward", "retarget-test", "spelling", "uv"}),
             ("scripts/example.py", {"python", "python-scan", "spelling", "uv"}),
+            ("build/ci/test-coverage.py", {"coverage", "forward", "python", "python-scan", "spelling", "uv"}),
             ("build/ci/coverage.py", {"coverage", "forward", "python", "python-scan", "spelling", "uv"}),
-            ("justfile", {"coverage", "forward", "rust", "setup-test", "spelling", "uv"}),
+            ("justfile", {"coverage", "forward", "readme-help", "rust", "setup-test", "spelling", "uv"}),
             (
                 "contrib/bin/setup.py",
                 {
@@ -789,6 +917,7 @@ def main(*, performance_shell: bool) -> None:
                     "nightly-test",
                     "python",
                     "python-scan",
+                    "readme-help",
                     "rust",
                     "setup-test",
                     "spelling",
@@ -796,6 +925,10 @@ def main(*, performance_shell: bool) -> None:
                 },
             ),
             ("scripts/test-check-toml.py", {"python", "python-scan", "rust", "spelling", "uv"}),
+            (".shellcheckrc", {"shell", "spelling", "uv"}),
+            ("shellcheckrc", {"shell", "spelling", "uv"}),
+            ("build/ci/.shellcheckrc", {"forward", "shell", "spelling", "uv"}),
+            ("build/shellcheckrc", {"shell", "spelling", "uv"}),
             ("tools/extensionless", {"shell", "spelling", "uv"}),
             ("tools/shebang-prefix", {"shell", "spelling", "uv"}),
             ("tools/shebang-invalid-utf8", {"shell", "spelling", "uv"}),

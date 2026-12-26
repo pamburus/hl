@@ -25,6 +25,10 @@ jobs:
       startsWith(github.base_ref, 'release/'))
     name: Test / Rust / ${{ matrix.platform }}
     runs-on: ${{ matrix.os }}
+    env:
+      # The build fails when the `#:schema` lines or the theme versions of the TOML files are outdated, and names them,
+      # instead of updating them. The check for uncommitted changes covers everything else that a build could write.
+      HL_DEFAULTS: check
     strategy:
       matrix:
         include:
@@ -54,7 +58,7 @@ jobs:
 
       - name: Setup Rust cache
         if: &run_rust ${{ steps.inputs.outputs.changed-rust != 'false' }}
-        uses: &rust_cache Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: Setup taplo
         if: *run_rust
@@ -87,14 +91,14 @@ jobs:
         with:
           tool: just
 
-      # The same recipe as `just ci`, which also checks the test theme against the schema of the checkout.
+      # The same recipe as `just ci`, which checks the files against the schemas of the checkout without downloads.
       - name: Validate TOML configs and themes with taplo and tombi
         if: *run_rust
         run: just check-schema test-check-toml
 
       - name: Install latest nightly
         if: *run_rust
-        uses: &setup_nightly dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
         with: &nightly_rustfmt
           toolchain: nightly
           components: rustfmt
@@ -118,12 +122,6 @@ jobs:
       - name: Check for uncommitted changes after build
         if: *run_rust
         run: |
-          # Ensure that build.rs doesn't produce uncommitted changes
-          # This catches cases where:
-          # - Theme files are out of sync with schema version
-          # - Generated files weren't committed
-          # - Build scripts modified source files
-
           # Check for modified files
           if ! git diff --exit-code; then
             echo "::error::Build produced uncommitted changes to tracked files"
@@ -133,7 +131,6 @@ jobs:
             echo "Diff:"
             git diff
             echo ""
-            echo "Please run 'cargo build' locally and commit the changes."
             exit 1
           fi
 
@@ -144,7 +141,6 @@ jobs:
             echo "The following untracked files were created during build:"
             echo "$UNTRACKED"
             echo ""
-            echo "Please run 'cargo build' locally and commit any generated files."
             exit 1
           fi
 
@@ -251,7 +247,7 @@ jobs:
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
 
       - name: Setup Rust cache
-        uses: *rust_cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: Setup taplo
         uses: ./.github/actions/setup-tool
@@ -274,7 +270,7 @@ jobs:
           tool: cargo-edit
 
       - name: Install latest nightly
-        uses: *setup_nightly
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
         with: *nightly_rustfmt
 
       - name: Rehearse forward merges
@@ -357,7 +353,7 @@ jobs:
 
       - name: Install Nix
         if: &run_nix ${{ steps.inputs.outputs.changed-nix != 'false' }}
-        uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+        uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
 
       - name: Cache Nix store
         if: *run_nix
@@ -409,7 +405,7 @@ jobs:
 
       - name: Install uv
         id: uv
-        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.inputs.outputs.changed-uv != 'false' }}
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && (steps.inputs.outputs.changed-uv != 'false' || steps.inputs.outputs.changed-readme-help != 'false') }}
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           # The tools are pinned in the scripts that run them, or in .github/tool-versions.json.
@@ -466,6 +462,8 @@ jobs:
         if: ${{ !cancelled() && steps.uv.outcome == 'success' && steps.inputs.outputs.changed-versions-test != 'false' }}
         timeout-minutes: 2
         run: scripts/check-tool-versions.py
+        env:
+          GH_TOKEN: ${{ github.token }}
 
       - name: Check the files that the linters check
         if: ${{ !cancelled() && steps.uv.outcome == 'success' && steps.inputs.outputs.changed-lint-files-test != 'false' }}
@@ -479,7 +477,7 @@ jobs:
 
       - name: Install just
         id: just
-        if: ${{ !cancelled() && steps.uv.outcome == 'success' && steps.inputs.outputs.changed-setup-test != 'false' }}
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' && (steps.inputs.outputs.changed-setup-test != 'false' || steps.inputs.outputs.changed-readme-help != 'false') }}
         uses: ./.github/actions/setup-tool
         with:
           tool: just
@@ -513,10 +511,39 @@ jobs:
           scripts/test-label-resolved-issues.py
           scripts/test-sync-issue-statuses.py
 
-      - name: Test the Cargo security updater
+      - name: Test the Cargo security updater and the checks of the lockfile
         if: ${{ !cancelled() && steps.uv.outcome == 'success' && steps.inputs.outputs.changed-audit-test != 'false' }}
         timeout-minutes: 2
-        run: scripts/test-cargo-audit-fix.py
+        run: |
+          scripts/test-cargo-audit-fix.py
+          scripts/test-check-new-vulnerabilities.py
+          scripts/test-check-lockfile-update.py
+
+      - name: Setup cargo-audit
+        id: cargo-audit
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.uv.outcome == 'success' && steps.inputs.outputs.changed-audit != 'false' }}
+        uses: ./.github/actions/setup-tool
+        with:
+          tool: cargo-audit
+
+      # HEAD is the merge commit of the pull request, and its first parent is the base.
+      - name: Check that Cargo.lock has no new vulnerabilities
+        if: ${{ !cancelled() && steps.cargo-audit.outcome == 'success' }}
+        timeout-minutes: 5
+        run: scripts/check-new-vulnerabilities.py HEAD^1
+        env:
+          # The toolchain of the runner is enough to start cargo-audit, so the one of the repository is not installed.
+          RUSTUP_TOOLCHAIN: stable
+
+      - name: Test the Cargo lockfile refresh
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' && steps.inputs.outputs.changed-lock-refresh-test != 'false' }}
+        timeout-minutes: 2
+        run: scripts/test-cargo-lock-refresh.py
+
+      - name: Test the benchmark comparison
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' && steps.inputs.outputs.changed-bench-test != 'false' }}
+        timeout-minutes: 2
+        run: scripts/test-bench-compare.py
 
       - name: Test CI input selection
         if: ${{ !cancelled() && steps.uv.outcome == 'success' && steps.inputs.outputs.changed-inputs-test != 'false' }}
@@ -538,7 +565,33 @@ jobs:
         timeout-minutes: 2
         run: scripts/test-wait-pr.py
 
+      # The policy uses the check and the list of stable, so a mistake in them must show here, before they land there.
+      - name: Check which jobs use the automation environment, and test that check
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' && steps.inputs.outputs.changed-environment-test != 'false' }}
+        timeout-minutes: 2
+        run: |
+          build/ci/check-automation-environment.py .github/workflows
+          build/ci/test-check-automation-environment.py
+
       - name: Check pull request retargeting
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.inputs.outputs.changed-retarget-test != 'false' }}
         timeout-minutes: 2
         run: bash build/ci/test-retarget-prs.sh
+
+      - name: Setup Rust cache
+        id: help-cache
+        if: &setup_readme_help ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.inputs.outputs.changed-readme-help != 'false' }}
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Install cargo-binstall
+        id: help-binstall
+        if: *setup_readme_help
+        uses: ./.github/actions/setup-tool
+        with:
+          tool: cargo-binstall
+
+      - name: Check generated help assets
+        if: >-
+          !cancelled() && steps.just.outcome == 'success' && steps.help-cache.outcome == 'success' &&
+          steps.help-binstall.outcome == 'success' && steps.inputs.outputs.changed-readme-help != 'false'
+        run: just check-readme-help

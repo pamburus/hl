@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.12"
-# dependencies = ["semver==3.1.3"]
+# dependencies = ["semver==3.2.2"]
 # ///
 """Apply RustSec fixes that change only patch versions in Cargo.lock."""
 
@@ -15,30 +15,12 @@ import tomllib
 from collections import Counter
 from pathlib import Path
 from urllib.error import URLError
-from urllib.request import urlopen
 
+from lib.cargo import CRATES_IO, Vulnerability, audit, index_entries
 from semver import Version
 
 LOCKFILE = Path("Cargo.lock")
-CRATES_IO = "registry+https://github.com/rust-lang/crates.io-index"
-
-
-def audit(*, fetch: bool = False) -> set[tuple[str, str, str]]:
-    """Read advisory IDs and affected package versions, distinguishing findings from audit errors."""
-    args = ["cargo", "audit", "--json"]
-    if not fetch:
-        args.append("--no-fetch")
-    result = subprocess.run(args, check=False, capture_output=True)
-    # Cargo audit uses status 1 for both advisories and some operational failures.
-    if result.returncode not in (0, 1) or (result.returncode == 1 and not result.stdout.strip()):
-        if result.stderr:
-            print(result.stderr.decode(errors="replace").rstrip(), file=sys.stderr)
-        result.check_returncode()
-    report = json.loads(result.stdout)
-    return {
-        (item["advisory"]["id"], item["package"]["name"], item["package"]["version"])
-        for item in report["vulnerabilities"]["list"]
-    }
+USER_AGENT = "hl-cargo-audit-fix (https://github.com/pamburus/hl)"
 
 
 def rust_version(value: str) -> tuple[int, ...]:
@@ -51,10 +33,7 @@ def patch_versions(name: str, current: str, msrv: str) -> list[str]:
     version = Version.parse(current)
     if version.prerelease or not re.fullmatch(r"[a-zA-Z0-9_-]+", name):
         return []
-    name = name.lower()
-    path = {1: "1", 2: "2", 3: f"3/{name[0]}"}.get(len(name), f"{name[:2]}/{name[2:4]}")
-    with urlopen(f"https://index.crates.io/{path}/{name}", timeout=30) as response:
-        releases = [json.loads(entry) for entry in response]
+    releases = index_entries(name, USER_AGENT)
     candidates = []
     for release in releases:
         candidate = Version.parse(release["vers"])
@@ -81,9 +60,7 @@ def packages() -> Counter[tuple[str, str | None, str]]:
     )
 
 
-def try_patch(
-    name: str, old: str, new: str, findings: set[tuple[str, str, str]], msrv: str
-) -> set[tuple[str, str, str]]:
+def try_patch(name: str, old: str, new: str, findings: set[Vulnerability], msrv: str) -> set[Vulnerability]:
     """Keep the new lockfile only if the patch clears a finding and builds at the MSRV."""
     expected = packages()
     key = (name, CRATES_IO, old)

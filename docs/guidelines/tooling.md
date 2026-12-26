@@ -1,12 +1,14 @@
 # Development Tools
 
-These rules apply to the scripts of the repository, the just recipes, and the tools that they and the CI workflows run.
+These rules apply to the scripts of the repository, the just recipes, the GitHub Actions workflows, and the tools that they run.
 
 ## Scripts
 
 A new script of the repository MUST be a [uv script](../../scripts/README.md#python-scripts), with the Python version and the dependencies it requires pinned in its inline metadata, not a shell script, so that it runs the same on every platform. A new just recipe runs such scripts or plain commands, not a bash script.
 
 The exception is a script that runs where uv is not available, such as [`contrib/bin/regenerate-capnp.sh`](../../contrib/bin/regenerate-capnp.sh), which runs inside `nix shell` with only the tools it needs.
+
+A Python script SHOULD pass changes of the environment to the subprocess that needs them, such as with `env=os.environ | {"NAME": value}`. It changes `os.environ` only when a change is meant for everything that the script runs from then on.
 
 ### Python file names
 
@@ -15,6 +17,42 @@ Executable Python entry points MUST use lowercase kebab-case file names, such as
 Importable Python library modules and packages MUST use short, lowercase names made of letters and, where meaningful, digits. Do not use underscores or hyphens in these names. Python's reserved file names, such as `__init__.py`, keep their standard spelling.
 
 Group related library modules into packages by responsibility. Keep module names short within their package, as in `scripts/lib/merge/pin.py`, so related helpers can be added alongside them.
+
+## Machine-Readable Interfaces
+
+Scripts, recipes and workflows MUST NOT parse output that a tool writes for people, such as help text, messages, progress lines and formatted reports. They MUST get information through an interface the tool provides for programs, such as JSON output, a documented terse or porcelain format, exit codes or a library API. When a tool offers no such interface for some information, they MUST NOT depend on that information. They take it from their own options or configuration instead.
+
+## Workflow Results
+
+A failed workflow run MUST mean that something went wrong. A workflow MUST NOT fail in a situation that is part of its normal work, even when a person has to act on it. It handles the situation and succeeds:
+
+- When it can go on by itself, it does. For example, when a branch moves during a forward merge, the workflow starts a new run for the current branches.
+- When it needs a person, it asks for one where they will see it. For example, when a forward merge has conflicts that it cannot resolve, the workflow opens a draft pull request.
+
+A run that succeeds without finishing its work MUST NOT rely on another run to finish it, unless that run is certain to happen.
+
+A check of a change, such as a test, a linter or a policy check, fails when it finds a problem in the change, since reporting that is its purpose. Any workflow MUST fail on what is not part of its normal work, such as a broken tool, a refused request or a result that fails verification.
+
+## The Automation Environment
+
+The `automation` environment holds the credentials that publish releases, push branches, open pull requests and set commit statuses. [`automation-environment.json`](../../build/ci/automation-environment.json) lists the jobs that may use it, by workflow file. A job uses it when it runs in it, or when it calls a workflow with a job that does.
+
+The `PR / Policy` check runs [`check-automation-environment.py`](../../build/ci/check-automation-environment.py) on every pull request, and fails with the name of each job that uses the environment without being on the list. It also refuses a job whose use it cannot rule out:
+
+- one that takes the name of its environment from an expression
+- one that calls a workflow of another repository or another revision
+
+The check and the list come from the `stable` branch, whatever the target of the pull request. The [workflow that runs them](../../.github/workflows/ci-pr-policy.yml) comes from the pull request itself, and the check does not look at what a listed job does. A maintainer MUST therefore review with care each change of that workflow and of a listed job.
+
+A job belongs on the list only when all of these hold:
+
+- It publishes something that the token of the workflow cannot publish, such as a commit status that a ruleset expects from the app, or a push that has to start other workflows.
+- It runs no code from outside the repository except pinned actions, and does not build, install or test anything. A job without credentials does that work and hands over the result.
+- It checks what another job hands over before publishing it.
+
+A job that only calls a workflow with such a job belongs on the list too, when it passes nothing from outside the repository.
+
+Add the entry in a pull request of its own to `stable`, before the one with the job, and explain there how the job meets these conditions. A maintainer MUST review each addition. Remove an entry only after the job is gone from `master` and every [release line](branches-and-versioning.md#branches), because the check would otherwise fail for every pull request to a branch that still has it.
 
 ## Tools in CI and Locally
 
@@ -39,20 +77,53 @@ The recipes run some pinned tools by name, such as taplo, git-cliff, rustfilt an
 
 The linters MUST leave out the files that an installer brings into the repository as they are, such as those of `.specify/`, which spec-kit replaces on upgrades, so that an upgrade does not need them reformatted. A file in such a directory that the repository maintains itself is included by its path.
 
+## Investigating LLVM coverage mismatches
+
+When `just coverage` warns that functions have mismatched data, keep the executables and profiles from that run together.
+Add `"--dump"` to the `llvm-cov report` arguments in [coverage.py](../../build/ci/coverage.py) for a diagnostic run.
+Save stderr before demangling so the original names remain available for comparison. In Bash on macOS or Linux,
+add the worktree tools and the active Rust toolchain's LLVM tools to the shell's search path for the analysis.
+
+```bash
+mkdir -p target
+just coverage 2>target/coverage.stderr
+host=$(rustc -vV | sed -n 's/^host: //p')
+export PATH="$PWD/.tools/$(just platform)/bin:$(rustc --print sysroot)/lib/rustlib/$host/bin:$PATH"
+grep 'hash-mismatch' target/coverage.stderr | rustfilt | sort | uniq -c
+```
+
+Count the records by function name and requested hash.
+The same function can appear in several executables. Use the LLVM tools from the same Rust toolchain throughout.
+
+For [#2445](https://github.com/pamburus/hl/issues/2445), both reports at `f87d804e` warned about 11 functions
+on aarch64 macOS with Rust 1.95.0 and kache 2.5.1. All 11 records requested hash zero for three functions in
+`memchr` 2.8.4.
+
+| Function | Mismatched records |
+| --- | ---: |
+| `memchr::arch::aarch64::memchr::memrchr2_raw` | 4 |
+| `<memchr::vector::aarch64neon::NeonMoveMask as memchr::vector::MoveMask>::count_ones` | 4 |
+| `<memchr::memmem::FindIter>::new` | 3 |
+
+The warning caused no observed loss of workspace coverage. To check a similar warning, compare reports from the same run.
+
+1. Run `llvm-profdata merge --text target/coverage.profdata -o target/profile.txt`. Match the mangled names from the
+   saved `target/coverage.stderr` against the profile. Here each had a nonzero hash and a positive entry count.
+2. Repeat the LCOV export without the filename exclusions. Here all three `FNDA` counts matched the profile.
+   The normal export excludes these dependency files under `.cargo`.
+3. For a control, make a copy of the text profile without the complete records for those three names.
+   Rebuild each profile with `llvm-profdata merge -o target/control.profdata target/control.txt`, changing the
+   filenames for the unedited copy. Repeat both reports with the original objects and exclusions, changing only
+   `--instr-profile`. Here the unedited copy reproduced the warning. Removing the three records cleared it and
+   left the summary and LCOV output byte-for-byte identical.
+
+Check new mismatches separately, especially those in workspace code.
+
 ## Pull request check inputs
 
 The [CI input detector](../../scripts/ci-inputs.py) compares the merge commit tested by GitHub Actions with its base parent. Update its input groups when a check gains an input, such as a fixture, config file or build tool. Changes to shared workflow files, actions and tool versions run all groups. Pushes and scheduled scans also run all groups, as do pull requests when the detector cannot verify the diff.
 
-Gate the work inside required jobs so GitHub still reports the same check names. Coverage uses Codecov's empty upload when a pull request leaves coverage inputs unchanged, so Codecov can report its own required statuses. Fork pull requests use the normal coverage report upload because the empty-upload command requires a token. The PR policy and approval workflows run on their existing events.
-
-## Approval retarget workflow
-
-The [approval retarget signal](../../.github/workflows/approval-retarget-signal.yml) runs without token permissions.
-A move from `develop` to `stable` wakes the [retirement workflow](../../.github/workflows/ci-pr-approval-retarget.yml),
-which GitHub loads from `master`. The consumer checks GitHub's PR timeline and current head before using its
-Actions write permission to retire obsolete approval runs. Keep it checkout-free and treat the signal as a wake-up.
-An ordinary edit targeting `stable` skips retirement. GitHub must admit the PR's `pull_request` run to send a signal.
-The replacement takes effect after it reaches `master`.
+Gate the work inside required jobs so GitHub still reports the same check names. Coverage uses Codecov's empty upload when a pull request leaves coverage inputs unchanged, so Codecov can report its own required statuses. Fork pull requests use the normal coverage report upload because the empty-upload command requires a token. The PR policy workflow runs on its existing events.
 
 ## Issue resolution workflow
 
