@@ -34,7 +34,7 @@ env:
 jobs:
   refresh:
     name: Lock File
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     if: github.ref_name == 'master'
     permissions:
       contents: read
@@ -118,7 +118,7 @@ jobs:
   publish:
     name: Publish
     needs: refresh
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     environment:
       name: automation
       deployment: false

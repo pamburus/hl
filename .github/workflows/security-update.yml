@@ -21,7 +21,7 @@ defaults:
 jobs:
   fix-vulnerabilities:
     name: Security Patches
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     if: github.ref_name == 'master' || github.ref_name == 'stable'
     outputs:
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
@@ -84,7 +84,7 @@ jobs:
     name: Publish
     needs: fix-vulnerabilities
     if: needs.fix-vulnerabilities.outputs.artifact-id != ''
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     environment:
       name: automation
       deployment: false
@@ -167,7 +167,7 @@ jobs:
     name: Remaining Vulnerabilities
     needs: fix-vulnerabilities
     if: needs.fix-vulnerabilities.outputs.status == '2'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions: {}
     steps:
       - name: Report remaining vulnerabilities
