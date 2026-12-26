@@ -158,6 +158,7 @@ for path in .github/workflows/{retarget-opened-pr,ci-master-paths}.yml build/ci/
 done
 printf 'old\n' > .github/renovate.json
 printf 'old\n' > Cargo.toml
+printf 'old\n' > README.md
 printf 'old\n' > .github/workflows/release.yml
 printf 'old\n' > scripts/sync-issue-statuses.py
 chmod +x scripts/sync-issue-statuses.py
@@ -211,9 +212,41 @@ printf 'product\n' > Cargo.toml
 git commit -qam mixed
 expect_rejection mixed
 
-git rm -q .github/renovate.json
-git commit -qm deletion
-expect_rejection deletion
+# Master takes the files of stable that have an exception.
+printf 'new\n' > README.md
+git commit -qam 'Change a file of stable'
+bash "$policy" "$base" "$(git rev-parse HEAD)"
+git reset --hard -q "$base"
+
+printf 'new\n' > .github/workflows/new.yml
+git add .github/workflows/new.yml
+git commit -qm 'Add a workflow without an owner'
+expect_rejection 'added workflow without an owner'
+
+# Master adds and deletes the files that it owns, but only as regular files.
+printf 'new\n' > .github/workflows/write-back-capnp.yml
+# The directory of this file is new too.
+mkdir scripts/lib
+printf 'new\n' > scripts/lib/cmd.py
+chmod +x scripts/lib/cmd.py
+git add .github scripts
+git rm -q .github/workflows/ci-master-paths.yml scripts/sync-issue-statuses.py
+git commit -qm 'Add and delete owned files'
+bash "$policy" "$base" "$(git rev-parse HEAD)"
+bash "$policy" "$base" "$(git rev-parse HEAD)" --github
+owned=$(git rev-parse HEAD)
+git reset --hard -q "$base"
+
+ln -s update.yml .github/workflows/write-back-capnp.yml
+git add .github/workflows/write-back-capnp.yml
+git commit -qm symlink
+expect_rejection 'owned path as a symlink'
+
+# A path that contains listed ones on lines of their own is another path.
+printf 'new\n' > $'.github/workflows/write-back-capnp.yml\nREADME.md'
+git add .github
+git commit -qm 'Add a path with a line break'
+expect_rejection 'path with a line break'
 
 git mv .github/renovate.json .github/renovate-old.json
 git commit -qm rename
@@ -276,6 +309,31 @@ if bash "$sync" "$candidate" > "$test_dir/actual" 2>&1; then
     exit 1
 fi
 [[ "$(git rev-parse HEAD)" == "$candidate" ]]
+
+# The sync carries files that master added and deleted, also when the release line has added the same one.
+printf 'new\n' > .github/workflows/write-back-capnp.yml
+git add .github
+git commit -qm 'The same workflow on the release line'
+bash "$sync" "$owned" > "$test_dir/actual"
+[[ "$(git show HEAD:scripts/lib/cmd.py)" == new ]]
+[[ ! -e .github/workflows/ci-master-paths.yml ]]
+git checkout -q --detach "$candidate"
+
+# A copy of a file of stable reaches stable as no change. When stable has reverted it since, the sync must not restore it.
+git checkout -q --detach "$base"
+printf 'new\n' > README.md
+git commit -qam 'Copy a file of stable'
+copied=$(git rev-parse HEAD)
+git checkout -q --detach "$candidate"
+printf 'new\n' > README.md
+git commit -qam 'The same file on the release line'
+bash "$sync" "$copied" > "$test_dir/actual"
+git checkout -q --detach "$candidate"
+status=0
+bash "$sync" "$copied" > "$test_dir/actual" 2>&1 || status=$?
+[[ "$status" == 3 && "$(git rev-parse HEAD)" == "$candidate" ]]
+grep -q 'Ineligible change: README.md' "$test_dir/actual"
+
 printf 'stable automation\n' > .github/renovate.json
 git commit -qam 'Conflicting stable automation'
 conflict_target=$(git rev-parse HEAD)

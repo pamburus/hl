@@ -119,6 +119,7 @@ CHECK_TESTS = {
         "build/ci/merge-master-automation.sh",
         "build/ci/verified-forward-merge.sh",
         "build/ci/forward-merge-pairs.json",
+        "build/ci/workflow-owners.json",
     ),
     "setup-test": (
         "scripts/test-setup-run.py",
