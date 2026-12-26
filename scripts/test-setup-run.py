@@ -462,8 +462,9 @@ def check_screenshot(fakes: Fakes, tmp: Path) -> bool:
     proc, calls = run(FAKE_STATUS="1")
     left = extra.exists() or any(repo.glob("*.tmp"))
     # A shallow clone could not be pushed to a fork that is behind.
-    partial = len(calls) == 1 and calls[0].startswith(clone) and calls[0].endswith(" -- --filter=blob:none")
-    failed = proc.returncode != 0 and partial
+    partial = len(calls) == 1 and calls[0].startswith(clone) and calls[0].endswith(" -- --quiet --filter=blob:none")
+    named = "cloning hl-extra into \x1b[1mextra\x1b[m\n" in proc.stdout and ".tmp" not in proc.stdout
+    failed = proc.returncode != 0 and partial and named
     ok = check(proc, fakes, "screenshots leave nothing of a clone that fails", ok=failed and not left)
     (extra / "screenshot").mkdir(parents=True)
     proc, calls = run()

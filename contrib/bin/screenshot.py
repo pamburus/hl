@@ -19,7 +19,8 @@ from pathlib import Path
 from setup import run, setup_termframe, tools_bin
 
 HL_SRC = Path(__file__).absolute().parent.parent.parent
-EXTRA = HL_SRC / (os.environ.get("HL_EXTRA_DIR") or "extra")
+EXTRA_DIR = os.environ.get("HL_EXTRA_DIR") or "extra"
+EXTRA = HL_SRC / EXTRA_DIR
 HL = HL_SRC / "target" / "debug" / ("hl.exe" if sys.platform == "win32" else "hl")
 
 # The termframe themes that match the hl themes, which use the theme of build/screenshot.toml otherwise.
@@ -46,13 +47,15 @@ def clone_extra() -> None:
             EXTRA.rmdir()
         except OSError:
             sys.exit(f"{EXTRA} is in the way: it is not a clone of hl-extra and not an empty directory")
+    print(f"cloning hl-extra into {bold(EXTRA_DIR)}", flush=True)
     EXTRA.parent.mkdir(parents=True, exist_ok=True)
     # Git leaves an incomplete clone behind when it is stopped during the checkout, so the clone gets its name last.
     with tempfile.TemporaryDirectory(prefix="extra-", suffix=".tmp", dir=EXTRA.parent) as tmp:
         clone = Path(tmp) / "clone"
         # With gh, the remote uses the protocol that the user has set up for pushing. The old screenshots, which take
         # most of the download, are left out, but not their commits: a fork that is behind refuses a shallow clone.
-        run("gh", "repo", "clone", "pamburus/hl-extra", str(clone), "--", "--filter=blob:none")
+        # Git is quiet except for errors, because its messages name the temporary directory.
+        run("gh", "repo", "clone", "pamburus/hl-extra", str(clone), "--", "--quiet", "--filter=blob:none")
         clone.rename(EXTRA)
 
 
