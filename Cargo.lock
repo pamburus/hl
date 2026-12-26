@@ -1165,7 +1165,7 @@ checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
 
 [[package]]
 name = "hl"
-version = "0.37.0-alpha.89"
+version = "0.37.0-alpha.90"
 dependencies = [
  "anstream",
  "anstyle-parse",
@@ -2809,9 +2809,9 @@ checksum = "f18219fbd41a807dec044965d4106bb4fdb1d3a4b70aac4e5510aacc80a9f140"
 
 [[package]]
 name = "wildtext"
-version = "0.1.2"
+version = "0.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0daab0d1eba0501c9ae39736d70b98dba5d28123f4b26db1344087487859c93d"
+checksum = "8d54038fc768820cb5f9e191433bc4557cf2ab3c07a144f0aca6046e8f19e151"
 dependencies = [
  "memchr",
 ]
