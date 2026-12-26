@@ -23,10 +23,10 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
-        # ruff and tombi have their own setup actions, and install-action installs any crate. The check is in jq and its
-        # output goes to the file as it is, since jq on Windows ends lines with CRLF, which Bash would keep in a value.
+        # tombi has its own setup action, and install-action installs any crate. The check is in jq and its output goes to
+        # the file as it is, since jq on Windows ends lines with CRLF, which Bash would keep in a value.
         if ! jq -e -r --arg tool "${TOOL}" \
-          '.[$tool] // empty | select(.datasource == "crate" or ($tool | IN("ruff", "tombi"))) | "version=\(.version)"' \
+          '.[$tool] // empty | select(.datasource == "crate" or $tool == "tombi") | "version=\(.version)"' \
           "${GITHUB_ACTION_PATH}/../../tool-versions.json" >> "${GITHUB_OUTPUT}"; then
           echo "::error::The action cannot set ${TOOL} up, or .github/tool-versions.json has no entry for it"
           exit 1
@@ -35,7 +35,7 @@ runs:
         TOOL: ${{ inputs.tool }}
 
     - name: Install ${{ inputs.tool }}
-      if: inputs.tool != 'cargo-binstall' && inputs.tool != 'ruff' && inputs.tool != 'tombi'
+      if: inputs.tool != 'cargo-binstall' && inputs.tool != 'tombi'
       uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2.91.2
       with:
         tool: ${{ inputs.tool }}@${{ steps.version.outputs.version }}
@@ -53,14 +53,6 @@ runs:
       with:
         # The preprocessor has no dependencies, so there is nothing to cache.
         enable-cache: false
-
-    # Only sets ruff up, as the recipes run it with their scripts.
-    - name: Setup ruff
-      if: inputs.tool == 'ruff'
-      uses: astral-sh/ruff-action@278981a28ce3188b1e39527901f38254bf3aac89 # v4.1.0
-      with:
-        version: ${{ steps.version.outputs.version }}
-        args: --version
 
     - name: Setup tombi
       if: inputs.tool == 'tombi'
