@@ -275,9 +275,9 @@ just test
 just test test-name -- --nocapture
 ```
 
-### Updating the README help
+### Updating the README help and log screenshots
 
-After changing CLI help, run `just readme-help` and commit the updated previews and plain text in `docs/assets/`.
+After changing CLI help or how hl shows logs by default, such as its default theme, run `just readme-help` and commit the updated files in `docs/assets/`: the help previews, the plain-text help and the log screenshots.
 Run `just check-readme-help` to verify the assets the same way CI does.
 
 ### Running Benchmarks

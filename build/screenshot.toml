@@ -1,0 +1,26 @@
+# Rendering inputs for the log screenshots, both those of the README and those of the gallery in extra/.
+[terminal]
+width = 122
+height = 23
+
+[theme]
+dark = "one-double"
+light = "one-double"
+
+[font]
+family = [
+    "JetBrains Mono",
+    "Fira Code",
+    "Cascadia Code",
+    "Source Code Pro",
+    "Consolas",
+    "Menlo",
+    "Monaco",
+    "DejaVu Sans Mono",
+    "monospace",
+]
+size = 12
+weights = { faint = 200 }
+
+[rendering]
+faint-opacity = 0.6
