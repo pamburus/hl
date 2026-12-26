@@ -137,6 +137,7 @@ INPUTS = {
     "coverage": (*RUST, "benches/bench/*", "codecov.yml", "build/ci/*coverage.*", "contrib/bin/setup.py", "justfile"),
     "forward": (
         "scripts/forward-merge.py",
+        "scripts/check-file-owners.py",
         "scripts/check-forward-merge.py",
         "scripts/check-merge-result.py",
         "scripts/test-forward-merge*",
