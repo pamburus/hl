@@ -19,7 +19,7 @@ jobs:
   retarget:
     name: Retarget to Develop
     concurrency: retarget-pr-${{ github.event.pull_request.number }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     environment:
       name: automation
       deployment: false
