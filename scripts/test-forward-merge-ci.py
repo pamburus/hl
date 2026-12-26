@@ -161,6 +161,48 @@ def check_workflow_owners(workflows: Path) -> None:
     require(not set(exceptions) & set(owners["master"]), "the files that master owns need no exception")
     missing = {path.relative_to(ROOT).as_posix() for path in workflows.iterdir()} - set(owned)
     require(not missing, f"workflow-owners.json must list {sorted(missing)}")
+    # Renovate takes the workflows of master from there, and leaves them out elsewhere.
+    root = ".github/workflows/"
+    others = {file for owner in ("stable", "develop") for file in owners[owner] if file.startswith(root)}
+    expected = {f"{root}**", *(f"!{file}" for file in others)}
+    renovate = json.loads((ROOT / ".github/renovate.json").read_text(encoding="utf-8"))
+    rules = [
+        rule
+        for rule in renovate["packageRules"]
+        if rule.get("matchBaseBranches") in (["master"], ["stable"]) and f"{root}**" in rule.get("matchFileNames", [])
+    ]
+    require(
+        [(rule["matchBaseBranches"], rule["enabled"]) for rule in rules] == [(["master"], True), (["stable"], False)],
+        "Renovate must update the workflows of master there, and not on stable",
+    )
+    for rule in rules:
+        require(
+            set(rule["matchFileNames"]) == expected,
+            f"the rule {rule['description']!r} of renovate.json must leave out exactly the workflows of other owners",
+        )
+    # Later rules win. A merge into master during a release would stop it, and its workflows run with credentials.
+    merging = [rule for rule in renovate["packageRules"] if "automerge" in rule]
+    require(
+        merging[-1].get("matchBaseBranches") == ["master"] and merging[-1]["automerge"] is False,
+        "Renovate must leave the merges into master to a maintainer",
+    )
+    # On develop, the rules that leave updates to the other branches keep them for the workflows that only it has.
+    kept = {f"!{file}" for file in owners["develop"]}
+    routes = {
+        "Compatible action and tool updates flow forward to develop, except for the files that only it has",
+        "Runner images flow forward to develop, except for the workflow that only it has",
+    }
+    rules = [rule for rule in renovate["packageRules"] if rule["description"] in routes]
+    require(
+        sorted(rule["description"] for rule in rules) == sorted(routes),
+        "renovate.json must have each rule that leaves updates to the other branches once",
+    )
+    for rule in rules:
+        listed = {name for name in rule["matchFileNames"] if name.startswith(f"!{root}")}
+        require(
+            listed == kept and rule["enabled"] is False and rule.get("matchBaseBranches") == ["develop"],
+            f"the rule {rule['description']!r} of renovate.json must keep only the workflows of develop there",
+        )
 
 
 def check_forward_credentials(publisher: dict[str, Any], pair: dict[str, Any], workflows: Path) -> None:

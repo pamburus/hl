@@ -8,6 +8,7 @@
     ":semanticPrefixFixDepsChoreOthers"
   ],
   "baseBranchPatterns": [
+    "master",
     "stable",
     "develop"
   ],
@@ -90,6 +91,61 @@
     }
   ],
   "packageRules": [
+    {
+      "description": "Update nothing on master",
+      "matchBaseBranches": [
+        "master"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "Except the workflows that master owns",
+      "matchBaseBranches": [
+        "master"
+      ],
+      "matchFileNames": [
+        ".github/workflows/**",
+        "!.github/workflows/build.yml",
+        "!.github/workflows/ci-basic.yml",
+        "!.github/workflows/ci-coverage.yml",
+        "!.github/workflows/ci-perf-gate.yml",
+        "!.github/workflows/ci-release.yml",
+        "!.github/workflows/ci-stress-test.yml",
+        "!.github/workflows/code-scanning.yml",
+        "!.github/workflows/regenerate-capnp.yml",
+        "!.github/workflows/release.yml"
+      ],
+      "enabled": true
+    },
+    {
+      "description": "Leave the workflows that master owns to it",
+      "matchBaseBranches": [
+        "stable"
+      ],
+      "matchFileNames": [
+        ".github/workflows/**",
+        "!.github/workflows/build.yml",
+        "!.github/workflows/ci-basic.yml",
+        "!.github/workflows/ci-coverage.yml",
+        "!.github/workflows/ci-perf-gate.yml",
+        "!.github/workflows/ci-release.yml",
+        "!.github/workflows/ci-stress-test.yml",
+        "!.github/workflows/code-scanning.yml",
+        "!.github/workflows/regenerate-capnp.yml",
+        "!.github/workflows/release.yml"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "Keep calling our own workflows by branch, so that the sync always runs the current one",
+      "matchManagers": [
+        "github-actions"
+      ],
+      "matchPackageNames": [
+        "pamburus/hl"
+      ],
+      "enabled": false
+    },
     {
       "description": "Limit Nix updates to flake lockfile maintenance on stable",
       "matchManagers": [
@@ -296,6 +352,7 @@
     {
       "description": "Breaking action and tool updates go to develop",
       "matchBaseBranches": [
+        "master",
         "stable"
       ],
       "matchManagers": [
@@ -304,13 +361,16 @@
         "custom.regex",
         "custom.jsonata"
       ],
+      "matchDatasources": [
+        "!github-runners"
+      ],
       "matchJsonata": [
         "isBreaking = true or updateType in [\"major\", \"replacement\", \"rollback\"] or (updateType = \"minor\" and $exists($match(currentVersion, /^v?0\\./)))"
       ],
       "enabled": false
     },
     {
-      "description": "Compatible shared action and tool updates flow forward from stable",
+      "description": "Compatible action and tool updates flow forward to develop, except for the files that only it has",
       "matchBaseBranches": [
         "develop"
       ],
@@ -319,6 +379,10 @@
         "pep723",
         "custom.regex",
         "custom.jsonata"
+      ],
+      "matchFileNames": [
+        "!.github/workflows/ci-stress-test.yml",
+        "!scripts/stress-test.py"
       ],
       "matchUpdateTypes": [
         "minor",
@@ -331,40 +395,6 @@
         "$not(isBreaking = true or updateType in [\"major\", \"replacement\", \"rollback\"] or (updateType = \"minor\" and $exists($match(currentVersion, /^v?0\\./))))"
       ],
       "enabled": false
-    },
-    {
-      "description": "Cache and artifact actions are used only by develop",
-      "matchBaseBranches": [
-        "develop"
-      ],
-      "matchManagers": [
-        "github-actions"
-      ],
-      "matchPackageNames": [
-        "actions/cache",
-        "actions/download-artifact",
-        "actions/upload-artifact"
-      ],
-      "enabled": true
-    },
-    {
-      "description": "Tools in develop-only CI and scripts follow develop",
-      "matchBaseBranches": [
-        "develop"
-      ],
-      "matchManagers": [
-        "pep723",
-        "custom.regex",
-        "custom.jsonata"
-      ],
-      "matchFileNames": [
-        "build/ci/**",
-        "scripts/bench-compare.py",
-        "scripts/generate-logs.py",
-        "scripts/perf-gate.py",
-        "scripts/stress-test.py"
-      ],
-      "enabled": true
     },
     {
       "description": "Batch compatible CI action and tool updates on each target branch",
@@ -382,8 +412,22 @@
       ],
       "groupName": "CI actions and tools",
       "groupSlug": "ci-actions-and-tools",
+      "prConcurrentLimit": 3,
       "separateMinorPatch": false,
       "groupSingleUpdates": true
+    },
+    {
+      "description": "Runner images flow forward to develop, except for the workflow that only it has",
+      "matchBaseBranches": [
+        "develop"
+      ],
+      "matchDatasources": [
+        "github-runners"
+      ],
+      "matchFileNames": [
+        "!.github/workflows/ci-stress-test.yml"
+      ],
+      "enabled": false
     },
     {
       "description": "Update direct and matrix runner pins together within each image family",
@@ -395,6 +439,13 @@
       "schedule": [
         "* * * * 6"
       ]
+    },
+    {
+      "description": "Leave merges into master to a maintainer, who reviews them and pauses them during a release",
+      "matchBaseBranches": [
+        "master"
+      ],
+      "automerge": false
     }
   ],
   "pep723": {
