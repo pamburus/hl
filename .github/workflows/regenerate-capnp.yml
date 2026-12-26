@@ -4,9 +4,8 @@ name: Code Generation
 # The generated Cap'n Proto bindings are checked in, and the code they contain is tied to both the
 # `capnpc` crate and the Cap'n Proto compiler that produced them — each records its version in the
 # generated header. A dependency update that moves `capnpc` therefore leaves the checked-in sources
-# stale, and the build script refuses to accept them. For the manual update workflows, this job
-# regenerates stale bindings and pushes them back to their update branch. For a Renovate PR,
-# incorporate the dependency update and regenerate the bindings on a maintainer branch.
+# stale, and the build script refuses to accept them. This workflow has no credentials: it uploads
+# changed bindings, and write-back-capnp.yml commits them to the branch of the update.
 #
 # The compiler comes from the nixpkgs revision pinned in `flake.lock` rather than from the runner
 # image, because its version is embedded verbatim in the generated output. An unpinned compiler would
@@ -14,9 +13,9 @@ name: Code Generation
 # against the same pinned compiler, so a contributor reproducing this locally gets the same bytes.
 
 "on":
-  push:
-    branches:
-      - "update-*"
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+    branches: [develop, stable, "release/**"]
 
 permissions:
   contents: read
@@ -24,11 +23,16 @@ permissions:
 jobs:
   regenerate:
     name: Cap'n Proto
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      ((github.event.pull_request.user.login == 'renovate[bot]' && startsWith(github.head_ref, 'renovate/')) ||
+       (github.event.pull_request.user.login == 'missionis[bot]' && startsWith(github.head_ref, 'update-')))
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
 
       - name: Install latest toolchain
@@ -40,47 +44,39 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: Install Nix
-        uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+        uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
 
       - name: Cache Nix store
         uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: hl
-          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
 
       - name: Regenerate bindings
         env:
           CARGO_TARGET_DIR: target
         run: nix shell --inputs-from . nixpkgs#capnproto --command contrib/bin/regenerate-capnp.sh
 
-      - name: Check whether bindings changed
-        id: bindings-status
+      - name: Collect changed bindings
+        id: bindings
         run: |
-          if git diff --quiet -- src/index_capnp.rs .build/capnp; then
-            echo "changed=false" >> "$GITHUB_OUTPUT"
+          if git diff --quiet -- src/index_capnp.rs .build/capnp/index.capnp.json; then
             echo "Generated bindings are already up to date."
-          else
-            echo "changed=true" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
+          mkdir "$RUNNER_TEMP/capnp"
+          cp src/index_capnp.rs .build/capnp/index.capnp.json "$RUNNER_TEMP/capnp/"
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+          {
+            echo "The update makes the generated Cap'n Proto bindings stale."
+            echo
+            echo "Unless **Code Generation / Write Back** commits the new ones to the branch, run \`just regenerate-capnp\` there and commit the result."
+          } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Generate GitHub App token
-        if: steps.bindings-status.outputs.changed == 'true'
-        id: generate-token
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+      - name: Upload changed bindings
+        if: steps.bindings.outputs.changed == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          client-id: ${{ secrets.APP_CLIENT_ID || secrets.APP_ID }}
-          private-key: ${{ secrets.APP_PRIVATE_KEY }}
-          permission-contents: write
-
-      - name: Commit and push regenerated bindings
-        if: steps.bindings-status.outputs.changed == 'true'
-        env:
-          BRANCH_NAME: ${{ github.ref_name }}
-          GH_TOKEN: ${{ steps.generate-token.outputs.token }}
-        run: |
-          git config user.name "missionis[bot]"
-          git config user.email "234988995+missionis[bot]@users.noreply.github.com"
-          git add -- src/index_capnp.rs .build/capnp
-          git commit -m "build(capnp): regenerate bindings for the updated toolchain"
-          git -c credential.helper= -c 'credential.helper=!gh auth git-credential' \
-            push origin HEAD:"refs/heads/${BRANCH_NAME}"
+          name: capnp-bindings-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/capnp/
+          if-no-files-found: error
+          retention-days: 1

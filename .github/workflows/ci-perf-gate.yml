@@ -54,25 +54,55 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      # The check suite for a metadata update must still report the required job.
+      # The check suite for a metadata update must still report the required job. Re-runs reuse the verdict too, so
+      # that an evaluation runs once for each head, base and acceptance state: to measure again, re-run the run that
+      # evaluated it, or one started by an update that needs an evaluation.
       - name: Reuse the verdict for an unrelated update
         id: verdict
-        if: env.EVALUATE == 'false' && github.run_attempt == 1
+        if: env.EVALUATE == 'false'
         env:
           GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
           VERDICT_KEY: ${{ format('{0} / accepted {1}', env.VERDICT_SCOPE, env.ACCEPTED) }}
+          # Longer than an evaluation that builds both the head and the base.
+          WAIT_SECONDS: 2400
         run: |
+          # A re-run keeps the labels of its event, so the verdict is reused only while the acceptance is unchanged.
+          labels=$(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json labels -q '.labels[].name') || exit 0
+          accepted=false
+          if grep -Fixq perf-regression-accepted <<< "$labels"; then
+            accepted=true
+          fi
+          if [[ "$accepted" != "$ACCEPTED" ]]; then
+            echo "The acceptance label has changed since the event of this run, so this run evaluates the gate itself."
+            exit 0
+          fi
           runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci-perf-gate.yml/runs?event=pull_request&head_sha=$PR_HEAD&per_page=30" \
             --jq '.workflow_runs[] | [.id, .run_number, .status] | @tsv') || exit 0
+          deadline=$((SECONDS + WAIT_SECONDS))
           while IFS=$'\t' read -r run number status; do
             [[ -n "$run" && "$number" -lt "$GITHUB_RUN_NUMBER" ]] || continue
-            # A newer queued run might not have published its job metadata yet.
-            [[ "$status" == completed ]] || exit 0
-            verdict=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" \
-              --jq '.jobs[] | select(.name == "Performance / Gate") |
-              select(any(.steps[]?; .name == env.VERDICT_KEY and .conclusion == "success")) |
-              .conclusion // "pending"') || exit 0
+            # An earlier run that has not finished, such as an evaluation re-run together with this one, may still
+            # supply the verdict, so wait for it rather than measure the same commits in parallel. A queued run might
+            # not have published its jobs yet, and a finished one can be re-run while this one checks it.
+            while :; do
+              if [[ "$status" == completed ]]; then
+                verdict=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" \
+                  --jq '.jobs[] | select(.name == "Performance / Gate") |
+                  if .status != "completed" then "running"
+                  else select(any(.steps[]?; .name == env.VERDICT_KEY and .conclusion == "success")) | .conclusion end') ||
+                  exit 0
+                [[ "$verdict" == running ]] || break
+              fi
+              # After the deadline, only the verdicts of finished runs are considered.
+              if (( SECONDS >= deadline )); then
+                echo "Workflow run $run has not finished in time, so its verdict is not considered."
+                continue 2
+              fi
+              sleep 30
+              status=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq .status) || exit 0
+            done
             case "$verdict" in
               success|failure)
                 echo "reuse=true" >> "$GITHUB_OUTPUT"
@@ -81,7 +111,7 @@ jobs:
                 exit
                 ;;
               ?*)
-                # An unfinished or aborted evaluation cannot supply a verdict.
+                # An aborted evaluation cannot supply a verdict.
                 exit 0
                 ;;
             esac

@@ -114,7 +114,7 @@ The project [constitution](.specify/memory/constitution.md) is mandatory and tak
   - lists and references in messages, descriptions, issues and comments
   - what pull request descriptions contain
   - issue references
-- [Development Tools](docs/guidelines/tooling.md): scripts as uv scripts, the same tool versions locally and in CI, and vendored files left out of the linters
+- [Development Tools](docs/guidelines/tooling.md): scripts as uv scripts, no parsing of output written for people, workflows that fail only when something went wrong, the same tool versions locally and in CI, and vendored files left out of the linters
 - Maintain product specifications through the Spec Kit workflow. Every change that affects the specifications MUST update them in the same pull request. See [Maintaining specifications](docs/guidelines/specifications.md).
 
 ### Getting Started
@@ -125,7 +125,8 @@ The project [constitution](.specify/memory/constitution.md) is mandatory and tak
 4. **Validate your changes** (see [Before Committing](#before-committing))
 5. **Submit a pull request** against the branch you started from, with a clear description of your changes
 
-The `master` branch holds only the latest release and does not accept pull requests. Pull requests opened against it are moved to `develop` automatically.
+Product changes reach `master` through releases. See the
+[default-branch automation policy](docs/guidelines/master-automation.md) for the proposed exception and its activation requirements.
 
 ### Pull Request Guidelines
 
@@ -149,12 +150,16 @@ Maintainers also close a pull request when the replies indicate unattended autom
 
 - **Keep changes focused**: One feature or bug fix per pull request
 - **Follow existing code style**: Match the style of the existing codebase
-- **Choose the commit type by its effect**. Reserve `feat` for new capabilities available to hl users and `fix` for corrections to problems they experience. Follow the [commit type and breaking change rules](docs/guidelines/commits.md#commit-types) when writing the pull request title and commit message.
+- **Follow Conventional Commits**. Use the [commit type table](docs/guidelines/commits.md#commit-types) for commit subjects, pull request titles, and squash-merge subjects.
 - **Track issues in the pull request and commits**: Add a `Closes: #N` line to the description and a matching commit footer for each issue resolved. Use `Issue: #N` and a `Refs: #N` commit footer when resolution requires a separate change, with a checklist that links the follow-up issues. See [Issue references](docs/guidelines/commits.md#issue-references) for the format.
 - **Bump the version** when the change can affect the built program, see [Versioning of pull requests](docs/guidelines/branches-and-versioning.md#versioning-of-pull-requests)
 - **Cite the restored requirement** when a fix brings the program back into line with a specification that already describes the correct behavior.
 - **Update documentation**: If your changes affect user-facing behavior
 - **Add tests**: For new features or bug fixes when applicable, placed and written as the [Test Placement Requirements](.specify/memory/constitution.md#v-test-first-development--quality) of the constitution say: which tests are unit tests and which are integration tests, where each goes, and where their helpers go. A test of changed behavior should name the requirement or scenario it checks.
+- **Reuse the build caches in tests**: A test MUST NOT force a full rebuild, because that is slow and loads the machine heavily, most of all when several run at once. A test that runs Cargo builds in the target directory of the working tree, and never:
+  - builds in a fresh target directory when the working tree already has one with build caches
+  - clears build caches, for example with `cargo clean`
+  - bypasses them in another way, for example by turning off the compiler cache with `RUSTC_WRAPPER=""`
 - **Keep the PR description clear**: Explain the problem and your solution
 
 ### Unrelated Issues
@@ -190,6 +195,24 @@ fn test_name() {
 - For a bug on some platforms only, apply the mark on those platforms, for example `#[cfg_attr(windows, should_panic(expected = "..."))]`.
 - A bug that shows only at times, depending on timing, would make such a test flaky, and a bug that aborts the test process instead of panicking cannot be caught at all. Mark such a test with `#[ignore = "https://github.com/pamburus/hl/issues/N"]` instead, and remove the mark with the fix.
 
+### The Sort Index
+
+`--sort` caches an index of each file and reuses it while the index version stays the same. An index test compares what the index stores for many inputs with the golden file [`src/testing/assets/index/golden.txt`](src/testing/assets/index/golden.txt), and the build script derives the index version from the contents of that file. Updating the file therefore invalidates the indexes that earlier builds cached, and there is no version to bump by hand.
+
+- If the test fails, run `just generate` and make sure that every changed line of the golden file is intended. Never edit the file by hand.
+- If a pull request changes how hl parses any entry, add that entry to the inputs of the index test and run `just generate`, in addition to any other tests of the change. Refactoring and performance changes that parse every entry as before need no new input. The rule applies when the entry:
+  - was not parsed before
+  - was parsed only partially
+  - was parsed differently, including which field supplies the timestamp or level
+  - was split differently from the entries around it
+- Choose the place for the input by its form:
+  - A single line goes into [`src/testing/assets/index/records.log`](src/testing/assets/index/records.log).
+  - Anything else, such as multi-line JSON, goes into a new `.log` file in [`src/testing/assets/index/inputs`](src/testing/assets/index/inputs). The regression test of the parser should read the same file.
+  - For an entry that needs other settings, add a setup to [`tests/integration/index.rs`](tests/integration/index.rs) as well.
+- Check that the new lines of the golden file show the result you expect. A pull request that changes parsing but not the golden file is incomplete, even if all tests pass: users would keep indexes made by the old parser.
+- A change of the golden file changes the index version in the built program, so the pull request must bump the version even if it only adds inputs, see [Versioning of pull requests](docs/guidelines/branches-and-versioning.md#versioning-of-pull-requests).
+- In a manual forward merge, run `just generate` instead of taking either side of a conflict in the golden file, see [Fixes for released lines](docs/guidelines/branches-and-versioning.md#fixes-for-released-lines).
+
 ### Performance
 
 The `Performance / Gate` CI job compares the instruction counts of the pull request with those of its base, and fails when they grow by more than 1%. For local comparisons, fetch the target branch directly from `pamburus/hl` so the baseline reflects upstream. Use `develop` in place of `stable` when the pull request targets `develop`.
@@ -202,10 +225,10 @@ Run `just perf-gate "$base"`. For a change that adds cost on purpose, a maintain
 
 Measure wall-clock time with benchmarks to see effects of caches, memory access and threads. Run the comparison on an otherwise idle machine because timings on shared CI runners vary too much. Use the same merge base for the benchmark comparison.
 
-- Where the [benchmark comparison recipe](scripts/README.md#bench-comparepy) is available, run `just bench-compare "$base"` or add a filter, for example `just bench-compare "$base" timestamp`. The recipe skips the reference benchmarks, which measure third-party code and language or library primitives.
+- Where the [benchmark comparison recipe](scripts/README.md#bench-comparepy) is available, run `just bench-compare "$base"`, which compares the pipeline benchmarks, or add a filter, for example `just bench-compare "$base" timestamp`, or `--all` for every benchmark. The recipe measures the base and the candidate in alternating pairs, one benchmark at a time, and reports only the changes beyond its noise threshold. It skips the reference benchmarks, which measure third-party code and language or library primitives.
 - Otherwise, run `just bench` at the merge base and on the candidate with the same toolchain, options, and benchmark filters. Record the time estimates from each run and compare matching benchmarks manually. Criterion's default change percentages may refer to an earlier run in the same worktree.
 
-For a performance-sensitive change, run the benchmark comparison once the review has settled and the pull request is ready to merge, and post its summary in the pull request.
+For a performance-sensitive change, run the benchmark comparison once the review has settled and the pull request is ready to merge, and post its report in the pull request.
 
 ### Code Review Process
 
@@ -251,6 +274,11 @@ just test
 # Run the tests whose names contain the given text, with output
 just test test-name -- --nocapture
 ```
+
+### Updating the README help and log screenshots
+
+After changing CLI help or how hl shows logs by default, such as its default theme, run `just readme-help` and commit the updated files in `docs/assets/`: the help previews, the plain-text help and the log screenshots.
+Run `just check-readme-help` to verify the assets the same way CI does.
 
 ### Running Benchmarks
 

@@ -48,7 +48,9 @@ class PullRequest(TypedDict):
     user: User
     auto_merge: object
     state: str
+    created_at: str
     merged_at: str | None
+    closed_at: str | None
     body: str | None
 
 
@@ -73,11 +75,9 @@ def description(conflict_report: str, source: str, target: str, guidelines: str)
         f"Changes from `{source}` need a manual merge into `{target}`.\n\n"
         "### Resolve the conflicts\n\n"
         f"1. Start a local branch from `{target}` and merge `{source}` using the "
-        f"[manual forward-merge instructions]({guidelines}). Push the signed resolution to this draft's branch.\n"
-        "2. Explain how you resolved the conflicts, mark this PR ready, and keep auto-merge off. "
-        "Wait for CodeQL and CI, including `Test / Other`, to pass.\n"
-        "3. Review the resolution and wait for `PR / Approve`. "
-        "Choose **Create a merge commit**.\n\n"
+        f"[manual forward-merge instructions]({guidelines}). Push the resolution to this draft's branch.\n"
+        "2. Explain how you resolved the conflicts and mark this PR ready.\n"
+        "3. Review the resolution, and merge it with **Create a merge commit** once CodeQL and CI pass.\n\n"
         f"{REPORT_LOCATION}\n\n"
         f"{conflict_report}"
     )
@@ -103,8 +103,8 @@ def branch_can_advance(branch: str, previous: str, head: str, source: str, targe
     return False
 
 
-def conflict_drafts(repo: str, target: str, prefix: str) -> list[PullRequest]:
-    """Find this repository's current and historical conflict drafts for the branch pair."""
+def target_pulls(repo: str, target: str) -> list[PullRequest]:
+    """Find this repository's current and historical pull requests into the target."""
     pages = cast(
         "list[list[PullRequest]]",
         json.loads(
@@ -125,37 +125,58 @@ def conflict_drafts(repo: str, target: str, prefix: str) -> list[PullRequest]:
             )
         ),
     )
+    return [pr for page in pages for pr in page if (owner := pr["head"]["repo"]) and owner["full_name"] == repo]
+
+
+def conflict_drafts(pulls: list[PullRequest], prefix: str) -> list[PullRequest]:
+    """Select the conflict drafts of the branch pair."""
     names = re.compile(rf"{re.escape(prefix)}(?:-[0-9]+-[0-9]+)?")
-    return [
-        pr
-        for page in pages
-        for pr in page
-        if (owner := pr["head"]["repo"]) and owner["full_name"] == repo and names.fullmatch(pr["head"]["ref"])
-    ]
+    return [pr for pr in pulls if names.fullmatch(pr["head"]["ref"])]
+
+
+def latest_landing(pulls: list[PullRequest], drafts: list[PullRequest], manual_prefix: str) -> str:
+    """Return when an incident last ended: the latest merge of a conflict draft or a manual forward merge."""
+    manual = [pr for pr in pulls if pr["head"]["ref"].startswith(manual_prefix)]
+    return max((merged for pr in [*drafts, *manual] if (merged := pr["merged_at"]) is not None), default="")
 
 
 def app_pr_at_fetched_head(repo: str, pr: PullRequest, previous: str) -> bool:
-    """Disarm an app pull request and check that its fetched branch still matches."""
+    """Disarm an app draft and check that its fetched branch still matches.
+
+    Once a maintainer marks the pull request ready, its auto-merge setting is theirs.
+    """
     number = pr["number"]
     if pr["user"]["login"] != os.environ["BOT_NAME"]:
         warn(f"::warning::Tracking PR #{number} was not opened by the app.")
         return False
-    if pr.get("auto_merge") is not None:
-        output("gh", "pr", "merge", str(number), "--repo", repo, "--disable-auto")
+    if pr["draft"] and pr.get("auto_merge") is not None:
+        # Only the app that lands the pull requests may change their auto-merge.
+        automerge = os.environ | {"GH_TOKEN": os.environ["AUTOMERGE_TOKEN"]}
+        output("gh", "pr", "merge", str(number), "--repo", repo, "--disable-auto", env=automerge)
     if pr["head"]["sha"] != previous:
         warn(f"::warning::Tracking PR #{number} no longer matches the fetched head.")
         return False
     return True
 
 
-def retired_drafts(drafts: list[PullRequest]) -> set[int]:
-    """Identify closed app PRs eligible to receive a supersession link."""
+def closed_drafts(drafts: list[PullRequest]) -> list[PullRequest]:
+    """List the app's closed, unmerged PRs, most recently closed first.
+
+    Times order the drafts because a maintainer can reopen and merge an older draft.
+    GitHub reports them in UTC with a fixed ISO 8601 layout, so they compare as strings.
+    """
     bot = os.environ["BOT_NAME"]
-    return {
-        pr["number"]
-        for pr in drafts
-        if pr["state"] == "closed" and pr["merged_at"] is None and pr["user"]["login"] == bot
-    }
+    closed = [pr for pr in drafts if pr["state"] == "closed" and pr["merged_at"] is None and pr["user"]["login"] == bot]
+    return sorted(closed, key=lambda pr: pr["closed_at"] or "", reverse=True)
+
+
+def retired_drafts(landed: str, closed: list[PullRequest]) -> list[int]:
+    """Select the closed drafts a new draft may supersede, most recently closed first.
+
+    A landing resolves every conflict that existed before it, so drafts opened before it get no successor,
+    even when a maintainer closes them after the landing.
+    """
+    return [pr["number"] for pr in closed if pr["created_at"] > landed]
 
 
 def app_comments(repo: str, number: int) -> set[str]:
@@ -166,11 +187,9 @@ def app_comments(repo: str, number: int) -> set[str]:
     return {comment["body"] for page in pages for comment in page if comment["user"]["login"] == bot}
 
 
-def previous_incident(repo: str, retired: set[int]) -> int | None:
-    """Select the latest closed incident, skipping withdrawn publication attempts."""
-    return next(
-        (number for number in sorted(retired, reverse=True) if WITHDRAWAL not in app_comments(repo, number)), None
-    )
+def previous_incident(repo: str, retired: list[int]) -> int | None:
+    """Select the most recently closed incident, skipping withdrawn publication attempts."""
+    return next((number for number in retired if WITHDRAWAL not in app_comments(repo, number)), None)
 
 
 def announce_manual_landing(repo: str, pr: PullRequest, target: str, guidelines: str) -> None:
@@ -180,12 +199,13 @@ def announce_manual_landing(repo: str, pr: PullRequest, target: str, guidelines:
         f"Open a pull request to `{target}` from your maintainer account.",
         f"Open a PR into `{target}` from your maintainer account.",
         "Get approval from another maintainer for the latest commit",
+        "Review the resolution and wait for `PR / Approve`.",
     )
     if not any(instruction in body for instruction in old_instructions):
         return
     number = pr["number"]
     message = (
-        "Use this pull request to land the signed conflict resolution. Keep auto-merge off and follow the "
+        "Use this pull request to land the conflict resolution. Follow the "
         f"[current manual forward-merge instructions]({guidelines}). "
         "This supersedes the landing steps in the draft description."
     )
@@ -193,12 +213,15 @@ def announce_manual_landing(repo: str, pr: PullRequest, target: str, guidelines:
         output("gh", "api", "--method", "POST", f"repos/{repo}/issues/{number}/comments", "-f", f"body={message}")
 
 
-def link_predecessor(repo: str, pr: PullRequest, retired: set[int]) -> None:
-    """Link back from the old PR once, including after a failed publication retry."""
+def link_predecessor(repo: str, pr: PullRequest, linkable: set[int]) -> None:
+    """Link back from the old PR once, including after a failed publication retry.
+
+    A repair accepts any closed draft, since a merge after publication can end the incident.
+    """
     if pr["user"]["login"] != os.environ["BOT_NAME"]:
         return
     references = re.findall(r"(?m)^Supersedes #([0-9]+)\.$", pr["body"] or "")
-    if len(references) != 1 or (number := int(references[0])) not in retired:
+    if len(references) != 1 or (number := int(references[0])) not in linkable:
         return
     message = f"Superseded by #{pr['number']}."
     comments = app_comments(repo, number)
@@ -206,7 +229,7 @@ def link_predecessor(repo: str, pr: PullRequest, retired: set[int]) -> None:
         output("gh", "api", "--method", "POST", f"repos/{repo}/issues/{number}/comments", "-f", f"body={message}")
 
 
-def refreshable_draft(repo: str, pr: PullRequest, previous: str, retired: set[int]) -> bool:
+def refreshable_draft(repo: str, pr: PullRequest, previous: str, linkable: set[int]) -> bool:
     """Disarm the draft, finish any pending withdrawal, and repair its backlink."""
     at_fetched_head = app_pr_at_fetched_head(repo, pr, previous)
     number = pr["number"]
@@ -215,7 +238,7 @@ def refreshable_draft(repo: str, pr: PullRequest, previous: str, retired: set[in
         if at_fetched_head:
             output("gh", "pr", "close", str(number), "--repo", repo)
         return False
-    link_predecessor(repo, pr, retired)
+    link_predecessor(repo, pr, linkable)
     return at_fetched_head and pr["draft"]
 
 
@@ -252,15 +275,18 @@ def main() -> None:
     source = os.environ["SOURCE"]
     target = os.environ["TARGET"]
     prefix = os.environ["CONFLICT_BRANCH_PREFIX"]
+    manual_prefix = os.environ["MANUAL_BRANCH_PREFIX"]
     repo = os.environ["REPO"]
     server = f"{os.environ['GITHUB_SERVER_URL']}/{repo}"
-    workflow = os.environ["GITHUB_WORKFLOW_SHA"]
+    # The revision of the tools, which differs from the workflow revision when master calls the workflow from stable.
+    tools = os.environ["TOOLS_REVISION"]
     run_id = os.environ["GITHUB_RUN_ID"]
     run_url = f"{server}/actions/runs/{run_id}"
-    guidelines_path = "docs/guidelines/branches-and-versioning.md#fixes-for-released-lines"
-    guidelines = f"{server}/blob/{workflow}/{guidelines_path}"
+    guidelines_path = "docs/guidelines/branches-and-versioning.md#landing-an-app-created-conflict-pr"
+    guidelines = f"{server}/blob/{tools}/{guidelines_path}"
     head = output("git", "rev-parse", f"refs/remotes/origin/{source}").rstrip()
-    drafts = conflict_drafts(repo, target, prefix)
+    pulls = target_pulls(repo, target)
+    drafts = conflict_drafts(pulls, prefix)
     active = [pr for pr in drafts if pr["state"] == "open"]
     if len(active) > 1:
         warn("::warning::Multiple conflict PRs are open for this branch pair.")
@@ -270,8 +296,9 @@ def main() -> None:
         warn(f"::warning::{branch} already has a closed PR. Start a new workflow run to open a new draft.")
         return
     previous = (try_output("git", "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{branch}") or "").rstrip()
-    retired = retired_drafts(drafts)
-    if active and not refreshable_draft(repo, active[0], previous, retired):
+    closed = closed_drafts(drafts)
+    linkable = {pr["number"] for pr in closed}
+    if active and not refreshable_draft(repo, active[0], previous, linkable):
         return
     if active:
         announce_manual_landing(repo, active[0], target, f"{server}/blob/{source}/{guidelines_path}")
@@ -284,8 +311,11 @@ def main() -> None:
     if active:
         return
 
-    conflict_report = report(source, head, target, run_url, Path(os.environ["RUNNER_TEMP"]) / "forward-merge-conflicts")
+    conflict_report = report(
+        source, head, target, run_url, Path(os.environ["RUNNER_TEMP"], "forward-merge", "conflicts")
+    )
     body = description(conflict_report, source, target, guidelines)
+    retired = retired_drafts(latest_landing(pulls, drafts, manual_prefix), closed)
     if (predecessor := previous_incident(repo, retired)) is not None:
         body = f"Supersedes #{predecessor}.\n\n{body}"
     created = create_draft(repo, branch, target, f"Resolve conflicts merging {source} into {target}", body)
@@ -298,7 +328,7 @@ def main() -> None:
         )
         output("gh", "pr", "close", str(number), "--repo", repo, "--comment", WITHDRAWAL)
         return
-    link_predecessor(repo, created, retired)
+    link_predecessor(repo, created, linkable)
 
 
 if __name__ == "__main__":

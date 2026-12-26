@@ -9,6 +9,21 @@ justfile text eol=lf
 # Keep the line endings of fixtures whose exact bytes the tests depend on
 src/testing/assets/fixtures/delimiter/** -text
 
+# Keep the line endings of the inputs of the sort index test, because the index stores positions in them
+src/testing/assets/index/inputs/** -text
+
+# Keep generated README help and log screenshots byte-for-byte comparable on all platforms
+docs/assets/help* text eol=lf
+docs/assets/screenshot-*.svg text eol=lf
+
+# Keep LF line endings in the generated golden file of the sort index, so that generating it on Windows changes only the
+# lines that differ. GitHub collapses the diffs of generated files.
+src/testing/assets/index/golden.txt text eol=lf linguist-generated
+
+# The record is valid only as a whole: its hashes are those of the schemas at its URL. When both sides of a merge have
+# changed it, git reports a conflict and keeps the file of the target instead of merging the lines.
+/schema/released.toml -merge
+
 # Review level, read by the review tooling from the target branch: a change gets a deeper review when it touches a
 # path marked `review=high`, and a lighter one when it touches only paths marked `review=low`. Later lines override
 # earlier ones, so the broad lines come first. Lowering the level of a path needs the maintainer's approval: removing
@@ -44,25 +59,41 @@ src/cli.rs                                   review=high
 .github/tool-versions.json                   review=high
 .github/workflows/auto-merge-dependabot.yml  review=high
 .github/workflows/build.yml                  review=high
+.github/workflows/ci-master-paths.yml        review=high
+.github/workflows/ci-pr-policy.yml           review=high
+.github/workflows/forward-merge-pair.yml     review=high
+.github/workflows/forward-merge-restart.yml  review=high
 .github/workflows/forward-merge.yml          review=high
 .github/workflows/label-resolved-issues.yml  review=high
-.github/workflows/nix-update.yml             review=high
 .github/workflows/perf-gate-report.yml       review=high
 .github/workflows/regenerate-capnp.yml       review=high
 .github/workflows/release.yml                review=high
+.github/workflows/retarget-opened-pr.yml     review=high
 .github/workflows/retarget-pr.yml            review=high
 .github/workflows/security-update.yml        review=high
+.github/workflows/sync-master-automation.yml review=high
 .github/workflows/update.yml                 review=high
+.github/workflows/write-back-capnp.yml       review=high
+build/ci/automation-environment.json         review=high
+build/ci/check-automation-environment.py     review=high
+build/ci/check-master-paths.sh               review=high
+build/ci/workflow-owners.json                review=high
 cliff.toml                                   review=high
 contrib/bin/regenerate-capnp.sh              review=high
 scripts/cargo-audit-fix.py                   review=high
 scripts/cargo-update-filter.py               review=high
 scripts/cargo-update-to-table.py             review=high
+scripts/check-lockfile-update.py             review=high
+scripts/check-merge-result.py                review=high
 scripts/cliff-merged-pr.py                   review=high
 scripts/forward-merge.py                     review=high
 scripts/label-resolved-issues.py             review=high
 scripts/publish-forward-merge-conflict.py    review=high
+scripts/record-released-schemas.py           review=high
+scripts/set-readme-badges.py                 review=high
+scripts/set-release-version.py               review=high
 scripts/sync-issue-statuses.py               review=high
+scripts/verify-release-assets.py             review=high
 scripts/lib/**                               review=high
 
 # Tests and their data keep the default level, also under the paths above

@@ -1,0 +1,21 @@
+---
+name: Merge / Master Automation
+
+"on":
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    if: github.repository == 'pamburus/hl' && github.ref_name == 'master'
+    uses: pamburus/hl/.github/workflows/forward-merge.yml@stable
+    secrets:
+      APP_CLIENT_ID: ${{ secrets.APP_CLIENT_ID }}
+      APP_PRIVATE_KEY: ${{ secrets.APP_PRIVATE_KEY }}
+      AUTOMERGE_APP_CLIENT_ID: ${{ secrets.AUTOMERGE_APP_CLIENT_ID }}
+      AUTOMERGE_APP_PRIVATE_KEY: ${{ secrets.AUTOMERGE_APP_PRIVATE_KEY }}
+      FORWARD_MERGE_DEPLOY_KEY: ${{ secrets.FORWARD_MERGE_DEPLOY_KEY }}

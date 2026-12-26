@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.12"
-# dependencies = ["markdown-it-py==4.3.0"]
+# dependencies = ["markdown-it-py==4.4.0"]
 # ///
 """Check that a pull request and its commit footers account for the same issues."""
 
@@ -11,6 +11,7 @@ import re
 import sys
 from collections.abc import Iterable
 from pathlib import Path
+from typing import Any
 
 from lib.cmd import output, warn
 from lib.git import fields
@@ -20,6 +21,8 @@ ISSUE = re.compile(r"^Issue: (#(?:[1-9][0-9]*)|none)[ \t]*$", re.MULTILINE)
 CLOSING = re.compile(r"^Closes: (#[1-9][0-9]*)[ \t]*$", re.MULTILINE)
 REFERENCES = re.compile(r"^Refs: (#[1-9][0-9]*(?:,[ \t]*#[1-9][0-9]*)*)[ \t]*$", re.MULTILINE)
 TASK = re.compile(r"^[ \t]*[-*+] \[ \] (#[1-9][0-9]*):[ \t]*\S", re.MULTILINE)
+# The source, target and branches of each forward-merge pair.
+PAIRS = Path(__file__).resolve().parent.parent / "build/ci/forward-merge-pairs.json"
 
 
 def without_fenced_blocks(body: str) -> str:
@@ -65,15 +68,24 @@ def validate(body: str, trailers: Iterable[str]) -> list[str]:
     return errors
 
 
+def revisions(pr: dict[str, Any], pairs: list[dict[str, str]]) -> list[str]:
+    """Select the commits whose footers the pull request must declare."""
+    base, head = pr["base"], pr["head"]
+    # Issues from the source line were already declared in the pull requests to that line.
+    sources = [
+        f"^refs/remotes/origin/{pair['source']}"
+        for pair in pairs
+        if pair["target"] == base["ref"] and head["ref"].startswith(pair["manual"])
+    ]
+    return [f"{base['sha']}..{head['sha']}", *sources]
+
+
 def main() -> None:
     """Read the pull request event and check the commits it introduces."""
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
+    pairs = json.loads(PAIRS.read_text(encoding="utf-8"))
     pr = event["pull_request"]
-    revisions = [f"{pr['base']['sha']}..{pr['head']['sha']}"]
-    if pr["base"]["ref"] == "develop" and pr["head"]["ref"].startswith("merge/manual-stable-into-develop/"):
-        # Issues from the source line were already declared in the stable PRs.
-        revisions.append("^refs/remotes/origin/stable")
-    trailers = fields(output("git", "log", "-z", "--format=%(trailers:only,unfold)", *revisions))
+    trailers = fields(output("git", "log", "-z", "--format=%(trailers:only,unfold)", *revisions(pr, pairs)))
     errors = validate(pr["body"] or "", trailers)
     for error in errors:
         warn(error)

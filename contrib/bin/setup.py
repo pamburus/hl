@@ -120,6 +120,7 @@ def setup_termframe() -> None:
         f"termframe@{pinned}",
         "--disable-strategies",
         "compile",
+        probe_args=("--config", "-"),
     )
 
 
@@ -321,7 +322,9 @@ def store_dir() -> Path:
     return (Path(first[0].removeprefix("worktree ")) if shared else ROOT) / platform_dir() / "share"
 
 
-def stored(command: str, version: str, *args: str, subcommand: str | None = None) -> None:
+def stored(
+    command: str, version: str, *args: str, subcommand: str | None = None, probe_args: tuple[str, ...] = ()
+) -> None:
     """Install a tool at a version into the store, unless it is there, and link it into the tools directory.
 
     Nothing is done when the command that comes first on PATH, which is the tools directory in the recipes, already has
@@ -334,7 +337,7 @@ def stored(command: str, version: str, *args: str, subcommand: str | None = None
     that another process sees either no version directory or a complete one. When another process renamed its own
     first, that one is used.
     """
-    probe = ("cargo", subcommand) if subcommand else (command,)
+    probe = ("cargo", subcommand, *probe_args) if subcommand else (command, *probe_args)
     if has_version(probe, version):
         return
     store = store_dir()

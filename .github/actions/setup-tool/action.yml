@@ -36,7 +36,7 @@ runs:
 
     - name: Install ${{ inputs.tool }}
       if: inputs.tool != 'cargo-binstall' && inputs.tool != 'ruff' && inputs.tool != 'tombi'
-      uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+      uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2.91.4
       with:
         tool: ${{ inputs.tool }}@${{ steps.version.outputs.version }}
 
@@ -54,17 +54,20 @@ runs:
         # The preprocessor has no dependencies, so there is nothing to cache.
         enable-cache: false
 
-    # Only sets ruff up, as the recipes run it with their scripts.
+    # Only sets ruff up, as the recipes run it with their scripts. By default, the action downloads its list of versions from
+    # raw.githubusercontent.com without a token, which GitHub limits, so it gets the list from the mirror of Astral, from
+    # which it downloads ruff too.
     - name: Setup ruff
       if: inputs.tool == 'ruff'
       uses: astral-sh/ruff-action@278981a28ce3188b1e39527901f38254bf3aac89 # v4.1.0
       with:
         version: ${{ steps.version.outputs.version }}
+        manifest-file: https://releases.astral.sh/github/versions/main/v1/ruff.ndjson
         args: --version
 
     - name: Setup tombi
       if: inputs.tool == 'tombi'
-      uses: tombi-toml/setup-tombi@7417bd6e820cf0d4f89d77b48d13ba5d060435bf # v1.11.3
+      uses: tombi-toml/setup-tombi@9079b009e85fa0167f75ee1cdcae0bd5f581e506 # v1.12.1
       with:
         version: ${{ steps.version.outputs.version }}
       env:

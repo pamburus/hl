@@ -38,10 +38,6 @@ export HL_BINSTALL_CACHE := env("HL_BINSTALL_CACHE", justfile_directory() / ".to
 # The sample log that the screenshots show, `cafe.log` unless `SCREENSHOT_SAMPLE` names another
 screenshot-sample := env("SCREENSHOT_SAMPLE", "cafe.log")
 
-# The URI of the theme schema of the checkout, which taplo takes only as a URI, with each character of the path that a
-# URI or the shell reads escaped, so that a checkout path such as `hl #2` names the file
-theme-schema-uri := "file://" + (if os_family() == "windows" { "/" + replace(replace(replace(encode_uri_component(justfile_directory()), "%2F", "/"), "%5C", "/"), "%3A", ":") } else { replace(encode_uri_component(justfile_directory()), "%2F", "/") }) + "/schema/json/theme.schema.json"
-
 # The tracked files that are meant to be changed locally, which skip-ignored makes git skip
 ignored-tracked-files := ".vscode/settings.json"
 
@@ -175,7 +171,7 @@ platform:
     @echo {{ HL_TOOLS_PLATFORM }}
 
 [doc('Run the standard local CI checks')]
-ci: check test lint audit fmt-check check-schema test-check-toml check-tool-versions test-release-notes test-label-resolved-issues test-check-pr-issues test-cargo-audit-fix test-ci-inputs test-lint-files test-retarget-prs test-setup-nightly test-setup-run test-wait-pr test-install-cross test-release-assets
+ci: check test test-coverage lint audit fmt-check check-schema test-check-toml check-tool-versions check-automation-environment test-release-notes test-label-resolved-issues test-check-pr-issues test-cargo-audit-fix test-ci-inputs test-bench-compare test-lint-files test-retarget-prs test-setup-nightly test-setup-run test-wait-pr test-install-cross test-release-assets
     @echo "✅ All local CI checks passed"
 
 [doc('Dry-run Renovate against GitHub using the local config')]
@@ -185,9 +181,11 @@ ci: check test lint audit fmt-check check-schema test-check-toml check-tool-vers
 renovate-dry-run: (need "renovate" "https://docs.renovatebot.com/getting-started/running/#cli")
     renovate --platform=github --onboarding=false --require-config=ignored --dry-run=full pamburus/hl
 
-[doc('Check the stable Cargo security updater')]
+[doc('Check the stable Cargo security updater and the checks of the lockfile')]
 test-cargo-audit-fix:
     @scripts/test-cargo-audit-fix.py
+    @scripts/test-check-new-vulnerabilities.py
+    @scripts/test-check-lockfile-update.py
 
 [doc('Check the release notes that git-cliff makes for each way a change can land')]
 test-release-notes: (setup "git-cliff")
@@ -198,7 +196,9 @@ test-release-notes: (setup "git-cliff")
 check-forward-merge pr-base remote="origin": (setup "cargo-edit")
     @uv run --script scripts/check-forward-merge.py --remote "$2" "$1"
 
-# The hosted checks use the destination's versions of the selected recipes.
+# The hosted checks use the destination's versions of the selected recipes. A build only checks the default TOML files
+# there, so that it reports a merge that leaves them outdated instead of updating them.
+[env("HL_DEFAULTS", "check")]
 [private]
 [positional-arguments]
 check-forward-merge-step destination-justfile:
@@ -225,6 +225,10 @@ test-check-pr-issues: check-uv
 [doc('Test pull request CI input selection')]
 test-ci-inputs: check-uv
     @scripts/test-ci-inputs.py
+
+[doc('Test the classification and reports of the benchmark comparison')]
+test-bench-compare: check-uv
+    @scripts/test-bench-compare.py
 
 [doc('Test verified Cross installation and source fallback')]
 test-install-cross: check-uv
@@ -254,6 +258,10 @@ test-setup-run: check-uv
 test-setup-worktree: check-uv
     @scripts/test-setup-run.py --worktree
 
+[doc('Check the coverage build environment')]
+test-coverage: check-uv
+    @uv run build/ci/test-coverage.py
+
 [doc('Generate code coverage')]
 coverage: (setup "coverage")
     @uv run build/ci/coverage.py
@@ -270,19 +278,23 @@ perf-gate base="origin/stable" *args:
 bench *args: (setup "build")
     cargo bench --workspace --locked {{ args }}
 
-[doc('Compare benchmarks of the working tree with where it forked from {{base}}, example: `just bench-compare origin/stable timestamp`')]
+[doc('Compare benchmarks of the working tree with where it forked from {{base}}, in alternating pairs, the pipeline benchmarks unless a criterion filter or `--all` selects others, taking options as `cargo bench` does, example: `just bench-compare origin/stable timestamp`')]
 [positional-arguments]
 bench-compare base="origin/stable" *args: (setup "build")
-    @base="$1"; shift; scripts/bench-compare.py --base "$base" -- "$@"
+    @base="$1"; shift; scripts/bench-compare.py --base "$base" "$@"
 
 [doc('Check that the actions that bundle a tool bundle the version of it that the recipes use')]
 check-tool-versions: check-uv
     @scripts/check-tool-versions.py
 
+[doc('Check that only the listed jobs use the automation environment, and test that check')]
+check-automation-environment: check-uv
+    @build/ci/check-automation-environment.py .github/workflows
+    @build/ci/test-check-automation-environment.py
+
 [doc('Validate files against their schemas')]
-check-schema: (run-tool "tombi" ["lint"]) (setup "schema")
+check-schema: (run-tool "tombi" ["lint", "--offline"]) (setup "schema")
     @scripts/check-toml.py
-    taplo check --no-auto-config --schema "{{ theme-schema-uri }}" src/testing/assets/themes/test.toml
 
 [doc('Test which TOML files Taplo validates')]
 test-check-toml: (setup "schema")
@@ -299,6 +311,14 @@ capnp-nix-docker := nix-docker-base + "-e CARGO_TARGET_DIR=/tmp/cargo-capnp " + 
 
 [doc("Regenerate the Cap'n Proto bindings with the pinned compiler")]
 regenerate-capnp: (nix-run-local-or-docker capnp-nix-docker "nix" ["shell", "--inputs-from", "path:.", "nixpkgs#capnproto", "nixpkgs#cargo", "nixpkgs#rustc", "nixpkgs#gcc", "--command", "contrib/bin/regenerate-capnp.sh"])
+
+[doc('Regenerate the golden file of the sort index, from which the build script derives the index version')]
+generate: (setup "build")
+    cargo test --locked --test integration index::generate_golden_file -- --exact --ignored
+
+[doc("Check what a build changes in the checkout, and the regeneration using the installed Cap'n Proto compiler")]
+test-build-checkout: check-uv
+    @scripts/test-build-checkout.py
 
 [doc('Install binary and man pages')]
 install: (setup "build") install-man-pages
@@ -338,8 +358,8 @@ changes since="auto" until="HEAD": (setup ["git-cliff", "bat"])
 previous-tag:
     @echo {{ previous-tag }}
 
-[doc('Create screenshots')]
-screenshots: (setup "screenshots") build
+[doc('Create the screenshots of the theme gallery in extra/')]
+screenshots: build
     @contrib/bin/screenshot.py light {{ quote(screenshot-sample) }}
     @contrib/bin/screenshot.py dark {{ quote(screenshot-sample) }}
 
@@ -374,6 +394,15 @@ usage *args: build
 [doc('Show `hl --help=long`')]
 usage-long *args: build
     @./target/debug/hl --config - --help=long {{ args }}
+
+[doc('Generate the README help previews, plain-text help and log screenshots')]
+readme-help: (setup "build")
+    uv run --script scripts/readme-help.py
+
+[doc('Check that the README help and log screenshots match the current CLI, without changing the checkout')]
+[env("HL_DEFAULTS", "check")]
+check-readme-help: (setup "build")
+    uv run --script scripts/readme-help.py --check
 
 [doc('Convert all Mermaid (.mmd) files to SVG')]
 mmd2svg:

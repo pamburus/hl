@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
+# Check a PR into the target of a forward-merge pair: the reserved branch of a pair needs the attestation of the
+# publishing app, a conflict or manual branch of a pair needs a resolution merge, and a PR that brings in the history
+# of a pair's source may change only the paths the pair allows.
 set -euo pipefail
 
-# A resolution parent must come from one release line and bring history absent from the other.
+# A resolution parent must come from one line and bring history absent from the other.
 from_line() {
     local parent=$1 line=$2 other=$3 unique
     git merge-base --is-ancestor "$parent" "$line" || return 1
@@ -9,112 +12,96 @@ from_line() {
     [[ -n "$unique" ]]
 }
 
-check_signed_resolution() {
-    local auto_merge_off stable parents first second extra resolution
-    # Retries and review events can carry an older snapshot of this setting.
-    auto_merge_off=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$number" --jq 'has("auto_merge") and .auto_merge == null')
-    if [[ "$auto_merge_off" != true ]]; then
-        echo '::error::Disable auto-merge on the manual forward-merge PR.'
-        exit 1
+# Whether the head brings in history of the source line that the base lacks.
+brings_source() {
+    local commits status
+    # A source line that no longer exists brings nothing.
+    if ! git rev-parse --verify -q "refs/remotes/origin/$1^{commit}" >/dev/null; then
+        return 1
     fi
-    stable=refs/remotes/origin/stable
-    parents=$(git show -s --format=%P "$head")
-    read -r first second extra <<< "$parents"
-    if [[ -z "$second" || -n "$extra" ]] ||
-        ! { { from_line "$first" "$base" "$stable" && from_line "$second" "$stable" "$base"; } ||
-            { from_line "$second" "$base" "$stable" && from_line "$first" "$stable" "$base"; }; }; then
-        echo '::error::Push a resolution merge that joins stable and develop to the manual forward-merge PR.'
-        exit 1
-    fi
-
-    resolution=$(gh api "repos/$GITHUB_REPOSITORY/commits/$head")
-    if ! jq -e --argjson signer "$1" '
-        .commit.verification.verified == true and
-        .committer.type == "User" and (.committer.id | type) == "number" and
-        ($signer == null or .committer.id == $signer)
-    ' <<< "$resolution" >/dev/null; then
-        echo '::error::Push a GitHub-verified signed resolution merge to the manual forward-merge PR.'
-        exit 1
-    fi
+    # An incoming source commit can be an ancestor of both tips even when the source has advanced.
+    commits=$(git merge-base --all "refs/remotes/origin/$1" "$head") || {
+        status=$?
+        if [[ "$status" == 1 ]]; then
+            return 1
+        fi
+        exit "$status"
+    }
+    [[ -n "$(git rev-list -1 "^$base" --stdin <<< "$commits")" ]]
 }
 
-branch=$(jq -r '.pull_request.head.ref' "$GITHUB_EVENT_PATH")
-head=$(jq -r '.pull_request.head.sha' "$GITHUB_EVENT_PATH")
-base=$(jq -r '.pull_request.base.sha' "$GITHUB_EVENT_PATH")
-head_repo=$(jq -r '.pull_request.head.repo.full_name' "$GITHUB_EVENT_PATH")
-app_conflict=false
-if jq -e --arg repo "$GITHUB_REPOSITORY" '
-    .pull_request | .head.repo.full_name == $repo and .user.id == 234988995 and
-        (.head.ref | test("^merge/conflict-stable-into-develop(-[0-9]+-[0-9]+)?$"))
-' "$GITHUB_EVENT_PATH" >/dev/null; then
-    app_conflict=true
-fi
-case "$head_repo:$branch" in
-    "$GITHUB_REPOSITORY:merge/stable-into-develop")
-        if ! bash "$(dirname "$0")/verified-forward-merge.sh"; then
-            echo '::error::The automatic forward-merge branch needs an attestation. Move manual changes to a maintainer-authored PR.'
-            exit 1
-        fi
-        exit 0
-        ;;
-    "$GITHUB_REPOSITORY:merge/manual-stable-into-develop/"*) ;;
-    *)
-        # An incoming stable commit can be an ancestor of both tips even when stable has advanced.
-        stable_commits=$(git merge-base --all refs/remotes/origin/stable "$head") || {
-            status=$?
-            if [[ "$status" == 1 && "$app_conflict" == false ]]; then
-                exit 0
-            fi
-            exit "$status"
-        }
-        incoming=$(git rev-list -1 "^$base" --stdin <<< "$stable_commits")
-        if [[ -z "$incoming" ]]; then
-            if [[ "$app_conflict" == true ]]; then
-                echo '::error::The conflict PR must bring in changes from stable.'
-                exit 1
-            fi
-            exit 0
-        fi
-        ;;
-esac
+# Merge the head into the base, and print the commit. It differs from the base in what the PR changes there, however many
+# common ancestors the two have.
+merge_result() {
+    local tree
+    # A PR with conflicts cannot merge, so it fails here.
+    tree=$(git merge-tree --write-tree "$base" "$head") || return
+    git -c user.name=policy -c user.email=policy@localhost commit-tree "$tree" -p "$base" -p "$head" -m "Merge result"
+}
 
-number=$(jq -r '.pull_request.number' "$GITHUB_EVENT_PATH")
-author=$(jq -r '.pull_request.user.id' "$GITHUB_EVENT_PATH")
-if [[ "$app_conflict" == true ]]; then
-    check_signed_resolution null
+policy=$(dirname "$0")
+# The workflow of an older line may extract only the policy scripts from stable, so read the pairs from the same
+# snapshot then. A pairs file that does not parse fails the check.
+pairs_file="$policy/forward-merge-pairs.json"
+if [[ -f "$pairs_file" ]]; then
+    pairs=$(<"$pairs_file")
+else
+    pairs=$(git show refs/remotes/origin/stable:build/ci/forward-merge-pairs.json) || exit 1
+fi
+jq -e 'type == "array"' <<< "$pairs" >/dev/null || exit 1
+
+if jq -e --argjson pairs "$pairs" --arg repo "$GITHUB_REPOSITORY" '
+    .pull_request as $pr | $pr.head.repo.full_name == $repo and
+    any($pairs[]; .target == $pr.base.ref and .reserved == $pr.head.ref)
+' "$GITHUB_EVENT_PATH" >/dev/null; then
+    if ! bash "$policy/verified-forward-merge.sh"; then
+        echo '::error::The automatic forward-merge branch needs an attestation. Move manual changes to a maintainer-authored PR.'
+        exit 1
+    fi
     exit 0
-elif ! jq -e --arg repo "$GITHUB_REPOSITORY" '
-    .pull_request | .head.repo.full_name == $repo and .user.type == "User" and
-        (.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR")
-' "$GITHUB_EVENT_PATH" >/dev/null; then
-    echo '::error::A maintainer must open the manual forward-merge PR.'
-    exit 1
 fi
-reviewers=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/pulls/$number/reviews" |
-    jq -r --argjson author "$author" --arg head "$head" '
-        flatten | map(select(.state != "COMMENTED" and .state != "PENDING")) |
-        group_by(.user.id) | map(max_by(.id)) | .[] |
-        select(.state == "APPROVED" and .commit_id == $head and .user.type == "User" and
-            .user.id != $author) | .user.login
-    ')
-while IFS= read -r reviewer; do
-    if [[ -n "$reviewer" ]] &&
-        [[ "$(gh api "repos/$GITHUB_REPOSITORY/collaborators/$reviewer/permission" --jq '.permission == "write" or .permission == "admin"')" == true ]]; then
-        exit 0
-    fi
-done <<< "$reviewers"
-# Personal repositories grant human write access through ownership or direct collaboration.
-if jq -e --argjson author "$author" '
-    .pull_request.base.repo.owner | .type == "User" and .id == $author
-' "$GITHUB_EVENT_PATH" >/dev/null; then
-    collaborators=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/collaborators?affiliation=direct&permission=push")
-    if jq -e --argjson author "$author" '
-        flatten | map(select(.type == "User" and .permissions.push == true) | .id) |
-        unique == [$author]
-    ' <<< "$collaborators" >/dev/null; then
-        check_signed_resolution "$author"
-        exit 0
-    fi
+
+target=$(jq -r '.pull_request.base.ref' "$GITHUB_EVENT_PATH")
+head=$(jq -r '.pull_request.head.sha' "$GITHUB_EVENT_PATH")
+# Only the target of a pair has anything more to check.
+paired=$(jq -r --arg target "$target" 'any(.[]; .target == $target)' <<< "$pairs")
+[[ "$paired" == true ]] || exit 0
+# GitHub does not keep the base commit of the event up to date when the target moves, so take the target as fetched.
+base=$(git rev-parse --verify "refs/remotes/origin/$target^{commit}")
+# In a rerun after the PR has merged, the target contains the head, which then has nothing more to bring in.
+if git merge-base --is-ancestor "$head" "$base"; then
+    exit 0
 fi
-echo '::error::A second person with write access must approve the current manual forward-merge head.'
-exit 1
+# The forward-merge workflow pushes only the source head to a conflict branch, so a merge there is a person's resolution.
+resolved=$(jq -r --arg repo "$GITHUB_REPOSITORY" --arg target "$target" --slurpfile event "$GITHUB_EVENT_PATH" '
+    $event[0].pull_request as $pr | $pr.head.ref as $branch |
+    .[] | select(.target == $target and $pr.head.repo.full_name == $repo) | . as $pair |
+    select(($branch | startswith($pair.manual)) or
+        ($branch | startswith($pair.conflict) and (ltrimstr($pair.conflict) | test("^(-[0-9]+-[0-9]+)?$")))) |
+    .source
+' <<< "$pairs")
+while IFS= read -r source; do
+    [[ -n "$source" ]] || continue
+    line=refs/remotes/origin/$source
+    read -r first second extra <<< "$(git show -s --format=%P "$head")"
+    if [[ -z "${second:-}" || -n "${extra:-}" ]] ||
+        ! { { from_line "$first" "$base" "$line" && from_line "$second" "$line" "$base"; } ||
+            { from_line "$second" "$base" "$line" && from_line "$first" "$line" "$base"; }; }; then
+        echo "::error::Push a resolution merge that joins $source and $target to the forward-merge PR."
+        exit 1
+    fi
+done <<< "$resolved"
+while IFS=$'\t' read -r source paths; do
+    if [[ -z "$source" ]] || ! brings_source "$source"; then
+        continue
+    fi
+    result=$(merge_result) || {
+        echo "::error::Resolve the conflicts with $target."
+        exit 1
+    }
+    if ! bash "$policy/$paths" "$base" "$result" --sync; then
+        echo "::error::A merge of $source into $target may change only the paths that $paths allows."
+        exit 1
+    fi
+done < <(jq -r --arg target "$target" '.[] | select(.target == $target and .paths != null) | [.source, .paths] | @tsv' \
+    <<< "$pairs")

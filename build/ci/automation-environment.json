@@ -1,0 +1,11 @@
+{
+  "ci-master-paths.yml": ["report"],
+  "forward-merge-pair.yml": ["publish"],
+  "forward-merge.yml": ["forward-merge"],
+  "release.yml": ["finalize-release"],
+  "retarget-opened-pr.yml": ["retarget"],
+  "security-update.yml": ["publish"],
+  "sync-master-automation.yml": ["sync"],
+  "update.yml": ["publish"],
+  "write-back-capnp.yml": ["commit"]
+}

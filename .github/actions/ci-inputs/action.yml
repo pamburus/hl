@@ -5,12 +5,21 @@ outputs:
   changed-actions:
     description: Whether inputs in the actions group changed
     value: ${{ steps.detect.outcome == 'success' && steps.detect.outputs.changed-actions || '' }}
+  changed-audit:
+    description: Whether inputs in the audit group changed
+    value: ${{ steps.detect.outcome == 'success' && steps.detect.outputs.changed-audit || '' }}
   changed-audit-test:
     description: Whether inputs in the audit-test group changed
     value: ${{ steps.detect.outcome == 'success' && steps.detect.outputs.changed-audit-test || '' }}
+  changed-bench-test:
+    description: Whether inputs in the bench-test group changed
+    value: ${{ steps.detect.outcome == 'success' && steps.detect.outputs.changed-bench-test || '' }}
   changed-coverage:
     description: Whether inputs in the coverage group changed
     value: ${{ steps.detect.outcome == 'success' && steps.detect.outputs.changed-coverage || '' }}
+  changed-environment-test:
+    description: Whether inputs in the environment-test group changed
+    value: ${{ steps.detect.outcome == 'success' && steps.detect.outputs.changed-environment-test || '' }}
   changed-forward:
     description: Whether inputs in the forward group changed
     value: ${{ steps.detect.outcome == 'success' && steps.detect.outputs.changed-forward || '' }}
@@ -29,6 +38,9 @@ outputs:
   changed-lint-files-test:
     description: Whether inputs in the lint-files-test group changed
     value: ${{ steps.detect.outcome == 'success' && steps.detect.outputs.changed-lint-files-test || '' }}
+  changed-lock-refresh-test:
+    description: Whether inputs in the lock-refresh-test group changed
+    value: ${{ steps.detect.outcome == 'success' && steps.detect.outputs.changed-lock-refresh-test || '' }}
   changed-markdown:
     description: Whether inputs in the markdown group changed
     value: ${{ steps.detect.outcome == 'success' && steps.detect.outputs.changed-markdown || '' }}
@@ -50,6 +62,9 @@ outputs:
   changed-python-scan:
     description: Whether inputs in the python-scan group changed
     value: ${{ steps.detect.outcome == 'success' && steps.detect.outputs.changed-python-scan || '' }}
+  changed-readme-help:
+    description: Whether inputs in the readme-help group changed
+    value: ${{ steps.detect.outcome == 'success' && steps.detect.outputs.changed-readme-help || '' }}
   changed-release-assets-test:
     description: Whether inputs in the release-assets-test group changed
     value: ${{ steps.detect.outcome == 'success' && steps.detect.outputs.changed-release-assets-test || '' }}
