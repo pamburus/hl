@@ -71,6 +71,7 @@ def check_review_triggers() -> None:
         other.get("if") == "${{ !cancelled() }}" and not other.get("needs"),
         "Test / Other must run independently of release-only jobs",
     )
+    check_workflow_owners(workflows)
     require("if" not in policy["jobs"]["policy"], "PR / Policy must check the workflows in the PRs of bots too")
 
     publisher = yaml.load((workflows / "forward-merge.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
@@ -146,6 +147,20 @@ def check_forward_routes(publisher: dict[str, Any], workflows: Path) -> None:
             == (f"merge/{names}", f"merge/conflict-{names}", f"merge/manual-{names}/"),
             f"the branches of {names} must follow the documented names",
         )
+
+
+def check_workflow_owners(workflows: Path) -> None:
+    """Give each workflow one owner, and make exceptions only for files that master does not own."""
+    owners = json.loads((ROOT / "build/ci/workflow-owners.json").read_text(encoding="utf-8"))
+    for name, paths in owners.items():
+        require(paths == sorted(set(paths)), f"the paths of {name} must be sorted and unique")
+    exceptions = owners.pop("until-next-release")
+    require(set(owners) == {"master", "stable", "develop"}, "only these branches may own workflows")
+    owned = [path for paths in owners.values() for path in paths]
+    require(len(owned) == len(set(owned)), "a file must have only one owner")
+    require(not set(exceptions) & set(owners["master"]), "the files that master owns need no exception")
+    missing = {path.relative_to(ROOT).as_posix() for path in workflows.iterdir()} - set(owned)
+    require(not missing, f"workflow-owners.json must list {sorted(missing)}")
 
 
 def check_forward_credentials(publisher: dict[str, Any], pair: dict[str, Any], workflows: Path) -> None:
@@ -2062,7 +2077,7 @@ def check_protected_checkout(repo: Repo, policy_step: str, scripts: Path) -> Non
     policy_dir = repo.path / "build/ci"
     policy_dir.mkdir(parents=True)
     names = ("verified-forward-merge.sh", "check-forward-merge-review.sh", "check-master-paths.sh")
-    for name in (*names, "forward-merge-pairs.json"):
+    for name in (*names, "forward-merge-pairs.json", "workflow-owners.json"):
         shutil.copyfile(scripts / name, policy_dir / name)
     repo.git("add", "build")
     repo.commit("protected policy")

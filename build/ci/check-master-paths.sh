@@ -27,13 +27,10 @@ if [[ "$mode" == --github ]]; then
             "$scratch/$side-tree.json" >/dev/null
     done
 
-    # Include directory entries to detect added and removed trees, but ignore
-    # their hashes because any approved file edit changes its parent trees.
+    # The trees are complete, so the entries of the files in a directory cover it.
     jq -jn --slurpfile base "$scratch/base-tree.json" --slurpfile head "$scratch/head-tree.json" '
         def entries:
-            .tree | map({key: .path, value: {
-                mode, type, sha: (if .type == "tree" then null else .sha end)
-            }}) | from_entries;
+            .tree | map(select(.type != "tree") | {key: .path, value: {mode, type, sha}}) | from_entries;
         ($base[0] | entries) as $old |
         ($head[0] | entries) as $new |
         (($old + $new) | keys_unsorted[]) as $path |
@@ -43,7 +40,7 @@ if [[ "$mode" == --github ]]; then
         ":\($before.mode // "000000") \($after.mode // "000000") - - \($status)\u0000\($path)\u0000"
     ' > "$changes"
 else
-    if [[ "$mode" == --sync ]]; then
+    if [[ "$mode" == --sync || "$mode" == --history ]]; then
         git merge-base --is-ancestor "$base" "$head"
     elif [[ "$(git rev-list --parents -n 1 "$head")" != "$head $base" ]]; then
         echo 'Expected a single commit directly on master.' >&2
@@ -53,71 +50,27 @@ else
     # Disable rename detection to check both ends of every rename.
     git diff --raw --no-abbrev --no-ext-diff --no-renames -z "$base" "$head" -- > "$changes"
 fi
-if [[ ! -s "$changes" && "${3:-}" != --sync ]]; then
+if [[ ! -s "$changes" && "$mode" != --sync && "$mode" != --history ]]; then
     echo 'Expected an automation change.' >&2
     exit 1
 fi
 
-# GitHub or hosted automation reads these files from master. Product and
-# release machinery, and helper files read on another branch, stay excluded.
-allowed_paths=(
-    .github/FUNDING.yml
-    .github/ISSUE_TEMPLATE/bug.yml
-    .github/ISSUE_TEMPLATE/config.yml
-    .github/ISSUE_TEMPLATE/documentation.yml
-    .github/ISSUE_TEMPLATE/feature.yml
-    .github/ISSUE_TEMPLATE/maintenance.yml
-    .github/ISSUE_TEMPLATE/performance.yml
-    .github/agents/speckit.analyze.agent.md
-    .github/agents/speckit.checklist.agent.md
-    .github/agents/speckit.clarify.agent.md
-    .github/agents/speckit.constitution.agent.md
-    .github/agents/speckit.converge.agent.md
-    .github/agents/speckit.implement.agent.md
-    .github/agents/speckit.plan.agent.md
-    .github/agents/speckit.specify.agent.md
-    .github/agents/speckit.tasks.agent.md
-    .github/agents/speckit.taskstoissues.agent.md
-    .github/copilot-instructions.md
-    .github/dependabot.yml
-    .github/issue-labeler.yml
-    .github/renovate.json
-    .github/workflows/ci-basic.yml
-    .github/workflows/ci-coverage.yml
-    .github/workflows/ci-master-paths.yml
-    .github/workflows/code-scanning.yml
-    .github/workflows/label-new-issues.yml
-    .github/workflows/label-resolved-issues.yml
-    .github/workflows/nix-update.yml
-    .github/workflows/perf-gate-report.yml
-    .github/workflows/retarget-opened-pr.yml
-    .github/workflows/security-update.yml
-    .github/workflows/sync-master-automation.yml
-    .github/workflows/update.yml
-    .github/workflows/write-back-capnp.yml
-    README.md
-    build/ci/check-master-paths.sh
-    build/ci/retarget-prs.sh
-    scripts/label-resolved-issues.py
-    scripts/lib/__init__.py
-    scripts/lib/cmd.py
-    scripts/lib/git.py
-    scripts/lib/issues/__init__.py
-    scripts/lib/issues/edits.py
-    scripts/lib/issues/keywords.py
-    scripts/lib/jsonl.py
-    scripts/sync-issue-statuses.py
-)
-
+# Until the next release, master may also take the files that it needs from stable. A sync into stable leaves them alone.
+allowed='.master + ."until-next-release"'
+if [[ "$mode" == --sync ]]; then
+    allowed=.master
+fi
+owners=$(dirname "$0")/workflow-owners.json
 while IFS= read -r -d '' metadata; do
     IFS= read -r -d '' path
-    if [[ "$metadata" == ':100644 100644 '*$' M' || "$metadata" == ':100755 100755 '*$' M' ]]; then
-        for allowed_path in "${allowed_paths[@]}"; do
-            if [[ "$path" == "$allowed_path" ]]; then
-                continue 2
+    case "$metadata" in
+        ':100644 100644 '*' M' | ':100755 100755 '*' M' | \
+            ':000000 100644 '*' A' | ':000000 100755 '*' A' | ':100644 000000 '*' D' | ':100755 000000 '*' D')
+            if jq -e --arg path "$path" "$allowed | any(. == \$path)" "$owners" >/dev/null; then
+                continue
             fi
-        done
-    fi
+            ;;
+    esac
     printf 'Ineligible change: %q (%s)\n' "$path" "$metadata" >&2
     exit 1
 done < "$changes"
