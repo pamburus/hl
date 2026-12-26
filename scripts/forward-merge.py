@@ -1363,8 +1363,8 @@ def merge_versions(source: str, label: str, target: str) -> str:
     require_resolved(entry_paths(entries))
     subject = f"ci: merge {label} automation into {target}"
     merge = git("commit-tree", tree, "-p", head, "-p", source, "-m", subject, "-m", messages)
-    # Git refuses this if the branch has moved on, or if a local change is in the way.
-    git("merge", "--quiet", "--ff-only", merge)
+    # Git refuses this if the branch has moved on, or if a local change or an ignored file is in the way.
+    git("merge", "--quiet", "--ff-only", "--no-overwrite-ignore", merge)
     return messages
 
 
@@ -1413,6 +1413,8 @@ def main() -> None:
         # tree.
         os.chdir(git("rev-parse", "--show-toplevel"))
         if args.versions_only:
+            if not startable(args.source, parser):
+                return
             print(merge_versions(args.source, args.source_name or args.source, args.into), end="")
             return
         name = source_name(args.source, args.into, args.source_name, resume=args.resume)
