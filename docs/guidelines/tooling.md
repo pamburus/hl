@@ -54,6 +54,25 @@ A job that only calls a workflow with such a job belongs on the list too, when i
 
 Add the entry in a pull request of its own to `master`, which [owns the list](master-automation.md#ownership), and explain there how the job meets these conditions. Open the one with the job only once the entry has reached `stable`, where the check reads the list. A maintainer MUST review each addition. Remove an entry only after the job is gone from `master` and every [release line](branches-and-versioning.md#branches), because the check would otherwise fail for every pull request to a branch that still has it.
 
+## The pull_request_target Trigger
+
+A workflow on `pull_request_target` runs with the credentials of the repository for a pull request of anyone, so it MUST NOT run code of the pull request. Only two workflows may use it, both for pull requests to `master`:
+
+- [`ci-master-paths.yml`](../../.github/workflows/ci-master-paths.yml), which checks the changed files
+- [`retarget-opened-pr.yml`](../../.github/workflows/retarget-opened-pr.yml), which moves pull requests to `develop`
+
+Two Actions policies of the repository enforce this. One allows the trigger for these two workflows, and the other blocks it for all others. Keep both: GitHub blocks the trigger in public repositories by default, but with only the first policy in place, it also let a workflow start that the policy did not name.
+
+The check described in [The Automation Environment](#the-automation-environment) also fails when:
+
+- another workflow uses the trigger
+- one of the two uses `actions/checkout` for anything but the commit of the default branch, uses an action of the work tree, or calls another workflow
+- a script in one of the two contains an expression, because the text of a pull request, such as its title, could then add commands (pass the value through `env` instead)
+
+The check cannot see what a script or another action fetches by itself. A maintainer MUST therefore review with care each change of these two workflows, of the scripts they run and of the actions they use: they may read a pull request only as data.
+
+Do not use the trigger in another workflow. Use `pull_request` when the workflow needs no credentials.
+
 ## Tools in CI and Locally
 
 These rules apply to the tools that check or format the files of the repository, such as the linters, to git-cliff, which renders the release notes, and to every other tool that both a just recipe and a CI workflow install, such as cargo-edit, rustfilt and cargo-audit. The Rust toolchain and its components, such as Clippy and rustfmt, come from `rust-toolchain.toml`, or from the latest nightly toolchain for rustfmt, both locally and in CI, and the Nix tools come from `flake.lock`.
