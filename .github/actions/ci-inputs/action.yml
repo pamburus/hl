@@ -17,6 +17,9 @@ outputs:
   changed-coverage:
     description: Whether inputs in the coverage group changed
     value: ${{ steps.detect.outcome == 'success' && steps.detect.outputs.changed-coverage || '' }}
+  changed-environment-test:
+    description: Whether inputs in the environment-test group changed
+    value: ${{ steps.detect.outcome == 'success' && steps.detect.outputs.changed-environment-test || '' }}
   changed-forward:
     description: Whether inputs in the forward group changed
     value: ${{ steps.detect.outcome == 'success' && steps.detect.outputs.changed-forward || '' }}

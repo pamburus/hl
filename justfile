@@ -175,7 +175,7 @@ platform:
     @echo {{ HL_TOOLS_PLATFORM }}
 
 [doc('Run the standard local CI checks')]
-ci: check test test-coverage lint audit fmt-check check-schema test-check-toml check-tool-versions test-release-notes test-label-resolved-issues test-check-pr-issues test-cargo-audit-fix test-ci-inputs test-bench-compare test-lint-files test-retarget-prs test-setup-nightly test-setup-run test-wait-pr test-install-cross test-release-assets
+ci: check test test-coverage lint audit fmt-check check-schema test-check-toml check-tool-versions check-automation-environment test-release-notes test-label-resolved-issues test-check-pr-issues test-cargo-audit-fix test-ci-inputs test-bench-compare test-lint-files test-retarget-prs test-setup-nightly test-setup-run test-wait-pr test-install-cross test-release-assets
     @echo "✅ All local CI checks passed"
 
 [doc('Dry-run Renovate against GitHub using the local config')]
@@ -292,6 +292,11 @@ perf-gate base="origin/develop" *args:
 [doc('Check that the actions that bundle a tool bundle the version of it that the recipes use')]
 check-tool-versions: check-uv
     @scripts/check-tool-versions.py
+
+[doc('Check that only the listed jobs use the automation environment, and test that check')]
+check-automation-environment: check-uv
+    @build/ci/check-automation-environment.py .github/workflows
+    @build/ci/test-check-automation-environment.py
 
 [doc('Validate files against their schemas')]
 check-schema: (run-tool "tombi" ["lint"]) (setup "schema")
