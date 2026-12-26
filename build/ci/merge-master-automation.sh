@@ -10,7 +10,7 @@ target=$(git rev-parse HEAD)
 git fetch --no-tags origin '+refs/tags/latest:refs/tags/latest'
 latest=$(git rev-parse --verify 'refs/tags/latest^{commit}')
 git merge-base --is-ancestor "$latest" "$target"
-bash "$policy" "$latest" "$source" --sync
+bash "$policy" "$latest" "$source" --history
 if ! git merge --no-ff -m 'ci: merge master automation into stable' "$source"; then
     if git rev-parse --verify -q MERGE_HEAD >/dev/null; then
         # The same report as scripts/forward-merge.py gives, for the conflict draft.
@@ -27,5 +27,6 @@ fi
 # Check the resulting stable tree too, including Git's automatic conflict resolution.
 if ! bash "$policy" "$target" HEAD --sync; then
     git reset --hard "$target"
-    exit 1
+    # A person resolves this, like a conflict.
+    exit 3
 fi
