@@ -7,6 +7,7 @@
     ".github/ISSUE_TEMPLATE/feature.yml",
     ".github/ISSUE_TEMPLATE/maintenance.yml",
     ".github/ISSUE_TEMPLATE/performance.yml",
+    ".github/actionlint.yaml",
     ".github/agents/speckit.analyze.agent.md",
     ".github/agents/speckit.checklist.agent.md",
     ".github/agents/speckit.clarify.agent.md",
