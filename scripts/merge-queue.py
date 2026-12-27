@@ -22,8 +22,9 @@ branch is up to date, because its target may have solved them. When the checks d
 behind it can go on.
 
 A pull request waits for its review without a limit. While CodeRabbit is rate-limited or does not answer, the queue asks
-again and again, and only pull requests that need no review can go ahead. If it takes too long, one comment tells the
-person who enabled auto-merge. Someone with write access can add the label "queue: skip review" to do without a review.
+again and again, but not while a review runs. Meanwhile, only pull requests that need no review can go ahead. If it
+takes too long, one comment tells the person who enabled auto-merge. Someone with write access can add the label
+"queue: skip review" to do without a review.
 
 A pull request also leaves when another one has the same branch or the same commits, unless its own forward merges bring
 the change to the target of the other one.
@@ -99,6 +100,8 @@ REVIEWING = "Waiting for the review"
 DELAYED = "Still waiting for the review, see the comment"
 ACCEPTED = "Checked and reviewed"
 LEFT = "Left the queue, see the comment"
+# Begins the comment about it.
+LEFT_COMMENT = "This pull request left the merge queue"
 
 # How long the checks may take before the pull request gives up its place, and a review before a person is told.
 STEP_LIMIT = timedelta(hours=3)
@@ -381,7 +384,7 @@ def names(keys: Iterable[Key]) -> str:
 def next_step(pr: PullRequest, repository: Repository, required: frozenset[Key], now: datetime) -> Step:
     """Decide on the next step for the pull request at the front of the queue."""
     if pr.step == LEFT:
-        return Step(Kind.LEAVE, "an earlier run did not finish taking it out")
+        return Step(Kind.LEAVE, "of a problem that only the log of an earlier run names, which was interrupted")
     branch = branch_step(pr, repository)
     if pr.open_threads and not (branch and branch.kind is Kind.PARK):
         return Step(Kind.LEAVE, "it has unresolved review threads")
@@ -448,13 +451,17 @@ def checks_step(pr: PullRequest, required: frozenset[Key], now: datetime) -> Ste
     """Return the step that gets the required checks done, or None when all but the review have run and passed."""
     if not pr.step or pr.status is None:
         return Step(Kind.START_CHECKS, "it is up to date")
-    waiting = unfinished(pr, required)
-    # Later, the checks have passed on this head once. One that runs again, as some do for every label, does not stop
-    # the review, and has to pass only before the merge.
-    if not waiting or pr.step != CHECKING:
+    if not (waiting := unfinished(pr, required)):
         return None
-    if pr.waited(now, STEP_LIMIT):
+    # Later, the checks have passed on this head once. One that runs again, as some do for every label, does not stop
+    # the review, and has to pass only before the merge. It has a time limit of its own.
+    checking = pr.step == CHECKING
+    again = [max(pr.checks[key].started, pr.checks[key].ended) for key in waiting if key in pr.checks]
+    since = [pr.status.since] if checking else [time for time in again if time != NEVER]
+    if any(now - time > STEP_LIMIT for time in since):
         return Step(Kind.LEAVE, f"these checks did not finish in time: {names(waiting)}")
+    if not checking:
+        return None
     known = [pr.checks[key] for key in required & pr.checks.keys()]
     if pr.waited(now, START_LIMIT) and not any_started(known, pr.status.since):
         return Step(Kind.PARK, f"these checks do not start, maybe because they need an approval: {names(waiting)}")
@@ -507,8 +514,6 @@ def accept_step(pr: PullRequest, required: frozenset[Key], now: datetime) -> Ste
     waiting = unfinished(pr, required)
     if any(key not in pr.checks for key in waiting):
         return Step(Kind.START_CHECKS, f"these checks are missing: {names(waiting)}")
-    if any(now - pr.checks[key].started > STEP_LIMIT for key in waiting if pr.checks[key].started != NEVER):
-        return Step(Kind.LEAVE, f"these checks did not finish in time: {names(waiting)}")
     if waiting:
         return Step(Kind.WAIT, f"waiting for {names(waiting)}, which run again")
     if pr.step != ACCEPTED or pr.status is None:
@@ -893,6 +898,11 @@ class GitHub:
         values = {"state": state, "context": STATUS, "description": note(pr.number, pr.target, step)}
         self.write(f"statuses/{pr.head}", *(arg for name, value in values.items() for arg in ("-f", f"{name}={value}")))
 
+    def accept(self, pr: PullRequest) -> None:
+        """Let auto-merge merge a pull request, unless somebody has just changed it."""
+        if self.unchanged(pr):
+            self.set_status(pr, "success", ACCEPTED)
+
     def add_label(self, pr: PullRequest, label: str) -> None:
         """Add a label to a pull request."""
         self.write(f"issues/{pr.number}/labels", "-f", f"labels[]={label}")
@@ -904,8 +914,10 @@ class GitHub:
                 self.write(f"issues/{pr.number}/labels/{quote(label, safe='')}", "--method", "DELETE")
 
     def start_checks(self, pr: PullRequest) -> None:
-        """Start the expensive checks. A pull request that already has the label got them with its last commit."""
-        if CHECKS_LABEL not in pr.labels:
+        """Start the expensive checks, unless a new pull request already has the label, which has started them."""
+        # Later, one of them is missing in spite of the label, and only adding it starts them.
+        if pr.step or CHECKS_LABEL not in pr.labels:
+            self.remove_labels(pr, CHECKS_LABEL)
             self.add_label(pr, CHECKS_LABEL)
         self.set_status(pr, "pending", CHECKING)
 
@@ -923,10 +935,13 @@ class GitHub:
         if not running:
             self.add_label(pr, REVIEW_LABEL)
 
-    def comment(self, pr: PullRequest, text: str, mark: str = "") -> None:
-        """Comment on a pull request, unless a comment since auto-merge was enabled has the mark, or else the text."""
-        since = (pr.enabled or LONG_AGO).strftime("%Y-%m-%dT%H:%M:%SZ")
-        pages = self.pages(f"issues/{pr.number}/comments?per_page=100&since={since}")
+    def comment(self, pr: PullRequest, text: str, mark: str = "", since: datetime | None = None) -> None:
+        """Comment on a pull request, unless a comment since then has the mark, or else the text.
+
+        Without a time, the comments since auto-merge was enabled count.
+        """
+        start = (since or pr.enabled or LONG_AGO).strftime("%Y-%m-%dT%H:%M:%SZ")
+        pages = self.pages(f"issues/{pr.number}/comments?per_page=100&since={start}")
         comments = [comment for page in pages for comment in page if comment["user"]["type"] == "Bot"]
         if not any((mark or text) in comment["body"] for comment in comments):
             self.write(f"issues/{pr.number}/comments", "-f", f"body={text}")
@@ -934,25 +949,27 @@ class GitHub:
     def leave(self, pr: PullRequest, reason: str) -> bool:
         """Take a pull request out of the queue and say why, unless somebody has just changed or merged it.
 
-        Auto-merge goes last. While it is enabled, the next run finishes what this one could not. Return whether the
-        pull request is still in the queue.
+        The status goes first, so that no comment tells of it when the pull request goes on after all. Auto-merge goes
+        last. While it is enabled, the next run finishes what this one could not. Return whether the pull request is
+        still in the queue.
         """
         if not self.unchanged(pr):
             return True
-        if pr.step != LEFT:
-            advice = (
-                "Once that is solved, for example by a new commit or a rerun of the failed check, enable auto-merge"
-            )
-            text = f"This pull request left the merge queue because {reason}.\n\n{advice} again to put it back."
-            self.comment(pr, text)
+        advice = "Once that is solved, for example by a new commit or a rerun of the failed check, enable auto-merge"
+        text = f"{LEFT_COMMENT} because {reason}.\n\n{advice} again to put it back."
+        if pr.step == LEFT and pr.status:
+            # The run that has set the status knew the reason, so its comment stays the only one.
+            self.comment(pr, text, LEFT_COMMENT, pr.status.since)
+        else:
             self.set_status(pr, "failure", LEFT)
+            self.comment(pr, text)
         return self.take_out(pr)
 
     def drop(self, pr: PullRequest, reason: str) -> bool:
         """Take a pull request out as `leave` does, but keep the status, which another one shares."""
         if not self.unchanged(pr):
             return True
-        self.comment(pr, f"This pull request left the merge queue: {reason}.")
+        self.comment(pr, f"{LEFT_COMMENT}: {reason}.")
         return self.take_out(pr)
 
     def take_out(self, pr: PullRequest) -> bool:
@@ -975,7 +992,7 @@ class GitHub:
         person = self.repo.split("/")[0] if pr.enabled_by_bot or not pr.enabled_by else pr.enabled_by
         text = (
             f"@{person} The merge queue is still waiting for the review of this pull request: {reason}.\n\n"
-            f"The queue keeps asking, and the pull request keeps its place. {SKIP_ADVICE}.\n\n{DELAYED_MARK}"
+            f"The pull request keeps its place. {SKIP_ADVICE}.\n\n{DELAYED_MARK}"
         )
         self.comment(pr, text, DELAYED_MARK)
         self.set_status(pr, "pending", DELAYED)
@@ -998,7 +1015,7 @@ class GitHub:
             case Kind.START_REVIEW:
                 self.start_review(pr)
             case Kind.ACCEPT:
-                self.set_status(pr, "success", step.reason)
+                self.accept(pr)
             case Kind.LEAVE:
                 return self.leave(pr, step.reason)
             case Kind.DROP:
@@ -1033,6 +1050,8 @@ def advance(repository: Repository, branches: list[str], *, dry_run: bool, now: 
     The branches are patterns of those that have a queue.
     """
     queues: dict[str, list[PullRequest]] = {}
+    # The heads of the pull requests that could not be taken out. The status would let these merge as well.
+    shared = set()
     result = Result()
     prs = repository.pull_requests()
     for pr in prs:
@@ -1044,9 +1063,13 @@ def advance(repository: Repository, branches: list[str], *, dry_run: bool, now: 
         except (GitError, QueueError) as error:
             warn(f"❌ #{pr.number}: {error}")
             result &= FAILED
+            shared.add(pr.head)
             continue
         if step:
-            result &= attempt(repository, pr, step, dry_run=dry_run)
+            dropped = attempt(repository, pr, step, dry_run=dry_run)
+            result &= dropped
+            if dropped.waiting:
+                shared.add(pr.head)
         else:
             queues.setdefault(pr.target, []).append(pr)
 
@@ -1057,8 +1080,9 @@ def advance(repository: Repository, branches: list[str], *, dry_run: bool, now: 
             warn(f"❌ {error}")
             result &= FAILED
             continue
-        queue.sort(key=lambda pr: (not pr.forward, pr.enabled or now, pr.number))
-        result &= advance_queue(repository, queue, required, dry_run=dry_run, now=now)
+        ready = [pr for pr in queue if pr.head not in shared]
+        ready.sort(key=lambda pr: (not pr.forward, pr.enabled or now, pr.number))
+        result &= advance_queue(repository, ready, required, dry_run=dry_run, now=now)
     return result
 
 

@@ -220,6 +220,9 @@ class StepTest(TestCase):
                 self.check("WAIT", **requested(240, status=status(step, 240), checks=again(1)))
                 self.check("LEAVE", **requested(240, status=status(step, 240), checks=again(200)))
         self.check("HOLD", **requested(checks=again(1, "NEUTRAL")))
+        # The limit also counts while the review is late, which can take forever.
+        self.check("LEAVE", **requested(checks=again(200, "NEUTRAL")))
+        self.check("LEAVE", **requested(checks=again(200, "")))
         self.check(
             "WAIT", **requested(checks=PASSED | {BUILD: Check("", queue["NEVER"]), REVIEW_CHECK: Check("SUCCESS")})
         )
@@ -563,6 +566,16 @@ class AdvanceTest(TestCase):
         twins = [pull_request(number, branch=f"x{number}", head="same") for number in (1, 2)]
         self.check(twins, [(2, "DROP"), (1, "START_CHECKS")])
 
+    def test_same_commits_that_stay(self) -> None:
+        """While a pull request cannot be taken out, the one with the same commits does not go on, but others do."""
+        rivals = [pull_request(1, target="develop", branch="x", head="same"), pull_request(2, branch="x", head="same")]
+        for broken, changed in ((1, 0), (0, 1)):
+            with self.subTest(broken=broken, changed=changed), patch("builtins.print"):
+                repository = FakeRepository([*rivals, pull_request(3)], broken=broken, changed=changed)
+                result = queue["advance"](repository, ["stable", "develop"], dry_run=False, now=NOW)
+                expect([number for number, _ in repository.taken if number != 1], [3])
+                expect(result.waiting, expected=True)
+
     def test_route_that_cannot_be_read(self) -> None:
         """A failure to compare two pull requests holds up only these."""
         prs = [pull_request(1, target="develop", branch="x"), pull_request(2, branch="x"), pull_request(3)]
@@ -659,6 +672,12 @@ class WriteTest(TestCase):
         pending = "statuses/head1 state=pending context=PR / Queue description=#1 into stable: Waiting for the "
         expect(self.calls("START_CHECKS"), [f"issues/1/labels labels[]={CHECKS}", f"{pending}checks"])
         expect(self.calls("START_CHECKS", labels=frozenset({CHECKS})), [f"{pending}checks"])
+        # A check that is missing later needs the label again.
+        again = [f"issues/1/labels labels[]={CHECKS}", f"{pending}checks"]
+        remove = "issues/1/labels/queue%3A%20checks --method DELETE"
+        labeled = self.calls("START_CHECKS", labels=frozenset({CHECKS}), status=status("REVIEWING"))
+        expect(labeled, [remove, *again])
+        expect(self.calls("START_CHECKS", status=status("REVIEWING")), again)
         add = f"issues/1/labels labels[]={REVIEW}"
         expect(self.calls("START_REVIEW"), [f"{pending}review", add])
         expect(
@@ -669,41 +688,55 @@ class WriteTest(TestCase):
             running = self.calls("START_REVIEW", checks={REVIEW_CHECK: Check("")}, labels=labels)
             expect(running, [f"{pending}review"])
 
+    def test_accepting(self) -> None:
+        """The status that lets a pull request merge is set at the end."""
+        accepted = "statuses/head1 state=success context=PR / Queue description=#1 into stable: "
+        expect(self.calls("ACCEPT"), [accepted + queue["ACCEPTED"]])
+
+    def test_pull_request_that_changed(self) -> None:
+        """A pull request neither merges nor leaves because of what it was before somebody has changed it."""
+        changes: list[dict[str, object]] = [
+            {"headRefOid": "newer"},
+            {"baseRefName": "develop"},
+            {"state": "MERGED"},
+            {"autoMergeRequest": None},
+            # Somebody has put it back since.
+            {"autoMergeRequest": {"enabledAt": NOW.isoformat()}},
+        ]
+        for step, now in product(("ACCEPT", "LEAVE", "DROP"), changes):
+            with self.subTest(step=step, now=now):
+                expect(self.calls(step, now=now), [])
+
     def test_leaving(self) -> None:
         """Auto-merge is disabled last, so that the next run finishes what a failed one could not."""
         labels = frozenset({CHECKS})
         remove, disable = "issues/1/labels/queue%3A%20checks --method DELETE", "pr merge 1 --repo o/r --disable-auto"
-        comment, left, *rest = self.calls("LEAVE", labels=labels)
+        left, comment, *rest = self.calls("LEAVE", labels=labels)
         expect("because it is red" in comment, expected=True)
         expect(left, f"statuses/head1 state=failure context=PR / Queue description=#1 into stable: {queue['LEFT']}")
         expect(rest, [remove, f"{disable} as the lander"])
         for fail in ("comments", "statuses", "DELETE"):
             with self.subTest(fail):
                 expect(any(disable in call for call in self.calls("LEAVE", fail=fail, labels=labels)), expected=False)
-        finished = self.calls("LEAVE", labels=labels, status=status("LEFT"))
-        expect(finished, rest)
+        # Without the status, nothing says that it left.
+        expect(self.calls("LEAVE", fail="statuses", labels=labels), [])
+        # The next run writes the comment only when the one that set the status could not.
+        by_bot: dict[str, object] = {"body": comment.partition("body=")[2], "user": {"type": "Bot"}}
+        expect(self.calls("LEAVE", labels=labels, status=status("LEFT"), comments=[by_bot]), rest)
+        late, *finished = self.calls("LEAVE", labels=labels, status=status("LEFT"))
+        expect(("comments" in late, finished), (True, rest))
         # The other pull request with the same head keeps the status, whatever it says.
         comment, *others = self.calls("DROP", labels=labels, status=status("LEFT"))
         expect("comments" in comment, expected=True)
         expect(others, rest)
         # A comment whose run then failed is not repeated.
         for step, expected in (("LEAVE", [left, *rest]), ("DROP", rest)):
-            text = self.calls(step, labels=labels)[0].partition("body=")[2]
+            text = next(call for call in self.calls(step, labels=labels) if "body=" in call).partition("body=")[2]
             found: list[dict[str, object]] = [{"body": text, "user": {"type": "Bot"}}]
             expect(self.calls(step, labels=labels, comments=found), expected)
             # Another reason needs another comment.
             found[0]["body"] = text.replace("it is red", "it is blue")
             expect(len(self.calls(step, labels=labels, comments=found)), len(expected) + 1)
-        changes: list[dict[str, object]] = [{"headRefOid": "newer"}, {"baseRefName": "develop"}]
-        # Somebody can also have put it back since.
-        changes += [
-            {"state": "MERGED"},
-            {"autoMergeRequest": None},
-            {"autoMergeRequest": {"enabledAt": NOW.isoformat()}},
-        ]
-        for now in changes:
-            with self.subTest(now):
-                expect(self.calls("LEAVE", now=now), [])
 
     def test_late_review(self) -> None:
         """The person who enabled auto-merge is told once, and the owner when it was a bot."""
