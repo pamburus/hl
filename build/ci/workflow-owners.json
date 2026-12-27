@@ -34,6 +34,7 @@
     ".github/workflows/issue-resolution-signal.yml",
     ".github/workflows/label-new-issues.yml",
     ".github/workflows/label-resolved-issues.yml",
+    ".github/workflows/merge-queue.yml",
     ".github/workflows/nix-update.yml",
     ".github/workflows/perf-gate-report.yml",
     ".github/workflows/retarget-opened-pr.yml",
@@ -84,6 +85,7 @@
     "scripts/lib/merge/pin.py",
     "scripts/lib/merge/route.py",
     "scripts/lib/merge/versions.py",
+    "scripts/merge-queue.py",
     "scripts/publish-forward-merge-conflict.py",
     "scripts/sync-issue-statuses.py",
     "scripts/test-cargo-audit-fix.py",
@@ -96,6 +98,7 @@
     "scripts/test-forward-merge.py",
     "scripts/test-forward-merge.toml",
     "scripts/test-label-resolved-issues.py",
+    "scripts/test-merge-queue.py",
     "scripts/test-sync-issue-statuses.py"
   ],
   "stable": [
