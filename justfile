@@ -321,6 +321,7 @@ capnp-nix-docker := nix-docker-base + "-e CARGO_TARGET_DIR=/tmp/cargo-capnp " + 
 regenerate-capnp: (nix-run-local-or-docker capnp-nix-docker "nix" ["shell", "--inputs-from", "path:.", "nixpkgs#capnproto", "nixpkgs#cargo", "nixpkgs#rustc", "nixpkgs#gcc", "--command", "contrib/bin/regenerate-capnp.sh"])
 
 [doc('Regenerate the golden file of the sort index, from which the build script derives the index version')]
+[env("HL_GENERATE_GOLDEN_FILE", "1")]
 generate: (setup "build")
     cargo test --locked --test integration index::generate_golden_file -- --exact --ignored
 
