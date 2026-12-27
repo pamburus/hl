@@ -1,7 +1,7 @@
 ---
 name: PR / Routing
 
-# Route ordinary pull requests to develop and close redundant release-line PRs.
+# Screen first contributions on all branches. Route ordinary master pull requests to develop and close redundant release-line PRs.
 # Same-repository automation/master/* and renovate/master-* heads stay on master for the required policy check.
 #
 # The repository Actions policy must allow pull_request_target for this file. Keep this job on trusted default-branch
@@ -10,13 +10,41 @@ name: PR / Routing
 "on":
   pull_request_target:
     types: [opened]
-    branches: [master]
 
 permissions:
   contents: read
 
 jobs:
+  screen:
+    concurrency: screen-pr-${{ github.event.pull_request.number }}
+    name: Check issue assignment
+    if: >-
+      github.event.pull_request.user.type == 'User' &&
+      contains(fromJSON('["FIRST_TIMER","FIRST_TIME_CONTRIBUTOR"]'), github.event.pull_request.author_association)
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: write
+    steps:
+      - name: Check out the default branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Check first contribution
+        run: bash build/ci/retarget-prs.sh "${REPO:?}" "${PR_NUMBER:?}" screen
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+
   retarget:
+    needs: screen
+    if: >-
+      !cancelled() && github.base_ref == 'master' &&
+      (needs.screen.result == 'success' || needs.screen.result == 'skipped')
     name: Retarget to Develop
     concurrency: retarget-pr-${{ github.event.pull_request.number }}
     runs-on: ubuntu-26.04

@@ -28,7 +28,11 @@ Most issues track work the maintainers plan to do themselves. An unassigned issu
 
 Describe your approach in the issue or a comment and wait for a maintainer to assign it to you. This applies even if you opened the issue yourself or it carries the `help wanted` label. Assignment confirms approval and helps avoid duplicate work.
 
-In your pull request description, put `Closes: #N` or `Issue: #N` on its own line for each issue, as described in [Pull request descriptions](docs/guidelines/commits.md#pull-request-descriptions). We close new first-time pull requests if they lack a declared issue or if any declared issue is closed, has moved to a different repository or is not assigned to the author. If we missed an approval, reply on the closed pull request so a maintainer can reopen it.
+In your pull request description, put `Closes: #N` or `Issue: #N` on its own line for each issue, as described in [Pull request descriptions](docs/guidelines/commits.md#pull-request-descriptions). We close new first-time pull requests if they lack a declared issue or if any declared issue is closed, has moved to a different repository or is not assigned to the author.
+
+If an assigned issue closes while you work, ask on the issue whether the fix is still needed. Wait for a maintainer to reopen it or point you to a replacement and confirm your assignment. Update the issue reference before submitting your fix or asking a maintainer to reopen the same pull request.
+
+If we missed an approval, reply on the closed pull request so a maintainer can reopen it.
 
 For example, suppose you report a bug as issue #123 and want to submit your first fix.
 
