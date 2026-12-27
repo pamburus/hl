@@ -7,7 +7,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from lib.cmd import UTF8
+from lib.cmd import UTF8, succeeds
 
 # Variables that a git hook sets, such as GIT_DIR or GIT_INDEX_FILE, which would point git at another repository, and
 # CLIFF_TIP, GITHUB_REPO, GITHUB_TOKEN or GIT_CLIFF__*, which change what git-cliff renders.
@@ -35,13 +35,25 @@ class GitError(Exception):
     """A git command failed."""
 
 
-def checked_git(*args: str, statuses: tuple[int, ...] = (0,)) -> str:
-    """Return the output of git, read as bytes to keep the carriage returns in it, or raise `GitError` if it fails."""
-    proc = subprocess.run(["git", *args], check=False, stdout=subprocess.PIPE)
+def checked_git(
+    *args: str, statuses: tuple[int, ...] = (0,), text: str | None = None, extra: dict[str, str] | None = None
+) -> str:
+    """Return the output of git, read as bytes to keep the carriage returns in it, or raise `GitError` if it fails.
+
+    Git reads the text, if any, and has the extra variables in its environment.
+    """
+    data = None if text is None else text.encode(**UTF8)
+    variables = os.environ | extra if extra else None
+    proc = subprocess.run(["git", *args], check=False, input=data, stdout=subprocess.PIPE, env=variables)
     if proc.returncode not in statuses:
         msg = f"`git {' '.join(args)}` failed"
         raise GitError(msg)
     return proc.stdout.decode(**UTF8)
+
+
+def is_ancestor(commit: str, head: str) -> bool:
+    """Tell whether a head has a commit in its history."""
+    return succeeds("git", "merge-base", "--is-ancestor", commit, head)
 
 
 def content(rev: str, path: str) -> str:
