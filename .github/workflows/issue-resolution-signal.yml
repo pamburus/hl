@@ -1,9 +1,14 @@
 ---
 name: Issue Resolution Signal
+# The merge queue tells by this name that a pull request may have joined it. The prefix of the others keeps a title from
+# looking the same.
+run-name: >-
+  ${{ github.event.action == 'auto_merge_enabled' && 'Auto-merge enabled' ||
+  format('PR: {0}', github.event.pull_request.title) }}
 
 "on":
   pull_request:
-    types: [opened, reopened, edited, synchronize, ready_for_review, converted_to_draft, closed]
+    types: [opened, reopened, edited, synchronize, ready_for_review, converted_to_draft, closed, auto_merge_enabled]
 
 permissions: {}
 
