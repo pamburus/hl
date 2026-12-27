@@ -14,6 +14,8 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase, main
 from unittest.mock import patch
 
+import yaml
+
 SCRIPT = Path(__file__).resolve().with_name("check-automation-environment.py")
 PLAIN = "runs-on: ubuntu-latest"
 USING = "environment: automation"
@@ -41,6 +43,30 @@ def expect_message(text: str, start: str, part: str = "") -> None:
 
 class AutomationEnvironmentTest(TestCase):
     """Check which jobs count as using the environment, and which of them pass."""
+
+    def test_routing_trigger(self) -> None:
+        """Screen every base on opening, then route master when screening passed or was skipped."""
+        path = SCRIPT.parents[2] / ".github/workflows/retarget-opened-pr.yml"
+        routing = yaml.load(path.read_bytes(), Loader=yaml.BaseLoader)
+        expect(routing["on"]["pull_request_target"], {"types": ["opened"]})
+        screen = routing["jobs"]["screen"]
+        expect(
+            " ".join(screen["if"].split()),
+            "github.event.pull_request.user.type == 'User' && "
+            """contains(fromJSON('["FIRST_TIMER","FIRST_TIME_CONTRIBUTOR"]'), """
+            "github.event.pull_request.author_association)",
+        )
+        expect(
+            [step["run"] for step in screen["steps"] if "run" in step],
+            ['bash build/ci/retarget-prs.sh "${REPO:?}" "${PR_NUMBER:?}" screen'],
+        )
+        job = routing["jobs"]["retarget"]
+        expect(job["needs"], "screen")
+        expect(
+            " ".join(job["if"].split()),
+            "!cancelled() && github.base_ref == 'master' && "
+            "(needs.screen.result == 'success' || needs.screen.result == 'skipped')",
+        )
 
     def run_check(self, files: dict[str, str], allowed: dict[str, list[str]] | None = None) -> tuple[object, str]:
         """Check workflows against a list, and return the status, or the message of the exit, and the errors."""
