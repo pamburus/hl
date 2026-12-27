@@ -2,17 +2,17 @@
 
 ## Contributing Rules
 
-Before every change, read [`CONTRIBUTING.md`](CONTRIBUTING.md) and every document it lists under [Rules to Follow](CONTRIBUTING.md#rules-to-follow), and follow them. They apply to agents exactly as to human contributors. Read them again for each new change, even within the same session, because they may have changed since you last read them.
+Before each change, reread [the contribution guide](CONTRIBUTING.md) and the sections required for every change under [Rules to Follow](CONTRIBUTING.md#rules-to-follow). Use its task table to load each applicable guide or section before doing that work. Recheck the table if the scope changes. The same rules apply to agents and human contributors.
 
 ## Agent-Specific Rules
 
 Follow the contributor rules on [responsibility for automated contributions](CONTRIBUTING.md#responsibility-for-automated-contributions) and [first-time contributors](CONTRIBUTING.md#first-time-contributors).
 
-- When you file an unrelated issue as described in [Unrelated Issues](CONTRIBUTING.md#unrelated-issues), search with `gh issue list --search "<keywords>" --state all`, create it with `gh issue create`, and mention it in your report to the user.
+- When you file an unrelated issue as described in [Unrelated Issues](docs/guidelines/test-failures.md#unrelated-issues), search with `gh issue list --search "<keywords>" --state all`, create it with `gh issue create`, and mention it in your report to the user.
 - When a review, a CI check or a bot finds a problem in Python code that the change adds or edits, look for a lint rule that would have caught it, before you go on:
   - Look first in ruff and mypy, which [`scripts/lint-python.py`](scripts/lint-python.py) already runs, including the preview rules of ruff, which [`pyproject.toml`](pyproject.toml) enables one by one.
   - If a rule exists, enable it in `pyproject.toml`, and fix everything else it reports too.
-  - If only another linter has such a rule, add that linter in a separate pull request, or file a follow-up issue for it, as described in [Unrelated Issues](CONTRIBUTING.md#unrelated-issues), instead of adding it in the current change.
+  - If only another linter has such a rule, add that linter in a separate pull request, or file a follow-up issue for it, as described in [Unrelated Issues](docs/guidelines/test-failures.md#unrelated-issues), instead of adding it in the current change.
   - If no rule can catch the problem, continue without one, and say so in your report to the user.
 
 ### Pull Request Follow-up
@@ -62,11 +62,11 @@ Follow-up pauses only for a documented blocker, such as a pre-existing failure t
 
 ### Pre-existing Bugs Found by New Tests
 
-This procedure is for maintainers only, who push branches to this repository: `gh repo view --json viewerPermission` shows `ADMIN`, `MAINTAIN` or `WRITE`. When working from a fork, skip it and follow only [Bugs Found by New Tests](CONTRIBUTING.md#bugs-found-by-new-tests).
+This procedure is for maintainers only, who push branches to this repository: `gh repo view --json viewerPermission` shows `ADMIN`, `MAINTAIN` or `WRITE`. When working from a fork, skip it and follow only [Bugs Found by New Tests](docs/guidelines/test-failures.md#bugs-found-by-new-tests).
 
-When the check in [Bugs Found by New Tests](CONTRIBUTING.md#bugs-found-by-new-tests) shows that the bug is on the base of the pull request, run the test on the latest release tag reachable from that base as well, leaving out pre-releases, which version sort puts above their release (`git tag -l "v*.*.*" --merged <base> --sort=-version:refname | grep -v -e - | head -1`). The base can be `develop`, `stable`, a `release/*` branch or a feature branch; the procedure is the same.
+When the check in [Bugs Found by New Tests](docs/guidelines/test-failures.md#bugs-found-by-new-tests) shows that the bug is on the base of the pull request, run the test on the latest release tag reachable from that base as well, leaving out pre-releases, which version sort puts above their release (`git tag -l "v*.*.*" --merged <base> --sort=-version:refname | grep -v -e - | head -1`). The base can be `develop`, `stable`, a `release/*` branch or a feature branch; the procedure is the same.
 
-- **Released**, the test fails on that tag too: start a sub-agent that reports the bug, and continue the current work without waiting for it. Once the issue exists, mark the test as expected to fail with a link to it, as described in [Bugs Found by New Tests](CONTRIBUTING.md#bugs-found-by-new-tests). The sub-agent searches the existing issues, then files the bug with the test as the steps to reproduce it, noting which of `master`, `stable` and the `release/*` branches have it. It may use a temporary worktree to collect that evidence and removes the worktree at the end. It neither looks for the cause nor fixes the bug.
+- **Released**, the test fails on that tag too: start a sub-agent that reports the bug, and continue the current work without waiting for it. Once the issue exists, mark the test as expected to fail with a link to it, as described in [Bugs Found by New Tests](docs/guidelines/test-failures.md#bugs-found-by-new-tests). The sub-agent searches the existing issues, then files the bug with the test as the steps to reproduce it, noting which of `master`, `stable` and the `release/*` branches have it. It may use a temporary worktree to collect that evidence and removes the worktree at the end. It neither looks for the cause nor fixes the bug.
 - **Unreleased**, the test passes on that tag: the bug came with a pull request merged after the release, and is fixed before the current work continues:
   1. Start a sub-agent that reports the bug the same way, then finds the commit that introduced it with `git bisect start --first-parent <base> <tag>`, so that each step is one pull request. If bisect ends at a merge commit, such as a merge of `develop` into a feature branch, it continues inside the merged branch, between the merge base and the second parent.
   2. The sub-agent fixes the bug, with the test, on a new branch from the target branch, and opens a pull request against that branch. The commit closes the reported issue. A `fix` commit must include a `Regressed-by: #N` footer with the pull request that landed the introducing commit. See [Issue references](docs/guidelines/commits.md#issue-references). The pull request description links that pull request too.
