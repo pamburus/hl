@@ -1,0 +1,11 @@
+# The fonts that termframe embeds in the help previews and the log screenshots, pinned to a commit.
+[rendering.svg]
+embed-fonts = true
+
+[[fonts]]
+family = "JetBrains Mono"
+license = { type = "SIL Open Font License 1.1", link = "https://raw.githubusercontent.com/pamburus/fonts/d2092c6500da3b7ce60ead814130917c1104dd99/JetBrainsMono/OFL.txt" }
+files = [
+    "https://raw.githubusercontent.com/pamburus/fonts/d2092c6500da3b7ce60ead814130917c1104dd99/JetBrainsMono/fonts/variable/JetBrainsMono%5Bwght%5D.woff2",
+    "https://raw.githubusercontent.com/pamburus/fonts/d2092c6500da3b7ce60ead814130917c1104dd99/JetBrainsMono/fonts/variable/JetBrainsMono-Italic%5Bwght%5D.woff2",
+]

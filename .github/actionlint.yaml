@@ -1,4 +1,8 @@
 ---
+self-hosted-runner:
+  labels:
+    # GitHub's hosted Ubuntu 26.04 label is newer than the pinned actionlint.
+    - ubuntu-26.04
 paths:
   .github/workflows/label-resolved-issues.yml:
     ignore:

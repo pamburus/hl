@@ -1,12 +1,14 @@
 # Development Tools
 
-These rules apply to the scripts of the repository, the just recipes, and the tools that they and the CI workflows run.
+These rules apply to the scripts of the repository, the just recipes, the GitHub Actions workflows, and the tools that they run.
 
 ## Scripts
 
 A new script of the repository MUST be a [uv script](../../scripts/README.md#python-scripts), with the Python version and the dependencies it requires pinned in its inline metadata, not a shell script, so that it runs the same on every platform. A new just recipe runs such scripts or plain commands, not a bash script.
 
 The exception is a script that runs where uv is not available, such as [`contrib/bin/regenerate-capnp.sh`](../../contrib/bin/regenerate-capnp.sh), which runs inside `nix shell` with only the tools it needs.
+
+A Python script SHOULD pass changes of the environment to the subprocess that needs them, such as with `env=os.environ | {"NAME": value}`. It changes `os.environ` only when a change is meant for everything that the script runs from then on.
 
 ### Python file names
 
@@ -19,6 +21,57 @@ Group related library modules into packages by responsibility. Keep module names
 ## Machine-Readable Interfaces
 
 Scripts, recipes and workflows MUST NOT parse output that a tool writes for people, such as help text, messages, progress lines and formatted reports. They MUST get information through an interface the tool provides for programs, such as JSON output, a documented terse or porcelain format, exit codes or a library API. When a tool offers no such interface for some information, they MUST NOT depend on that information. They take it from their own options or configuration instead.
+
+## Workflow Results
+
+A failed workflow run MUST mean that something went wrong. A workflow MUST NOT fail in a situation that is part of its normal work, even when a person has to act on it. It handles the situation and succeeds:
+
+- When it can go on by itself, it does. For example, when a branch moves during a forward merge, the workflow starts a new run for the current branches.
+- When it needs a person, it asks for one where they will see it. For example, when a forward merge has conflicts that it cannot resolve, the workflow opens a draft pull request.
+
+A run that succeeds without finishing its work MUST NOT rely on another run to finish it, unless that run is certain to happen.
+
+A check of a change, such as a test, a linter or a policy check, fails when it finds a problem in the change, since reporting that is its purpose. Any workflow MUST fail on what is not part of its normal work, such as a broken tool, a refused request or a result that fails verification.
+
+## The Automation Environment
+
+The `automation` environment holds the credentials that publish releases, push branches, open pull requests and set commit statuses. [`automation-environment.json`](../../build/ci/automation-environment.json) lists the jobs that may use it, by workflow file. A job uses it when it runs in it, or when it calls a workflow with a job that does.
+
+The `PR / Policy` check runs [`check-automation-environment.py`](../../build/ci/check-automation-environment.py) on every pull request, and fails with the name of each job that uses the environment without being on the list. It also refuses a job whose use it cannot rule out:
+
+- one that takes the name of its environment from an expression
+- one that calls a workflow of another repository or another revision
+
+The check and the list come from the `stable` branch, whatever the target of the pull request. The [workflow that runs them](../../.github/workflows/ci-pr-policy.yml) comes from the pull request itself, and the check does not look at what a listed job does. A maintainer MUST therefore review with care each change of that workflow and of a listed job.
+
+A job belongs on the list only when all of these hold:
+
+- It publishes something that the token of the workflow cannot publish, such as a commit status that a ruleset expects from the app, or a push that has to start other workflows.
+- It runs no code from outside the repository except pinned actions, and does not build, install or test anything. A job without credentials does that work and hands over the result.
+- It checks what another job hands over before publishing it.
+
+A job that only calls a workflow with such a job belongs on the list too, when it passes nothing from outside the repository.
+
+Add the entry in a pull request of its own to `master`, which [owns the list](master-automation.md#ownership), and explain there how the job meets these conditions. Open the one with the job only once the entry has reached `stable`, where the check reads the list. A maintainer MUST review each addition. Remove an entry only after the job is gone from `master` and every [release line](branches-and-versioning.md#branches), because the check would otherwise fail for every pull request to a branch that still has it.
+
+## The pull_request_target Trigger
+
+A workflow on `pull_request_target` runs with the credentials of the repository for a pull request of anyone, so it MUST NOT run code of the pull request. Only two workflows may use it, both for pull requests to `master`:
+
+- [`ci-master-paths.yml`](../../.github/workflows/ci-master-paths.yml), which checks the changed files
+- [`retarget-opened-pr.yml`](../../.github/workflows/retarget-opened-pr.yml), which moves pull requests to `develop`
+
+Two Actions policies of the repository enforce this. One allows the trigger for these two workflows, and the other blocks it for all others. Keep both: GitHub blocks the trigger in public repositories by default, but with only the first policy in place, it also let a workflow start that the policy did not name.
+
+The check described in [The Automation Environment](#the-automation-environment) also fails when:
+
+- another workflow uses the trigger
+- one of the two uses `actions/checkout` for anything but the commit of the default branch, uses an action of the work tree, or calls another workflow
+- a script in one of the two contains an expression, because the text of a pull request, such as its title, could then add commands (pass the value through `env` instead)
+
+The check cannot see what a script or another action fetches by itself. A maintainer MUST therefore review with care each change of these two workflows, of the scripts they run and of the actions they use: they may read a pull request only as data.
+
+Do not use the trigger in another workflow. Use `pull_request` when the workflow needs no credentials.
 
 ## Tools in CI and Locally
 
@@ -37,7 +90,7 @@ When both a just recipe and a CI workflow run such a tool, they MUST run the sam
 
 ## Pinned Tools in the Recipes
 
-The recipes run some pinned tools by name, such as taplo, git-cliff, rustfilt and termframe. [`contrib/bin/setup.py`](../../contrib/bin/setup.py) installs each of them with cargo-binstall into `.tools/<os>/<arch>/share/<tool>/<version>` of the main worktree, which all worktrees share, so that each version is downloaded once for each system, and hard-links it into `.tools/<os>/<arch>/bin` of the worktree, which git ignores. The system and the machine have the names that just gives them, such as `macos` and `aarch64`, which `just platform` prints, so that checkouts on several systems, such as Windows and WSL, can share a worktree. The justfile puts that `bin` first on PATH, so that a recipe runs the pinned version even when another one, such as one from Homebrew, comes first on the PATH of the developer, which the recipes leave as it is outside them. It gives setup the name in `HL_TOOLS_PLATFORM`, and setup run on its own asks `just platform`, installing just with cargo-binstall when it is not found. The Makefile only runs just recipes, so that the justfile alone names the system and the machine. Setup installs nothing when the tool first on PATH already has the pinned version, such as one that CI installs. The cargo subcommands cargo-edit and cargo-audit go into the store too, since cargo looks a subcommand up on PATH, and first in the bin directory of cargo only when that is not on PATH. bat, which only shows the output of `just changes` and has no pin, is installed into the bin directory of cargo. Setup runs no package manager: tools without a cargo package, such as gh and jq, are prerequisites, see [`CONTRIBUTING.md`](../../CONTRIBUTING.md#prerequisites).
+The recipes run some pinned tools by name, such as taplo, git-cliff, rustfilt and termframe. [`contrib/bin/setup.py`](../../contrib/bin/setup.py) installs each of them with cargo-binstall into `.tools/<os>/<arch>/share/<tool>/<version>` of the main worktree, which all worktrees share, so that each version is downloaded once for each system, and hard-links it into `.tools/<os>/<arch>/bin` of the worktree, which git ignores. The system and the machine have the names that just gives them, such as `macos` and `aarch64`, which `just platform` prints, so that checkouts on several systems, such as Windows and WSL, can share a worktree. The justfile puts that `bin` first on PATH, so that a recipe runs the pinned version even when another one, such as one from Homebrew, comes first on the PATH of the developer, which the recipes leave as it is outside them. It gives setup the name in `HL_TOOLS_PLATFORM`, and setup run on its own asks `just platform`, installing just with cargo-binstall when it is not found. The Makefile only runs just recipes, so that the justfile alone names the system and the machine. Setup installs nothing when the tool first on PATH already has the pinned version, such as one that CI installs. The cargo subcommands cargo-edit and cargo-audit go into the store too, since cargo looks a subcommand up on PATH, and first in the bin directory of cargo only when that is not on PATH. bat, which only shows the output of `just changes` and has no pin, is installed into the bin directory of cargo. Setup runs no package manager: tools without a cargo package, such as gh and jq, are prerequisites, see [Prerequisites](development.md#prerequisites).
 
 ## Vendored Files
 
@@ -87,9 +140,9 @@ Check new mismatches separately, especially those in workspace code.
 
 ## Pull request check inputs
 
-The [CI input detector](../../scripts/ci-inputs.py) compares the merge commit tested by GitHub Actions with its base parent. Update its input groups when a check gains an input, such as a fixture, config file or build tool. Changes to shared workflow files, actions and tool versions run all groups. Pushes and scheduled scans also run all groups, as do pull requests when the detector cannot verify the diff.
+The [CI input detector](../../scripts/ci-inputs.py) compares the merge commit tested by GitHub Actions with its base parent. Update its input groups when a check gains an input, such as a fixture, config file or build tool. Changes to shared workflow files, actions and tool versions run all groups. The release rehearsal is the exception: its group names the workflows that it uses, so add a new one there. Pushes and scheduled scans also run all groups, as do pull requests when the detector cannot verify the diff.
 
-Gate the work inside required jobs so GitHub still reports the same check names. Coverage uses Codecov's empty upload when a pull request leaves coverage inputs unchanged, so Codecov can report its own required statuses. Fork pull requests use the normal coverage report upload because the empty-upload command requires a token. The PR policy workflow runs on its existing events.
+Gate the work inside required jobs so GitHub still reports the same check names. When the release rehearsal is skipped, small Linux jobs report its check names instead, so that it needs no macOS or Windows runners. Coverage uses Codecov's empty upload when a pull request leaves coverage inputs unchanged, so Codecov can report its own required statuses. Fork pull requests use the normal coverage report upload because the empty-upload command requires a token. The PR policy workflow runs on its existing events.
 
 ## Issue resolution workflow
 

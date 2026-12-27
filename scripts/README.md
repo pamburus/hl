@@ -21,7 +21,7 @@ just fix
 
 [`lint-spelling.py`](lint-spelling.py) checks the spelling of the files of the repository, including the hidden ones such as the workflows, with [typos](https://github.com/crate-ci/typos). The script gives typos the files of the repository by name, so that the developer's own ignore files leave none out, and [`.typos.toml`](../.typos.toml) lists the files it leaves out, such as those that speckit generates, and the words that are spelled so on purpose, each for the type of the files it occurs in. The CI workflow runs typos with its action, which finds the same files in a clean checkout, and the script runs the version that the action bundles, as set in [`.github/tool-versions.json`](../.github/tool-versions.json).
 
-[`check-tool-versions.py`](check-tool-versions.py) checks that each action that bundles a tool, and takes no version input, bundles the version of it in [`.github/tool-versions.json`](../.github/tool-versions.json), which the recipes run, by reading the files of the action at each commit the workflows pin. An update of such an action then fails CI until the versions file follows it. It is part of `just ci` (`just check-tool-versions`), and the repository checks workflow runs it.
+[`check-tool-versions.py`](check-tool-versions.py) checks that each action that bundles a tool, and takes no version input, bundles the version of it in [`.github/tool-versions.json`](../.github/tool-versions.json), which the recipes run, by reading the files of the action at each commit the workflows pin. It downloads them with `gh`, which needs to be authenticated, and tries again when that fails. An update of such an action then fails CI until the versions file follows it. It is part of `just ci` (`just check-tool-versions`), and the repository checks workflow runs it.
 
 [`lint-yaml.py`](lint-yaml.py) checks the YAML files of the repository with [yamllint](https://yamllint.readthedocs.io), as configured in [`.yamllint`](../.yamllint). It takes its files from the same list as `lint-python.py` and `lint-shell.py`. yamllint is pinned in the script, so `just lint-yaml` and the CI workflow run the same version.
 
@@ -86,7 +86,7 @@ The job shows the counts in its summary and uploads a report for the `perf-gate-
 
 ### Comparing builds
 
-For pull requests, set `base` using the [upstream target procedure](../CONTRIBUTING.md#performance).
+For pull requests, set `base` using the [upstream target procedure](../docs/guidelines/index-and-performance.md#performance).
 
 ```bash
 # Compare with the merge base of the upstream pull request target
@@ -110,11 +110,11 @@ All bases build in turns in `target/base` in the same directory, so that depende
 
 Requires uv and valgrind, which runs on Linux only. Elsewhere, the script runs itself in a Docker container, keeping the Linux builds and toolchains in Docker volumes. The Docker fallback builds both binaries from source. To compare a supplied binary, run on Linux with Valgrind.
 
-Comparisons from one clone wait for a running Docker comparison before preparing another base checkout, even if its host process exits while Docker is launching. If Docker cannot remove an unfinished container, the next comparison retries cleanup on the original Docker daemon before preparing the checkout. Docker mounts the candidate worktree read-only. Run `just refresh-defaults` before the Docker comparison after changing a schema so that the generated schema references and theme versions are current.
+Comparisons from one clone wait for a running Docker comparison before preparing another base checkout, even if its host process exits while Docker is launching. If Docker cannot remove an unfinished container, the next comparison retries cleanup on the original Docker daemon before preparing the checkout. Docker mounts the candidate worktree read-only. After changing a schema, run `just check` before the Docker comparison, because the build updates the schema references and theme versions of the default TOML files, which it cannot do there.
 
 ## bench-compare.py
 
-Compares the wall-clock time of the working tree's benchmarks with those at the merge base with the supplied revision. Run `just bench-compare` to use the recipe’s default base. For pull requests, set `base` using the [upstream target procedure](../CONTRIBUTING.md#performance). The comparison shows effects of caches, memory access and threads that instruction counts do not show. Timings on shared CI runners vary too much, so it runs locally only, on an otherwise idle machine.
+Compares the wall-clock time of the working tree's benchmarks with those at the merge base with the supplied revision. Run `just bench-compare` to use the recipe’s default base. For pull requests, set `base` using the [upstream target procedure](../docs/guidelines/index-and-performance.md#performance). The comparison shows effects of caches, memory access and threads that instruction counts do not show. Timings on shared CI runners vary too much, so it runs locally only, on an otherwise idle machine.
 
 - **Builds**: builds the benchmarks in the base worktree and in the working tree. The base worktree and its build are shared with `perf-gate` as described there, and the base builds under the same lock as the base builds of `perf-gate`. Both executables are then copied out of their target directories, so that the lock is not held while the benchmarks run, and a build there meanwhile, such as of an edited working tree, does not change what is measured.
 - **Benchmarks**: without a filter, compares only the pipeline benchmarks, which parse and format whole log samples, with the filter `--help` shows. A filter selects other benchmarks, and `--all` selects every one. Lists the selected benchmarks of both builds with criterion's `--list`, with the same filter and environment, and matches them by exact name. Benchmarks that only one revision has are reported separately and not measured. Sets `HL_BENCH_NO_REFERENCE` for both builds. Revisions that honor it skip the reference benchmarks, which measure third-party code and language or library primitives. Older bases still run matching reference benchmarks. Use a filter that selects workspace benchmarks to skip those references.
@@ -211,7 +211,20 @@ git add <files>
 
 The script reads the versions and the locked packages of each line with `cargo metadata`, with all the features on, in temporary worktrees, and never parses `Cargo.toml` or `Cargo.lock` itself. Requires uv, cargo, cargo-edit, which `just bump` uses too, and git 2.40 or newer, for `git merge-tree --merge-base`.
 
+With `--versions-only`, the script merges two lines with the same crates, as `master` into `stable`. It resolves only the dependency pins, as above, and makes the merge commit. If anything else conflicts, it exits with status 3 and leaves the branch as it was. The merge of `master` into `stable` uses it when git finds a conflict.
+
 [`test-forward-merge.py`](test-forward-merge.py) runs the script on a repository with two release lines, in each of the cases above, and checks the result. It runs with `just test-forward-merge`, which `just ci` leaves out because it takes minutes, and the repository checks workflow runs it. It needs crates.io.
+
+## check-merge-result.py
+
+Checks a forward merge that another job made before the forward-merge workflow publishes it. Git merges the two lines again, and the script accepts only the differences that `forward-merge.py` makes:
+
+- in `Cargo.toml` and in conflicting files with dependency pins, versions that one of the lines has for the same dependency, and new versions of the workspace crates
+- in `Cargo.lock`, packages that one of the lines locks
+
+The commit must have the two lines as its parents, and the bot as its author and committer. `test-forward-merge.py` runs this script on the merges that `forward-merge.py` makes, so that the two stay in step.
+
+The merge of `master` into `stable` changes no manifest and no lock file, because `check-master-paths.sh` refuses such a merge before this check. The script needs only git and Python 3.12. The job that publishes runs it with `python3`, so that it installs nothing. The tests of the workflow in `test-forward-merge-ci.py` cover it.
 
 ## Coverage builds
 

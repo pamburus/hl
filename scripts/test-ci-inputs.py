@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.12"
-# dependencies = ["pyyaml==6.0.5", "types-pyyaml==6.0.12.20261206"]
+# dependencies = ["pyyaml==6.0.5", "types-pyyaml==6.0.12.20261217"]
 # ///
 """Verify CI input selection against real Git merge snapshots."""
 
@@ -53,9 +53,11 @@ def commit(repo: Path, message: str, *args: str) -> str:
 
 GROUPS = {
     "actions",
+    "audit",
     "audit-test",
     "bench-test",
     "coverage",
+    "environment-test",
     "forward",
     "go",
     "inputs-test",
@@ -71,6 +73,7 @@ GROUPS = {
     "python",
     "python-scan",
     "readme-help",
+    "release",
     "release-assets-test",
     "release-notes-test",
     "retarget-test",
@@ -83,7 +86,7 @@ GROUPS = {
     "versions-test",
     "yaml",
 }
-RUST = {"coverage", "msrv", "nix", "performance", "readme-help", "rust", "rust-scan", "spelling"}
+RUST = {"coverage", "msrv", "nix", "performance", "readme-help", "release", "rust", "rust-scan", "spelling"}
 
 
 def stage_symlink(repo: Path, name: str, target: str) -> None:
@@ -139,6 +142,31 @@ def check_symlinks(repo: Path, base: str) -> None:
     check(repo, link_base, head, {"shell", "spelling", "uv"})
 
 
+def check_rehearsal() -> None:
+    """Rehearse the release unless its inputs are unchanged, and report each required check exactly once."""
+    build, rehearsal = (
+        yaml.load((GITHUB / "workflows" / name).read_text(encoding="utf-8"), Loader=yaml.BaseLoader)["jobs"]
+        for name in ("build.yml", "ci-release.yml")
+    )
+    prepare, rehearse, unchanged = (rehearsal[name] for name in ("prepare", "rehearse", "unchanged"))
+    changed = "steps.inputs.outputs.changed-release"
+    steps = {step["name"]: step.get("if") for step in prepare["steps"]}
+    expected: tuple[tuple[object, object], ...] = (
+        (prepare["outputs"]["changed"], f"${{{{ {changed} }}}}"),
+        (steps["Prepare release"], f"{changed} != 'false'"),
+        (steps["Pass the prepared files to the release matrix"], f"{changed} != 'false'"),
+        (rehearse["if"], "needs.prepare.outputs.changed != 'false'"),
+        (unchanged["if"], "needs.prepare.outputs.changed == 'false'"),
+        (build["build"]["name"], "Compile for ${{ matrix.name }}"),
+        (unchanged["name"], f"${{{{ format('{rehearse['name']} / Compile for {{0}}', matrix.name) }}}}"),
+        (unchanged["strategy"]["matrix"]["name"], build["build"]["strategy"]["matrix"]["name"]),
+    )
+    for actual, value in expected:
+        if actual != value:
+            message = f"The release rehearsal must have {value!r}, got {actual!r}"
+            raise AssertionError(message)
+
+
 def check_workflow_outputs(root: Path) -> None:
     """Protect the detector output bindings and the build gates."""
     action = yaml.load((GITHUB / "actions/ci-inputs/action.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
@@ -151,6 +179,7 @@ def check_workflow_outputs(root: Path) -> None:
         message = "The CI inputs action must forward each detector output by name on success"
         raise AssertionError(message)
 
+    check_rehearsal()
     basic = yaml.load((GITHUB / "workflows/ci-basic.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
     other = basic["jobs"]["other"]
     if other.get("name") != "Test / Other" or other.get("if") != "${{ !cancelled() }}" or "needs" in other:
@@ -852,18 +881,22 @@ def main(*, performance_shell: bool) -> None:
 
         for name, expected in (
             (None, set()),
-            ("README.md", {"markdown", "readme-help", "release-assets-test", "spelling", "uv"}),
+            ("README.md", {"markdown", "readme-help", "release", "release-assets-test", "spelling", "uv"}),
             ("docs/assets/help-dark.svg", {"readme-help", "spelling"}),
             ("docs/assets/help-light.svg", {"readme-help", "spelling"}),
             ("docs/assets/help.txt", {"readme-help", "spelling"}),
-            ("build/readme-help.toml", {"readme-help", "rust", "spelling"}),
-            ("build/readme-help-theme.toml", {"readme-help", "rust", "spelling"}),
+            ("docs/assets/screenshot-dark.svg", {"readme-help", "spelling"}),
+            ("docs/assets/screenshot-light.svg", {"readme-help", "spelling"}),
+            ("build/readme-help.toml", {"readme-help", "release", "rust", "spelling"}),
+            ("build/readme-help-theme.toml", {"readme-help", "release", "rust", "spelling"}),
+            ("build/screenshot.toml", {"readme-help", "release", "rust", "spelling"}),
+            ("build/termframe-fonts.toml", {"readme-help", "release", "rust", "spelling"}),
             (
                 "scripts/readme-help.py",
                 {"lint-files-test", "python", "python-scan", "readme-help", "spelling", "uv"},
             ),
             ("docs/nested/example.md", {"markdown", "spelling"}),
-            ("Cargo.lock", RUST),
+            ("Cargo.lock", RUST | {"audit", "release-assets-test", "uv"}),
             ("sample/cafe.log", RUST - {"rust-scan"}),
             ("scripts/perf-gate.py", {"inputs-test", "performance", "python", "python-scan", "spelling", "uv"}),
             ("scripts/bench-compare.py", {"bench-test", "inputs-test", "python", "python-scan", "spelling", "uv"}),
@@ -892,7 +925,72 @@ def main(*, performance_shell: bool) -> None:
                 {"forward", "release-assets-test", "retarget-test", "shell", "spelling", "uv"},
             ),
             ("build/ci/check-master-paths.sh", {"forward", "retarget-test", "shell", "spelling", "uv"}),
+            ("build/ci/automation-environment.json", {"environment-test", "forward", "spelling", "uv"}),
+            (
+                "build/ci/check-automation-environment.py",
+                {"environment-test", "forward", "python", "python-scan", "spelling", "uv"},
+            ),
+            (".github/renovate.json", {"forward", "spelling"}),
+            ("scripts/check-file-owners.py", {"forward", "python", "python-scan", "spelling", "uv"}),
+            (
+                "scripts/forward-merge.py",
+                {"forward", "python", "python-scan", "retarget-test", "spelling", "uv"},
+            ),
+            (
+                "scripts/lib/cmd.py",
+                GROUPS
+                - {
+                    "actions",
+                    "coverage",
+                    "environment-test",
+                    "go",
+                    "markdown",
+                    "msrv",
+                    "nightly-test",
+                    "nix",
+                    "release",
+                    "rust-scan",
+                    "versions-test",
+                },
+            ),
+            (
+                "scripts/lib/git.py",
+                GROUPS
+                - {
+                    "actions",
+                    "audit",
+                    "coverage",
+                    "environment-test",
+                    "go",
+                    "lock-refresh-test",
+                    "markdown",
+                    "msrv",
+                    "nightly-test",
+                    "nix",
+                    "release",
+                    "rust-scan",
+                    "stress",  # only `develop` has this group
+                    "versions-test",
+                },
+            ),
+            (
+                "scripts/lib/merge/pin.py",
+                {
+                    "audit-test",
+                    "forward",
+                    "issues-test",
+                    "labels-test",
+                    "python",
+                    "python-scan",
+                    "release-notes-test",
+                    "retarget-test",
+                    "setup-test",
+                    "spelling",
+                    "uv",
+                },
+            ),
             ("build/ci/forward-merge-pairs.json", {"forward", "issues-test", "retarget-test", "spelling", "uv"}),
+            ("build/ci/workflow-owners.json", {"forward", "retarget-test", "spelling", "uv"}),
             ("scripts/example.py", {"python", "python-scan", "spelling", "uv"}),
             ("build/ci/test-coverage.py", {"coverage", "forward", "python", "python-scan", "spelling", "uv"}),
             ("build/ci/coverage.py", {"coverage", "forward", "python", "python-scan", "spelling", "uv"}),
@@ -924,6 +1022,10 @@ def main(*, performance_shell: bool) -> None:
             ("tools/extensionless-symlink", {"shell", "spelling", "uv"}),
             ("scripts/ci-inputs.py", GROUPS),
             (".github/workflows/build.yml", GROUPS),
+            (".github/workflows/ci-release.yml", GROUPS),
+            (".github/workflows/release.yml", GROUPS - {"release"}),
+            (".github/workflows/update.yml", GROUPS - {"release"}),
+            (".github/actions/prepare-release/action.yml", GROUPS),
             (".github/tool-versions.json", GROUPS),
         ):
             run_git(repo, "checkout", "-qB", "topic", base)

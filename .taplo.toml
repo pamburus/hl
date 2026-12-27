@@ -7,6 +7,7 @@ exclude = [
 column_width = 128
 reorder_keys = false
 
+# For editors only. `just check-schema` takes the schemas from tombi.toml.
 [[rule]]
 include = ["etc/defaults/themes/*.toml"]
-schema = { path = "schema/json/theme.schema.json", enabled = true }
+schema = { path = "schema/json/theme.schema.v1.json", enabled = true }

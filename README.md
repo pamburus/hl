@@ -233,13 +233,13 @@ High-performance log viewer and processor that transforms logs in JSON and logfm
 
 <p align="center">
     <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/pamburus/hl-extra/37b444fcd812563963631071af581445851aa86e/screenshot/uni/dark.svg" />
-    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/pamburus/hl-extra/37b444fcd812563963631071af581445851aa86e/screenshot/uni/light.svg" />
-    <img alt="screenshot" src="https://hl-uni.tiiny.site/dark.svg" />
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshot-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/screenshot-light.svg" />
+    <img alt="screenshot" src="docs/assets/screenshot-dark.svg" />
     </picture>
 </p>
 
-See other [screenshots](https://github.com/pamburus/hl-extra/blob/37b444fcd812563963631071af581445851aa86e/screenshot/README.md#current-mode)
+See other [screenshots](https://github.com/pamburus/hl-extra/blob/bc11f580ed209990d3d89b91718105747a7579b7/screenshot/README.md#current-mode)
 
 ## Features and usage
 

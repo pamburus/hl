@@ -55,5 +55,13 @@ paths = [
 ]
 
 [[schemas]]
-path = "schema/json/theme.schema.json"
-include = ["etc/defaults/themes/*.toml", "src/testing/assets/themes/*.toml"]
+path = "schema/json/config.schema.json"
+include = ["etc/defaults/config*.toml"]
+
+[[schemas]]
+path = "schema/json/theme.schema.v1.json"
+include = ["etc/defaults/themes/*.toml"]
+
+[[schemas]]
+path = "schema/json/theme.schema.v0.json"
+include = ["src/testing/assets/fixtures/themes/test.toml", "src/testing/assets/themes/test.toml"]

@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.12"
-# dependencies = ["semver==3.2.1"]
+# dependencies = ["semver==3.2.2"]
 # ///
 """Refresh Cargo.lock under a minimum publication age, keeping locked versions that are younger than it.
 

@@ -13,15 +13,15 @@ from pathlib import Path
 from lib.shell import has_shell_shebang
 
 # Here '*' can match across directories. Paths are relative to the checkout root.
-SHARED = (
+SHARED_TOOLS = (
     ".github/actions/*",
-    ".github/workflows/*",
     ".github/tool-versions.json",
     ".gitattributes",
     "*/.gitattributes",
     "scripts/ci-inputs.py",
     "scripts/lib/shell.py",
 )
+SHARED = (*SHARED_TOOLS, ".github/workflows/*")
 CARGO = ("*.rs", "*/Cargo.toml", "Cargo.toml", "*/Cargo.lock", "Cargo.lock", ".cargo/*", "rust-toolchain*")
 RUST = (*CARGO, "src/*", "crates/*", "tests/*", "etc/*", "schema/*", ".build/capnp/*", "sample/*")
 RUST_SCAN = (*CARGO, "schema/*", ".build/capnp/*", ".github/codeql/*")
@@ -39,8 +39,15 @@ SHELL = (
     "scripts/lint-shell.py",
     *LINT_HELPERS,
 )
+AUDIT = ("Cargo.lock", "scripts/check-new-vulnerabilities.py", "scripts/lib/cargo.py", "scripts/lib/cmd.py")
 CHECK_TESTS = {
-    "audit-test": ("scripts/*audit-fix.py", "scripts/lib/*", "scripts/fixtures/*"),
+    "audit-test": (
+        "scripts/*audit-fix.py",
+        "scripts/*check-lockfile-update.py",
+        "scripts/*check-new-vulnerabilities.py",
+        "scripts/lib/*",
+        "scripts/fixtures/*",
+    ),
     "bench-test": (
         "scripts/*bench-compare.py",
         "scripts/lib/paired.py",
@@ -49,6 +56,7 @@ CHECK_TESTS = {
         "scripts/lib/jsonl.py",
         "scripts/lib/worktree.py",
     ),
+    "environment-test": ("build/ci/*automation-environment.*",),
     "inputs-test": (
         "scripts/*ci-inputs.py",
         "scripts/bench-compare.py",
@@ -93,7 +101,12 @@ CHECK_TESTS = {
         "build/ci/check-release-promotion.sh",
         ".github/actions/prepare-release/action.yml",
         "scripts/*release-assets.py",
+        "scripts/record-released-schemas.py",
         "scripts/set-readme-badges.py",
+        "scripts/set-release-version.py",
+        "Cargo.toml",
+        "Cargo.lock",
+        "nix/binary-hashes.nix",
         "nix/binary-assets.json",
         "README.md",
         *LINT_HELPERS,
@@ -106,6 +119,11 @@ CHECK_TESTS = {
         "build/ci/merge-master-automation.sh",
         "build/ci/verified-forward-merge.sh",
         "build/ci/forward-merge-pairs.json",
+        "build/ci/workflow-owners.json",
+        "scripts/forward-merge.py",
+        "scripts/lib/cmd.py",
+        "scripts/lib/git.py",
+        "scripts/lib/merge/*",
     ),
     "setup-test": (
         "scripts/test-setup-run.py",
@@ -118,11 +136,15 @@ CHECK_TESTS = {
     "versions-test": ("scripts/check-tool-versions.py", "scripts/lib/versions.py"),
 }
 INPUTS = {
+    "audit": AUDIT,
     "actions": (".github/workflows/*", ".github/actions/*", ".github/codeql/*"),
     "coverage": (*RUST, "benches/bench/*", "codecov.yml", "build/ci/*coverage.*", "contrib/bin/setup.py", "justfile"),
     "forward": (
+        ".github/renovate.json",
         "scripts/forward-merge.py",
+        "scripts/check-file-owners.py",
         "scripts/check-forward-merge.py",
+        "scripts/check-merge-result.py",
         "scripts/test-forward-merge*",
         "scripts/publish-forward-merge-conflict.py",
         "scripts/lib/*",
@@ -145,7 +167,7 @@ INPUTS = {
     ),
     "markdown": ("*.md", ".markdownlint*"),
     "msrv": (*RUST, "benches/bench/*"),
-    "nix": (*RUST, "benches/bench/*", "*.nix", "nix/binary-assets.json", "flake.lock", ".gitmodules", "extra"),
+    "nix": (*RUST, "benches/bench/*", "*.nix", "nix/binary-assets.json", "flake.lock"),
     "performance": (
         *RUST,
         ".build/*",
@@ -160,11 +182,26 @@ INPUTS = {
         *RUST,
         "README.md",
         "docs/assets/help*",
+        "docs/assets/screenshot-*",
         "scripts/readme-help.py",
         "build/readme-help*.toml",
+        "build/screenshot.toml",
+        "build/termframe-fonts.toml",
         "justfile",
         "contrib/bin/setup.py",
         *LINT_HELPERS,
+    ),
+    # The rehearsal is by far the most expensive check, so it names its workflows and skips the changes of others.
+    "release": (
+        *RUST,
+        *SHARED_TOOLS,
+        "*.toml",
+        "README.md",
+        "scripts/cliff-merged-pr.py",
+        "scripts/record-released-schemas.py",
+        "scripts/set-readme-badges.py",
+        ".github/workflows/build.yml",
+        ".github/workflows/ci-release.yml",
     ),
     "rust": (
         *RUST,
@@ -179,7 +216,7 @@ INPUTS = {
     "shell": SHELL,
     "spelling": ("*",),
     **CHECK_TESTS,
-    "uv": (*PYTHON_LINT, *SHELL, *YAML, *(pattern for paths in CHECK_TESTS.values() for pattern in paths)),
+    "uv": (*AUDIT, *PYTHON_LINT, *SHELL, *YAML, *(pattern for paths in CHECK_TESTS.values() for pattern in paths)),
     "yaml": YAML,
 }
 
@@ -264,7 +301,7 @@ def changed_groups(base: str, head: str) -> set[str] | None:
         return None
     paths, symlinks_changed = changes
     if matches(paths, SHARED):
-        return set(INPUTS)
+        return {group for group in INPUTS if group != "release" or matches(paths, INPUTS[group])}
     affected = {group for group, patterns in INPUTS.items() if matches(paths, patterns)}
     # A tracked alias can hide the path the linter reads from the Git diff.
     if paths and not {"shell", "yaml"} <= affected:

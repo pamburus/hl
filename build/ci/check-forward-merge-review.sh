@@ -30,6 +30,15 @@ brings_source() {
     [[ -n "$(git rev-list -1 "^$base" --stdin <<< "$commits")" ]]
 }
 
+# Merge the head into the base, and print the commit. It differs from the base in what the PR changes there, however many
+# common ancestors the two have.
+merge_result() {
+    local tree
+    # A PR with conflicts cannot merge, so it fails here.
+    tree=$(git merge-tree --write-tree "$base" "$head") || return
+    git -c user.name=policy -c user.email=policy@localhost commit-tree "$tree" -p "$base" -p "$head" -m "Merge result"
+}
+
 policy=$(dirname "$0")
 # The workflow of an older line may extract only the policy scripts from stable, so read the pairs from the same
 # snapshot then. A pairs file that does not parse fails the check.
@@ -54,7 +63,15 @@ fi
 
 target=$(jq -r '.pull_request.base.ref' "$GITHUB_EVENT_PATH")
 head=$(jq -r '.pull_request.head.sha' "$GITHUB_EVENT_PATH")
-base=$(jq -r '.pull_request.base.sha' "$GITHUB_EVENT_PATH")
+# Only the target of a pair has anything more to check.
+paired=$(jq -r --arg target "$target" 'any(.[]; .target == $target)' <<< "$pairs")
+[[ "$paired" == true ]] || exit 0
+# GitHub does not keep the base commit of the event up to date when the target moves, so take the target as fetched.
+base=$(git rev-parse --verify "refs/remotes/origin/$target^{commit}")
+# In a rerun after the PR has merged, the target contains the head, which then has nothing more to bring in.
+if git merge-base --is-ancestor "$head" "$base"; then
+    exit 0
+fi
 # The forward-merge workflow pushes only the source head to a conflict branch, so a merge there is a person's resolution.
 resolved=$(jq -r --arg repo "$GITHUB_REPOSITORY" --arg target "$target" --slurpfile event "$GITHUB_EVENT_PATH" '
     $event[0].pull_request as $pr | $pr.head.ref as $branch |
@@ -75,8 +92,14 @@ while IFS= read -r source; do
     fi
 done <<< "$resolved"
 while IFS=$'\t' read -r source paths; do
-    if [[ -n "$source" ]] && brings_source "$source" &&
-        ! bash "$policy/$paths" "$(git merge-base "$base" "$head")" "$head" --sync; then
+    if [[ -z "$source" ]] || ! brings_source "$source"; then
+        continue
+    fi
+    result=$(merge_result) || {
+        echo "::error::Resolve the conflicts with $target."
+        exit 1
+    }
+    if ! bash "$policy/$paths" "$base" "$result" --sync; then
         echo "::error::A merge of $source into $target may change only the paths that $paths allows."
         exit 1
     fi

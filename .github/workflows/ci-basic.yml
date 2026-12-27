@@ -25,11 +25,15 @@ jobs:
       startsWith(github.base_ref, 'release/'))
     name: Test / Rust / ${{ matrix.platform }}
     runs-on: ${{ matrix.os }}
+    env:
+      # The build fails when the `#:schema` lines or the theme versions of the TOML files are outdated, and names them,
+      # instead of updating them. The check for uncommitted changes covers everything else that a build could write.
+      HL_DEFAULTS: check
     strategy:
       matrix:
         include:
           - platform: Linux
-            os: ubuntu-24.04
+            os: ubuntu-26.04
           - platform: macOS
             os: macos-26
           - platform: Windows
@@ -87,7 +91,7 @@ jobs:
         with:
           tool: just
 
-      # The same recipe as `just ci`, which also checks the test theme against the schema of the checkout.
+      # The same recipe as `just ci`, which checks the files against the schemas of the checkout without downloads.
       - name: Validate TOML configs and themes with taplo and tombi
         if: *run_rust
         run: just check-schema test-check-toml
@@ -142,15 +146,6 @@ jobs:
 
           echo "✓ No uncommitted changes produced by build"
 
-      - name: Check default TOML freshness
-        if: *run_rust
-        run: |
-          just refresh-defaults
-          if ! git diff --exit-code -- etc/defaults; then
-            echo "::error::Run 'just refresh-defaults' and commit the updated defaults"
-            exit 1
-          fi
-
       - name: Run tests
         if: *run_rust
         run: cargo test --locked --workspace --verbose
@@ -163,7 +158,7 @@ jobs:
   forward-merge-tests:
     if: *release_checks
     name: ${{ 'Test / Python / Forward merge' }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
     env:
@@ -238,47 +233,64 @@ jobs:
 
   forward-merge-rehearsal:
     name: Forward merge / Compatibility
-    if: github.event_name == 'pull_request' && (github.base_ref == 'stable' || startsWith(github.base_ref, 'release/'))
-    runs-on: ubuntu-24.04
+    # The rulesets require this check on every release line. It runs on each of them and skips only its steps, because a
+    # skipped job counts as passed without showing that there was nothing to rehearse.
+    if: >-
+      github.event_name == 'pull_request' && (contains(fromJSON('["master", "develop", "stable"]'), github.base_ref) ||
+      startsWith(github.base_ref, 'release/'))
+    runs-on: ubuntu-26.04
     timeout-minutes: 45
     steps:
+      - name: Report that there is nothing to rehearse
+        if: github.base_ref != 'stable' && !startsWith(github.base_ref, 'release/')
+        run: echo "No forward merge from this branch has to be rehearsed."
+
       - name: Checkout repository
+        if: &rehearse github.base_ref == 'stable' || startsWith(github.base_ref, 'release/')
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
 
       - name: Install uv
+        if: *rehearse
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
 
       - name: Setup Rust cache
+        if: *rehearse
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: Setup taplo
+        if: *rehearse
         uses: ./.github/actions/setup-tool
         with:
           tool: taplo
 
       - name: Setup cargo-binstall
+        if: *rehearse
         uses: ./.github/actions/setup-tool
         with:
           tool: cargo-binstall
 
       - name: Setup just
+        if: *rehearse
         uses: ./.github/actions/setup-tool
         with:
           tool: just
 
       - name: Setup cargo-edit
+        if: *rehearse
         uses: ./.github/actions/setup-tool
         with:
           tool: cargo-edit
 
       - name: Install latest nightly
+        if: *rehearse
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
         with: *nightly_rustfmt
 
       - name: Rehearse forward merges
+        if: *rehearse
         run: uv run --script scripts/check-forward-merge.py "$PR_BASE" --revision "$PR_HEAD" --hosted
         env:
           # Use the cached target directory from every destination worktree.
@@ -296,7 +308,7 @@ jobs:
       matrix:
         include:
           - platform: Linux
-            os: ubuntu-24.04
+            os: ubuntu-26.04
           - platform: macOS
             os: macos-26
           - platform: Windows
@@ -341,7 +353,7 @@ jobs:
   test-nix:
     if: *release_checks
     name: ${{ 'Test / Nix' }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
 
     steps:
       - name: Checkout repository
@@ -391,7 +403,7 @@ jobs:
   other:
     if: ${{ !cancelled() }}
     name: Test / Other
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
 
     steps:
       - name: Checkout repository
@@ -467,6 +479,8 @@ jobs:
         if: ${{ !cancelled() && steps.uv.outcome == 'success' && steps.inputs.outputs.changed-versions-test != 'false' }}
         timeout-minutes: 2
         run: scripts/check-tool-versions.py
+        env:
+          GH_TOKEN: ${{ github.token }}
 
       - name: Check the files that the linters check
         if: ${{ !cancelled() && steps.uv.outcome == 'success' && steps.inputs.outputs.changed-lint-files-test != 'false' }}
@@ -514,10 +528,29 @@ jobs:
           scripts/test-label-resolved-issues.py
           scripts/test-sync-issue-statuses.py
 
-      - name: Test the Cargo security updater
+      - name: Test the Cargo security updater and the checks of the lockfile
         if: ${{ !cancelled() && steps.uv.outcome == 'success' && steps.inputs.outputs.changed-audit-test != 'false' }}
         timeout-minutes: 2
-        run: scripts/test-cargo-audit-fix.py
+        run: |
+          scripts/test-cargo-audit-fix.py
+          scripts/test-check-new-vulnerabilities.py
+          scripts/test-check-lockfile-update.py
+
+      - name: Setup cargo-audit
+        id: cargo-audit
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.uv.outcome == 'success' && steps.inputs.outputs.changed-audit != 'false' }}
+        uses: ./.github/actions/setup-tool
+        with:
+          tool: cargo-audit
+
+      # HEAD is the merge commit of the pull request, and its first parent is the base.
+      - name: Check that Cargo.lock has no new vulnerabilities
+        if: ${{ !cancelled() && steps.cargo-audit.outcome == 'success' }}
+        timeout-minutes: 5
+        run: scripts/check-new-vulnerabilities.py HEAD^1
+        env:
+          # The toolchain of the runner is enough to start cargo-audit, so the one of the repository is not installed.
+          RUSTUP_TOOLCHAIN: stable
 
       - name: Test the Cargo lockfile refresh
         if: ${{ !cancelled() && steps.uv.outcome == 'success' && steps.inputs.outputs.changed-lock-refresh-test != 'false' }}
@@ -548,6 +581,14 @@ jobs:
         if: ${{ !cancelled() && steps.uv.outcome == 'success' && steps.inputs.outputs.changed-python != 'false' }}
         timeout-minutes: 2
         run: scripts/test-wait-pr.py
+
+      # The policy uses the check and the list of stable, so a mistake in them must show here, before they land there.
+      - name: Check which jobs use the automation environment, and test that check
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' && steps.inputs.outputs.changed-environment-test != 'false' }}
+        timeout-minutes: 2
+        run: |
+          build/ci/check-automation-environment.py .github/workflows
+          build/ci/test-check-automation-environment.py
 
       - name: Check pull request retargeting
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.inputs.outputs.changed-retarget-test != 'false' }}

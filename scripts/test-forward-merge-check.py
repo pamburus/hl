@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.12"
-# dependencies = ["pyyaml==6.0.5", "types-pyyaml==6.0.12.20261206"]
+# dependencies = ["pyyaml==6.0.5", "types-pyyaml==6.0.12.20261217"]
 # ///
 """Exercise rehearsal against real Git refs and worktrees with lightweight check commands."""
 
@@ -357,9 +357,19 @@ def test_workflow() -> None:
     (job,) = jobs
     require("strategy" not in job, "The hosted job must run the entire chain in one runner.")
     require(
-        job["if"] == "github.event_name == 'pull_request' && "
-        "(github.base_ref == 'stable' || startsWith(github.base_ref, 'release/'))",
-        "The hosted job must run on pull requests targeting stable or release branches.",
+        job["if"]
+        == 'github.event_name == \'pull_request\' && (contains(fromJSON(\'["master", "develop", "stable"]\'), '
+        "github.base_ref) || startsWith(github.base_ref, 'release/'))",
+        "The hosted job must report its check on pull requests to every release line, which the rulesets require.",
+    )
+    names = [other.get("name") for other in workflow["jobs"].values()]
+    require(names.count(job["name"]) == 1, "Only one job may report the required check, also when it is skipped.")
+    gate = "github.base_ref == 'stable' || startsWith(github.base_ref, 'release/')"
+    report, *gated = job["steps"]
+    require(
+        report["if"] == "github.base_ref != 'stable' && !startsWith(github.base_ref, 'release/')"
+        and all(gated_step.get("if") == gate for gated_step in gated),
+        "The hosted job must rehearse pull requests to stable and release branches, and only report the others.",
     )
     (step,) = [step for step in job["steps"] if "scripts/check-forward-merge.py" in step.get("run", "")]
     require(
@@ -368,18 +378,14 @@ def test_workflow() -> None:
     )
     setup_steps = job["steps"][: job["steps"].index(step)]
     require(
-        any(setup.get("uses", "").startswith("Swatinem/rust-cache@") and "if" not in setup for setup in setup_steps),
+        any(setup.get("uses", "").startswith("Swatinem/rust-cache@") for setup in setup_steps),
         "Restore the Rust cache before rehearsal.",
     )
     require(
         step["env"].get("CARGO_TARGET_DIR") == "${{ github.workspace }}/target",
         "Build in the cached target directory from each worktree.",
     )
-    tools = {
-        setup["with"]["tool"]
-        for setup in setup_steps
-        if setup.get("uses") == "./.github/actions/setup-tool" and "if" not in setup
-    }
+    tools = {setup["with"]["tool"] for setup in setup_steps if setup.get("uses") == "./.github/actions/setup-tool"}
     require(
         {"taplo", "cargo-binstall"} <= tools,
         "Use the existing tool action to avoid building Taplo and its installer from source.",
@@ -388,7 +394,6 @@ def test_workflow() -> None:
         any(
             setup.get("uses", "").startswith("dtolnay/rust-toolchain@")
             and setup.get("with") == {"toolchain": "nightly", "components": "rustfmt"}
-            and "if" not in setup
             for setup in setup_steps
         ),
         "The hosted job must always install nightly with rustfmt before the rehearsal.",

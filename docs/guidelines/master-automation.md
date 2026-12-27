@@ -1,40 +1,72 @@
 # Default-branch automation
 
 Product changes reach `master` through tagged releases. After the maintainer
-activates the rules below, a reviewed PR may update an existing default-branch
-automation file between releases. Start a single commit directly on current
+activates the rules below, a reviewed PR may change default-branch automation
+between releases. Start a single commit directly on current
 `master`, push it to `automation/master/<topic>` in this repository and open
 the PR against `master`. Squash-merge after approval and the required check.
 Rebase and request fresh review if the base advances. Maintainers own the
 automation path and its release-line sync.
 
-## Inventory
+## Ownership
 
-| Default-branch consumer | Eligible files |
+[`workflow-owners.json`](../../build/ci/workflow-owners.json) gives every
+workflow one owner branch. It also lists the scripts and other files that
+`master` owns. Change a file on its owner branch, and the forward merges carry
+it on, from `master` through `stable` to `develop`.
+
+| Owner | Files |
 | --- | --- |
-| Hosted dependency automation | Renovate and Dependabot configuration, scheduled Nix and security update workflows, manual Cargo update workflow |
-| Repository UI and Copilot | README, which is the front page of the repository, funding configuration, issue forms, Copilot repository instructions and agent profiles |
-| Issue automation | Issue labeler configuration, issue labeling and reconciliation workflows, scripts and imports read from `master` |
-| CI automation | Workflows of the basic checks and of coverage, which run on pushes to `master`, scheduled CodeQL and performance-report consumers |
-| PRs based on master | Auto-retarget and path check workflows and their scripts, and the workflow that starts the sync into stable |
+| `master` | Repository automation that does not depend on the code of hl, and the configuration, forms and agent files that GitHub and hosted services read from the default branch |
+| `stable` | Workflows that build, test or release the code of hl |
+| `develop` | Workflows for code that exists only there |
 
-The exact paths are defined in
-[`check-master-paths.sh`](../../build/ci/check-master-paths.sh). Add an exact
-entry when another non-release automation file needs to take effect on
-`master`. Deploy the new entry on `stable` before admitting PRs that use it
-on `master`. Both branches enforce the allowlist. Follow the workflow's checkout and event conditions when deciding
-which helpers need entries. For example, the security update workflow is
-scheduled from `master` but runs its Cargo audit helper from `stable`. The
-CodeQL workflow runs its change classifier only for PRs, and the classifier
-comes from the PR checkout. The signal workflows and forward-merge procedure
-run on the branches that produce their events.
+- The list MUST name every workflow, and each file under one owner.
+- Add the entry of a new file in a PR of its own. The sync into `stable` uses
+  the list of `stable`, so `master` can have the file only once the entry has
+  reached `stable`.
+- `master` may add, change and delete the files that it owns. When it deletes a
+  file or stops owning it, keep the entry until the next release has moved
+  `latest`. The sync checks all changes since `latest`, so it would refuse to
+  run without the entry.
+- `until-next-release` lists the files of `stable` that `master` needs to run
+  the current automation before the next release. Change them on `stable`, and
+  copy them to `master` unchanged. A sync that would change one of them on
+  `stable` goes to a maintainer. The next release brings all of them to
+  `master`. Remove the exception then.
+
+Once `stable` has [`check-file-owners.py`](../../scripts/check-file-owners.py),
+the `PR / Policy` check runs it from there, with the list of `stable`. It
+rejects a PR to `stable` or `develop` that changes a file of another owner, and
+names the branch to change it on:
+
+- Only the commits of the PR itself count, not what they merge from `master`,
+  `stable`, `develop` or a release line.
+- A PR may change the versions of dependencies on any branch, because a forward
+  merge resolves them. An action MUST stay pinned to a commit.
+- The files under `until-next-release` alone have no owner to check.
+- Do not merge several branches at once in a PR that changes such a file. Git
+  does not show what such a merge changes, so the check rejects it.
+
+If a new file reaches `master` before its entry has reached `stable`, every
+sync fails. Remove the file from `master` in a PR and keep its entry. Once the
+sync has carried the entry into `stable`, add the file again.
+
+## Changes on master
+
+[`check-master-paths.sh`](../../build/ci/check-master-paths.sh) enforces the
+list for changes on `master`, both in their PRs and in the sync into `stable`.
+
+A workflow can run scripts from another branch than its own. For example, the
+security update is scheduled from `master` but runs its Cargo audit helper from
+`stable`, so a change of the helper on `master` takes effect with the sync.
 
 The router uses the branch prefix to keep intentional PRs on `master`. The
 required check applies to any PR against `master`, including one retargeted
-after opening. It accepts modifications to existing regular files with the
-same mode. It rejects empty diffs, additions, deletions, renames, mode changes
-and PRs that include any unlisted path. Cargo manifests, lockfiles, versions,
-product code and release workflows remain on the release lines.
+after opening. It accepts only regular files, and rejects empty diffs, mode
+changes and PRs that include any path that the list does not allow. Cargo
+manifests, lockfiles, versions, product code and release workflows remain on the
+release lines.
 
 The trusted base workflow reads the proposed commit and tree metadata through the
 GitHub API. It checks exact SHAs, the parent commit and both complete trees.
@@ -55,16 +87,20 @@ release path.
    `Main` (2968819) and any overlapping rulesets on `master`. Keep deletion
    and force-push protections and preserve release publication privileges.
 2. Use the existing Missionis App and its `APP_CLIENT_ID` and `APP_PRIVATE_KEY`
-   credentials. The path-check workflow requests a token limited to commit
-   status writes. The same App already publishes release updates and forward
-   merge attestations, so its existing credentials remain trusted. GitHub
-   blocks `pull_request_target` by default for affected public repositories.
-   Scope an [Actions event policy][events] to the router and gate workflow
-   paths and verify both start.
+   credentials, which the `automation` environment holds. The path-check
+   workflow requests a token limited to commit status writes in a job that only
+   reports the result. The same App already publishes release updates and
+   forward merge attestations, so its existing credentials remain trusted.
+   GitHub blocks `pull_request_target` by default for affected public
+   repositories. Set up the two [Actions event policies][events] that
+   [the rules of the trigger](tooling.md#the-pull_request_target-trigger)
+   describe, and verify that the router and the gate start. Verify the blocking
+   policy too: while it also covers the gate, an edit of a PR to `master` must
+   not start the gate.
 3. Before opening the general path, exercise both an eligible head and a
    product head under the reserved prefix. Confirm the status is attached to
    the current PR head and GitHub recognizes Missionis as its publisher.
-   Configure strict up-to-date checks, require `master-automation-paths`
+   Configure strict up-to-date checks, require `PR / Master Automation`
    from Missionis, require at least one independent approval and dismiss
    stale approvals. Keep Missionis's bypass scoped to the release rules that
    need it. A missing check, a failed run or a check from another publisher

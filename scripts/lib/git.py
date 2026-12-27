@@ -31,6 +31,25 @@ def env() -> dict[str, str]:
     return {k: v for k, v in os.environ.items() if k not in local.stdout.split() or k in settings}
 
 
+class GitError(Exception):
+    """A git command failed."""
+
+
+def checked_git(*args: str, statuses: tuple[int, ...] = (0,)) -> str:
+    """Return the output of git, read as bytes to keep the carriage returns in it, or raise `GitError` if it fails."""
+    proc = subprocess.run(["git", *args], check=False, stdout=subprocess.PIPE)
+    if proc.returncode not in statuses:
+        msg = f"`git {' '.join(args)}` failed"
+        raise GitError(msg)
+    return proc.stdout.decode(**UTF8)
+
+
+def content(rev: str, path: str) -> str:
+    """Return a file of a revision, which is empty if the revision has no such file."""
+    entry = checked_git("ls-tree", "-z", rev, "--", f":(top,literal){path}")
+    return checked_git("cat-file", "blob", entry.split("\t", 1)[0].split()[2]) if entry else ""
+
+
 def fields(text: str) -> list[str]:
     """Return the fields of the output of `git log -z`, each of which ends with a NUL."""
     return text.split("\0")[:-1]
@@ -55,6 +74,15 @@ def own_files(root: Path, *pathspec: str) -> list[Path]:
         if not name.startswith(".specify/") or name.startswith(".specify/memory/")
     )
     return sorted(Path(name) for name in names if (root / name).is_file())
+
+
+def changed_files(old: str, new: str) -> dict[str, str]:
+    """Return the files that differ between two trees, with the raw line of git for each.
+
+    Without rename detection, both ends of a rename are among them.
+    """
+    changes = fields(checked_git("diff-tree", "-r", "-z", "--raw", "--no-renames", old, new))
+    return dict(zip(changes[1::2], changes[::2], strict=True))
 
 
 def isolated_env() -> dict[str, str]:

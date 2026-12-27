@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.12"
-# dependencies = ["packaging==26.4", "pyyaml==6.0.5", "semver==3.2.1", "types-pyyaml==6.0.12.20261206"]
+# dependencies = ["packaging==26.4", "pyyaml==6.0.5", "semver==3.2.2", "types-pyyaml==6.0.12.20261217"]
 # ///
 """Merges an older release line, such as `release/X.Y`, into a newer one, resolving the conflicts such merges have.
 
@@ -29,52 +29,30 @@ from typing import Any
 import yaml
 from lib.cmd import SHOWN, UTF8, passes, succeeds, try_output, warn
 from lib.git import env, fields
+from lib.merge.forms import (
+    ACTION,
+    ACTION_DIGEST,
+    ANNOTATED_TOOL,
+    CARGO_ASSIGNMENT,
+    CARGO_BOUND,
+    CARGO_KEYS,
+    CARGO_REQUIREMENT,
+    CARGO_TABLE,
+    DEPENDENCIES,
+    PYTHON_REQUIREMENT,
+    QUOTED_VERSION,
+    RUNNER,
+    SCRIPT_METADATA,
+    SHORT_ACTION_TAG,
+    TOML_ARRAY_TOKEN,
+)
+from lib.merge.paths import COMPOSITE, LOCK, MANIFEST, TOOL_VERSIONS, UV_SCRIPT, dependency_file
 from lib.merge.pin import Pin, PinLine, resolve_pin_conflicts, whole_line
 from lib.merge.route import CONFLICT_EXIT, RELEASE, destinations, manifest_line
 from packaging.version import Version as PythonVersion
 from semver import Version as SemVer
 from yaml.nodes import MappingNode, Node, ScalarNode, SequenceNode
 
-TOOL_VERSIONS = ".github/tool-versions.json"
-WORKFLOW = re.compile(r"\.github/workflows/[^/]+\.ya?ml")
-COMPOSITE = re.compile(r"\.github/actions/(?:[^/]+/)+action\.ya?ml")
-UV_SCRIPT = re.compile(r"(?:build|contrib|scripts)/.+\.py")
-RUNNER = re.compile(
-    r"""(?P<prefix>[ \t]*(?:- )?(?:runs-on|os):[ \t]+(?P<quote>["']?)(?P<name>ubuntu|macos|windows)-)"""
-    r"(?P<version>[0-9]+(?:\.[0-9]+)*)(?P<suffix>(?P=quote)[ \t]*(?:\#[^\r\n]*)?(?:\r?\n)?)"
-)
-SCRIPT_METADATA = re.compile(r"(?m)^# /// script\r?\n((?:^#(?: .*|)\r?\n)*?)^# ///\r?$")
-DEPENDENCIES = re.compile(r"""^[ \t]*(?:dependencies|"dependencies"|'dependencies')[ \t]*=[ \t]*\[""")
-TOML_ARRAY_TOKEN = re.compile(
-    r"\#[^\r\n]*|(?P<multiline>\x22{3}|\x27{3})|"
-    r""""(?:\\[^\r\n]|[^"\\\r\n])*"|'[^'\r\n]*'|\]"""
-)
-PYTHON_REQUIREMENT = re.compile(
-    r"""(?P<quote>["'])(?P<name>[a-zA-Z0-9_.-]+(?:\[[a-zA-Z0-9_,.-]+\])?)[ \t]*==[ \t]*"""
-    r"""(?P<version>[^"'\s;]+)(?:[ \t]*;[^"']*)?(?P=quote)"""
-)
-ACTION = re.compile(
-    r"""(?P<prefix>[ \t]*(?:- )?uses:[ \t]+(?P<quote>["']?)(?P<name>[\w.-]+/[\w./-]+)@)"""
-    r"""(?P<ref>[^\s#'"]+)(?P=quote)"""
-    r"(?:(?P<comment>[ \t]+\#[ \t]+)(?P<annotation>[^\s#]+))?(?P<suffix>[ \t]*(?:\r?\n)?)"
-)
-ACTION_DIGEST = re.compile(r"[a-fA-F0-9]{40}")
-ANNOTATED_TOOL = re.compile(
-    r"[ \t]*# renovate: datasource=(?P<datasource>[a-z-]+) depName=(?P<name>[^\s]+)"
-    r"(?: (?:packageName|package)=[^\s]+)?(?: extractVersion=[^\s]+)?[ \t]*\r?\n"
-)
-QUOTED_VERSION = re.compile(
-    r"""(?P<prefix>[ \t]*(?:"version"|[A-Z][A-Z0-9_]*)[ \t]*[:=][ \t]*(?P<quote>["']))"""
-    r"""(?P<version>[^\s"']+)(?P<suffix>(?P=quote),?[ \t]*(?:\#[^\r\n]*)?(?:\r?\n)?)"""
-)
-CARGO_TABLE = re.compile(r"^[ \t]*\[([^\[\]]+)\][ \t]*(?:#.*)?$")
-CARGO_KEYS = frozenset(("dependencies", "dev-dependencies", "build-dependencies"))
-CARGO_ASSIGNMENT = re.compile(r"^[ \t]*(?P<name>[A-Za-z0-9_-]+)[ \t]*=[ \t]*(?P<value>.*)$")
-CARGO_BOUND = re.compile(r"(0|[1-9][0-9]*)(?:\.(0|[1-9][0-9]*))?(?:\.(0|[1-9][0-9]*))?(-[0-9A-Za-z.-]+)?")
-CARGO_REQUIREMENT = re.compile(r"""(?P<quote>["'])(?P<operator>[~^=]?)[ \t]*(?P<version>[0-9A-Za-z.-]+)(?P=quote)""")
-SHORT_ACTION_TAG = re.compile(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*))?")
-MANIFEST = "Cargo.toml"
-LOCK = "Cargo.lock"
 # The files that the script changes, the manifests and the lock file, as the magic and the pattern of a pathspec, from
 # which come the pathspecs of those files and of all the other files.
 CHANGED = (("glob", f"**/{MANIFEST}"), ("literal", LOCK))
@@ -252,6 +230,13 @@ def resolve_lock() -> None:
     if proc.returncode != 0:
         msg = f"cargo cannot resolve the dependencies of the merged manifests from the {LOCK} of the target:\n"
         raise MergeError(msg + proc.stderr.strip())
+
+
+def commit_of(revision: str) -> str:
+    """Return the commit that an expression names."""
+    # The expression is resolved as it is first, since a suffix would become a part of one such as `:/<text>`.
+    found = git("rev-parse", "--verify", "--end-of-options", revision)
+    return git("rev-parse", "--verify", f"{found}^{{commit}}")
 
 
 def merge_base(head: str, source: str) -> str:
@@ -785,15 +770,6 @@ def read_blob(oid: str) -> str:
     return subprocess.run(["git", "cat-file", "blob", oid], check=True, capture_output=True).stdout.decode(**UTF8)
 
 
-def dependency_file(path: str) -> bool:
-    """Identify files with dependency formats handled by the forward merge."""
-    return (
-        path == TOOL_VERSIONS
-        or Path(path).name == MANIFEST
-        or any(kind.fullmatch(path) for kind in (WORKFLOW, COMPOSITE, UV_SCRIPT))
-    )
-
-
 def resolve_pins(tree: str, entries: list[str], paths: set[str], labels: tuple[str, str]) -> tuple[str, list[str], str]:
     """Update merge-tree's result in a private index before the real checkout is touched."""
     updates: list[str] = []
@@ -856,11 +832,16 @@ def merge_output(text: str) -> tuple[str, list[str], list[Message]]:
     return tree, entries, messages
 
 
+def entry_paths(entries: list[str]) -> list[str]:
+    """Return the files that conflict, each once, from the entries of the index for them."""
+    return list(dict.fromkeys(entry.split("\t", 1)[1] for entry in entries))
+
+
 def stage_conflicts(entries: list[str]) -> None:
     """Replace the entries of the files that conflict in the index with those of the conflicts, as `git merge` does."""
     if not entries:
         return
-    paths = dict.fromkeys(entry.split("\t", 1)[1] for entry in entries)
+    paths = entry_paths(entries)
     # An entry with mode 0 removes the one that the tree had for the file.
     none = "0" * len(entries[0].split()[1])
     text = "".join(f"0 {none}\t{path}\0" for path in paths) + "".join(f"{entry}\0" for entry in entries)
@@ -908,9 +889,7 @@ def start(source: str, label: str) -> str:
     The two lines change the versions each in its own way, so they would conflict in every merge. With the same
     versions in all three, they merge cleanly, and a conflict that is left is a real one. Return the tree of the merge.
     """
-    # The expression is resolved as it is first, since a suffix would become a part of one such as `:/<text>`.
-    found = git("rev-parse", "--verify", "--end-of-options", source)
-    source = git("rev-parse", "--verify", f"{found}^{{commit}}")
+    source = commit_of(source)
     # The target is read once, for the merge base and for the merge, so that both are of the same commit.
     head = git("rev-parse", "HEAD")
     with worktrees(merge_base(head, source), head, source) as (base_root, target_root, source_root):
@@ -1181,9 +1160,7 @@ def moved(head: str) -> None:
 
 def resolve(started: str | None) -> Resolution:
     """Resolve the merge in progress, given the tree of the merge if this run started it."""
-    if unresolved := [path for path in conflicts() if path != LOCK]:
-        msg = "resolve and add these files:" + "".join(f"\n  {display_path(path)}" for path in unresolved)
-        raise MergeConflictError(msg)
+    require_resolved([path for path in conflicts() if path != LOCK])
     # The script adds its own changes of the manifests, which would add the changes of a person that are not added with
     # them. The lock file is replaced.
     unstaged = [display_path(path) for path in fields(git("diff", "--name-only", "-z", "--", MANIFESTS))]
@@ -1364,13 +1341,62 @@ def commit_merge(message: str, head: str, person: dict[str, str]) -> None:
     sys.exit(1)
 
 
+def require_resolved(paths: list[str]) -> None:
+    """Leave the files that still have conflicts to a person."""
+    if paths:
+        msg = "resolve and add these files:" + "".join(f"\n  {display_path(path)}" for path in paths)
+        raise MergeConflictError(msg)
+
+
+def merge_versions(source: str, label: str, target: str) -> str:
+    """Merge the source with the newer version of each dependency that both sides changed, and return the choices.
+
+    The rest is the merge that git makes, or a conflict, which leaves the branch as it was.
+    """
+    head, source = commit_of("HEAD"), commit_of(source)
+    try:
+        base = merge_base(head, source)
+    except MergeError as error:
+        # Git merges such lines itself, so a person can resolve what it leaves.
+        raise MergeConflictError(str(error)) from error
+    tree, entries, messages = merge_trees(base, head, source, label)
+    require_resolved(entry_paths(entries))
+    subject = f"ci: merge {label} automation into {target}"
+    merge = git("commit-tree", tree, "-p", head, "-p", source, "-m", subject, "-m", messages)
+    # Git refuses this if the branch has moved on, or if a local change or an ignored file is in the way.
+    git("merge", "--quiet", "--ff-only", "--no-overwrite-ignore", merge)
+    return messages
+
+
+def startable(source: str, parser: argparse.ArgumentParser) -> bool:
+    """Tell whether there is something to merge, or exit with an error if the work tree is not ready for it."""
+    if merging():
+        parser.error("finish the merge in progress first")
+    # The commit of the merge would end such an operation, which can stop with nothing to commit.
+    if pending := pending_operation():
+        parser.error(f"finish the {pending} in progress first")
+    if succeeds("git", "merge-base", "--is-ancestor", source, "HEAD"):
+        warn(f"{source} is already merged")
+        return False
+    # The script replaces the manifest and the lock file, and commits what is staged.
+    if not succeeds("git", "diff", "--quiet") or not succeeds("git", "diff", "--cached", "--quiet"):
+        parser.error("commit or stash the local changes first")
+    return True
+
+
 def main() -> None:
     """Merge the source into the current branch."""
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n", 1)[0])
     parser.add_argument("source", help="the line to merge, such as release/X.Y or origin/release/X.Y")
     parser.add_argument("--source-name", help="name to display when the source is a pinned revision")
     parser.add_argument("--into", required=True, help="the name of the target line, such as develop")
-    parser.add_argument("--continue", dest="resume", action="store_true", help="finish a merge after manual resolution")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--continue", dest="resume", action="store_true", help="finish a merge after manual resolution")
+    modes.add_argument(
+        "--versions-only",
+        action="store_true",
+        help="resolve only competing versions of dependencies, for two lines with the same crates",
+    )
     args = parser.parse_args()
     try:
         # Variables that locate a repository, as git sets them for a hook, would point the commands in the temporary
@@ -1386,6 +1412,11 @@ def main() -> None:
         # The paths that git reports, and those of the files the script edits, are relative to the top of the work
         # tree.
         os.chdir(git("rev-parse", "--show-toplevel"))
+        if args.versions_only:
+            if not startable(args.source, parser):
+                return
+            print(merge_versions(args.source, args.source_name or args.source, args.into), end="")
+            return
         name = source_name(args.source, args.into, args.source_name, resume=args.resume)
         started = None
         if args.resume:
@@ -1393,17 +1424,8 @@ def main() -> None:
             if not merging() or not succeeds("git", "merge-base", "--is-ancestor", "MERGE_HEAD", args.source):
                 parser.error(f"--continue needs a merge of {args.source} in progress")
         else:
-            if merging():
-                parser.error("finish the merge in progress first")
-            # The commit of the merge would end such an operation, which can stop with nothing to commit.
-            if pending := pending_operation():
-                parser.error(f"finish the {pending} in progress first")
-            if succeeds("git", "merge-base", "--is-ancestor", args.source, "HEAD"):
-                warn(f"{args.source} is already merged")
+            if not startable(args.source, parser):
                 return
-            # The script replaces the manifest and the lock file, and commits what is staged.
-            if not succeeds("git", "diff", "--quiet") or not succeeds("git", "diff", "--cached", "--quiet"):
-                parser.error("commit or stash the local changes first")
             started = start(args.source, name)
         resolution = resolve(started)
         # Right before the commit, which would otherwise have a commit made meanwhile as its parent.

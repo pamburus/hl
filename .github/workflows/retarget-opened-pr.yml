@@ -1,8 +1,8 @@
 ---
 name: PR / Routing
 
-# Route ordinary pull requests to develop and close redundant release-line PRs.
-# Same-repository automation/master/* heads stay on master for the required policy check.
+# Screen first contributions on all branches. Route ordinary master pull requests to develop and close redundant release-line PRs.
+# Same-repository automation/master/* and renovate/master-* heads stay on master for the required policy check.
 #
 # The repository Actions policy must allow pull_request_target for this file. Keep this job on trusted default-branch
 # code. The pull request supplies only its number. Never fetch its code or artifacts in this job.
@@ -10,16 +10,47 @@ name: PR / Routing
 "on":
   pull_request_target:
     types: [opened]
-    branches: [master]
 
 permissions:
   contents: read
 
 jobs:
+  screen:
+    concurrency: screen-pr-${{ github.event.pull_request.number }}
+    name: Check issue assignment
+    if: >-
+      github.event.pull_request.user.type == 'User' &&
+      contains(fromJSON('["FIRST_TIMER","FIRST_TIME_CONTRIBUTOR"]'), github.event.pull_request.author_association)
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: write
+    steps:
+      - name: Check out the default branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Check first contribution
+        run: bash build/ci/retarget-prs.sh "${REPO:?}" "${PR_NUMBER:?}" screen
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+
   retarget:
+    needs: screen
+    if: >-
+      !cancelled() && github.base_ref == 'master' &&
+      (needs.screen.result == 'success' || needs.screen.result == 'skipped')
     name: Retarget to Develop
     concurrency: retarget-pr-${{ github.event.pull_request.number }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
+    environment:
+      name: automation
+      deployment: false
     steps:
       - name: Check out the default branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -29,7 +60,7 @@ jobs:
 
       - name: Generate GitHub App token
         id: generate-token
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ secrets.APP_CLIENT_ID }}
           private-key: ${{ secrets.APP_PRIVATE_KEY }}

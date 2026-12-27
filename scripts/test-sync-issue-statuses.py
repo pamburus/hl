@@ -88,6 +88,8 @@ class ReconciliationTest(TestCase):
     def test_entry_point_reconciles_only_unreferenced_issues(self) -> None:
         """The sync entry point sends recovered activity through the existing status rules."""
         sync = Sync.__new__(Sync)
+        sync.repo = "o/r"
+        sync.closing = closing_pattern(sync.repo)
         sync.issue_id = {"4": "issue-4", "5": "issue-5"}
         sync.current = dict.fromkeys(sync.issue_id, "In review")
         sync.labeled = set()
@@ -95,9 +97,29 @@ class ReconciliationTest(TestCase):
         sync.edits = script["Edits"](dry_run=True)
         sync.graphql = Mock(return_value={"state": "OPEN"})
         sync.open_prs = Mock(return_value=({"5"}, set()))
-        sync.pr_activity = Mock(return_value={"4": "123", "5": "123"})
+        sync.query = Mock(
+            return_value=[
+                {
+                    "state": "CLOSED",
+                    "closedAt": SINCE,
+                    "body": "Closes #4\nCloses #5",
+                    "commits": {"nodes": []},
+                    "closingIssuesReferences": {"nodes": []},
+                    "userContentEdits": {"nodes": [], "pageInfo": {"hasNextPage": False, "endCursor": None}},
+                }
+            ]
+        )
+
+        def list_updated_prs(*args: str) -> str:
+            """The REST endpoint returns this closed PR only when queried for all states."""
+            return "123\n" if "state=all" in args else ""
+
         out = io.StringIO()
-        boundary = {"Sync": Mock(return_value=sync), "reconciliation_window": Mock(return_value=(SINCE, UNTIL))}
+        boundary = {
+            "Sync": Mock(return_value=sync),
+            "reconciliation_window": Mock(return_value=(SINCE, UNTIL)),
+            "output": list_updated_prs,
+        }
         with (
             patch.dict(sync_main.__globals__, boundary),
             patch.dict(os.environ, {"RECONCILE_PRS": "1", "GITHUB_RUN_ID": "93", "DRY_RUN": "1"}, clear=True),

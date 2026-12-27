@@ -7,6 +7,7 @@
 !/.vscode/settings.json
 /.worktrees
 /.zed
+/extra
 /*.log
 /*.log.bz2
 /*.log.gz
@@ -14,6 +15,7 @@
 /*.log.zst
 /target
 /.build/cargo-capnp
+/.build/replaced
 
 # devenv
 .direnv
