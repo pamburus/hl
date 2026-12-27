@@ -65,10 +65,21 @@ def check_review_triggers() -> None:
         set(policy["on"]["pull_request"]["types"]) >= lifecycle,
         "PR policy must run on PR edits and ready-for-review events as well as commits",
     )
-    require(ci["on"]["pull_request"] == {}, "basic CI must run on PRs to all branches with the default events")
-    other = ci["jobs"]["other"]
+    # A line that has split off its expensive checks also starts on labels.
+    by_label = {"types": ["opened", "reopened", "synchronize", "labeled"]}
     require(
-        other.get("if") == "${{ !cancelled() }}" and not other.get("needs"),
+        ci["on"]["pull_request"] in ({}, by_label),
+        "basic CI must run on PRs to all branches with the default events, and maybe on labels",
+    )
+    other = ci["jobs"]["other"]
+    # As an expression, the name does not report the check while the job is skipped, which would count as passed.
+    require(
+        (other.get("if"), other["name"])
+        in {
+            ("${{ !cancelled() }}", "Test / Other"),
+            ("${{ !cancelled() && github.event.action != 'labeled' }}", "${{ 'Test / Other' }}"),
+        }
+        and not other.get("needs"),
         "Test / Other must run independently of release-only jobs",
     )
     check_workflow_owners(workflows)
@@ -277,9 +288,22 @@ def check_release_ci_dispatch() -> None:
         "the performance gate must observe default PR events, acceptance-label changes and retargets",
     )
     gate = performance["jobs"]["perf-gate"]
+    # The gate may wait for the label that starts the expensive checks. Its name must be an expression then, as above.
+    waits = "if" in gate
     require(
-        "if" not in gate and "strategy" not in gate and gate["name"] == "Performance / Gate",
-        "always publish the fixed-name gate job",
+        "strategy" not in gate and gate["name"] == ("${{ 'Performance / Gate' }}" if waits else "Performance / Gate"),
+        "publish the fixed-name gate job",
+    )
+    require(
+        not waits
+        or all(
+            part in gate["if"]
+            for part in (
+                "github.event_name != 'pull_request' ||",
+                "contains(github.event.pull_request.labels.*.name, 'queue: checks')",
+            )
+        ),
+        "the gate must run on pushes, and on pull requests with the label for the expensive checks",
     )
     upload = next(step for step in gate["steps"] if step.get("name") == "Upload instruction count report")
     require(
