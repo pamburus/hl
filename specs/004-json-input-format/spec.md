@@ -255,7 +255,10 @@ Line → Prefix Extraction (optional) → Format Detection → JSON Parsing → 
 
 **Query Filtering Type Requirements:**
 
-- Numeric comparisons (>, <, >=, <=, =, !=) require the field to be numeric. If the field cannot be parsed as a number, the record fails the filter.
+- Numeric comparisons (>, <, >=, <=, =) require the field to be numeric. If the field cannot be parsed as a number, the record fails the filter.
+- The exception is `!=`: a field that cannot be parsed as a number differs from any number, so it matches a numeric `!=` filter. For example, `.ver != 1.2` matches both `"1.2.3"` and `"2.0"`.
+- A number-shaped value outside the finite range (for example `550e8400`, whose exponent overflows `f64` to infinity) is not a number. As a filter literal or as a field value it compares as a string, so `.id = 550e8400` matches only the field text `550e8400` — not `123e4567`, which would also overflow to infinity — and `.id != 550e8400` matches every other field. Ordinary finite scientific notation such as `1e10` still compares numerically.
+- In `in (...)` and `not in (...)` sets each element is typed separately: an unquoted element that parses as a finite number compares numerically (so `1` matches the field value `1.0`), while a quoted element or an element that is not a finite number compares as a string. For example, `.v in (1, 10ms)` matches both `{"v":1.0}` and `{"v":"10ms"}`. `not in` inverts the result.
 - String-based field filtering has no type requirements; values are compared as strings regardless of their JSON type.
 
 ## Configuration & CLI

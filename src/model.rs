@@ -1378,7 +1378,15 @@ impl FromStr for Number {
     #[inline]
     fn from_str(s: &str) -> Result<Self> {
         if s.contains('.') || s.contains('e') || s.contains('E') {
-            Ok(Self::Float(s.parse().map_err(Error::from)?))
+            let value: f64 = s.parse().map_err(Error::from)?;
+            // A literal that overflows to infinity (e.g. an identifier like
+            // `550e8400`) is not a number: rejecting it lets callers treat
+            // the value as a string instead of comparing infinities.
+            if value.is_finite() {
+                Ok(Self::Float(value))
+            } else {
+                Err(Error::NumberOutOfRange(s.to_owned()))
+            }
         } else {
             Ok(Self::Integer(s.parse().map_err(Error::from)?))
         }
@@ -1443,7 +1451,16 @@ pub enum NumericOp {
     Ge(Number),
     Lt(Number),
     Le(Number),
-    In(Vec<Number>),
+    In(Vec<SetValue>),
+}
+
+/// One element of an `in (...)` set. An unquoted element that parses as a
+/// finite number compares numerically (so `1` matches `1.0`); any other
+/// element — quoted, or not parseable as a number — compares as text.
+#[derive(Debug)]
+pub enum SetValue {
+    Number(Number),
+    Text(String),
 }
 
 // ---
@@ -1466,21 +1483,33 @@ impl ValueMatchPolicy {
             Self::RegularExpression(pattern) => pattern.is_match(subject),
             Self::In(patterns) => patterns.contains(subject),
             Self::WildCard(pattern) => pattern.matches(subject),
-            Self::Numerically(op) => {
-                if let Ok(value) = subject.parse::<Number>() {
-                    match op {
-                        NumericOp::Eq(pattern) => value == *pattern,
-                        NumericOp::Ne(pattern) => value != *pattern,
-                        NumericOp::Gt(pattern) => value > *pattern,
-                        NumericOp::Ge(pattern) => value >= *pattern,
-                        NumericOp::Lt(pattern) => value < *pattern,
-                        NumericOp::Le(pattern) => value <= *pattern,
-                        NumericOp::In(patterns) => patterns.contains(&value),
-                    }
-                } else {
-                    false
+            Self::Numerically(op) => match op {
+                NumericOp::In(patterns) => {
+                    let value = subject.parse::<Number>().ok();
+                    patterns.iter().any(|pattern| match pattern {
+                        SetValue::Number(pattern) => value.as_ref().is_some_and(|v| v == pattern),
+                        SetValue::Text(pattern) => subject == pattern,
+                    })
                 }
-            }
+                _ => {
+                    if let Ok(value) = subject.parse::<Number>() {
+                        match op {
+                            NumericOp::Eq(pattern) => value == *pattern,
+                            NumericOp::Ne(pattern) => value != *pattern,
+                            NumericOp::Gt(pattern) => value > *pattern,
+                            NumericOp::Ge(pattern) => value >= *pattern,
+                            NumericOp::Lt(pattern) => value < *pattern,
+                            NumericOp::Le(pattern) => value <= *pattern,
+                            NumericOp::In(_) => unreachable!(),
+                        }
+                    } else {
+                        // A non-numeric field differs from any number, so
+                        // only `!=` matches it; the ordering comparisons
+                        // and `=` require a numeric field.
+                        matches!(op, NumericOp::Ne(_))
+                    }
+                }
+            },
             Self::Any => true,
         }
     }

@@ -121,6 +121,8 @@ pub enum Error {
     QueryParseError(Box<pest::error::Error<crate::query::Rule>>),
     #[error(transparent)]
     LevelParseError(#[from] level::ParseError),
+    #[error("number out of range: {0}")]
+    NumberOutOfRange(String),
     #[error(transparent)]
     ParseFloatError(#[from] ParseFloatError),
     #[error(transparent)]

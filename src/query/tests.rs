@@ -462,6 +462,83 @@ fn test_query_numerical_type_mismatch(#[case] raw_query: &str, #[case] input: &s
     );
 }
 
+#[rstest]
+#[case::ne_string_version(".ver != 1.2", r#"{"ver":"1.2.3"}"#, true)]
+#[case::ne_string_number(".ver != 1.2", r#"{"ver":"2.0"}"#, true)]
+#[case::ne_string_equal(".ver != 1.2", r#"{"ver":"1.2"}"#, false)]
+#[case::ne_numeric_equal(".ver != 1.2", r#"{"ver":1.2}"#, false)]
+#[case::ne_numeric_other(".ver != 1.2", r#"{"ver":1.3}"#, true)]
+#[case::ne_plain_string(".ver != 1.2", r#"{"ver":"abc"}"#, true)]
+#[case::eq_plain_string(".ver = 1.2", r#"{"ver":"abc"}"#, false)]
+#[case::gt_plain_string(".ver > 1.2", r#"{"ver":"abc"}"#, false)]
+fn test_query_numeric_not_equal_matches_non_numeric(
+    #[case] raw_query: &str,
+    #[case] input: &str,
+    #[case] should_match: bool,
+) {
+    let query = Query::parse(raw_query).unwrap();
+    let record = parse(input);
+    assert_eq!(
+        record.matches(&query),
+        should_match,
+        "Query {:?} should {} input {:?}",
+        raw_query,
+        if should_match { "match" } else { "not match" },
+        input,
+    );
+}
+
+#[rstest]
+#[case::eq_overflow_same_id(".id = 550e8400", r#"{"id":"550e8400"}"#, true)]
+#[case::eq_overflow_other_id(".id = 550e8400", r#"{"id":"123e4567"}"#, false)]
+#[case::eq_overflow_plain_string(".id = 550e8400", r#"{"id":"abc"}"#, false)]
+#[case::ne_overflow_same_id(".id != 550e8400", r#"{"id":"550e8400"}"#, false)]
+#[case::ne_overflow_other_id(".id != 550e8400", r#"{"id":"123e4567"}"#, true)]
+#[case::ne_overflow_plain_string(".id != 550e8400", r#"{"id":"abc"}"#, true)]
+fn test_query_numeric_overflow_compares_as_string(
+    #[case] raw_query: &str,
+    #[case] input: &str,
+    #[case] should_match: bool,
+) {
+    let query = Query::parse(raw_query).unwrap();
+    let record = parse(input);
+    assert_eq!(
+        record.matches(&query),
+        should_match,
+        "Query {:?} should {} input {:?}",
+        raw_query,
+        if should_match { "match" } else { "not match" },
+        input,
+    );
+}
+
+#[rstest]
+#[case::in_mixed_number(".v in (1, 10ms)", r#"{"v":1.0}"#, true)]
+#[case::in_mixed_number_string(".v in (1, 10ms)", r#"{"v":"1"}"#, true)]
+#[case::in_mixed_string(".v in (1, 10ms)", r#"{"v":"10ms"}"#, true)]
+#[case::in_mixed_no_match_number(".v in (1, 10ms)", r#"{"v":2}"#, false)]
+#[case::in_mixed_no_match_string(".v in (1, 10ms)", r#"{"v":"5ms"}"#, false)]
+#[case::in_mixed_quoted_number_matches_string_only(".v in (\"1\", 10ms)", r#"{"v":"1"}"#, true)]
+#[case::in_mixed_quoted_number_does_not_match_number(".v in (\"1\", 10ms)", r#"{"v":1.0}"#, false)]
+#[case::not_in_mixed_number(".v not in (1, 10ms)", r#"{"v":1.0}"#, false)]
+#[case::not_in_mixed_string(".v not in (1, 10ms)", r#"{"v":"10ms"}"#, false)]
+#[case::not_in_mixed_other_string(".v not in (1, 10ms)", r#"{"v":"other"}"#, true)]
+#[case::not_in_mixed_other_number(".v not in (1, 10ms)", r#"{"v":2}"#, true)]
+#[case::in_mixed_overflow_element_as_string(".v in (550e8400, 10ms)", r#"{"v":"550e8400"}"#, true)]
+#[case::in_mixed_overflow_other_id(".v in (550e8400, 10ms)", r#"{"v":"123e4567"}"#, false)]
+fn test_query_mixed_in_set(#[case] raw_query: &str, #[case] input: &str, #[case] should_match: bool) {
+    let query = Query::parse(raw_query).unwrap();
+    let record = parse(input);
+    assert_eq!(
+        record.matches(&query),
+        should_match,
+        "Query {:?} should {} input {:?}",
+        raw_query,
+        if should_match { "match" } else { "not match" },
+        input,
+    );
+}
+
 fn parse(s: &str) -> Record<'_> {
     let raw = RawRecord::parser().parse(s.as_bytes()).next().unwrap().unwrap().record;
     let parser = RecordParser::new(ParserSettings::default());

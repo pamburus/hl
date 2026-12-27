@@ -16,7 +16,8 @@ use crate::{
     error::{Error, Result},
     level::RelaxedLevel,
     model::{
-        FieldFilter, FieldFilterKey, Level, Number, NumericOp, Record, RecordFilter, RecordFilterNone, ValueMatchPolicy,
+        FieldFilter, FieldFilterKey, Level, Number, NumericOp, Record, RecordFilter, RecordFilterNone, SetValue,
+        ValueMatchPolicy,
     },
     model::{FieldFilterFlag, FieldFilterFlags},
 };
@@ -175,10 +176,7 @@ fn field_expr_filter(pair: Pair<Rule>) -> Result<Query> {
     let rhs = inner.next().unwrap();
 
     let (match_policy, negated) = match (op, rhs.as_rule()) {
-        (Rule::op_in | Rule::op_not_in, Rule::string_set) => (
-            ValueMatchPolicy::In(parse_string_set(rhs)?.into_iter().collect()),
-            op == Rule::op_not_in,
-        ),
+        (Rule::op_in | Rule::op_not_in, Rule::string_set) => (parse_string_set_policy(rhs)?, op == Rule::op_not_in),
         (Rule::op_equal | Rule::op_not_equal, Rule::string) => {
             (ValueMatchPolicy::Exact(parse_string(rhs)?), op == Rule::op_not_equal)
         }
@@ -198,14 +196,32 @@ fn field_expr_filter(pair: Pair<Rule>) -> Result<Query> {
             ValueMatchPolicy::Numerically(NumericOp::In(parse_number_set(rhs)?)),
             op == Rule::op_not_in,
         ),
-        (Rule::op_equal, Rule::number) => (ValueMatchPolicy::Numerically(NumericOp::Eq(parse_number(&rhs)?)), false),
-        (Rule::op_not_equal, Rule::number) => {
-            (ValueMatchPolicy::Numerically(NumericOp::Ne(parse_number(&rhs)?)), false)
-        }
-        (Rule::op_ge, Rule::number) => (ValueMatchPolicy::Numerically(NumericOp::Ge(parse_number(&rhs)?)), false),
-        (Rule::op_gt, Rule::number) => (ValueMatchPolicy::Numerically(NumericOp::Gt(parse_number(&rhs)?)), false),
-        (Rule::op_le, Rule::number) => (ValueMatchPolicy::Numerically(NumericOp::Le(parse_number(&rhs)?)), false),
-        (Rule::op_lt, Rule::number) => (ValueMatchPolicy::Numerically(NumericOp::Lt(parse_number(&rhs)?)), false),
+        (Rule::op_equal, Rule::number) => match parse_number(&rhs) {
+            Ok(number) => (ValueMatchPolicy::Numerically(NumericOp::Eq(number)), false),
+            // A number-shaped literal outside the finite range (e.g.
+            // `550e8400`) compares as a string.
+            Err(_) => (ValueMatchPolicy::Exact(rhs.as_str().to_owned()), false),
+        },
+        (Rule::op_not_equal, Rule::number) => match parse_number(&rhs) {
+            Ok(number) => (ValueMatchPolicy::Numerically(NumericOp::Ne(number)), false),
+            Err(_) => (ValueMatchPolicy::Exact(rhs.as_str().to_owned()), true),
+        },
+        (Rule::op_ge, Rule::number) => (
+            ValueMatchPolicy::Numerically(NumericOp::Ge(parse_number_or_infinity(&rhs))),
+            false,
+        ),
+        (Rule::op_gt, Rule::number) => (
+            ValueMatchPolicy::Numerically(NumericOp::Gt(parse_number_or_infinity(&rhs))),
+            false,
+        ),
+        (Rule::op_le, Rule::number) => (
+            ValueMatchPolicy::Numerically(NumericOp::Le(parse_number_or_infinity(&rhs))),
+            false,
+        ),
+        (Rule::op_lt, Rule::number) => (
+            ValueMatchPolicy::Numerically(NumericOp::Lt(parse_number_or_infinity(&rhs))),
+            false,
+        ),
         _ => unreachable!(),
     };
 
@@ -278,22 +294,58 @@ fn parse_string(pair: Pair<Rule>) -> Result<String> {
     })
 }
 
-fn parse_string_set(pair: Pair<Rule>) -> Result<Vec<String>> {
+fn parse_string_set_policy(pair: Pair<Rule>) -> Result<ValueMatchPolicy> {
     assert_eq!(pair.as_rule(), Rule::string_set);
 
     let inner = pair.into_inner().next().unwrap();
     Ok(match inner.as_rule() {
-        Rule::string_set_literal => parse_string_set_literal(inner)?,
-        Rule::string_set_file => parse_string_set_file(inner)?,
+        Rule::string_set_literal => {
+            let values = parse_string_set_literal(inner)?;
+            if values.iter().all(|v| matches!(v, SetValue::Text(_))) {
+                ValueMatchPolicy::In(
+                    values
+                        .into_iter()
+                        .map(|v| match v {
+                            SetValue::Text(s) => s,
+                            SetValue::Number(_) => unreachable!(),
+                        })
+                        .collect(),
+                )
+            } else {
+                ValueMatchPolicy::Numerically(NumericOp::In(values))
+            }
+        }
+        Rule::string_set_file => ValueMatchPolicy::In(parse_string_set_file(inner)?.into_iter().collect()),
         _ => unreachable!(),
     })
 }
 
-fn parse_string_set_literal(pair: Pair<Rule>) -> Result<Vec<String>> {
+fn parse_string_set_literal(pair: Pair<Rule>) -> Result<Vec<SetValue>> {
     assert_eq!(pair.as_rule(), Rule::string_set_literal);
 
     let inner = pair.into_inner();
-    inner.map(|p| parse_string(p)).collect::<Result<Vec<_>>>()
+    inner.map(parse_set_literal_value).collect::<Result<Vec<_>>>()
+}
+
+fn parse_set_literal_value(pair: Pair<Rule>) -> Result<SetValue> {
+    assert_eq!(pair.as_rule(), Rule::string);
+
+    let inner = pair.into_inner().next().unwrap();
+    Ok(match inner.as_rule() {
+        // A quoted element always compares as a string.
+        Rule::json_string => SetValue::Text(json::from_str(inner.as_str())?),
+        Rule::simple_string => {
+            let text = inner.as_str();
+            // An unquoted element that parses as a finite number compares
+            // numerically (so `1` matches `1.0`); anything else, including
+            // a number-shaped overflow like `550e8400`, compares as text.
+            match text.parse::<Number>() {
+                Ok(number) => SetValue::Number(number),
+                Err(_) => SetValue::Text(text.to_owned()),
+            }
+        }
+        _ => unreachable!(),
+    })
 }
 
 fn parse_string_set_file(pair: Pair<Rule>) -> Result<Vec<String>> {
@@ -334,11 +386,30 @@ fn parse_number(pair: &Pair<Rule>) -> Result<Number> {
     inner.parse()
 }
 
-fn parse_number_set(pair: Pair<Rule>) -> Result<Vec<Number>> {
+fn parse_number_or_infinity(pair: &Pair<Rule>) -> Number {
+    // Ordering comparisons keep their overflow semantics: a finite field
+    // is always below +infinity and above -infinity.
+    parse_number(pair).unwrap_or_else(|_| {
+        Number::Float(if pair.as_str().starts_with('-') {
+            f64::NEG_INFINITY
+        } else {
+            f64::INFINITY
+        })
+    })
+}
+
+fn parse_number_set(pair: Pair<Rule>) -> Result<Vec<SetValue>> {
     assert_eq!(pair.as_rule(), Rule::number_set);
 
     let inner = pair.into_inner();
-    inner.map(|p| parse_number(&p)).collect::<Result<Vec<_>>>()
+    Ok(inner
+        .map(|p| match parse_number(&p) {
+            Ok(number) => SetValue::Number(number),
+            // An element outside the finite number range (e.g. `550e8400`)
+            // compares as a string.
+            Err(_) => SetValue::Text(p.as_str().to_owned()),
+        })
+        .collect())
 }
 
 fn parse_level(pair: Pair<Rule>) -> Result<Level> {
