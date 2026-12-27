@@ -86,7 +86,7 @@ The job shows the counts in its summary and uploads a report for the `perf-gate-
 
 ### Comparing builds
 
-For pull requests, set `base` using the [upstream target procedure](../CONTRIBUTING.md#performance).
+For pull requests, set `base` using the [upstream target procedure](../docs/guidelines/index-and-performance.md#performance).
 
 ```bash
 # Compare with the merge base of the upstream pull request target
@@ -114,7 +114,7 @@ Comparisons from one clone wait for a running Docker comparison before preparing
 
 ## bench-compare.py
 
-Compares the wall-clock time of the working tree's benchmarks with those at the merge base with the supplied revision. Run `just bench-compare` to use the recipe’s default base. For pull requests, set `base` using the [upstream target procedure](../CONTRIBUTING.md#performance). The comparison shows effects of caches, memory access and threads that instruction counts do not show. Timings on shared CI runners vary too much, so it runs locally only, on an otherwise idle machine.
+Compares the wall-clock time of the working tree's benchmarks with those at the merge base with the supplied revision. Run `just bench-compare` to use the recipe’s default base. For pull requests, set `base` using the [upstream target procedure](../docs/guidelines/index-and-performance.md#performance). The comparison shows effects of caches, memory access and threads that instruction counts do not show. Timings on shared CI runners vary too much, so it runs locally only, on an otherwise idle machine.
 
 - **Builds**: builds the benchmarks in the base worktree and in the working tree. The base worktree and its build are shared with `perf-gate` as described there, and the base builds under the same lock as the base builds of `perf-gate`. Both executables are then copied out of their target directories, so that the lock is not held while the benchmarks run, and a build there meanwhile, such as of an edited working tree, does not change what is measured.
 - **Benchmarks**: without a filter, compares only the pipeline benchmarks, which parse and format whole log samples, with the filter `--help` shows. A filter selects other benchmarks, and `--all` selects every one. Lists the selected benchmarks of both builds with criterion's `--list`, with the same filter and environment, and matches them by exact name. Benchmarks that only one revision has are reported separately and not measured. Sets `HL_BENCH_NO_REFERENCE` for both builds. Revisions that honor it skip the reference benchmarks, which measure third-party code and language or library primitives. Older bases still run matching reference benchmarks. Use a filter that selects workspace benchmarks to skip those references.
