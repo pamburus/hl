@@ -2612,6 +2612,71 @@ def joined_lines_fixture(repo: Repo, commits: dict[str, str]) -> None:
     commits["reverting"] = merge_revisions(repo, repo.rev(), commits["master"])
 
 
+def check_newer_lines(repo: Repo, step: str) -> None:
+    """Refuse a branch with commits of a newer line, and admit one with those of the target or an older line."""
+    for path in ("build/ci", "scripts/lib"):
+        shutil.copytree(ROOT / path, repo.path / path, ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copy(ROOT / "scripts/check-file-owners.py", repo.path / "scripts")
+    repo.git("add", ".")
+
+    def line(start: str, name: str, version: str = "") -> str:
+        """Commit a change of a line, and its version unless its name has it, and push it."""
+        manifest = {"Cargo.toml": f'[workspace.package]\nversion = "{version}"\n'} if version else {}
+        commit = commit_files(repo, start, {f"{name}.rs": f"{name}\n", **manifest})
+        repo.push(f"refs/heads/{name}")
+        return commit
+
+    root = commit_file(repo, "root.rs")
+    commits = {"release/0.8": line(root, "release/0.8")}
+    commits["release/0.9"] = line(commits["release/0.8"], "release/0.9")
+    commits["release/0.10"] = line(commits["release/0.9"], "release/0.10")
+    commits["stable"] = line(commits["release/0.10"], "stable", "0.10.1-alpha.2")
+    commits["release/0.11"] = line(commits["stable"], "release/0.11")
+    commits["develop"] = line(commits["stable"], "develop", "0.12.0-alpha.5")
+    # A branch made from stable that landed on develop. Develop has nothing of the release that is newer than stable.
+    commits["landed"] = commit_files(repo, commits["stable"], {"landed.rs": "landed\n"})
+    commits["develop"] = merge_revisions(repo, commits["develop"], commits["landed"])
+    repo.push("refs/heads/develop")
+    commits["feature/x"] = commits["release/0.8"]
+    repo.push("refs/heads/feature/x", commits["feature/x"])
+    for start, target, expected in (
+        ("stable", "stable", ""),
+        ("release/0.9", "stable", ""),
+        ("landed", "stable", "commits of develop"),
+        ("develop", "stable", "commits of develop"),
+        ("release/0.11", "stable", "commits of release/0.11"),
+        ("release/0.8", "release/0.8", ""),
+        ("release/0.9", "release/0.8", "commits of release/0.9"),
+        ("stable", "release/0.9", "commits of release/0.10"),
+        ("develop", "release/0.9", "commits of release/0.10"),
+        # Stable has the same version and is not newer, but release/0.11 was made from its commit.
+        ("stable", "release/0.10", "commits of release/0.11"),
+        ("develop", "release/0.10", "commits of release/0.11"),
+        ("stable", "release/0.11", ""),
+        ("develop", "release/0.11", "commits of develop"),
+        ("stable", "develop", ""),
+        ("develop", "feature/x", ""),
+    ):
+        head = commit_files(repo, commits[start], {"change.rs": f"{start} {target}\n"})
+        for branch, source in (("fix", head), ("merge", merge_revisions(repo, commits[target], head))):
+            event(repo, source, root, branch, target=target)
+            output = repo.bash(step, success=not expected)
+            require(expected in output, f"{branch} from {start} into {target}: expected {expected or 'success'}")
+
+    # A branch with a history of its own, a rerun after the PR has landed, and a line that no longer exists.
+    empty = repo.git("hash-object", "-t", "tree", os.devnull).strip()
+    unrelated = repo.git("commit-tree", empty, "-m", "unrelated").strip()
+    event(repo, unrelated, root, "fix", target="stable")
+    repo.bash(step)
+    event(repo, commits["develop"], root, "fix", target="stable")
+    repo.push("refs/heads/stable", commits["develop"])
+    repo.bash(step)
+    repo.push("refs/heads/stable", commits["stable"])
+    for name in ("develop", "release/0.11"):
+        repo.push(f"refs/heads/{name}", "")
+    repo.bash(step)
+
+
 def check_moved_target(repo: Repo, policy_step: str) -> None:
     """Compare a head with the current target when the event still has the target that the draft was opened against."""
     commits = moved_target_fixture(repo)
@@ -2792,11 +2857,10 @@ def main() -> None:
     for check in (check_review_policy, check_master_review_policy, check_moved_target):
         with tempfile.TemporaryDirectory() as scratch:
             check(Repo(Path(scratch).resolve(), "review"), policy)
-    ownership = workflow_step(
-        "ci-pr-policy", "policy", "name", "Check that each file is changed on the branch that owns it"
-    )
-    with tempfile.TemporaryDirectory() as scratch:
-        check_ownership(Repo(Path(scratch).resolve(), "review"), ownership)
+    ownership = workflow_step("ci-pr-policy", "policy", "name", "Check that the changes belong on the target branch")
+    for belongs in (check_ownership, check_newer_lines):
+        with tempfile.TemporaryDirectory() as scratch:
+            belongs(Repo(Path(scratch).resolve(), "review"), ownership)
     print("Passed forward-merge cleanup and policy checks")
     print("Running forward-merge conflict publication checks", flush=True)
     with tempfile.TemporaryDirectory() as scratch:

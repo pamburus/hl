@@ -72,7 +72,7 @@ jobs:
           git archive refs/remotes/origin/stable build/ci | tar -x -C "$policy"
           bash "$policy/build/ci/check-forward-merge-review.sh"
 
-      - name: Check that each file is changed on the branch that owns it
+      - name: Check that the changes belong on the target branch
         if: steps.revision.outputs.available == 'true'
         run: |
           # The check and its lists come from protected stable, like the policy above.
