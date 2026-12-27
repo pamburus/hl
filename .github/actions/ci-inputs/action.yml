@@ -62,6 +62,9 @@ outputs:
   changed-python-scan:
     description: Whether inputs in the python-scan group changed
     value: ${{ steps.detect.outcome == 'success' && steps.detect.outputs.changed-python-scan || '' }}
+  changed-queue-test:
+    description: Whether inputs in the queue-test group changed
+    value: ${{ steps.detect.outcome == 'success' && steps.detect.outputs.changed-queue-test || '' }}
   changed-readme-help:
     description: Whether inputs in the readme-help group changed
     value: ${{ steps.detect.outcome == 'success' && steps.detect.outputs.changed-readme-help || '' }}
