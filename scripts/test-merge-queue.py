@@ -1140,6 +1140,14 @@ class WorkflowTest(TestCase):
                 code, result, _ = self.run_step("advance", "Check whether no timer is needed", gh, WAITING=waiting)
                 expect((code, result), (0, expected))
 
+    def test_step_that_hangs(self) -> None:
+        """A step that hangs fails before the limit of the job cancels it, because no timer follows a cancelled job."""
+        workflow = yaml.safe_load((SCRIPTS.parent / ".github/workflows/merge-queue.yml").read_text(encoding="utf-8"))
+        job = workflow["jobs"]["advance"]
+        # Without a limit, a step can take the six hours that GitHub allows. The job also needs some time of its own.
+        limits = [step.get("timeout-minutes", 360) for step in job["steps"]]
+        expect(sum(limits) + 5 <= job["timeout-minutes"], expected=True)
+
     def test_next_run(self) -> None:
         """The next run starts on the default branch, also after failed requests, but never without a wait timer."""
         first = """[ "$(wc -l < "$CALLS")" -gt 1 ] || { echo '{"status":"502"}'; exit 1; }"""

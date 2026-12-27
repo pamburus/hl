@@ -8,8 +8,8 @@ name: Merge / Queue
 # While a pull request is left in a queue, a job waits for a timer and then starts the next run. The timer is the wait
 # timer of the environment "merge-queue-timer", which needs no runner. So nothing runs while the queues are empty.
 #
-# Until the queue has been tried out, only a run started by hand can take a step, and the runs of its timer. The others
-# show what they would do. If a run of the timer is cancelled or fails, the queue has to be started by hand again.
+# If a run of the timer is cancelled or fails, the next event starts the queue again. A run started by hand only shows the
+# next step, unless told otherwise.
 "on":
   # The end of the checks of a pull request, and the start of those of a push, after which the next pull request has its
   # turn. A push does not start the workflow itself, because the run would come from the release line, and the environment
@@ -41,11 +41,13 @@ jobs:
       (github.event_name != 'check_run' ||
       contains(fromJSON('["codecov", "coderabbitai"]'), github.event.check_run.app.slug))
     runs-on: ubuntu-26.04
-    timeout-minutes: 15
+    # The steps have limits of their own, which end before this one. A step that hangs then fails the job, while this limit
+    # would cancel it, and no timer follows a cancelled job.
+    timeout-minutes: 25
     # One run at a time. A run that waits is replaced by a newer one, which sees the same state or a later one. A run that
     # only shows the next step must not replace one that is to take it.
     concurrency:
-      group: merge-queue-${{ github.event_name == 'workflow_dispatch' && !inputs.dry-run && 'step' || 'show' }}
+      group: merge-queue-${{ inputs.dry-run && 'show' || 'step' }}
       cancel-in-progress: false
     environment:
       name: automation
@@ -58,6 +60,7 @@ jobs:
       # The labels have to come from the app, because those of the workflow token start no checks.
       - name: Generate GitHub App Token
         id: generate-token
+        timeout-minutes: 2
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ secrets.APP_CLIENT_ID }}
@@ -70,7 +73,8 @@ jobs:
       # Only the app that lands the pull requests may change their auto-merge.
       - name: Generate Auto-Merge GitHub App Token
         id: generate-automerge-token
-        if: ${{ github.event_name == 'workflow_dispatch' && !inputs.dry-run }}
+        timeout-minutes: 2
+        if: ${{ !inputs.dry-run }}
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ secrets.AUTOMERGE_APP_CLIENT_ID }}
@@ -81,6 +85,7 @@ jobs:
       # The queue pushes updated branches with the deploy key. GitHub refuses a push of the app when the merge brings a new
       # version of a workflow file. The checkout is the default branch, and nothing of a pull request is run.
       - name: Checkout repository
+        timeout-minutes: 3
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.repository.default_branch }}
@@ -88,16 +93,17 @@ jobs:
 
       - name: Take the next step
         id: step
+        timeout-minutes: 10
         env:
           GH_TOKEN: ${{ steps.generate-token.outputs.token }}
           AUTOMERGE_TOKEN: ${{ steps.generate-automerge-token.outputs.token }}
-          TAKE_STEP: ${{ github.event_name == 'workflow_dispatch' && !inputs.dry-run }}
+          DRY_RUN: ${{ inputs.dry-run }}
         run: |
           git config user.name "missionis[bot]"
           git config user.email "234988995+missionis[bot]@users.noreply.github.com"
-          options=(--dry-run)
-          if [[ "$TAKE_STEP" == true ]]; then
-            options=()
+          options=()
+          if [[ "$DRY_RUN" == true ]]; then
+            options=(--dry-run)
           fi
           python3 scripts/merge-queue.py "${options[@]}" "$GITHUB_REPOSITORY" stable develop "release/*"
 
@@ -106,6 +112,7 @@ jobs:
       # timer does no harm.
       - name: Check whether no timer is needed
         id: timer
+        timeout-minutes: 2
         if: ${{ !cancelled() }}
         env:
           GH_TOKEN: ${{ github.token }}
@@ -121,7 +128,11 @@ jobs:
   timer:
     name: Timer
     needs: advance
-    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && !inputs.dry-run && !needs.advance.outputs.timer }}
+    # Not after a job that was skipped, or cancelled because a newer run has replaced it. Otherwise each event would leave a
+    # timer behind.
+    if: >-
+      !cancelled() && !inputs.dry-run && !needs.advance.outputs.timer &&
+      (needs.advance.result == 'success' || needs.advance.result == 'failure')
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     environment:
