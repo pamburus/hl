@@ -356,12 +356,6 @@ def test_workflow() -> None:
     ]
     (job,) = jobs
     require("strategy" not in job, "The hosted job must run the entire chain in one runner.")
-    require(
-        job["if"]
-        == 'github.event_name == \'pull_request\' && (contains(fromJSON(\'["master", "develop", "stable"]\'), '
-        "github.base_ref) || startsWith(github.base_ref, 'release/'))",
-        "The hosted job must report its check on pull requests to every release line, which the rulesets require.",
-    )
     names = [other.get("name") for other in workflow["jobs"].values()]
     require(names.count(job["name"]) == 1, "Only one job may report the required check, also when it is skipped.")
     gate = "github.base_ref == 'stable' || startsWith(github.base_ref, 'release/')"

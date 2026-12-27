@@ -18,12 +18,17 @@ on:
   # develop requires, because a base change alone does not trigger new runs.
   pull_request:
     branches: ["master", "develop", "stable", "release/*"]
+    types: [opened, reopened, synchronize, labeled]
   schedule:
     - cron: "32 4 * * 4"
 
 jobs:
+  # Runs on pull requests to a line that has a merge queue only once they have the label "queue: checks", see ci-basic.yml.
   analyze:
-    if: ${{ !cancelled() }}
+    if: >-
+      !cancelled() && (github.event_name != 'pull_request' ||
+      (github.event.action != 'labeled' || github.event.label.name == 'queue: checks') &&
+      (github.base_ref == 'master' || contains(github.event.pull_request.labels.*.name, 'queue: checks')))
     name: CodeQL / ${{ matrix.name }}
     # Runner size impacts CodeQL analysis time. To learn more, please see:
     #   - https://gh.io/recommended-hardware-resources-for-running-codeql

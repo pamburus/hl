@@ -6,6 +6,7 @@ on:
   # Include PRs to master that will be retargeted to develop.
   pull_request:
     branches: [master, develop, stable, release/*]
+    types: [opened, reopened, synchronize, labeled]
 
 permissions:
   contents: read
@@ -19,10 +20,14 @@ defaults:
     shell: bash -euo pipefail {0}
 
 jobs:
+  # Runs on pull requests to a line that has a merge queue only once they have the label "queue: checks", see ci-basic.yml.
   # Each platform compiles code that the others leave out, so coverage is measured on each of them, and Codecov merges the
   # reports, see the coverage job.
   coverage-platform:
-    if: ${{ !cancelled() }}
+    if: &full_checks >-
+      !cancelled() && (github.event_name != 'pull_request' ||
+      (github.event.action != 'labeled' || github.event.label.name == 'queue: checks') &&
+      (github.base_ref == 'master' || contains(github.event.pull_request.labels.*.name, 'queue: checks')))
     name: Coverage / ${{ matrix.platform }}
     runs-on: ${{ matrix.os }}
     # Bounds a hanging test, which would otherwise hold the required coverage check for hours.
@@ -112,12 +117,12 @@ jobs:
   # them would leave out the code that only they compile. The job runs and fails then, instead of being skipped, because
   # it is a required check, and a skipped required check counts as passed.
   coverage:
-    name: Coverage
+    name: ${{ 'Coverage' }}
     permissions:
       contents: read
       id-token: write # Codecov OIDC upload
     needs: coverage-platform
-    if: ${{ !cancelled() }}
+    if: *full_checks
     runs-on: ubuntu-26.04
 
     steps:

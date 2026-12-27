@@ -18,7 +18,7 @@ Choose the target branch by patch-release scope and the functionality the change
 * **Stable.** Target `stable` with patch-level fixes for bugs present there, tooling and test improvements that leave production code untouched, performance improvements to existing behavior, and development guideline changes. The change must fit a patch release and land without adding a new feature. The forward merge carries these changes to `develop`. For a fix also needed on an older supported release line, start on the oldest supported line that needs it.
 * **Develop.** Target `develop` with new features and changes that substantially depend on functionality available only on `develop`. Assess that dependency for each performance improvement, benchmark, stress test, and integration test.
 * **Small prerequisites.** If a change otherwise fits `stable` and needs only a small prerequisite from `develop`, pause before choosing a target. Identify the prerequisite, assess whether a focused backport would make the change viable on `stable`, and recommend an option. Ask the requester or maintainer to choose between backporting the prerequisite and targeting `develop`.
-* **Performance gate.** The `Performance / Gate` check compares the tested merge commit with its base on pull requests to `stable` and `develop`. The Stable ruleset requires this check.
+* **Performance gate.** The `Performance / Gate` check compares the tested merge commit with its base on pull requests to `stable` and `develop`, once they have the label `queue: checks`. The Stable ruleset requires this check.
 * **Dependency updates.** Use these rules for product and tooling dependencies. An update confined to tooling that belongs on `develop` goes to `develop`.
   * Target `stable` with Cargo updates that keep hl changes within patch release scope and preserve its minimum supported Rust version. Automated updates fit the existing manifest requirements and pins. Routine lockfile maintenance accepts patch updates to direct crates and can include compatible transitive minors. Targeted automatic security fixes stay within the affected crate’s patch line. A maintainer can open a pull request to move a dependency outside its current requirement or pin. Explain why the change belongs in the patch release and verify it with the normal CI checks.
   * Target `stable` with GitHub Actions and Nix flake updates that apply to that branch.
@@ -196,7 +196,8 @@ Before landing a patch on `stable` or a maintained `release/*` branch, run
 `just check-forward-merge <pr-base>` from its worktree. Pass the upstream PR base and commit
 the patch first. The recipe fetches fresh upstream refs from `origin`, simulates landing the committed patch,
 then runs the destination's `just ci` after each clean merge. The **Forward merge / Compatibility**
-PR check runs the compilation, lint, Rust formatting and schema recipes from each simulated destination.
+PR check runs the compilation, lint, Rust formatting and schema recipes from each simulated destination, once
+the pull request has the label `queue: checks`.
 The current tooling checkout's `check-forward-merge-step` recipe selects those checks.
 In a fork checkout with an `upstream` remote, run `just check-forward-merge <pr-base> upstream`
 to fetch the PR base and destinations from that remote.

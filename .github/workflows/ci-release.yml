@@ -3,13 +3,19 @@ name: Release Rehearsal
 on:
   pull_request:
     branches: [master, develop, stable, release/**]
+    types: [opened, reopened, synchronize, labeled]
 
 permissions:
   contents: read
 
 jobs:
+  # Runs on pull requests to a line that has a merge queue only once they have the label "queue: checks", see ci-basic.yml.
+  # The other jobs need this one, so they are skipped with it.
   prepare:
-    name: Prepare release
+    if: >-
+      (github.event.action != 'labeled' || github.event.label.name == 'queue: checks') &&
+      (github.base_ref == 'master' || contains(github.event.pull_request.labels.*.name, 'queue: checks'))
+    name: ${{ 'Prepare release' }}
     runs-on: ubuntu-26.04
     outputs:
       # Empty when the changes could not be determined, and then the rehearsal runs.

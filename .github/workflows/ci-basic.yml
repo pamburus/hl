@@ -3,7 +3,16 @@ name: CI
 on:
   push:
     branches: [master, develop, stable, release/*]
-  pull_request: {}
+  # Pull requests to the lines that have a merge queue get only the fast checks at first: Test / Rust / Linux, Test / Other
+  # and PR / Policy. The label "queue: checks" starts the others, and as long as it is there, each push does. The queue
+  # adds it when a pull request is at the front, see scripts/merge-queue.py, and a person can add it earlier. The queue of
+  # master does not exist yet, so its pull requests get all checks at once. One that moves to master later needs a push or
+  # the label.
+  #
+  # The name of each job that can be skipped is an expression. GitHub does not evaluate it for a skipped job, so the
+  # required check keeps its result or stays missing. A skipped check would count as passed.
+  pull_request:
+    types: [opened, reopened, synchronize, labeled]
 
 permissions:
   contents: read
@@ -17,29 +26,21 @@ defaults:
     shell: bash -euo pipefail {0}
 
 jobs:
-  test:
-    # Keep the release checks on release lines and on PRs to master that are retargeted to develop.
-    if: &release_checks >-
-      !cancelled() && (github.event_name == 'push' ||
+  # The tests on one platform, so that every push gets quick results. The others follow in the next job.
+  test-linux:
+    # Keep the release checks on release lines and on PRs to master that are retargeted to develop. A label does not
+    # repeat the fast checks.
+    if: >-
+      !cancelled() && github.event.action != 'labeled' && (github.event_name == 'push' ||
       contains(fromJSON('["master", "develop", "stable"]'), github.base_ref) ||
       startsWith(github.base_ref, 'release/'))
-    name: Test / Rust / ${{ matrix.platform }}
-    runs-on: ${{ matrix.os }}
-    env:
+    name: ${{ 'Test / Rust / Linux' }}
+    runs-on: ubuntu-26.04
+    env: &test_env
       # The build fails when the `#:schema` lines or the theme versions of the TOML files are outdated, and names them,
       # instead of updating them. The check for uncommitted changes covers everything else that a build could write.
       HL_DEFAULTS: check
-    strategy:
-      matrix:
-        include:
-          - platform: Linux
-            os: ubuntu-26.04
-          - platform: macOS
-            os: macos-26
-          - platform: Windows
-            os: windows-2025
-
-    steps:
+    steps: &test_steps
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -154,9 +155,27 @@ jobs:
         if: *run_rust
         run: cargo run --locked
 
-  # Use expression names for conditional singleton jobs so a skip does not report the required check name.
+  test:
+    if: &full_checks >-
+      !cancelled() && (github.event_name == 'push' ||
+      (contains(fromJSON('["master", "develop", "stable"]'), github.base_ref) ||
+      startsWith(github.base_ref, 'release/')) &&
+      (github.event.action != 'labeled' || github.event.label.name == 'queue: checks') &&
+      (github.base_ref == 'master' || contains(github.event.pull_request.labels.*.name, 'queue: checks')))
+    name: Test / Rust / ${{ matrix.platform }}
+    runs-on: ${{ matrix.os }}
+    env: *test_env
+    strategy:
+      matrix:
+        include:
+          - platform: macOS
+            os: macos-26
+          - platform: Windows
+            os: windows-2025
+    steps: *test_steps
+
   forward-merge-tests:
-    if: *release_checks
+    if: *full_checks
     name: ${{ 'Test / Python / Forward merge' }}
     runs-on: ubuntu-26.04
     permissions:
@@ -232,12 +251,15 @@ jobs:
           FORWARD_MERGE_FIXTURE: ${{ runner.temp }}/forward-merge-fixture
 
   forward-merge-rehearsal:
-    name: Forward merge / Compatibility
-    # The rulesets require this check on every release line. It runs on each of them and skips only its steps, because a
-    # skipped job counts as passed without showing that there was nothing to rehearse.
+    name: ${{ 'Forward merge / Compatibility' }}
+    # The rulesets require this check on every release line. Once the expensive checks are due, it runs on each of them and
+    # skips only its steps where there is nothing to rehearse.
     if: >-
-      github.event_name == 'pull_request' && (contains(fromJSON('["master", "develop", "stable"]'), github.base_ref) ||
-      startsWith(github.base_ref, 'release/'))
+      github.event_name == 'pull_request' &&
+      (contains(fromJSON('["master", "develop", "stable"]'), github.base_ref) ||
+      startsWith(github.base_ref, 'release/')) &&
+      (github.event.action != 'labeled' || github.event.label.name == 'queue: checks') &&
+      (github.base_ref == 'master' || contains(github.event.pull_request.labels.*.name, 'queue: checks'))
     runs-on: ubuntu-26.04
     timeout-minutes: 45
     steps:
@@ -301,7 +323,7 @@ jobs:
   # Checks that the workspace builds with the minimum Rust version declared in Cargo.toml. The other jobs use the
   # toolchain from rust-toolchain.toml, which is newer.
   msrv:
-    if: *release_checks
+    if: *full_checks
     name: MSRV / ${{ matrix.platform }}
     runs-on: ${{ matrix.os }}
     strategy:
@@ -351,7 +373,7 @@ jobs:
         run: cargo +${{ steps.msrv.outputs.version }} check --locked --workspace --all-targets --all-features
 
   test-nix:
-    if: *release_checks
+    if: *full_checks
     name: ${{ 'Test / Nix' }}
     runs-on: ubuntu-26.04
 
@@ -401,8 +423,8 @@ jobs:
         run: nix build --print-build-logs --no-update-lock-file
 
   other:
-    if: ${{ !cancelled() }}
-    name: Test / Other
+    if: ${{ !cancelled() && github.event.action != 'labeled' }}
+    name: ${{ 'Test / Other' }}
     runs-on: ubuntu-26.04
 
     steps:

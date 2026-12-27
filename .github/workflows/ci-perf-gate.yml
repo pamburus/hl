@@ -23,8 +23,19 @@ defaults:
 jobs:
   # Compares the instruction counts of the release build with those of its base, see scripts/README.md. On pushes, it
   # keeps the release build, so that pull requests based on that commit do not have to build their base.
+  #
+  # Runs on pull requests to a line that has a merge queue only once they have the label "queue: checks", see ci-basic.yml.
+  # The labels of no concern to it start nothing. A change of the acceptance label or of the base starts it without that
+  # label too, because a result from before the change would keep the pull request out of the queue or be for another base.
   perf-gate:
-    name: Performance / Gate
+    if: >-
+      github.event_name != 'pull_request' ||
+      github.event.label.name == 'perf-regression-accepted' ||
+      github.event.changes.base.ref.from != '' ||
+      (!contains(fromJSON('["labeled","unlabeled"]'), github.event.action) ||
+      github.event.label.name == 'queue: checks') &&
+      (github.base_ref == 'master' || contains(github.event.pull_request.labels.*.name, 'queue: checks'))
+    name: ${{ 'Performance / Gate' }}
     env:
       EVALUATE: >-
         ${{ github.event_name == 'push' ||

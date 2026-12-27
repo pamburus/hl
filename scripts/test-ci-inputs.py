@@ -8,13 +8,16 @@
 import argparse
 import contextlib
 import io
+import json
 import os
+import re
 import runpy
 import signal
 import subprocess
 import sys
 import tempfile
 from collections.abc import Callable, Iterator
+from fnmatch import fnmatchcase
 from functools import partial
 from pathlib import Path
 from typing import Any, Protocol
@@ -168,6 +171,126 @@ def check_rehearsal() -> None:
             raise AssertionError(message)
 
 
+FAST = {"Test / Other", "Test / Rust / Linux"}
+# The jobs of the release rehearsal that need `Prepare release` run after it.
+EXPENSIVE = {
+    "CodeQL / ${{ matrix.name }}",
+    "Coverage",
+    "Coverage / ${{ matrix.platform }}",
+    "Forward merge / Compatibility",
+    "MSRV / ${{ matrix.platform }}",
+    "Performance / Gate",
+    "Prepare release",
+    "Test / Nix",
+    "Test / Python / Forward merge",
+    "Test / Rust / ${{ matrix.platform }}",
+}
+
+
+def holds(condition: str, event: dict[str, Any]) -> bool:
+    """Evaluate the condition of a job for an event, with the functions and operators that the workflows use."""
+
+    def lookup(path: str) -> object:
+        value: object = event
+        for key in path.split(".")[1:]:
+            if key == "*":
+                continue
+            if isinstance(value, list):
+                value = [item[key] for item in value]
+            else:
+                value = value.get(key, "") if isinstance(value, dict) else ""
+        return value
+
+    text = " ".join(condition.split()).removeprefix("${{ ").removesuffix(" }}")
+    text = re.sub(r"github(?:\.(?:\w+|\*))+", lambda match: f"lookup({match[0]!r})", text)
+    text = re.sub(r"!(?!=)", " not ", text.replace("&&", " and ").replace("||", " or "))
+    functions = {
+        "lookup": lookup,
+        "cancelled": lambda: False,
+        "contains": lambda found, item: item in found,
+        "fromJSON": json.loads,
+        "startsWith": lambda value, prefix: value.startswith(prefix),
+    }
+    # The text is a condition of the repository's own workflows.
+    return bool(eval(f"({text})", {"__builtins__": {}}, functions))  # noqa: S307
+
+
+def started(workflows: dict[str, Any], event: dict[str, Any]) -> set[str]:
+    """Return the names of the jobs that an event starts, of those that report required checks."""
+    names = set()
+    for file, workflow in workflows.items():
+        trigger = workflow["on"].get(event["event_name"])
+        if trigger is None:
+            continue
+        if event["event_name"] == "pull_request":
+            if not any(fnmatchcase(event["base_ref"], branch) for branch in trigger.get("branches", ["*"])):
+                continue
+            if event["event"]["action"] not in trigger["types"]:
+                continue
+        for job in workflow["jobs"].values():
+            if "needs" in job and file == "ci-release":
+                continue
+            name = job["name"]
+            # The name of a skipped job is not evaluated. As an expression, it does not report the required check then.
+            if "${{" not in name:
+                message = f"{file}.yml: the name of {name} must be an expression, because the job can be skipped"
+                raise AssertionError(message)
+            if holds(job["if"], event):
+                names.add(name.removeprefix("${{ '").removesuffix("' }}"))
+    return names
+
+
+def check_fast_checks() -> None:
+    """Start the expensive checks of a line with a merge queue only by its label, and the fast ones only by a push."""
+    label, other, accepted = "queue: checks", "bug", "perf-regression-accepted"
+
+    def pull_request(base: str, action: str, labels: tuple[str, ...] = (), changed: str = "") -> dict[str, Any]:
+        event = {"action": action, "pull_request": {"labels": [{"name": name} for name in labels]}}
+        if changed:
+            event["label"] = {"name": changed}
+        return {"event_name": "pull_request", "base_ref": base, "event": event}
+
+    def retargeted(base: str) -> dict[str, Any]:
+        event = pull_request(base, "edited")
+        event["event"]["changes"] = {"base": {"ref": {"from": "master"}}}
+        return event
+
+    workflows = {
+        file: yaml.load((GITHUB / f"workflows/{file}.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+        for file in ("ci-basic", "ci-coverage", "ci-perf-gate", "ci-release", "code-scanning")
+    }
+    everything = FAST | EXPENSIVE
+    cases: list[tuple[dict[str, Any], set[str]]] = [
+        ({"event_name": "push", "event": {}}, everything - {"Forward merge / Compatibility", "Prepare release"}),
+        ({"event_name": "schedule", "event": {}}, {"CodeQL / ${{ matrix.name }}"}),
+        (pull_request("feature/x", "opened"), {"Test / Other"}),
+        (pull_request("feature/x", "labeled", (label,), label), set()),
+        (pull_request("master", "labeled", (other,), other), set()),
+    ]
+    for action in ("opened", "reopened", "synchronize"):
+        cases.append((pull_request("master", action), everything))
+        for base in ("stable", "develop", "release/0.36"):
+            cases.append((pull_request(base, action, (other,)), FAST))
+            cases.append((pull_request(base, action, (other, label)), everything))
+    for base in ("stable", "develop", "release/0.36"):
+        cases += [
+            (pull_request(base, "labeled", (other, label), label), EXPENSIVE),
+            (pull_request(base, "labeled", (other, label), other), set()),
+            (pull_request(base, "unlabeled", (other,), label), set()),
+            # The queue removes its label when the gate fails, and accepting the cost has to replace that result.
+            (pull_request(base, "labeled", (accepted,), accepted), {"Performance / Gate"}),
+            (pull_request(base, "labeled", (accepted, label), accepted), {"Performance / Gate"}),
+            (pull_request(base, "unlabeled", (), accepted), {"Performance / Gate"}),
+            (pull_request(base, "edited"), set()),
+            (retargeted(base), {"Performance / Gate"}),
+        ]
+    for event, expected in cases:
+        actual = started(workflows, event)
+        if actual != expected:
+            message = f"{event} must start {sorted(expected)}, got {sorted(actual)}"
+            raise AssertionError(message)
+
+
 def check_workflow_outputs(root: Path) -> None:
     """Protect the detector output bindings and the build gates."""
     action = yaml.load((GITHUB / "actions/ci-inputs/action.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
@@ -181,9 +304,10 @@ def check_workflow_outputs(root: Path) -> None:
         raise AssertionError(message)
 
     check_rehearsal()
+    check_fast_checks()
     basic = yaml.load((GITHUB / "workflows/ci-basic.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
     other = basic["jobs"]["other"]
-    if other.get("name") != "Test / Other" or other.get("if") != "${{ !cancelled() }}" or "needs" in other:
+    if other.get("name") != "${{ 'Test / Other' }}" or "needs" in other:
         message = "Test / Other must keep its required check name and run independently on pushes and pull requests"
         raise AssertionError(message)
 
@@ -734,10 +858,9 @@ def check_performance_routing(workflow: dict[str, Any]) -> None:
         trigger["branches"] != ["master", "develop", "stable", "release/*"]
         or "branches-ignore" in trigger
         or set(trigger["types"]) != {"opened", "reopened", "synchronize", "edited", "labeled", "unlabeled"}
-        or "if" in job
         or "strategy" in job
         or gate != expected_gate
-        or job["name"] != "Performance / Gate"
+        or job["name"] != "${{ 'Performance / Gate' }}"
         or "github.event_name == 'pull_request'" not in job["concurrency"]["group"]
         or "github.event.pull_request.base.sha" not in job["concurrency"]["group"]
     ):
