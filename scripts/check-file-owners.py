@@ -3,7 +3,10 @@
 # requires-python = ">=3.12"
 # dependencies = []
 # ///
-"""Check that a pull request changes the listed files only on the branch that owns them.
+"""Check that what a pull request brings belongs on its target.
+
+It must change the listed files only on the branch that owns them, and must not bring the commits of a newer line into
+`stable` or a release line.
 
 Run it in a checkout with the commits of the pull request. It reads the event of GitHub Actions, and the lists of the
 tree that the script is in, so that the pull request cannot change what it is checked against. It needs only git and
@@ -19,12 +22,13 @@ from typing import Any
 from lib.git import GitError, changed_files, checked_git, content, fields
 from lib.merge.forms import ACTION_DIGEST
 from lib.merge.paths import dependency_file
-from lib.merge.route import pair_branch
+from lib.merge.route import RELEASE, Line, manifest_line, pair_branch
 from lib.merge.versions import MASK, read
 
 LISTS = Path(__file__).resolve().parent.parent / "build/ci"
 OWNERS = ("master", "stable", "develop")
 MERGE_PARENTS = 2
+REMOTE = "refs/remotes/origin/"
 
 
 class UncheckableError(Exception):
@@ -74,7 +78,7 @@ def misplaced(target: str, head: str, owners: dict[str, list[str]]) -> list[tupl
     owner = {path: branch for branch in OWNERS if branch != target for path in owners[branch]}
     # What the branch got from a maintained line is not a change of its own. The event keeps the commit that the target
     # had when it was opened, so take the lines as fetched.
-    refs = [f"refs/remotes/origin/{name}" for name in ("master", "stable", "develop", "release/")]
+    refs = [f"{REMOTE}{name}" for name in ("master", "stable", "develop", "release/")]
     lines = checked_git("for-each-ref", "--format=%(objectname)", *refs).split()
     # A file does not count if the branch ends with the content that it got from a line, apart from versions.
     changed = set(owner)
@@ -96,6 +100,44 @@ def misplaced(target: str, head: str, owners: dict[str, list[str]]) -> list[tupl
     return [(path, owner[path]) for path in sorted(found)]
 
 
+def line_version(name: str) -> Line | None:
+    """Return the version of a line, or nothing if its manifest has none."""
+    if match := RELEASE.fullmatch(name):
+        return int(match[1]), int(match[2])
+    try:
+        return manifest_line(content(REMOTE + name, "Cargo.toml"))
+    except (KeyError, ValueError):
+        return None
+
+
+def newer_lines(target: str) -> list[str]:
+    """Return the lines that are newer than `stable` or a release, from the closest one on."""
+    names = checked_git("for-each-ref", "--format=%(refname:lstrip=3)", REMOTE).split()
+    released = [name for name in names if name == "stable" or RELEASE.fullmatch(name)]
+    # Other branches take commits of any line. A target that is gone has nothing to compare with.
+    if target not in released:
+        return []
+    versions = {name: version for name in released if (version := line_version(name))}
+    own = versions.get(target)
+    newer = [name for name in sorted(versions, key=versions.__getitem__) if own and versions[name] > own]
+    # The development line is newer even with the same version, as around a release.
+    return [*newer, "develop"] if "develop" in names else newer
+
+
+def newer_commit(target: str, head: str) -> tuple[str, str] | None:
+    """Return a newer line than the target and a commit of it that a pull request would bring in, if there is one.
+
+    A branch has to start from its target, so the target must have all that the branch has in common with a newer line.
+    A change that landed on the newer line first needs a cherry-pick.
+    """
+    for name in newer_lines(target):
+        # A head that has nothing in common with the line has no merge base.
+        bases = checked_git("merge-base", "--all", REMOTE + name, head, statuses=(0, 1)).split()
+        if bases and (commit := checked_git("rev-list", "-1", *bases, "--not", REMOTE + target, "--").strip()):
+            return name, commit
+    return None
+
+
 def main() -> None:
     """Check the pull request of the event."""
     pull = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))["pull_request"]
@@ -104,12 +146,20 @@ def main() -> None:
         for name in ("workflow-owners.json", "forward-merge-pairs.json")
     )
     target = pull["base"]["ref"]
+    head = pull["head"]["sha"]
     pairs = [pair for pair in pairs if pair["target"] == target]
-    # Older release lines take fixes of their own, and the pull requests to master have a check of all their paths.
-    if not pairs or forward_merge(pull, pairs, os.environ["GITHUB_REPOSITORY"]):
-        return
     try:
-        found = misplaced(target, pull["head"]["sha"], owners)
+        if newer := newer_commit(target, head):
+            line, commit = newer
+            print(
+                f"::error::This branch has commits of {line} that are not on {target}, such as {commit}. "
+                f"Make a branch from {target} and cherry-pick the change to it."
+            )
+            sys.exit(1)
+        # Older release lines take fixes of their own, and the pull requests to master have a check of all their paths.
+        if not pairs or forward_merge(pull, pairs, os.environ["GITHUB_REPOSITORY"]):
+            return
+        found = misplaced(target, head, owners)
     except GitError as error:
         sys.exit(f"error: {error}")
     except UncheckableError as error:
