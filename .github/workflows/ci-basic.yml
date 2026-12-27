@@ -433,6 +433,7 @@ jobs:
             scripts/lint-python.py
             scripts/lint-shell.py
             scripts/lint-yaml.py
+            scripts/test-merge-queue.py
 
       # The action bundles the version of markdownlint-cli2 in .github/tool-versions.json, as scripts/check-tool-versions.py checks.
       - name: markdownlint-cli2-action
@@ -446,6 +447,11 @@ jobs:
         if: ${{ !cancelled() && steps.uv.outcome == 'success' && steps.inputs.outputs.changed-issues-test != 'false' }}
         timeout-minutes: 2
         run: uv run --with-requirements scripts/check-pr-issues.py --script scripts/test-check-pr-issues.py
+
+      - name: Test the merge queue
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' && steps.inputs.outputs.changed-queue-test != 'false' }}
+        timeout-minutes: 5
+        run: scripts/test-merge-queue.py
 
       # Only sets ruff up, which the next step runs, as the recipe does.
       - name: Setup ruff

@@ -171,7 +171,7 @@ platform:
     @echo {{ HL_TOOLS_PLATFORM }}
 
 [doc('Run the standard local CI checks')]
-ci: check test test-coverage lint audit fmt-check check-schema test-check-toml check-tool-versions check-automation-environment test-release-notes test-label-resolved-issues test-check-pr-issues test-cargo-audit-fix test-ci-inputs test-bench-compare test-lint-files test-retarget-prs test-setup-nightly test-setup-run test-wait-pr test-install-cross test-release-assets
+ci: check test test-coverage lint audit fmt-check check-schema test-check-toml check-tool-versions check-automation-environment test-release-notes test-label-resolved-issues test-check-pr-issues test-merge-queue test-cargo-audit-fix test-ci-inputs test-bench-compare test-lint-files test-retarget-prs test-setup-nightly test-setup-run test-wait-pr test-install-cross test-release-assets
     @echo "✅ All local CI checks passed"
 
 [doc('Dry-run Renovate against GitHub using the local config')]
@@ -221,6 +221,10 @@ test-label-resolved-issues: check-uv
 [doc('Check which declarations and follow-up items count toward issue references')]
 test-check-pr-issues: check-uv
     @uv run --with-requirements scripts/check-pr-issues.py --script scripts/test-check-pr-issues.py
+
+[doc('Check which steps the merge queue takes for pull requests')]
+test-merge-queue: check-uv
+    @scripts/test-merge-queue.py
 
 [doc('Test pull request CI input selection')]
 test-ci-inputs: check-uv
