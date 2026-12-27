@@ -14,10 +14,23 @@ def conflict_branches(prefix: str) -> re.Pattern[str]:
     return re.compile(rf"{re.escape(prefix)}(?:-[0-9]+-[0-9]+)?")
 
 
+def pair_branch(branch: str, pair: dict[str, str]) -> bool:
+    """Tell whether a branch belongs to a pair: the one of its merges, or one that resolves their conflicts."""
+    return (
+        branch == pair["reserved"]
+        or branch.startswith(pair["manual"])
+        or conflict_branches(pair["conflict"]).fullmatch(branch) is not None
+    )
+
+
+def workspace_version(manifest: str) -> str:
+    """Read the version of the hl workspace."""
+    return str(tomllib.loads(manifest)["workspace"]["package"]["version"])
+
+
 def manifest_line(manifest: str) -> Line:
     """Read the major and minor of the hl workspace release."""
-    version = tomllib.loads(manifest)["workspace"]["package"]["version"]
-    major, minor, _ = version.split(".", 2)
+    major, minor, _ = workspace_version(manifest).split(".", 2)
     return int(major), int(minor)
 
 

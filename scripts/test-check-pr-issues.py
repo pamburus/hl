@@ -78,7 +78,6 @@ def test_fence_marker_inside_html_comment_does_not_hide_declaration() -> None:
 
 def test_manual_forward_merge_leaves_out_the_source_line() -> None:
     """A maintainer's forward merge declares no issues of the commits it brings from the source line."""
-    own = [f"{'b' * 40}..{'h' * 40}"]
     for base, head, excluded in (
         ("develop", "merge/manual-stable-into-develop/fix", ["^refs/remotes/origin/stable"]),
         ("stable", "merge/manual-master-into-stable/fix", ["^refs/remotes/origin/master"]),
@@ -86,9 +85,20 @@ def test_manual_forward_merge_leaves_out_the_source_line() -> None:
         ("develop", "feature", []),
         ("release/0.1", "merge/manual-stable-into-develop/fix", []),
     ):
-        actual = revisions(pull_request(base, head), PAIRS)
-        if actual != own + excluded:
-            msg = f"Expected {own + excluded!r}, got {actual!r} for {head} into {base}"
+        expected = [f"{'b' * 40}..{'h' * 40}", f"^refs/remotes/origin/{base}", *excluded]
+        actual = revisions(pull_request(base, head), PAIRS, landed=False)
+        if actual != expected:
+            msg = f"Expected {expected!r}, got {actual!r} for {head} into {base}"
+            raise AssertionError(msg)
+
+
+def test_target_does_not_count() -> None:
+    """Commits that an update brought from the target are not of the pull request, unless it has landed itself."""
+    pr = pull_request("stable", "fix")
+    for landed, expected in ((False, ["^refs/remotes/origin/stable"]), (True, [])):
+        actual = revisions(pr, PAIRS, landed=landed)[1:]
+        if actual != expected:
+            msg = f"Expected {expected!r}, got {actual!r} with landed {landed}"
             raise AssertionError(msg)
 
 
@@ -101,3 +111,4 @@ if __name__ == "__main__":
     test_fenced_task_in_a_list_does_not_count()
     test_fence_marker_inside_html_comment_does_not_hide_declaration()
     test_manual_forward_merge_leaves_out_the_source_line()
+    test_target_does_not_count()
