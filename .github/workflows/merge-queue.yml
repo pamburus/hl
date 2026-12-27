@@ -1,0 +1,159 @@
+---
+name: Merge / Queue
+
+# Takes the pull requests to each release line that have auto-merge enabled through their checks and the review one at a
+# time, see scripts/merge-queue.py. Each run takes the next step that the state on GitHub allows, so a lost or late run
+# only delays the queue.
+#
+# While a pull request is left in a queue, a job waits for a timer and then starts the next run. The timer is the wait
+# timer of the environment "merge-queue-timer", which needs no runner. So nothing runs while the queues are empty.
+#
+# Until the queue has been tried out, only a run started by hand can take a step, and the runs of its timer. The others
+# show what they would do. If a run of the timer is cancelled or fails, the queue has to be started by hand again.
+"on":
+  # The end of the checks of a pull request, and the start of those of a push, after which the next pull request has its
+  # turn. A push does not start the workflow itself, because the run would come from the release line, and the environment
+  # admits only the branches that it lists. The signal tells that auto-merge was enabled.
+  workflow_run:
+    workflows: [CI, Code scanning, Issue Resolution Signal, Release Rehearsal]
+    types: [requested, completed]
+  # The checks of other apps. Those of GitHub Actions do not start this event.
+  check_run:
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: Show the next step without taking it
+        type: boolean
+        default: true
+
+permissions: {}
+
+jobs:
+  advance:
+    name: Advance
+    if: >-
+      (github.event_name != 'workflow_run' ||
+      (github.event.action == 'completed' && github.event.workflow_run.event == 'pull_request' &&
+      (github.event.workflow_run.name != 'Issue Resolution Signal' ||
+      github.event.workflow_run.display_title == 'Auto-merge enabled')) ||
+      (github.event.action == 'requested' && github.event.workflow_run.event == 'push')) &&
+      (github.event_name != 'check_run' ||
+      contains(fromJSON('["codecov", "coderabbitai"]'), github.event.check_run.app.slug))
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    # One run at a time. A run that waits is replaced by a newer one, which sees the same state or a later one. A run that
+    # only shows the next step must not replace one that is to take it.
+    concurrency:
+      group: merge-queue-${{ github.event_name == 'workflow_dispatch' && !inputs.dry-run && 'step' || 'show' }}
+      cancel-in-progress: false
+    environment:
+      name: automation
+      deployment: false
+    permissions:
+      actions: read
+    outputs:
+      timer: ${{ steps.timer.outputs.timer }}
+    steps:
+      # The labels have to come from the app, because those of the workflow token start no checks.
+      - name: Generate GitHub App Token
+        id: generate-token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ secrets.APP_CLIENT_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+          permission-checks: read
+          permission-contents: read
+          permission-pull-requests: write
+          permission-statuses: write
+
+      # Only the app that lands the pull requests may change their auto-merge.
+      - name: Generate Auto-Merge GitHub App Token
+        id: generate-automerge-token
+        if: ${{ github.event_name == 'workflow_dispatch' && !inputs.dry-run }}
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ secrets.AUTOMERGE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AUTOMERGE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      # The queue pushes updated branches with the deploy key. GitHub refuses a push of the app when the merge brings a new
+      # version of a workflow file. The checkout is the default branch, and nothing of a pull request is run.
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          ssh-key: ${{ secrets.FORWARD_MERGE_DEPLOY_KEY }}
+
+      - name: Take the next step
+        id: step
+        env:
+          GH_TOKEN: ${{ steps.generate-token.outputs.token }}
+          AUTOMERGE_TOKEN: ${{ steps.generate-automerge-token.outputs.token }}
+          TAKE_STEP: ${{ github.event_name == 'workflow_dispatch' && !inputs.dry-run }}
+        run: |
+          git config user.name "missionis[bot]"
+          git config user.email "234988995+missionis[bot]@users.noreply.github.com"
+          options=(--dry-run)
+          if [[ "$TAKE_STEP" == true ]]; then
+            options=()
+          fi
+          python3 scripts/merge-queue.py "${options[@]}" "$GITHUB_REPOSITORY" stable develop "release/*"
+
+      # Only the timer starts the next run, so it is left out only when the queues are surely empty, or when one waits
+      # already. One whose time is over does not count, because its run can have started before the last change. A second
+      # timer does no harm.
+      - name: Check whether no timer is needed
+        id: timer
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WAITING: ${{ steps.step.outputs.waiting }}
+        run: |
+          runs="repos/$GITHUB_REPOSITORY/actions/workflows/merge-queue.yml/runs?status=waiting"
+          if [[ "$WAITING" == false ]]; then
+            echo "timer=none" >> "$GITHUB_OUTPUT"
+          elif count="$(gh api "$runs" --jq .total_count)" && (( count > 0 )); then
+            echo "timer=waits" >> "$GITHUB_OUTPUT"
+          fi
+
+  timer:
+    name: Timer
+    needs: advance
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && !inputs.dry-run && !needs.advance.outputs.timer }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    environment:
+      name: merge-queue-timer
+      deployment: false
+    permissions:
+      actions: write
+    steps:
+      # The next run is always one of the default branch, wherever this one was started, because the environment of the
+      # job above refuses some branches. So every waiting timer leads back to a run that can take the next step.
+      # GitHub creates a missing environment without a timer, and the runs would then follow each other at once.
+      - name: Start the next run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          rules='[.protection_rules[] | select(.type == "wait_timer") | .wait_timer] | add // 0'
+          # A failed request can write its error to the output, so only the output of the one that succeeds counts.
+          retry() {
+            local pause result
+            for pause in 10 60 0; do
+              if result="$("$@")"; then
+                echo "$result"
+                return
+              fi
+              sleep "$pause"
+            done
+            return 1
+          }
+          minutes="$(retry gh api "repos/$GITHUB_REPOSITORY/environments/merge-queue-timer" --jq "$rules")"
+          if (( minutes < 5 )); then
+            echo "::error::The environment merge-queue-timer needs a wait timer of at least 5 minutes"
+            exit 1
+          fi
+          retry gh workflow run merge-queue.yml --repo "$GITHUB_REPOSITORY" --ref "$DEFAULT_BRANCH" --field dry-run=false

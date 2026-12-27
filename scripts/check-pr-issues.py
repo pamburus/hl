@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from lib.cmd import output, warn
-from lib.git import fields
+from lib.git import fields, is_ancestor
 from markdown_it import MarkdownIt
 
 ISSUE = re.compile(r"^Issue: (#(?:[1-9][0-9]*)|none)[ \t]*$", re.MULTILINE)
@@ -68,8 +68,11 @@ def validate(body: str, trailers: Iterable[str]) -> list[str]:
     return errors
 
 
-def revisions(pr: dict[str, Any], pairs: list[dict[str, str]]) -> list[str]:
-    """Select the commits whose footers the pull request must declare."""
+def revisions(pr: dict[str, Any], pairs: list[dict[str, str]], *, landed: bool) -> list[str]:
+    """Select the commits whose footers the pull request must declare.
+
+    Once it has landed by a merge commit, its own commits are on the target too.
+    """
     base, head = pr["base"], pr["head"]
     # Issues from the source line were already declared in the pull requests to that line.
     sources = [
@@ -77,7 +80,10 @@ def revisions(pr: dict[str, Any], pairs: list[dict[str, str]]) -> list[str]:
         for pair in pairs
         if pair["target"] == base["ref"] and head["ref"].startswith(pair["manual"])
     ]
-    return [f"{base['sha']}..{head['sha']}", *sources]
+    # The event keeps the commit that the target had when the pull request was opened, and an update of the branch
+    # brings newer ones.
+    target = [] if landed else [f"^refs/remotes/origin/{base['ref']}"]
+    return [f"{base['sha']}..{head['sha']}", *target, *sources]
 
 
 def main() -> None:
@@ -85,7 +91,11 @@ def main() -> None:
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
     pairs = json.loads(PAIRS.read_text(encoding="utf-8"))
     pr = event["pull_request"]
-    trailers = fields(output("git", "log", "-z", "--format=%(trailers:only,unfold)", *revisions(pr, pairs)))
+    # A run that is started again has the event from before the merge, so only the target tells.
+    target = f"refs/remotes/origin/{pr['base']['ref']}"
+    landed = is_ancestor(pr["head"]["sha"], target)
+    commits = revisions(pr, pairs, landed=landed)
+    trailers = fields(output("git", "log", "-z", "--format=%(trailers:only,unfold)", *commits))
     errors = validate(pr["body"] or "", trailers)
     for error in errors:
         warn(error)

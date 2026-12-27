@@ -19,7 +19,7 @@ from typing import Any
 from lib.git import GitError, changed_files, checked_git, content, fields
 from lib.merge.forms import ACTION_DIGEST
 from lib.merge.paths import dependency_file
-from lib.merge.route import conflict_branches
+from lib.merge.route import pair_branch
 from lib.merge.versions import MASK, read
 
 LISTS = Path(__file__).resolve().parent.parent / "build/ci"
@@ -36,13 +36,7 @@ def forward_merge(pull: dict[str, Any], pairs: list[dict[str, str]], repository:
     # The repository is null once a fork is deleted.
     if (pull["head"]["repo"] or {}).get("full_name") != repository:
         return False
-    branch = pull["head"]["ref"]
-    return any(
-        branch == pair["reserved"]
-        or branch.startswith(pair["manual"])
-        or conflict_branches(pair["conflict"]).fullmatch(branch)
-        for pair in pairs
-    )
+    return any(pair_branch(pull["head"]["ref"], pair) for pair in pairs)
 
 
 def only_versions(path: str, old: str, new: str) -> bool:
