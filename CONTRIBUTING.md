@@ -71,6 +71,8 @@ For project maintenance, put exactly one of `CI`, `Testing`, `Refactoring`, `Dep
 
 If you've found a bug, please [create a bug report](https://github.com/pamburus/hl/issues/new?template=bug.yml) using our bug report template.
 
+You can report a bug directly without starting a Discussion or asking for assignment. If you also want to fix it, describe your approach in the report or a comment. For a [first contribution](#first-time-contributors), wait for a maintainer to assign the issue to you before starting work.
+
 ### Before Reporting a Bug
 
 1. **Search existing issues** to see if the bug has already been reported
@@ -144,9 +146,15 @@ Describe the problem your pull request addresses and how you verified the change
 
 #### First-time contributors
 
-Comment on the issue with a brief description of your approach and wait for a maintainer to assign it to you. This applies even to issues labeled `help wanted`. Assignment confirms approval and helps avoid duplicate work.
+Describe your approach in the issue or a comment and wait for a maintainer to assign it to you. This applies even if you opened the issue yourself or it carries the `help wanted` label. Assignment confirms approval and helps avoid duplicate work.
 
 In your pull request description, put `Closes: #N` or `Issue: #N` on its own line for each issue, as described in [Pull request descriptions](docs/guidelines/commits.md#pull-request-descriptions). We automatically close new first-time pull requests without a declared issue or with a declared issue that is closed or not assigned to the author. If we missed an approval, reply on the closed pull request so a maintainer can reopen it.
+
+For example, suppose you report a bug as issue #123 and want to submit your first fix.
+
+1. In the report, explain how you would fix the bug and ask to take it on. You do not need a separate Discussion.
+2. Once a maintainer assigns you #123, prepare the fix and open a pull request with `Closes: #123` on its own line in the description.
+3. If you opened the pull request before assignment and it was closed, ask for assignment on #123. Once assigned, check the description and ask a maintainer to reopen the same pull request.
 
 Until hl has merged your first pull request, keep only one pull request open at a time. Submit revisions on the same branch so reviewers can follow the changes.
 
