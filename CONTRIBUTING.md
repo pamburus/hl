@@ -100,6 +100,10 @@ If you have an idea for a new feature or enhancement, please [create a feature r
 
 ## Contributing Code
 
+Most issues are part of the maintainers' own backlog, even when nobody is assigned. Look for [issues labeled `help wanted`](https://github.com/pamburus/hl/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22help%20wanted%22) if you would like to contribute. For other work, discuss your proposal on the issue and wait for a maintainer to invite a pull request before you start. If there is no issue yet, [open one](#creating-an-issue). Maintainers may close unsolicited pull requests without review.
+
+For your first contribution, [ask for assignment](#first-time-contributors) before starting work.
+
 We welcome code contributions! The rules in this section apply to every change, whether it is made by a person or by an AI agent.
 
 ### Rules to Follow
@@ -139,6 +143,10 @@ You may use automation to prepare and submit issues, pull requests, comments, an
 Describe the problem your pull request addresses and how you verified the change, as [Pull request descriptions](docs/guidelines/commits.md#pull-request-descriptions) says. Maintainers may close a submission if its description is too vague to support review, refers to code that does not exist, or reports results from checks the contributor did not run.
 
 #### First-time contributors
+
+Comment on the issue with a brief description of your approach and wait for a maintainer to assign it to you. This applies even to issues labeled `help wanted`. Assignment confirms approval and helps avoid duplicate work.
+
+In your pull request description, put `Closes: #N` or `Issue: #N` on its own line for each issue, as described in [Pull request descriptions](docs/guidelines/commits.md#pull-request-descriptions). We automatically close new first-time pull requests without a declared issue or with a declared issue that is closed or not assigned to the author. If we missed an approval, reply on the closed pull request so a maintainer can reopen it.
 
 Until hl has merged your first pull request, keep only one pull request open at a time. Submit revisions on the same branch so reviewers can follow the changes.
 

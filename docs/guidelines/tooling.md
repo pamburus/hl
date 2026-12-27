@@ -56,10 +56,10 @@ Add the entry in a pull request of its own to `master`, which [owns the list](ma
 
 ## The pull_request_target Trigger
 
-A workflow on `pull_request_target` runs with the credentials of the repository for a pull request of anyone, so it MUST NOT run code of the pull request. Only two workflows may use it, both for pull requests to `master`:
+A workflow on `pull_request_target` runs with the credentials of the repository for a pull request of anyone, so it MUST NOT run code of the pull request. Only two workflows may use it, with these scopes:
 
-- [`ci-master-paths.yml`](../../.github/workflows/ci-master-paths.yml), which checks the changed files
-- [`retarget-opened-pr.yml`](../../.github/workflows/retarget-opened-pr.yml), which moves pull requests to `develop`
+- [`ci-master-paths.yml`](../../.github/workflows/ci-master-paths.yml), which checks the changed files for pull requests to `master`
+- [`retarget-opened-pr.yml`](../../.github/workflows/retarget-opened-pr.yml), which checks issue assignment for new first-time pull requests to any branch and routes ordinary pull requests from `master` to `develop`. Only the routing job uses the automation environment
 
 Two Actions policies of the repository enforce this. One allows the trigger for these two workflows, and the other blocks it for all others. Keep both: GitHub blocks the trigger in public repositories by default, but with only the first policy in place, it also let a workflow start that the policy did not name.
 
