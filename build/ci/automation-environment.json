@@ -2,6 +2,7 @@
   "ci-master-paths.yml": ["report"],
   "forward-merge-pair.yml": ["publish"],
   "forward-merge.yml": ["forward-merge"],
+  "merge-queue.yml": ["advance"],
   "release.yml": ["finalize-release"],
   "retarget-opened-pr.yml": ["retarget"],
   "security-update.yml": ["publish"],
