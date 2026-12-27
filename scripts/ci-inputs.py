@@ -95,6 +95,12 @@ CHECK_TESTS = {
         "scripts/lib/cmd.py",
     ),
     "nightly-test": ("build/ci/test-setup-nightly.sh", "contrib/bin/setup.py"),
+    "queue-test": (
+        "scripts/*merge-queue.py",
+        "scripts/lib/*",
+        "build/ci/forward-merge-pairs.json",
+        ".coderabbit.yaml",
+    ),
     "release-assets-test": (
         ".github/workflows/build.yml",
         ".github/workflows/release.yml",
