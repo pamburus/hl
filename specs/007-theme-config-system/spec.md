@@ -687,23 +687,13 @@ Theme authors using v1 can define semantic roles (like "warning", "error", "succ
 
 #### V0 Additional Features
 
-- **FR-022**: System MUST support tags array with allowed values: dark, light, 16color, 256color, truecolor, base, overlay; tags are optional metadata for theme classification and filtering
+- **FR-022**: System MUST support tags array with allowed values for v0 themes: dark, light, 16color, 256color, truecolor; tags are optional metadata for theme classification and filtering
 
-- **FR-022a**: System MUST validate that tag values are from the allowed set (dark, light, 16color, 256color, truecolor, base, overlay) and reject themes with unknown tag values
+- **FR-022a**: System MUST validate that v0 theme tag values are from the allowed set (dark, light, 16color, 256color, truecolor) and reject themes with unknown tag values. For backward compatibility, the `hl` program still accepts `base` and `overlay` in v0 themes because v0 and v1 share the same `Tag` type, even though `schema/json/theme.schema.v0.json` rejects them; see [V1 Tags](#v1-tags) for the v1 tag rules
 
 - **FR-022b**: System MUST allow empty tags array; tags are purely informational metadata
 
 - **FR-022c**: System MUST allow multiple tags including combinations like dark+light (theme compatible with both modes), dark+256color, etc.; no tag combinations are considered conflicting
-
-- **FR-022d**: When themes tagged with `overlay` contain additional tags in their `tags` sections, the system MUST ignore those additional tags during merge; only the main configured theme's tags are kept as the final theme metadata; this ensures tags describe the base theme's identity, not the compositional overlays applied on top; overlays are meant to be mixins that tweak styling without fundamentally changing what the theme "is"
-
-- **FR-022e**: The `base` tag MUST be used to identify foundation themes (like the embedded `@base` theme) that serve as the implicit foundation for all themes; themes with the `base` tag are excluded from default theme listings but can be explicitly shown using `--list-themes=base`
-
-- **FR-022f**: The `overlay` tag MUST be used to identify themes meant for composition rather than standalone use (like `@accent-italic`); themes with the `overlay` tag are excluded from default theme listings but can be explicitly shown using `--list-themes=overlay`
-
-- **FR-022g**: When using `--list-themes` without arguments, the system MUST exclude all themes tagged with `base` or `overlay` by default; users can explicitly include these themes by specifying the tags (e.g., `--list-themes=base`, `--list-themes=overlay`, or `--list-themes=base,overlay`)
-
-- **FR-022h**: The `--list-themes` option MUST support filtering by multiple tags; when multiple tags are specified (e.g., `--list-themes=overlay,dark`), the system MUST show only themes that have ALL specified tags (intersection/AND logic); this allows users to find specific combinations like "dark overlay themes"
 
 - **FR-023**: System MUST support indicators section with sync.synced and sync.failed configurations; indicators are a separate application feature (--follow mode) where sync state markers are displayed at the start of each line; themes provide only the visual styling for these indicator states (in sync vs out of sync)
 
@@ -833,6 +823,20 @@ Theme authors using v1 can define semantic roles (like "warning", "error", "succ
 
 - **FR-048a**: V1 role resolution in overlay chains MUST use the complete merged result up to that point in the chain; when an overlay references a role via the `style` field, that role can be defined in `@base`, the main theme, or any previously merged overlay; for example, if the main theme defines a role "custom-accent", a subsequent overlay can reference it via `style: "custom-accent"`; this enables true compositional theming where overlays can build upon roles defined in earlier parts of the chain
 
+#### V1 Tags
+
+V1 themes allow all seven tags: dark, light, 16color, 256color, truecolor, base, overlay.
+
+- **FR-022d**: When themes tagged with `overlay` contain additional tags in their `tags` sections, the system MUST ignore those additional tags during merge; only the main configured theme's tags are kept as the final theme metadata; this ensures tags describe the base theme's identity, not the compositional overlays applied on top; overlays are meant to be mixins that tweak styling without fundamentally changing what the theme "is"
+
+- **FR-022e**: The `base` tag MUST be used to identify foundation themes (like the embedded `@base` theme) that serve as the implicit foundation for all themes; themes with the `base` tag are excluded from default theme listings but can be explicitly shown using `--list-themes=base`
+
+- **FR-022f**: The `overlay` tag MUST be used to identify themes meant for composition rather than standalone use (like `@accent-italic`); themes with the `overlay` tag are excluded from default theme listings but can be explicitly shown using `--list-themes=overlay`
+
+- **FR-022g**: When using `--list-themes` without arguments, the system MUST exclude all themes tagged with `base` or `overlay` by default; users can explicitly include these themes by specifying the tags (e.g., `--list-themes=base`, `--list-themes=overlay`, or `--list-themes=base,overlay`)
+
+- **FR-022h**: The `--list-themes` option MUST support filtering by multiple tags; when multiple tags are specified (e.g., `--list-themes=overlay,dark`), the system MUST show only themes that have ALL specified tags (intersection/AND logic); this allows users to find specific combinations like "dark overlay themes"
+
 ### Key Entities
 
 - **Theme**: Complete theme configuration containing element styles, level-specific overrides, indicators, version, and metadata tags
@@ -856,7 +860,7 @@ Theme authors using v1 can define semantic roles (like "warning", "error", "succ
 
 - **Level**: Log severity level (trace, debug, info, warning, error)
 
-- **Tag**: Theme classification metadata with allowed values: dark, light, 16color, 256color, truecolor. Tags are optional and can be combined (e.g., dark+light means theme works in both modes, dark+256color means dark theme optimized for 256-color terminals). Empty tag array is valid.
+- **Tag**: Theme classification metadata with allowed values: dark, light, 16color, 256color, truecolor (v0) and additionally base, overlay (v1). Tags are optional and can be combined (e.g., dark+light means theme works in both modes, dark+256color means dark theme optimized for 256-color terminals). Empty tag array is valid.
 
 ### Non-Functional Requirements
 
@@ -938,7 +942,7 @@ Theme authors using v1 can define semantic roles (like "warning", "error", "succ
 - In v1, all user themes implicitly inherit from the embedded `@base` theme, which explicitly defines all 28 v0 elements and all 16 v1 roles with reasonable defaults; undefined roles/elements in user themes fall back to `@base` definitions
 - V1 `@base` theme defines roles with inheritance chains where more specific roles inherit from more generic ones (e.g., `info: {style: "primary"}`, `warning: {style: "accent"}`), providing flexibility and forward compatibility - old themes work with newer app versions by falling back to consistent generic role styles
 - Theme name matching when loading themes follows platform filesystem conventions: case-sensitive on Linux/macOS (e.g., "MyTheme" ≠ "mytheme"), case-insensitive on Windows (e.g., "MyTheme" matches "mytheme.yaml")
-- Tags are validated against allowed values (dark, light, 16color, 256color, truecolor); unknown tags cause error; empty array is allowed; multiple tags including combinations like dark+light (compatible with both modes) are allowed; no tag combinations are considered conflicting
+- Tags are validated against allowed values (v0: dark, light, 16color, 256color, truecolor; v1: additionally base, overlay); unknown tags cause error (the `hl` program still accepts `base` and `overlay` in v0 themes for backward compatibility via the shared `Tag` type, even though `schema/json/theme.schema.v0.json` rejects them); empty array is allowed; multiple tags including combinations like dark+light (compatible with both modes) are allowed; no tag combinations are considered conflicting
 - Theme listing format is terminal-aware: when output is a terminal, use multi-column layout (terminal-width-aware) with alphabetical sorting within groups (stock/custom); when output is not a terminal (pipe/redirect), use plain list format with one theme name per line without grouping or styling; each theme shown by stem name once even if multiple formats exist
 - All identifiers are case-sensitive: element names (e.g., "message" ≠ "Message"), role names (e.g., "primary" ≠ "Primary"), mode names (e.g., "bold" ≠ "Bold"), level names (e.g., "error" ≠ "Error"), ANSI basic color names (e.g., "black" ≠ "Black"); RGB hex color codes are case-insensitive for letters A-F
 - Currently only version="1.0" is supported for v1 themes; version="1.1" or higher minor versions are rejected until implemented; version="2.0" or higher major versions are rejected as unsupported
