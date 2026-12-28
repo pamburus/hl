@@ -1,0 +1,12 @@
+name: Trial Push
+"on":
+  push:
+    branches: ["trial/queue-*"]
+permissions: {}
+jobs:
+  expensive:
+    name: Trial / Expensive
+    runs-on: ubuntu-26.04
+    timeout-minutes: 2
+    steps:
+      - run: echo "$GITHUB_REF at $GITHUB_SHA"
