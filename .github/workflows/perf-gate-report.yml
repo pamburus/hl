@@ -30,7 +30,8 @@ jobs:
   find-report:
     # Only the performance workflow produces reports among the workflows named CI.
     if: >-
-      github.event.workflow_run.event == 'pull_request' &&
+      (github.event.workflow_run.event == 'pull_request' ||
+      startsWith(github.event.workflow_run.head_branch, 'queue/')) &&
       github.event.workflow_run.path == '.github/workflows/ci-perf-gate.yml'
     runs-on: ubuntu-latest
     outputs:
@@ -58,9 +59,9 @@ jobs:
       actions: read
       pull-requests: write
     concurrency:
-      group: >-
-        ${{ github.workflow }}-${{ github.event.workflow_run.head_repository.full_name }}-${{ github.event.workflow_run.head_branch }}
-      # Serialize all comment changes without displacing pending reports.
+      # Serialize all comment changes without displacing pending reports. The runs of one pull request can come from its
+      # own branch and from one of the merge queue, so the branch does not tell which of them belong together.
+      group: ${{ github.workflow }}
       queue: max
     runs-on: ubuntu-latest
 
@@ -83,7 +84,9 @@ jobs:
         run: |
           # Fork runs can omit pull_requests. Exclude PRs created after the run, and keep closed
           # matches in the search so a later closure cannot resolve an ambiguous association.
-          if [[ -n "$RUN_PRS" ]]; then
+          if [[ "$HEAD_REPO" == "$REPO" && "$HEAD_BRANCH" =~ ^queue/.+/([0-9]+)$ ]]; then
+            pr=${BASH_REMATCH[1]}
+          elif [[ -n "$RUN_PRS" ]]; then
             pr=$RUN_PRS
           else
             pr=$(gh api --paginate --method GET "repos/$REPO/pulls" -f state=all -f head="$HEAD_OWNER:$HEAD_BRANCH" |
@@ -150,6 +153,11 @@ jobs:
           head=$(jq -r .head.sha <<< "$pull")
           head_repo=$(jq -r .head.repo.full_name <<< "$pull")
           head_branch=$(jq -r .head.ref <<< "$pull")
+          # The merge queue checks the commit on a branch of its own, so there only the commit has to match.
+          if [[ "$HEAD_REPO" == "$REPO" && "$HEAD_BRANCH" == queue/* ]]; then
+            head_repo=$HEAD_REPO
+            head_branch=$HEAD_BRANCH
+          fi
           if [[ "$head" != "$HEAD_SHA" || "$head_repo" != "$HEAD_REPO" || "$head_branch" != "$HEAD_BRANCH" ]]; then
             echo "The head of pull request $pr no longer matches the run, so the report is not posted."
             exit 0

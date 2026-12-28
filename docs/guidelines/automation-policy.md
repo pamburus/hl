@@ -25,3 +25,30 @@ Use `pull_request` for work that needs no repository credentials. Only the follo
 Screening may read issue and pull request metadata, post instructions and close an unapproved submission. It must respect a maintainer reopening the pull request. Use the repository token with only the permissions needed for those operations.
 
 Keep the Actions policies that allow the trigger for these workflows and block it for all others. Treat contributions as data. Check out only the default-branch commit, never execute pull request code or artifacts, and pass event values through the environment. Do not call another workflow or use a local action. Review changes to every script and action involved because the [policy check](../../build/ci/check-automation-environment.py) cannot see what they fetch.
+
+## The Merge Queue
+
+[`merge-queue.py`](../../scripts/merge-queue.py) takes the pull requests to `stable`, `develop` and `release/*` that have auto-merge enabled through their checks and the review, one at a time for each branch. To put a pull request into the queue, enable auto-merge. When it leaves, a comment says why and what to do. The pull requests to `master` have no queue.
+
+The queue updates the branch of a pull request and sets its version, then pushes its head to `queue/<target>/<number>`. Workflows that run on a push to `queue/**` report their checks for the commit, so they count for the pull request. Do not push to these branches or work on them.
+
+### Labels
+
+- `queue: review` starts the review of CodeRabbit. Only the queue adds it.
+- `queue: skip review` lets a pull request go on without a review. Only a label from somebody with write access counts.
+- `external: sensitive changes` marks a pull request from a fork that changes sensitive files. Only the queue adds and removes it.
+- `perf-regression-accepted` accepts a performance regression.
+
+### Pull Requests from Forks
+
+For a fork, the checks that the queue starts wait until a maintainer has approved the workflows of that commit. The queue relies on this approval, so keep the setting "Require approval for all external contributors" in the Actions settings of the repository. Look at the changes before you approve them, above all at scripts, build scripts and dependencies.
+
+The queue does not take a pull request from a fork that changes anything under `.github/`: it leaves with a comment. Review such changes, then bring them over into a branch of this repository.
+
+In a queue, such a pull request also needs an approving review of its last commit from somebody with write access. GitHub stores a review with the newest commit, even if you have an older one on the screen. So for each new commit of a fork, the queue starts a conversation that names the commit and links to its changes. Resolve it only if you have reviewed exactly these changes and agree. When the page offers to refresh, do so and look at the new changes before you approve.
+
+When it changes sensitive files, such as workflows, build scripts, dependencies or instructions for AI agents, or any file that is not surely an ordinary one of the program, such as a new `.md` or `.toml` file, the queue adds a conversation on each of these files, or on each kind of them when there are many. Check the change, then resolve the conversation. The queue opens its conversations again when somebody without write access has resolved them. It starts them in pull requests to `master` too. Look at the other files as well.
+
+GitHub also holds back the signal that tells the queue about auto-merge. So when you enable auto-merge after the checks have finished, approve the waiting workflow run once more.
+
+The queue cannot push to a fork. When such a pull request is behind its target branch or needs a version, a person has to update it.

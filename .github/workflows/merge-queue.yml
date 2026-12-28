@@ -13,7 +13,8 @@ name: Merge / Queue
 "on":
   # The end of the checks of a pull request, and the start of those of a push, after which the next pull request has its
   # turn. A push does not start the workflow itself, because the run would come from the release line, and the environment
-  # admits only the branches that it lists. The signal tells that auto-merge was enabled.
+  # admits only the branches that it lists. The signal tells that auto-merge was enabled. On a pull request from a fork,
+  # GitHub holds back each run until a maintainer approves it, the signal too, and sends no event before.
   workflow_run:
     workflows: [CI, Code scanning, Issue Resolution Signal, Release Rehearsal]
     types: [requested, completed]
@@ -34,10 +35,12 @@ jobs:
     name: Advance
     if: >-
       (github.event_name != 'workflow_run' ||
-      (github.event.action == 'completed' && github.event.workflow_run.event == 'pull_request' &&
+      (github.event.action == 'completed' && (github.event.workflow_run.event == 'pull_request' ||
+      startsWith(github.event.workflow_run.head_branch, 'queue/')) &&
       (github.event.workflow_run.name != 'Issue Resolution Signal' ||
       github.event.workflow_run.display_title == 'Auto-merge enabled')) ||
-      (github.event.action == 'requested' && github.event.workflow_run.event == 'push')) &&
+      (github.event.action == 'requested' && github.event.workflow_run.event == 'push' &&
+      !startsWith(github.event.workflow_run.head_branch, 'queue/'))) &&
       (github.event_name != 'check_run' ||
       contains(fromJSON('["codecov", "coderabbitai"]'), github.event.check_run.app.slug))
     runs-on: ubuntu-26.04
@@ -57,7 +60,7 @@ jobs:
     outputs:
       timer: ${{ steps.timer.outputs.timer }}
     steps:
-      # The labels have to come from the app, because those of the workflow token start no checks.
+      # The status has to come from the app, because the rulesets accept it from no other.
       - name: Generate GitHub App Token
         id: generate-token
         timeout-minutes: 2
