@@ -81,7 +81,6 @@ import os
 import re
 import subprocess
 import sys
-import tomllib
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
@@ -216,7 +215,7 @@ PROGRAM = (
 )
 TESTS = ("*/tests.rs", "*/tests/*", "*/testing/*", "*/testdata/*")
 GOLDEN = "src/testing/assets/index/golden.txt"
-VERSION = re.compile(r"(\d+)\.(\d+)\.(\d+)(?:-alpha\.(\d+))?")
+VERSION = re.compile(r"(\d{1,9})\.(\d{1,9})\.(\d{1,9})(?:-alpha\.(\d{1,9}))?", re.ASCII)
 
 MERGE_PARENTS = 2
 
@@ -958,7 +957,7 @@ def workspace_version(manifest: str) -> str:
     """Return the version of the workspace from its manifest."""
     try:
         return route.workspace_version(manifest)
-    except (tomllib.TOMLDecodeError, KeyError, TypeError) as error:
+    except (ValueError, RecursionError, KeyError, TypeError) as error:
         msg = "its Cargo.toml is not valid or has no version, by itself or merged with that of its target branch"
         raise ContentError(msg) from error
 
@@ -1000,6 +999,16 @@ def with_version(tree: str, version: str) -> str:
             msg = f"the queue cannot set the version in its {path}"
             raise ContentError(msg)
     return with_files(tree, files)
+
+
+def only_versioned(base: str, head: str) -> set[str]:
+    """Return the files with the version of the workspace that have the next one since a commit, and no other change."""
+    try:
+        version = next_version(workspace_version(content(base, "Cargo.toml")))
+        expected = with_version(f"{base}^{{tree}}", version)
+    except ContentError:
+        return set()
+    return {"Cargo.toml", "Cargo.lock"} - changed_files(expected, f"{head}^{{tree}}").keys()
 
 
 def queue_ref(pr: PullRequest) -> str:
@@ -1178,9 +1187,13 @@ class GitHub:
             self.writers[login] = found is not None and found["permission"] in {"admin", "write"}
         return self.writers[login]
 
+    def base(self, pr: PullRequest) -> str:
+        """Return the commit that a pull request starts from, or an empty string without a common history."""
+        return checked_git("merge-base", self.fetch(pr), pr.head, statuses=(0, 1)).strip()
+
     def changes(self, pr: PullRequest) -> dict[str, str]:
         """Return the files that a pull request changes."""
-        base = checked_git("merge-base", self.fetch(pr), pr.head, statuses=(0, 1)).strip()
+        base = self.base(pr)
         # Without a common history, GitHub shows no changes and refuses to merge them.
         return changed_files(base, pr.head) if base else {}
 
@@ -1189,7 +1202,9 @@ class GitHub:
         paths = self.changes(pr)
         if not paths:
             return
-        kinds = sensitive(paths)
+        # Nearly each change of the program comes with the next version, which needs no special look.
+        versioned = only_versioned(self.base(pr), pr.head)
+        kinds = sensitive({path: change for path, change in paths.items() if path not in versioned})
         if not kinds:
             self.remove_labels(pr, SENSITIVE_LABEL)
         elif SENSITIVE_LABEL not in pr.labels:
