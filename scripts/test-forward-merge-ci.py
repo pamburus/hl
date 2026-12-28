@@ -65,21 +65,10 @@ def check_review_triggers() -> None:
         set(policy["on"]["pull_request"]["types"]) >= lifecycle,
         "PR policy must run on PR edits and ready-for-review events as well as commits",
     )
-    # A line that has split off its expensive checks also starts on labels.
-    by_label = {"types": ["opened", "reopened", "synchronize", "labeled"]}
-    require(
-        ci["on"]["pull_request"] in ({}, by_label),
-        "basic CI must run on PRs to all branches with the default events, and maybe on labels",
-    )
+    require(ci["on"]["pull_request"] == {}, "basic CI must run on PRs to all branches with the default events")
     other = ci["jobs"]["other"]
-    # As an expression, the name does not report the check while the job is skipped, which would count as passed.
     require(
-        (other.get("if"), other["name"])
-        in {
-            ("${{ !cancelled() }}", "Test / Other"),
-            ("${{ !cancelled() && github.event.action != 'labeled' }}", "${{ 'Test / Other' }}"),
-        }
-        and not other.get("needs"),
+        (other.get("if"), other["name"]) == ("${{ !cancelled() }}", "Test / Other") and not other.get("needs"),
         "Test / Other must run independently of release-only jobs",
     )
     check_workflow_owners(workflows)
@@ -288,22 +277,9 @@ def check_release_ci_dispatch() -> None:
         "the performance gate must observe default PR events, acceptance-label changes and retargets",
     )
     gate = performance["jobs"]["perf-gate"]
-    # The gate may wait for the label that starts the expensive checks. Its name must be an expression then, as above.
-    waits = "if" in gate
     require(
-        "strategy" not in gate and gate["name"] == ("${{ 'Performance / Gate' }}" if waits else "Performance / Gate"),
-        "publish the fixed-name gate job",
-    )
-    require(
-        not waits
-        or all(
-            part in gate["if"]
-            for part in (
-                "github.event_name != 'pull_request' ||",
-                "contains(github.event.pull_request.labels.*.name, 'queue: checks')",
-            )
-        ),
-        "the gate must run on pushes, and on pull requests with the label for the expensive checks",
+        "strategy" not in gate and "if" not in gate and gate["name"] == "Performance / Gate",
+        "publish the fixed-name gate job, which is never skipped, because a skipped check counts as passed",
     )
     upload = next(step for step in gate["steps"] if step.get("name") == "Upload instruction count report")
     require(
@@ -339,9 +315,10 @@ def check_release_ci_dispatch() -> None:
         "the performance reporter must observe completed CI workflows",
     )
     require(
-        reporter["jobs"]["find-report"]["if"] == "github.event.workflow_run.event == 'pull_request' && "
+        reporter["jobs"]["find-report"]["if"] == "(github.event.workflow_run.event == 'pull_request' || "
+        "startsWith(github.event.workflow_run.head_branch, 'queue/')) && "
         "github.event.workflow_run.path == '.github/workflows/ci-perf-gate.yml'",
-        "only PR runs of the performance workflow can publish reports",
+        "only runs of the performance workflow for a PR, or for the merge queue, can publish reports",
     )
     report = reporter["jobs"]["report"]
     require(
@@ -349,8 +326,8 @@ def check_release_ci_dispatch() -> None:
         "a run without a report must be able to reconcile a stale comment",
     )
     require(
-        report["concurrency"].get("queue") == "max" and "cancel-in-progress" not in report["concurrency"],
-        "a run without a report must not evict a pending report",
+        report["concurrency"] == {"group": "${{ github.workflow }}", "queue": "max"},
+        "all changes of the comments must wait for each other, and none may evict a pending report",
     )
 
 
@@ -671,14 +648,20 @@ def check_performance_reports(repo: Repo) -> None:
     )
     comparator.chmod(0o755)
 
-    for mode, labels, live_head, existing_mode, publishes, deletes in (
-        ("enforce", [], head, "enforce", True, False),
-        ("report-only", ["Perf-Regression-Accepted"], head, "enforce", True, False),
-        ("enforce", ["perf-regression-accepted"], head, "enforce", False, True),
-        ("enforce", ["perf-regression-accepted"], head, "report-only", False, False),
-        ("report-only", [], head, "report-only", False, True),
-        ("enforce", [], "2" * 40, "enforce", False, False),
-        (None, [], head, None, True, False),
+    for mode, labels, live_head, existing_mode, publishes, deletes, branch in (
+        ("enforce", [], head, "enforce", True, False, "topic"),
+        ("report-only", ["Perf-Regression-Accepted"], head, "enforce", True, False, "topic"),
+        ("enforce", ["perf-regression-accepted"], head, "enforce", False, True, "topic"),
+        ("enforce", ["perf-regression-accepted"], head, "report-only", False, False, "topic"),
+        ("report-only", [], head, "report-only", False, True, "topic"),
+        ("enforce", [], "2" * 40, "enforce", False, False, "topic"),
+        (None, [], head, None, True, False, "topic"),
+        # The merge queue checks the head on a branch of its own, which names the PR.
+        ("enforce", [], head, "enforce", True, False, "queue/release/0.36/1"),
+        ("enforce", [], "2" * 40, "enforce", False, False, "queue/develop/1"),
+        # The artifact names another PR.
+        ("enforce", [], head, "enforce", False, False, "queue/develop/2"),
+        ("enforce", [], head, "enforce", False, False, "other"),
     ):
         if mode is None:
             artifact.mkdir()
@@ -718,8 +701,8 @@ def check_performance_reports(repo: Repo) -> None:
             HEAD_SHA=head,
             HEAD_REPO="owner/test",
             HEAD_OWNER="owner",
-            HEAD_BRANCH="topic",
-            RUN_PRS="1",
+            HEAD_BRANCH=branch,
+            RUN_PRS="" if branch.startswith("queue/") else "1",
             RUN_CREATED="2026-01-01T00:00:00Z",
             DIR=str(artifact),
             RUNNER_TEMP=str(repo.path),
@@ -729,7 +712,9 @@ def check_performance_reports(repo: Repo) -> None:
             EXPECTED_MODE=mode or "",
             EXISTING_COMMENT="12" if existing_mode else "",
         )
-        require(comment.exists() == publishes, f"unexpected comment update for {mode=}, {labels=}, {live_head=}")
+        require(
+            comment.exists() == publishes, f"unexpected comment update for {mode=}, {labels=}, {live_head=}, {branch=}"
+        )
         require(
             repo.exists("report-deleted") == deletes, f"unexpected cleanup for {mode=}, {labels=}, {existing_mode=}"
         )
