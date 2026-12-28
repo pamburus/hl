@@ -1,6 +1,10 @@
 # yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
 reviews:
   auto_review:
+    # Only the label of the merge queue starts a review.
+    enabled: false
+    labels:
+      - "queue: review"
     # Pull requests target release lines, not the default branch `master`.
     base_branches:
       - "develop"
