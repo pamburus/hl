@@ -1772,6 +1772,21 @@ class UpdateTest(TestCase):
             self.update("topic", head), ["the queue cannot tell the order of its version or that of its target branch"]
         )
 
+    def test_manifest_that_no_parser_accepts(self) -> None:
+        """A manifest that breaks the parser takes only its pull request out as well."""
+        for line in ("a = " + "1" * 5000, "a = " + "[" * 100000):
+            with self.subTest(line=line[:10]):
+                run_git(self.remote, "switch", "--quiet", "--force-create", "topic", "stable")
+                head = self.bump("0.1.0-alpha.5", line)
+                run_git(self.remote, "switch", "--quiet", "stable")
+                [reason] = self.update("topic", head)
+                expect("Cargo.toml is not valid" in reason, expected=True)
+        run_git(self.remote, "switch", "--quiet", "--force-create", "topic", "stable")
+        head = self.bump("1" * 5000 + ".0.0")
+        run_git(self.remote, "switch", "--quiet", "stable")
+        [reason] = self.update("topic", head)
+        expect("cannot tell the order" in reason, expected=True)
+
     def test_route(self) -> None:
         """The route of the forward merges comes from the pairs and the versions of the lines."""
         for branch, version in (("release/0.0", "0.0.3"), ("release/0.2", "0.2.0"), ("develop", "0.3.0-alpha.1")):
@@ -1980,6 +1995,64 @@ class UpdateTest(TestCase):
         head = run_git(self.remote, "rev-parse", "HEAD").strip()
         run_git(self.remote, "update-ref", "refs/heads/fix/1", head)
         expect(acceptable(pull_request(head=head, fork=True)), expected=False)
+
+    def test_version_of_a_fork(self) -> None:
+        """The next version alone is not sensitive, but any other change of the same files is."""
+
+        def flagged(version: str, dependencies: str = "", lock: tuple[str, str] = ("", "")) -> list[str]:
+            run_git(self.remote, "switch", "--quiet", "--force-create", "fix/1", self.head)
+            head = self.bump(version, dependencies)
+            if lock[0]:
+                text = (self.remote / "Cargo.lock").read_text(encoding="utf-8")
+                head = self.commit("Cargo.lock", text.replace(*lock))
+            calls = self.ask_about(pull_request(head=head, fork=True, enabled=None), conversation())
+            return [call.removeprefix("ADD_WARNING ") for call in calls if call.startswith("ADD_WARNING")]
+
+        expect(flagged("0.1.0-alpha.4"), [])
+        expect(flagged("0.1.0-alpha.4", 'serde = "1"\n'), ["Cargo.toml"])
+        expect(flagged("0.1.0-alpha.3", 'serde = "1"\n'), ["Cargo.toml"])
+        expect(flagged("0.1.0-alpha.4", lock=('"fswap"', '"other"')), ["Cargo.lock"])
+        # The version of another package.
+        expect(flagged("0.1.0-alpha.4", lock=('"0.1.0"', '"0.2.0"')), ["Cargo.lock"])
+        # The lock file has another version than the manifest.
+        expect(flagged("0.1.0-alpha.4", lock=("alpha.4", "alpha.9")), ["Cargo.lock"])
+        # A jump, a release, the version before, and what is no version or uses the digits of other scripts.
+        jumps = ("99.0.0", "0.1.0-alpha.5", "0.1.0-alpha.999999999", "0.1.0", "0.1.0-alpha.2", "00.1.0-alpha.04")
+        for version in (*jumps, "0.1.0-x", "0.1", "", "0.1.\u0661", "1" * 5000 + ".0.0"):
+            with self.subTest(version=version):
+                expect(flagged(version), ["Cargo.lock", "Cargo.toml"])
+
+    def test_manifests_that_cannot_be_read(self) -> None:
+        """No content of a fork keeps the warnings about its other files away, or breaks the run."""
+        labels = frozenset({queue["SENSITIVE_LABEL"]})
+
+        def flagged(head: str) -> list[str]:
+            pr = pull_request(head=head, fork=True, enabled=None, labels=labels)
+            return [call for call in self.ask_about(pr, conversation()) if call.startswith("ADD_WARNING")]
+
+        def removed() -> None:
+            run_git(self.remote, "switch", "--quiet", "--force-create", "fix/1", self.head)
+            self.commit("build.rs")
+            run_git(self.remote, "rm", "--quiet", "Cargo.toml")
+
+        for text in ("a = " + "1" * 5000, "a = " + "[" * 100000, "[", "\0"):
+            with self.subTest(text=text[:10]):
+                removed()
+                expect(flagged(self.commit("Cargo.toml", text)), ["ADD_WARNING build.rs", "ADD_WARNING Cargo.toml"])
+        removed()
+        expect(
+            flagged(self.commit("Cargo.toml/x")),
+            ["ADD_WARNING build.rs", "ADD_WARNING Cargo.toml", "ADD_WARNING Cargo.toml/x"],
+        )
+        removed()
+        (self.remote / "Cargo.toml").symlink_to("src")
+        expect(flagged(self.commit("src/b.rs")), ["ADD_WARNING build.rs", "ADD_WARNING Cargo.toml"])
+        removed()
+        run_git(self.remote, "update-index", "--add", "--cacheinfo", f"160000,{self.head},Cargo.toml")
+        run_git(self.remote, "commit", "--quiet", "--message", "module")
+        head = run_git(self.remote, "rev-parse", "HEAD").strip()
+        expect(flagged(head), ["ADD_WARNING build.rs", "ADD_WARNING Cargo.toml"])
+        run_git(self.remote, "reset", "--quiet", "--hard")
 
     def test_approval_on_an_old_page(self) -> None:
         """GitHub stores an approval with the newest commit, but it counts only when somebody has confirmed that one."""
