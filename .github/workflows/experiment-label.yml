@@ -1,0 +1,24 @@
+---
+name: Experiment / Label
+
+"on":
+  pull_request:
+    types: [opened]
+
+permissions: {}
+
+jobs:
+  label:
+    if: github.head_ref == 'trial/coderabbit-bot-label'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Add the label as a bot, once CodeRabbit has skipped the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          sleep 90
+          gh api "repos/$GITHUB_REPOSITORY/issues/$NUMBER/labels" -f "labels[]=queue: review" --jq '.[].name'
