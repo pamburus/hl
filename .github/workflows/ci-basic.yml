@@ -375,9 +375,9 @@ jobs:
       - name: Cache Nix store
         if: *run_nix
         uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
+        # Only reads the cache. The job below fills it.
         with:
           name: hl
-          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
 
       - name: Setup Rust cache
         if: *run_nix
@@ -398,6 +398,34 @@ jobs:
 
       - name: Run nix build
         if: *run_nix
+        run: nix build --print-build-logs --no-update-lock-file
+
+  # Fills the cache after a push to a release line, once the tests have passed.
+  cache-nix:
+    if: github.event_name == 'push'
+    needs: test-nix
+    name: Cache / Nix
+    runs-on: ubuntu-26.04
+    environment:
+      name: cachix
+      deployment: false
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+
+      - name: Cache Nix store
+        uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
+        with:
+          name: hl
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+
+      - name: Build what the cache offers
         run: nix build --print-build-logs --no-update-lock-file
 
   other:
