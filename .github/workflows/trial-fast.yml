@@ -1,0 +1,11 @@
+name: Trial Fast
+"on":
+  pull_request:
+permissions: {}
+jobs:
+  fast:
+    name: Trial / Fast
+    runs-on: ubuntu-26.04
+    timeout-minutes: 2
+    steps:
+      - run: echo fast

@@ -1,0 +1,17 @@
+name: Trial Start
+"on":
+  pull_request:
+    types: [edited]
+permissions:
+  actions: write
+jobs:
+  start:
+    name: Trial / Start
+    runs-on: ubuntu-26.04
+    timeout-minutes: 2
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ github.head_ref }}
+          NUMBER: ${{ github.event.pull_request.number }}
+        run: gh workflow run ci-release.yml --repo "$GITHUB_REPOSITORY" --ref "$REF" --field number="$NUMBER"

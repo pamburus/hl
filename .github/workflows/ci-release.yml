@@ -1,0 +1,23 @@
+name: Release Rehearsal
+"on":
+  workflow_dispatch:
+    inputs:
+      number:
+        type: string
+        required: true
+      fail:
+        type: boolean
+        default: false
+permissions: {}
+jobs:
+  expensive:
+    name: Trial / Expensive
+    runs-on: ubuntu-26.04
+    timeout-minutes: 2
+    steps:
+      - env:
+          NUMBER: ${{ inputs.number }}
+          FAIL: ${{ inputs.fail }}
+        run: |
+          echo "pull request $NUMBER at $GITHUB_SHA"
+          [[ "$FAIL" != true ]]
