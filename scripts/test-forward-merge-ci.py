@@ -665,11 +665,13 @@ def check_performance_reports(repo: Repo) -> None:
         ("report-only", [], head, "report-only", False, True, "topic"),
         ("enforce", [], "2" * 40, "enforce", False, False, "topic"),
         (None, [], head, None, True, False, "topic"),
-        # The merge queue checks the head on a branch of its own, which names the PR.
-        ("enforce", [], head, "enforce", True, False, "queue/release/0.36/1"),
-        ("enforce", [], "2" * 40, "enforce", False, False, "queue/develop/1"),
-        # The artifact names another PR.
-        ("enforce", [], head, "enforce", False, False, "queue/develop/2"),
+        # The merge queue checks the head on a branch that all PRs to the target share, so the commit tells the PR.
+        ("enforce", [], head, "enforce", True, False, "queue/release/0.36"),
+        ("enforce", [], head, "enforce", True, False, "queue/fork/release/0.36"),
+        ("enforce", [], "2" * 40, "enforce", False, False, "queue/release/0.36"),
+        # The artifact names another PR than the commit does, or the commit is the head of several.
+        ("enforce", [], head, "enforce", False, False, "queue/develop"),
+        ("enforce", [], head, "enforce", False, False, "queue/stable"),
         ("enforce", [], head, "enforce", False, False, "other"),
     ):
         if mode is None:
@@ -704,6 +706,10 @@ def check_performance_reports(repo: Repo) -> None:
                 "labels": [{"name": label} for label in labels],
             },
         )
+        heads = {"queue/develop": {2: head}, "queue/stable": {1: head, 2: head}}.get(
+            branch, {1: live_head, 2: "3" * 40}
+        )
+        repo.write("queued-prs.json", [{"number": number, "head": {"sha": sha}} for number, sha in heads.items()])
         repo.bash(
             post,
             RUN_ID="1",
@@ -989,6 +995,14 @@ touch requested
         require(repo.exists("requested") == requested, f"{case}: wrong decision to commit")
 
 
+def mock_pull_list(state: str, branch: str) -> None:
+    """List the PRs of a fork's branch, or those to the target of a branch of the merge queue."""
+    queued = f"base={os.environ['HEAD_BRANCH'].removeprefix('queue/').removeprefix('fork/')}"
+    files = {("state=all", "head=fork:topic"): "matching-prs.json", ("state=open", queued): "queued-prs.json"}
+    require((state, branch) in files, f"unexpected list of PRs: {state} {branch}")
+    print(Path(files[state, branch]).read_text(encoding="utf-8"))
+
+
 def mock_performance_report(args: list[str]) -> None:
     """Simulate a downloaded report and verify how the reporter publishes it."""
     match args:
@@ -1001,18 +1015,8 @@ def mock_performance_report(args: list[str]) -> None:
             print("\n".join(json.loads(Path("gate-labels.json").read_text(encoding="utf-8"))))
         case ["run", "download", "1", "--repo", "owner/test", "--name", "perf-gate-report", "--dir", _]:
             pass
-        case [
-            "api",
-            "--paginate",
-            "--method",
-            "GET",
-            "repos/owner/test/pulls",
-            "-f",
-            "state=all",
-            "-f",
-            "head=fork:topic",
-        ]:
-            print(Path("matching-prs.json").read_text(encoding="utf-8"))
+        case ["api", "--paginate", "--method", "GET", "repos/owner/test/pulls", "-f", state, "-f", branch]:
+            mock_pull_list(state, branch)
         case ["api", "repos/owner/test/pulls/1"]:
             print(Path("live-pr.json").read_text(encoding="utf-8"))
         case ["api", "--paginate", "--slurp", endpoint]:

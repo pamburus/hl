@@ -13,8 +13,8 @@ and takes the next step for the first of them:
    program. Pull requests do not have to bump the version themselves, and their versions never conflict. One that brings
    an allowed next version keeps it. To develop, that can also be the first pre-release of the next minor or major
    version. One to master never gets any.
-2. Push the head to the branch queue/<target>/<number>, which starts the checks that have no result yet. The results
-   count for the pull request, because they belong to the commit.
+2. Push the head to the branch queue/<target>, or for a fork queue/fork/<target>, which starts the checks that have no
+   result yet. The results count for the pull request, because they belong to the commit.
 3. Add the label that starts the review of CodeRabbit, once every other required check has passed.
 4. Set the status that lets auto-merge merge the pull request.
 
@@ -100,7 +100,9 @@ type Key = tuple[str, int]
 
 # A ruleset has to require the status by this name.
 STATUS = "PR / Queue"
-# The branches whose pushes start the expensive checks, as queue/<target>/<number>.
+# The branches whose pushes start the expensive checks, as queue/<target>. All pull requests to a target share one, so
+# that each finds the caches of the last. Those from forks share queue/fork/<target>, because GitHub keeps the caches of
+# one branch from the others.
 BRANCHES = "queue"
 # A result of the gate counts only for the acceptance that it was made with.
 GATE: Key = ("Performance / Gate", 15368)
@@ -499,9 +501,6 @@ class Repository(Protocol):
 
     def refresh(self, pr: PullRequest, now: datetime) -> None:
         """Bring the comment about a pull request that has left the queue up to date."""
-
-    def clean(self, prs: Iterable[PullRequest]) -> None:
-        """Delete what the queue has made for pull requests that are no longer open."""
 
 
 def latest(runs: Iterable[dict[str, Any]]) -> dict[Key, Check]:
@@ -1032,7 +1031,7 @@ def only_versioned(base: str, head: str) -> set[str]:
 
 def queue_ref(pr: PullRequest) -> str:
     """Return the branch of the queue whose pushes start the checks of a pull request."""
-    return f"refs/heads/{BRANCHES}/{pr.target}/{pr.number}"
+    return f"refs/heads/{BRANCHES}/{'fork/' if pr.fork else ''}{pr.target}"
 
 
 def remote_head(ref: str) -> str:
@@ -1479,28 +1478,15 @@ class GitHub:
         If the branch has the head already, the checks were started before. Then this starts them only if told so.
         """
         ref = queue_ref(pr)
+        # Git has no branch next to others below its name, such as those from when each pull request had its own.
+        for line in checked_git("ls-remote", "origin", f"{ref}/*").splitlines():
+            checked_git("push", "--quiet", "origin", f":{line.split('\t')[1]}")
         if remote_head(ref) == pr.head:
             if not again:
                 return
             # GitHub reports no push when the branch has the commit already.
             checked_git("push", "--quiet", "origin", f":{ref}")
         checked_git("push", "--quiet", "--force", "origin", f"{pr.head}:{ref}")
-
-    def clean(self, prs: Iterable[PullRequest]) -> None:
-        """Delete the branches of the queue whose pull request is closed, or has another head.
-
-        A branch stays while its checks run or can run again, because some of them, such as CodeQL, fail without it.
-        """
-        wanted = {(queue_ref(pr), pr.head) for pr in prs}
-        for line in checked_git("ls-remote", "origin", f"refs/heads/{BRANCHES}/*").splitlines():
-            head, ref = line.split("\t")
-            # A branch with another name is not one of the queue, even if it does not belong there.
-            name = re.fullmatch(rf"refs/heads/{BRANCHES}/(.+)/\d+", ref)
-            if name is None or not is_line(name[1]):
-                continue
-            if (ref, head) not in wanted and all(run["status"] == "completed" for run in self.check_runs(head)):
-                print(f"deleting {ref} at {head}")
-                checked_git("push", "--quiet", f"--force-with-lease={ref}:{head}", "origin", f":{ref}")
 
     def refresh(self, pr: PullRequest, now: datetime) -> None:
         """Bring the list of failed checks up to date in the comment about a pull request that has left the queue."""
@@ -1679,7 +1665,7 @@ def advance(repository: Repository, branches: list[str], *, dry_run: bool, now: 
 
 
 def tidy(repository: Repository, prs: list[PullRequest], now: datetime) -> Result:
-    """Bring the comments about those that have left up to date, delete what is no longer needed, and ask about forks.
+    """Bring the comments about those that have left up to date, and ask about forks.
 
     An error holds up nothing else. A comment needs another run then, because maybe no check is left to start one.
     """
@@ -1689,7 +1675,7 @@ def tidy(repository: Repository, prs: list[PullRequest], now: datetime) -> Resul
     # soon, because it can come from the content of a fork.
     forks = [pr for pr in prs if pr.fork]
     asking = [(f"#{pr.number}", functools.partial(repository.ask_about, pr), Result(fine=False)) for pr in forks]
-    return perform([*tasks, ("cleaning", functools.partial(repository.clean, prs), Result(fine=False)), *asking])
+    return perform([*tasks, *asking])
 
 
 def perform(tasks: Iterable[tuple[str, Callable[[], None], Result]]) -> Result:
