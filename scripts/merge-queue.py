@@ -779,10 +779,11 @@ def unfinished(pr: PullRequest, required: frozenset[Key]) -> list[Key]:
 
 def checks_step(pr: PullRequest, required: frozenset[Key], now: datetime) -> Step | None:
     """Return the step that gets the required checks done, or None when all but the review have run and passed."""
-    if not pr.step or pr.status is None:
-        return Step(Kind.START_CHECKS, "it is up to date")
+    # When all have passed before auto-merge was enabled, none is left whose end starts the next run.
     if not (waiting := unfinished(pr, required)):
         return None
+    if not pr.step or pr.status is None:
+        return Step(Kind.START_CHECKS, "it is up to date")
     # Later, the checks have passed on this head once. One that runs again, as some do for every label, does not stop
     # the review, and has to pass only before the merge. It has a time limit of its own.
     checking = pr.step == CHECKING
@@ -1520,6 +1521,9 @@ class GitHub:
         # Only adding the label starts it. CodeRabbit can report the removal of an old one as a skipped review, which
         # must not look like an answer to the request, so the next run adds it again.
         if REVIEW_LABEL in pr.labels and not running:
+            # A status from before the pull request entered the queue must not let it merge until then.
+            if not pr.step:
+                self.set_status(pr, "pending", CHECKING)
             self.remove_labels(pr, REVIEW_LABEL)
             return
         # The status comes first, so that a result from before the request can be told from an answer to it.

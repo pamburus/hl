@@ -38,7 +38,7 @@ The version can be the next pre-release of the target branch, such as `0.36.9-al
 
 ### Labels
 
-- `queue: review` starts the review of CodeRabbit. Only the queue adds it.
+- `queue: review` starts the review of CodeRabbit. Only the queue adds it, except in a pull request to `master`, which has no queue. There, when `.coderabbit.yaml` turns off the automatic reviews, add it once all other checks have passed. After another commit, remove it and add it again, unless CodeRabbit has already reviewed that commit. Do not merge before the last commit is reviewed: GitHub counts the check of CodeRabbit as passed when there was no review.
 - `queue: skip review` lets a pull request go on without a review. Only a label from somebody with write access counts.
 - `external: sensitive changes` marks a pull request from a fork that changes sensitive files. Only the queue adds and removes it.
 - `perf-regression-accepted` accepts a performance regression.
