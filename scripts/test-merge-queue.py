@@ -257,6 +257,14 @@ class StepTest(TestCase):
         self.check("ACCEPT", status=status("REVIEWING"), checks=REVIEWED)
         self.check("WAIT", status=ACCEPTED, checks=REVIEWED)
 
+    def test_checks_that_have_passed_before(self) -> None:
+        """When all checks have passed before auto-merge is enabled, the first run already goes on."""
+        self.check("START_REVIEW", checks=PASSED)
+        self.check("ACCEPT", checks=REVIEWED)
+        self.check("ACCEPT", checks=PASSED, unreviewed=True)
+        self.check("START_CHECKS", checks={LINT: Check("SUCCESS")})
+        self.check("START_CHECKS", checks=PASSED | {BUILD: Check("")})
+
     def test_falling_behind(self) -> None:
         """A pull request that falls behind is updated even when it has been through everything."""
         self.check("UPDATE", behind=True, status=ACCEPTED, checks=REVIEWED)
@@ -486,8 +494,12 @@ class StepTest(TestCase):
         """The pull requests of the bots that CodeRabbit ignores need no review, and those of all others do."""
         self.check("ACCEPT", status=status("CHECKING"), checks=PASSED, unreviewed=True)
         config = yaml.safe_load((SCRIPTS.parent / ".coderabbit.yaml").read_text(encoding="utf-8"))
-        ignored = {name.removesuffix("[bot]") for name in config["reviews"]["auto_review"]["ignore_usernames"]}
+        settings = config["reviews"]["auto_review"]
+        ignored = {name.removesuffix("[bot]") for name in settings["ignore_usernames"]}
         expect(queue["UNREVIEWED"], ignored | {"renovate"})
+        # Without automatic reviews, only the label of the queue starts one.
+        if not settings.get("enabled", True):
+            expect(settings["labels"], [queue["REVIEW_LABEL"]])
         node = {
             "number": 1,
             "isDraft": False,
@@ -1104,10 +1116,13 @@ class WriteTest(TestCase):
         expect(self.calls("START_CHECKS", now={"headRefOid": "newer"}), [])
         add = f"issues/1/labels labels[]={REVIEW}"
         expect(self.calls("START_REVIEW"), [f"{pending}review", add])
-        expect(
-            self.calls("START_REVIEW", labels=frozenset({REVIEW})),
-            ["issues/1/labels/queue%3A%20review --method DELETE"],
-        )
+        remove = "issues/1/labels/queue%3A%20review --method DELETE"
+        labels = frozenset({REVIEW})
+        # The status from before auto-merge was enabled again could let the pull request merge without the review.
+        for old in (None, status("ACCEPTED", 2 * 24 * 60), status("LEFT", 2 * 24 * 60)):
+            with self.subTest(old=old):
+                expect(self.calls("START_REVIEW", labels=labels, status=old), [f"{pending}checks", remove])
+        expect(self.calls("START_REVIEW", labels=labels, status=status("CHECKING")), [remove])
         for labels in (frozenset(), frozenset({REVIEW})):
             running = self.calls("START_REVIEW", checks={REVIEW_CHECK: Check("")}, labels=labels)
             expect(running, [f"{pending}review"])
