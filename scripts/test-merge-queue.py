@@ -139,7 +139,6 @@ def next_steps(
         patch.object(github, "outdated", return_value=None),
         patch.object(github, "query", return_value=[page]),
         patch.object(github, "pages", side_effect=pages),
-        patch.object(github, "clean"),
         patch.object(github, "changes", return_value=raw_changes("src/a.rs")),
         patch.object(github, "ask_about"),
         patch.object(github, "may_write", side_effect=lambda login: login == "owner"),
@@ -230,10 +229,6 @@ class FakeRepository:
         if pr.number == self.broken:
             raise queue["QueueError"]
         self.tidied.append(f"refresh {pr.number}")
-
-    def clean(self, prs: list[Any]) -> None:
-        """Record the cleaning."""
-        self.tidied.append(f"clean {len(prs)}")
 
 
 class StepTest(TestCase):
@@ -996,8 +991,8 @@ class AdvanceTest(TestCase):
         ]
         # The timer brings another try, because maybe no check is left whose end starts a run.
         for broken, expected, fine, waiting in (
-            (0, ["refresh 1", "refresh 4", "clean 4"], True, False),
-            (1, ["refresh 4", "clean 4"], False, True),
+            (0, ["refresh 1", "refresh 4"], True, False),
+            (1, ["refresh 4"], False, True),
         ):
             repository = FakeRepository(left, broken=broken)
             with self.subTest(broken=broken), patch("builtins.print"):
@@ -1009,7 +1004,7 @@ class AdvanceTest(TestCase):
     def test_forks_are_looked_at_last(self) -> None:
         """All forks get their conversations, also outside a queue, but many of them do not hold up the queues."""
         prs = [pull_request(1, fork=True, target="master", enabled=None), pull_request(2, fork=True, draft=True)]
-        for broken, expected in ((0, ["clean 3", "ask 1", "ask 2"]), (1, ["clean 3", "ask 2"])):
+        for broken, expected in ((0, ["ask 1", "ask 2"]), (1, ["ask 2"])):
             repository = FakeRepository([*prs, pull_request(3)], broken=broken)
             with self.subTest(broken=broken), patch("builtins.print"):
                 result = queue["advance"](repository, ["stable"], dry_run=False, now=NOW)
@@ -1032,7 +1027,7 @@ class AdvanceTest(TestCase):
         repository = FakeRepository([pull_request(1, status=status("LEFT"), enabled=NOW)])
         with patch("builtins.print"):
             queue["advance"](repository, ["stable"], dry_run=False, now=NOW)
-        expect(repository.tidied, ["clean 1"])
+        expect(repository.tidied, [])
 
     def test_failed_step(self) -> None:
         """A pull request whose step fails does not hold up the others."""
@@ -1501,10 +1496,6 @@ class Simulation(GitHub):  # type: ignore[misc, valid-type]
         return None if self.prs[pr.number].base == self.target else "it is behind"
 
     @override
-    def clean(self, prs: Any) -> None:
-        """There are no branches."""
-
-    @override
     def update(self, pr: Any) -> None:
         """Give a pull request a new head."""
         self.remove_labels(pr, REVIEW)
@@ -1932,50 +1923,34 @@ class UpdateTest(TestCase):
         github, pr = GitHub("o/r", PAIRS), pull_request(branch="fix/1", head=self.head)
         github.fetch(pr)
         github.start_branch(pr, again=False)
-        expect(self.branches(), {"queue/stable/1": self.head})
-        ref = "refs/heads/queue/stable/1"
+        expect(self.branches(), {"queue/stable": self.head})
+        ref = "refs/heads/queue/stable"
         for again, expected in ((False, []), (True, [f":{ref}", f"{self.head}:{ref}"])):
             git = Mock(wraps=queue["checked_git"])
             with self.subTest(again=again), patch.dict(GitHub.take.__globals__, {"checked_git": git}):
                 github.start_branch(pr, again=again)
                 expect([call.args[-1] for call in git.call_args_list if call.args[0] == "push"], expected)
-                expect(self.branches(), {"queue/stable/1": self.head})
+                expect(self.branches(), {"queue/stable": self.head})
         github.fetch(replace(pr, head=newer))
         github.start_branch(replace(pr, head=newer), again=False)
-        expect(self.branches(), {"queue/stable/1": newer})
+        expect(self.branches(), {"queue/stable": newer})
+        # The next pull request takes the branch over, and one to another target has its own.
+        github.start_branch(pull_request(2, head=self.head), again=False)
+        github.start_branch(pull_request(3, head=newer, target="release/0.36"), again=False)
+        shared = {"queue/stable": self.head, "queue/release/0.36": newer}
+        expect(self.branches(), shared)
+        # Those from forks share another one, so that their caches do not reach the others.
+        github.start_branch(pull_request(4, head=newer, fork=True), again=False)
+        expect(self.branches(), shared | {"queue/fork/stable": newer})
 
-    def test_cleaning_leaves_other_branches(self) -> None:
-        """Only names that the queue makes are its branches, so nobody loses one with another name."""
-        names = ("queue/my-feature", "queue/2/3", "queue/stable/fix", "queue/release/0.36/4")
-        for name in names:
+    def test_branches_from_before(self) -> None:
+        """A branch from when each pull request had its own does not stop the queue from making the shared one."""
+        for name in ("queue/stable/1", "queue/develop/2"):
             run_git(self.remote, "branch", "--force", name, self.head)
-        github = GitHub("o/r", PAIRS)
-        with patch.object(github, "check_runs", return_value=[]), patch("builtins.print"):
-            github.clean([])
-        expect(sorted(self.branches()), sorted(names[:-1]))
-
-    def test_cleaning(self) -> None:
-        """A branch of the queue stays while its pull request is open with that head, or while its checks run."""
-        for prs, running, expected in (
-            ([pull_request(head=self.head)], False, True),
-            # Also after it has left, because somebody can start a check again.
-            ([pull_request(head=self.head, enabled=None)], False, True),
-            ([pull_request(head="newer")], False, False),
-            ([pull_request(head=self.head, target="develop")], False, False),
-            ([], False, False),
-            ([], True, True),
-        ):
-            run_git(self.remote, "branch", "--force", "queue/stable/1", self.head)
-            github = GitHub("o/r", PAIRS)
-            with (
-                self.subTest(prs=prs, running=running),
-                patch.object(
-                    github, "check_runs", return_value=[{"status": "in_progress" if running else "completed"}]
-                ),
-                patch("builtins.print"),
-            ):
-                github.clean(prs)
-                expect("queue/stable/1" in self.branches(), expected)
+        github, pr = GitHub("o/r", PAIRS), pull_request(branch="fix/1", head=self.head)
+        github.fetch(pr)
+        github.start_branch(pr, again=False)
+        expect(self.branches(), {"queue/stable": self.head, "queue/develop/2": self.head})
 
     def fork(self, *names: str, **changes: Any) -> Any:  # noqa: ANN401 - the class is from the script
         """Return a pull request of a fork that changes some files."""
