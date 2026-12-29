@@ -1,6 +1,11 @@
 # yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
 reviews:
   auto_review:
+    # The merge queue adds the label once all other required checks have passed. For a pull request to `master`, which
+    # has no queue, a maintainer adds it.
+    enabled: false
+    labels:
+      - "queue: review"
     # Pull requests target release lines, not the default branch `master`.
     base_branches:
       - "develop"
