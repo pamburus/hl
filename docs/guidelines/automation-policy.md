@@ -30,7 +30,7 @@ Keep the Actions policies that allow the trigger for these workflows and block i
 
 [`merge-queue.py`](../../scripts/merge-queue.py) takes the pull requests to `stable`, `develop` and `release/*` that have auto-merge enabled through their checks and the review, one at a time for each branch. To put a pull request into the queue, enable auto-merge. When it leaves, a comment says why and what to do. The pull requests to `master` have no queue.
 
-The queue updates the branch of a pull request and sets its version, then pushes its head to `queue/<target>/<number>`. Workflows that run on a push to `queue/**` report their checks for the commit, so they count for the pull request. Do not push to these branches or work on them.
+The queue updates the branch of a pull request and sets its version, then pushes its head to `queue/<target>`, such as `queue/stable`. Workflows that run on a push to `queue/**` report their checks for the commit, so they count for the pull request. The pull requests to a target share the branch, so that the checks of each can use the caches of the last. Those from forks share `queue/fork/<target>` instead, so that their caches do not reach the others. Do not push to these branches or work on them.
 
 A pull request from a fork must bring the next version itself when its change can affect the built program, because the queue cannot push to a fork. Without the right version, it leaves the queue. A pull request from a branch of this repository does not have to bring one: the queue adds it, and corrects a wrong number after `alpha`.
 
