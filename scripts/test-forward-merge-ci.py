@@ -265,9 +265,12 @@ def check_release_ci_dispatch() -> None:
     for workflow in ("ci-perf-gate.yml", "ci-coverage.yml"):
         release_ci = yaml.load((workflows / workflow).read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
         require(release_ci["name"] == "CI", f"{workflow} must appear under CI")
+        # The merge queue starts the checks of a PR to a release line by a push to a branch of its own. master has none.
+        queued = "queue/**" in release_ci["on"]["push"]["branches"]
         require(
-            release_ci["on"]["pull_request"]["branches"] == ["master", "develop", "stable", "release/*"],
-            f"{workflow} must run only on PRs targeting release lines or master",
+            release_ci["on"]["pull_request"]["branches"]
+            == (["master"] if queued else ["master", "develop", "stable", "release/*"]),
+            f"{workflow} must run for PRs targeting release lines or master, and only once for each commit",
         )
     reporter = yaml.load((workflows / "perf-gate-report.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
     performance = yaml.load((workflows / "ci-perf-gate.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
@@ -342,7 +345,10 @@ def check_coverage_routing() -> None:
     same_repo_pr = (
         "github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository"
     )
-    require(platform_steps["Detect changed inputs"]["if"] == same_repo_pr, "forks must generate coverage")
+    # The merge queue checks a PR on a branch of this repository, also one from a fork.
+    queued = f"startsWith(github.ref, 'refs/heads/queue/') || ({same_repo_pr})"
+    detection = platform_steps["Detect changed inputs"]["if"]
+    require(detection in {same_repo_pr, queued}, "the PRs of forks must generate coverage")
     require(
         platform_steps["Generate code coverage"]["if"] == "${{ steps.inputs.outputs.changed-coverage != 'false' }}",
         "coverage must run unless detection confirms its inputs are unchanged",
@@ -369,7 +375,10 @@ def check_coverage_routing() -> None:
         "each platform must upload the file the aggregate expects for its result",
     )
     result_check = steps["Check coverage results"]
-    require(result_check["env"]["ALLOW_EMPTY"] == f"${{{{ {same_repo_pr} }}}}", "forks must supply coverage reports")
+    require(
+        result_check["env"]["ALLOW_EMPTY"] == f"${{{{ {detection} }}}}",
+        "an empty coverage result must be allowed only where unchanged inputs are detected",
+    )
     check_coverage_results(result_check["run"])
 
 
