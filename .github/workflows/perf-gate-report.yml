@@ -84,8 +84,12 @@ jobs:
         run: |
           # Fork runs can omit pull_requests. Exclude PRs created after the run, and keep closed
           # matches in the search so a later closure cannot resolve an ambiguous association.
-          if [[ "$HEAD_REPO" == "$REPO" && "$HEAD_BRANCH" =~ ^queue/.+/([0-9]+)$ ]]; then
-            pr=${BASH_REMATCH[1]}
+          if [[ "$HEAD_REPO" == "$REPO" && "$HEAD_BRANCH" == queue/* ]]; then
+            # Look among all open pull requests to the target, because GitHub does not find those of forks by their commit.
+            target=${HEAD_BRANCH#queue/}
+            pr=$(gh api --paginate --method GET "repos/$REPO/pulls" -f state=open -f base="${target#fork/}" |
+              jq -rs --arg sha "$HEAD_SHA" '[.[][] | select(.head.sha == $sha) | .number] |
+                if length == 1 then .[0] else empty end')
           elif [[ -n "$RUN_PRS" ]]; then
             pr=$RUN_PRS
           else
