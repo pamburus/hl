@@ -32,6 +32,10 @@ Keep the Actions policies that allow the trigger for these workflows and block i
 
 The queue updates the branch of a pull request and sets its version, then pushes its head to `queue/<target>/<number>`. Workflows that run on a push to `queue/**` report their checks for the commit, so they count for the pull request. Do not push to these branches or work on them.
 
+A pull request from a fork must bring the next version itself when its change can affect the built program, because the queue cannot push to a fork. Without the right version, it leaves the queue. A pull request from a branch of this repository does not have to bring one: the queue adds it, and corrects a wrong number after `alpha`.
+
+The version can be the next pre-release of the target branch, such as `0.36.9-alpha.9` after `0.36.9-alpha.8` or `0.36.9-alpha.1` after `0.36.8`. In a pull request to `develop`, it can also be the first pre-release of the next minor or major version, such as `0.38.0-alpha.1` or `1.0.0-alpha.1`. With any other higher version, the pull request leaves the queue.
+
 ### Labels
 
 - `queue: review` starts the review of CodeRabbit. Only the queue adds it.

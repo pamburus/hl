@@ -11,7 +11,8 @@ and takes the next step for the first of them:
 
 1. Update the branch when it is behind its target, and give it the next version of the target when it changes the
    program. Pull requests do not have to bump the version themselves, and their versions never conflict. One that brings
-   a higher version keeps it, and one to master never gets any.
+   an allowed next version keeps it. To develop, that can also be the first pre-release of the next minor or major
+   version. One to master never gets any.
 2. Push the head to the branch queue/<target>/<number>, which starts the checks that have no result yet. The results
    count for the pull request, because they belong to the commit.
 3. Add the label that starts the review of CodeRabbit, once every other required check has passed.
@@ -982,6 +983,23 @@ def next_version(version: str) -> str:
     )
 
 
+def chosen_version(own: str, line: str, target: str) -> str:
+    """Return the version for a pull request that brings a higher one than that of its target."""
+    following = next_version(line)
+    major, minor, *_ = version_order(line)
+    # Only a person can tell that a change needs a new minor or major version, and only develop takes such changes.
+    larger = [f"{major}.{int(minor) + 1}.0-alpha.1", f"{int(major) + 1}.0.0-alpha.1"] if target == "develop" else []
+    if own in larger:
+        return own
+    *release, alpha = version_order(own)
+    if alpha != math.inf and release == list(version_order(following)[:-1]):
+        return following
+    msg = (
+        f"its version is no next step from that of its target branch, which can be {' or '.join([following, *larger])}"
+    )
+    raise ContentError(msg)
+
+
 def with_version(tree: str, version: str) -> str:
     """Return a tree in which the workspace has another version."""
     manifest, lock = content(tree, "Cargo.toml"), content(tree, "Cargo.lock")
@@ -1346,7 +1364,7 @@ class GitHub:
         if pr.remade:
             return reason
         if self.updated_tree(pr, target) != checked_git("rev-parse", f"{pr.head}^{{tree}}").strip():
-            reason = reason or "it changes the program and needs a version"
+            reason = reason or "it needs the next version of its target branch"
         if reason and pr.forward:
             self.source(pr, target)
         return reason
@@ -1392,7 +1410,7 @@ class GitHub:
         # The merge can break a manifest that is valid on both sides.
         workspace_version(content(tree, "Cargo.toml"))
         if version_order(own) > version_order(line):
-            return with_version(tree, own)
+            return with_version(tree, chosen_version(own, line, pr.target))
         changed = affects_program(changed_files(f"{target}^{{tree}}", tree))
         return with_version(tree, next_version(line)) if changed else tree
 

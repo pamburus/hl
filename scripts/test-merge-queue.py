@@ -141,6 +141,7 @@ def next_steps(
         patch.object(github, "pages", side_effect=pages),
         patch.object(github, "clean"),
         patch.object(github, "changes", return_value=raw_changes("src/a.rs")),
+        patch.object(github, "ask_about"),
         patch.object(github, "may_write", side_effect=lambda login: login == "owner"),
         patch.object(github, "take", side_effect=take),
         patch("builtins.print"),
@@ -1713,17 +1714,22 @@ class UpdateTest(TestCase):
         return [call.args[1].reason for call in leave.call_args_list]
 
     def test_version_of_a_change(self) -> None:
-        """A change of the program gets the next version of its target, unless it brings a higher one."""
+        """A change of the program gets the next version of its target, unless it brings an allowed one."""
         for name, target, version, expected in (
             ("src/app.rs", "stable", "", "0.1.0-alpha.5"),
-            ("src/app.rs", "stable", "0.2.0-alpha.1", "0.2.0-alpha.1"),
+            ("src/app.rs", "stable", "0.1.0-alpha.5", "0.1.0-alpha.5"),
+            ("src/app.rs", "stable", "0.1.0-alpha.7", "0.1.0-alpha.5"),
+            ("src/app.rs", "stable", "0.1.0-alpha.3", "0.1.0-alpha.5"),
+            ("src/app.rs", "develop", "0.2.0-alpha.1", "0.2.0-alpha.1"),
+            ("src/app.rs", "develop", "1.0.0-alpha.1", "1.0.0-alpha.1"),
             ("src/testing/assets/index/golden.txt", "stable", "", "0.1.0-alpha.5"),
             ("src/app/tests.rs", "stable", "", "0.1.0-alpha.4"),
             ("docs/x.md", "stable", "", "0.1.0-alpha.4"),
             ("src/app.rs", "master", "", "0.1.0-alpha.4"),
         ):
             with self.subTest(name=name, target=target, version=version):
-                run_git(self.remote, "branch", "--force", "master", self.target)
+                for branch in ("master", "develop"):
+                    run_git(self.remote, "branch", "--force", branch, self.target)
                 run_git(self.remote, "switch", "--quiet", "--force-create", "topic", self.target)
                 head = self.commit(name, f"{name} {target} {version}\n")
                 if version:
@@ -1731,6 +1737,59 @@ class UpdateTest(TestCase):
                 run_git(self.remote, "switch", "--quiet", "stable")
                 expect(self.update("topic", head, target=target), [])
                 expect(self.version("topic"), [expected, "0.1.0", expected])
+
+    def test_versions_that_are_allowed(self) -> None:
+        """A pull request can bring only the next version, and to develop also the first of a larger release."""
+        bad = queue["ContentError"]
+        for own, line, stable, develop in (
+            ("0.36.9-alpha.9", "0.36.9-alpha.8", "0.36.9-alpha.9", "0.36.9-alpha.9"),
+            ("0.36.9-alpha.12", "0.36.9-alpha.8", "0.36.9-alpha.9", "0.36.9-alpha.9"),
+            ("0.36.9-alpha.1", "0.36.8", "0.36.9-alpha.1", "0.36.9-alpha.1"),
+            ("0.36.9-alpha.4", "0.36.8", "0.36.9-alpha.1", "0.36.9-alpha.1"),
+            ("0.37.0-alpha.1", "0.36.8", bad, "0.37.0-alpha.1"),
+            ("0.37.0-alpha.1", "0.36.9-alpha.8", bad, "0.37.0-alpha.1"),
+            ("1.0.0-alpha.1", "0.37.0-alpha.90", bad, "1.0.0-alpha.1"),
+            ("2.0.0-alpha.1", "1.3.0-alpha.4", bad, "2.0.0-alpha.1"),
+            # The release after one that is not out yet, a release, and steps that leave something out.
+            ("0.36.10-alpha.1", "0.36.9-alpha.8", bad, bad),
+            ("0.36.10-alpha.1", "0.36.8", bad, bad),
+            ("0.36.9", "0.36.9-alpha.8", bad, bad),
+            ("0.37.0-alpha.2", "0.36.9-alpha.8", bad, bad),
+            ("0.37.1-alpha.1", "0.36.9-alpha.8", bad, bad),
+            ("0.38.0-alpha.1", "0.36.9-alpha.8", bad, bad),
+            ("99.0.0", "0.36.9-alpha.8", bad, bad),
+        ):
+            for target, expected in (("stable", stable), ("release/0.36", stable), ("develop", develop)):
+                with self.subTest(own=own, line=line, target=target):
+                    try:
+                        found = queue["chosen_version"](own, line, target)
+                    except bad:
+                        found = bad
+                    expect(found, expected)
+
+    def test_version_that_is_not_allowed(self) -> None:
+        """The pull request leaves, and the comment names the versions that it can have, but not its own."""
+        run_git(self.remote, "branch", "--force", "develop", self.target)
+        message = "its version is no next step from that of its target branch, which can be"
+        for target, allowed in (
+            ("stable", "0.1.0-alpha.5"),
+            ("develop", "0.1.0-alpha.5 or 0.2.0-alpha.1 or 1.0.0-alpha.1"),
+        ):
+            with self.subTest(target=target):
+                run_git(self.remote, "switch", "--quiet", "--force-create", "topic", self.target)
+                head = self.bump("99.0.0")
+                run_git(self.remote, "switch", "--quiet", "stable")
+                expect(self.update("topic", head, target=target), [f"{message} {allowed}"])
+
+    def test_reason_for_another_version(self) -> None:
+        """The reason fits a pull request without a new version as well as one with a wrong number."""
+        for version in ("", "0.1.0-alpha.7"):
+            with self.subTest(version=version):
+                run_git(self.remote, "switch", "--quiet", "--force-create", "topic", self.target)
+                head = self.bump(version) if version else self.commit("src/app.rs")
+                run_git(self.remote, "switch", "--quiet", "stable")
+                reason = GitHub("o/r", PAIRS).outdated(pull_request(branch="topic", head=head))
+                expect(reason, "it needs the next version of its target branch")
 
     def test_first_version_after_a_release(self) -> None:
         """After a release, a change gets the first pre-release of the next patch."""
