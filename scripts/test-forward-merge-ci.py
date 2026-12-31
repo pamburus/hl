@@ -7,6 +7,7 @@
 
 import json
 import os
+import runpy
 import shlex
 import shutil
 import subprocess
@@ -19,6 +20,9 @@ import yaml
 from lib.git import isolated_env
 
 ROOT = Path(__file__).resolve().parent.parent
+# Whether one workflow calls the expensive checks. The release lines get it first, and master with the next release.
+# Then this and what checks the older form can go.
+CALLED = (ROOT / ".github/workflows/ci-full.yml").exists()
 BRANCH = "merge/stable-into-develop"
 REF = f"refs/heads/{BRANCH}"
 CONFLICT_PREFIX = "merge/conflict-stable-into-develop"
@@ -64,6 +68,14 @@ def check_review_triggers() -> None:
     require(
         set(policy["on"]["pull_request"]["types"]) >= lifecycle,
         "PR policy must run on PR edits and ready-for-review events as well as commits",
+    )
+    titles = runpy.run_path(str(ROOT / "scripts/merge-queue.py"))["TITLES"]
+    require(
+        policy["run-name"]
+        == titles[".github/workflows/ci-pr-policy.yml"].format(
+            "${{ github.event.pull_request.number }}", "${{ github.base_ref }}"
+        ),
+        "the title of a policy run must name the PR and the target that the queue looks for",
     )
     require(ci["on"]["pull_request"] == {}, "basic CI must run on PRs to all branches with the default events")
     other = ci["jobs"]["other"]
@@ -259,36 +271,102 @@ def check_forward_credentials(publisher: dict[str, Any], pair: dict[str, Any], w
     )
 
 
+def full_title(title: str) -> str:
+    """Return the expression for the title of the runs of the expensive checks, which other events do not have."""
+    values = "github.event.pull_request.number, github.base_ref"
+    return f"${{{{ github.event_name == 'pull_request' && format('{title}', {values}) || '' }}}}"
+
+
+def check_full_run(workflows: Path) -> None:
+    """Check what the merge queue relies on in the workflow that calls the expensive checks."""
+    full = yaml.load((workflows / "ci-full.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    queue = runpy.run_path(str(ROOT / "scripts/merge-queue.py"))
+    title = queue["TITLES"][queue["FULL"]].format("{0}", "{1}")
+    require(
+        (full["name"], full["run-name"]) == ("CI", full_title(title)),
+        "the title of a run for a PR must name the PR and the target that the queue looks for",
+    )
+    require(
+        full["on"]["pull_request"] == {"branches": ["master", "develop", "stable", "release/*"]},
+        "only a push to a PR may start a run, because a later run would hide the results of the one before",
+    )
+    due = (
+        "github.event_name == 'push' || (github.event_name == 'pull_request' && "
+        "(github.base_ref == 'master' || github.run_attempt > 1))"
+    )
+    for name, job in full["jobs"].items():
+        require(
+            " ".join(job["if"].split()) in {due, f"github.event_name == 'schedule' || {due}"},
+            f"{name} must run on pushes, for PRs to master, which has no queue, and in the later attempts of others",
+        )
+        called = job.get("uses", "").removeprefix("./.github/workflows/")
+        require(
+            "secrets" not in job and called != job.get("uses", ""),
+            f"{name} must call a workflow, which reports nothing when it is skipped, and pass no secrets",
+        )
+        triggers = yaml.load((workflows / called).read_text(encoding="utf-8"), Loader=yaml.BaseLoader)["on"]
+        require(set(triggers) == {"workflow_call"}, f"{called} must run only when it is called")
+
+
 def check_release_ci_dispatch() -> None:
     """Keep the heavy CI workflows release-only and route reports from the performance workflow."""
     workflows = ROOT / ".github/workflows"
-    for workflow in ("ci-perf-gate.yml", "ci-coverage.yml"):
-        release_ci = yaml.load((workflows / workflow).read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
-        require(release_ci["name"] == "CI", f"{workflow} must appear under CI")
-        # The merge queue starts the checks of a PR to a release line by a push to a branch of its own. master has none.
-        queued = "queue/**" in release_ci["on"]["push"]["branches"]
-        require(
-            release_ci["on"]["pull_request"]["branches"]
-            == (["master"] if queued else ["master", "develop", "stable", "release/*"]),
-            f"{workflow} must run for PRs targeting release lines or master, and only once for each commit",
-        )
+    if CALLED:
+        check_full_run(workflows)
     reporter = yaml.load((workflows / "perf-gate-report.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
     performance = yaml.load((workflows / "ci-perf-gate.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    gate = performance["jobs"]["perf-gate"]
+    require(
+        "strategy" not in gate and "if" not in gate and gate["name"] == ("Gate" if CALLED else "Performance / Gate"),
+        "publish the fixed-name gate job, which is never skipped, because a skipped check counts as passed",
+    )
+    if not CALLED:
+        check_direct_dispatch(workflows)
+        check_performance_verdict_reuse()
+    upload = next(step for step in gate["steps"] if step.get("name") == "Upload instruction count report")
+    require(
+        upload["with"]["name"] == "perf-gate-report",
+        "the producer must publish the artifact the reporter downloads",
+    )
+    require(
+        reporter["on"]["workflow_run"] == {"workflows": ["CI"], "types": ["completed"]},
+        "the performance reporter must observe completed CI workflows",
+    )
+    require(
+        reporter["jobs"]["find-report"]["if"] == "github.event.workflow_run.event == 'pull_request' && "
+        """contains(fromJSON('[".github/workflows/ci-full.yml",".github/workflows/ci-perf-gate.yml"]'), """
+        "github.event.workflow_run.path)",
+        "only runs for a PR of the performance workflow, or of the one that calls it, can publish reports",
+    )
+    report = reporter["jobs"]["report"]
+    require(
+        report["needs"] == "find-report" and "if" not in report,
+        "a run without a report must be able to reconcile a stale comment",
+    )
+    require(
+        report["concurrency"] == {"group": "${{ github.workflow }}", "queue": "max"},
+        "all changes of the comments must wait for each other, and none may evict a pending report",
+    )
+
+
+def check_direct_dispatch(workflows: Path) -> None:
+    """Check the events of the workflows that start by themselves, where nothing calls them."""
+    performance, coverage = (
+        yaml.load((workflows / name).read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+        for name in ("ci-perf-gate.yml", "ci-coverage.yml")
+    )
+    for workflow, release_ci in (("ci-perf-gate.yml", performance), ("ci-coverage.yml", coverage)):
+        require(release_ci["name"] == "CI", f"{workflow} must appear under CI")
+        require(
+            release_ci["on"]["pull_request"]["branches"] == ["master", "develop", "stable", "release/*"],
+            f"{workflow} must run for PRs targeting release lines or master",
+        )
     performance_events = set(performance["on"]["pull_request"]["types"])
     require(
         performance_events == {"opened", "reopened", "synchronize", "labeled", "unlabeled", "edited"},
         "the performance gate must observe default PR events, acceptance-label changes and retargets",
     )
     gate = performance["jobs"]["perf-gate"]
-    require(
-        "strategy" not in gate and "if" not in gate and gate["name"] == "Performance / Gate",
-        "publish the fixed-name gate job, which is never skipped, because a skipped check counts as passed",
-    )
-    upload = next(step for step in gate["steps"] if step.get("name") == "Upload instruction count report")
-    require(
-        upload["with"]["name"] == "perf-gate-report",
-        "the producer must publish the artifact the reporter downloads",
-    )
     events_to_evaluate = """
         contains(fromJSON('["opened","reopened","synchronize"]'), github.event.action) ||
         (github.event.action == 'edited' && github.event.changes.base.ref.from != '') ||
@@ -313,25 +391,6 @@ def check_release_ci_dispatch() -> None:
         },
         "only a gate job for the same PR evaluation can cancel a running gate",
     )
-    require(
-        reporter["on"]["workflow_run"] == {"workflows": ["CI"], "types": ["completed"]},
-        "the performance reporter must observe completed CI workflows",
-    )
-    require(
-        reporter["jobs"]["find-report"]["if"] == "(github.event.workflow_run.event == 'pull_request' || "
-        "startsWith(github.event.workflow_run.head_branch, 'queue/')) && "
-        "github.event.workflow_run.path == '.github/workflows/ci-perf-gate.yml'",
-        "only runs of the performance workflow for a PR, or for the merge queue, can publish reports",
-    )
-    report = reporter["jobs"]["report"]
-    require(
-        report["needs"] == "find-report" and "if" not in report,
-        "a run without a report must be able to reconcile a stale comment",
-    )
-    require(
-        report["concurrency"] == {"group": "${{ github.workflow }}", "queue": "max"},
-        "all changes of the comments must wait for each other, and none may evict a pending report",
-    )
 
 
 def check_coverage_routing() -> None:
@@ -345,10 +404,10 @@ def check_coverage_routing() -> None:
     same_repo_pr = (
         "github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository"
     )
-    # The merge queue checks a PR on a branch of this repository, also one from a fork.
-    queued = f"startsWith(github.ref, 'refs/heads/queue/') || ({same_repo_pr})"
-    detection = platform_steps["Detect changed inputs"]["if"]
-    require(detection in {same_repo_pr, queued}, "the PRs of forks must generate coverage")
+    require(
+        platform_steps["Detect changed inputs"]["if"] == same_repo_pr,
+        "the PRs of forks must generate coverage",
+    )
     require(
         platform_steps["Generate code coverage"]["if"] == "${{ steps.inputs.outputs.changed-coverage != 'false' }}",
         "coverage must run unless detection confirms its inputs are unchanged",
@@ -376,7 +435,7 @@ def check_coverage_routing() -> None:
     )
     result_check = steps["Check coverage results"]
     require(
-        result_check["env"]["ALLOW_EMPTY"] == f"${{{{ {detection} }}}}",
+        result_check["env"]["ALLOW_EMPTY"] == f"${{{{ {same_repo_pr} }}}}",
         "an empty coverage result must be allowed only where unchanged inputs are detected",
     )
     check_coverage_results(result_check["run"])
@@ -665,13 +724,6 @@ def check_performance_reports(repo: Repo) -> None:
         ("report-only", [], head, "report-only", False, True, "topic"),
         ("enforce", [], "2" * 40, "enforce", False, False, "topic"),
         (None, [], head, None, True, False, "topic"),
-        # The merge queue checks the head on a branch that all PRs to the target share, so the commit tells the PR.
-        ("enforce", [], head, "enforce", True, False, "queue/release/0.36"),
-        ("enforce", [], head, "enforce", True, False, "queue/fork/release/0.36"),
-        ("enforce", [], "2" * 40, "enforce", False, False, "queue/release/0.36"),
-        # The artifact names another PR than the commit does, or the commit is the head of several.
-        ("enforce", [], head, "enforce", False, False, "queue/develop"),
-        ("enforce", [], head, "enforce", False, False, "queue/stable"),
         ("enforce", [], head, "enforce", False, False, "other"),
     ):
         if mode is None:
@@ -706,10 +758,6 @@ def check_performance_reports(repo: Repo) -> None:
                 "labels": [{"name": label} for label in labels],
             },
         )
-        heads = {"queue/develop": {2: head}, "queue/stable": {1: head, 2: head}}.get(
-            branch, {1: live_head, 2: "3" * 40}
-        )
-        repo.write("queued-prs.json", [{"number": number, "head": {"sha": sha}} for number, sha in heads.items()])
         repo.bash(
             post,
             RUN_ID="1",
@@ -717,7 +765,7 @@ def check_performance_reports(repo: Repo) -> None:
             HEAD_REPO="owner/test",
             HEAD_OWNER="owner",
             HEAD_BRANCH=branch,
-            RUN_PRS="" if branch.startswith("queue/") else "1",
+            RUN_PRS="1",
             RUN_CREATED="2026-01-01T00:00:00Z",
             DIR=str(artifact),
             RUNNER_TEMP=str(repo.path),
@@ -995,14 +1043,6 @@ touch requested
         require(repo.exists("requested") == requested, f"{case}: wrong decision to commit")
 
 
-def mock_pull_list(state: str, branch: str) -> None:
-    """List the PRs of a fork's branch, or those to the target of a branch of the merge queue."""
-    queued = f"base={os.environ['HEAD_BRANCH'].removeprefix('queue/').removeprefix('fork/')}"
-    files = {("state=all", "head=fork:topic"): "matching-prs.json", ("state=open", queued): "queued-prs.json"}
-    require((state, branch) in files, f"unexpected list of PRs: {state} {branch}")
-    print(Path(files[state, branch]).read_text(encoding="utf-8"))
-
-
 def mock_performance_report(args: list[str]) -> None:
     """Simulate a downloaded report and verify how the reporter publishes it."""
     match args:
@@ -1015,8 +1055,9 @@ def mock_performance_report(args: list[str]) -> None:
             print("\n".join(json.loads(Path("gate-labels.json").read_text(encoding="utf-8"))))
         case ["run", "download", "1", "--repo", "owner/test", "--name", "perf-gate-report", "--dir", _]:
             pass
-        case ["api", "--paginate", "--method", "GET", "repos/owner/test/pulls", "-f", state, "-f", branch]:
-            mock_pull_list(state, branch)
+        case ["api", "--paginate", "--method", "GET", "repos/owner/test/pulls", "-f", "state=all", "-f", branch]:
+            require(branch == "head=fork:topic", f"unexpected list of PRs: {branch}")
+            print(Path("matching-prs.json").read_text(encoding="utf-8"))
         case ["api", "repos/owner/test/pulls/1"]:
             print(Path("live-pr.json").read_text(encoding="utf-8"))
         case ["api", "--paginate", "--slurp", endpoint]:
@@ -2848,7 +2889,6 @@ def main() -> None:
     with tempfile.TemporaryDirectory() as scratch:
         check_policy_revision(Repo(Path(scratch).resolve(), "review"))
     check_release_ci_dispatch()
-    check_performance_verdict_reuse()
     check_coverage_routing()
     with tempfile.TemporaryDirectory() as scratch:
         check_bindings_write_back(Repo(Path(scratch).resolve(), "write-back"))
