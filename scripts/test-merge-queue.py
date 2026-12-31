@@ -41,7 +41,7 @@ LONG_AGO = queue["LONG_AGO"]
 # Both are from GitHub Actions, as the gate is.
 ACTIONS = queue["GATE"][1]
 POLICY = ".github/workflows/ci-pr-policy.yml"
-TITLES = {queue["FULL"]: "Checks for #{} into {}", POLICY: "Policy for #{} into {}"}
+TITLES = {queue["EXTENDED"]: "Extended checks for #{} into {}", POLICY: "Policy for #{} into {}"}
 LINT, BUILD = ("Lint", ACTIONS), ("Build", ACTIONS)
 REQUIRED = frozenset({LINT, BUILD, REVIEW_CHECK})
 PASSED = {LINT: Check("SUCCESS"), BUILD: Check("SUCCESS")}
@@ -76,8 +76,8 @@ def requested(minutes: int = 1, first: int | None = None, **changes: Any) -> dic
 
 
 def run_of(pr: Any, number: int, **changes: Any) -> dict[str, Any]:  # noqa: ANN401 - the class is from the script
-    """Return a run for a pull request in the form of a response of GitHub, by default of the expensive checks."""
-    path = changes.pop("path", queue["FULL"])
+    """Return a run for a pull request in the form of a response of GitHub, by default of the extended checks."""
+    path = changes.pop("path", queue["EXTENDED"])
     run = {
         "id": number,
         "run_number": number,
@@ -861,6 +861,8 @@ class ReadTest(TestCase):
             ([run_of(pr, 3, **other, display_title="Basics for #1 into stable")], None, False, False, True),
             ([run_of(sibling, 3, **other, display_title="Basics for #2 into develop")], None, False, False, False),
             ([run_of(before, 3, **other, display_title="Basics for #1 into develop")], None, False, False, False),
+            # The title of the pull request itself says nothing about its runs.
+            ([run_of(pr, 3, **other, display_title="fix: backport for #7 into stable")], None, False, False, True),
             # Without it, or the word of GitHub, only the branch and the commit are known.
             ([run_of(sibling, 3, **other)], None, False, False, True),
             ([run_of(sibling, 3, **other, pull_requests=[{"number": 2}])], None, False, False, False),
@@ -1435,13 +1437,14 @@ class WriteTest(TestCase):
             conversation(),
         )
         held: dict[str, object] = {"conclusion": queue["HELD"], "display_title": "a change"}
-        for step, now in product(("APPROVE", "ACCEPT"), taken_back):
+        steps: dict[str, dict[str, object]] = {"APPROVE": held, "START_CHECKS": {}, "ACCEPT": held}
+        for step, now in product(steps, taken_back):
             with self.subTest(step=step, now=now):
-                expect(self.calls(step, now=now, run=held, fork=True), [])
-        for step in ("APPROVE", "ACCEPT"):
-            expect(bool(self.calls(step, run=held, fork=True)), expected=True)
+                expect(self.calls(step, now=now, run=steps[step], fork=True), [])
+        for step, run in steps.items():
+            expect(bool(self.calls(step, run=run, fork=True)), expected=True)
             # A pull request of this repository needs none.
-            expect(bool(self.calls(step, now=conversation(), run=held)), expected=True)
+            expect(bool(self.calls(step, now=conversation(), run=run)), expected=True)
 
     def test_approval_of_the_same_branch(self) -> None:
         """GitHub does not tell the pull request of a run that waits, so those of the branch and commit are approved."""
@@ -2508,7 +2511,7 @@ class UpdateTest(TestCase):
         policy, pr = (queue["APPROVED"], "failure", 60), pull_request(fork=True)
         for held, expected in (
             (".github/workflows/ci-pr-policy.yml", "APPROVE"),
-            (queue["FULL"], "APPROVE"),
+            (queue["EXTENDED"], "APPROVE"),
             # GitHub holds back all of them, and any can have a required check.
             (".github/workflows/other.yml", "APPROVE"),
         ):
