@@ -1,4 +1,6 @@
 name: CI
+# The merge queue counts the result only for the pull request and the target in the title.
+run-name: "Policy for #${{ github.event.pull_request.number }} into ${{ github.base_ref }}"
 
 on:
   pull_request:

@@ -31,12 +31,19 @@ gh() {
                 jq -r "$5" "$test_dir/notice"
                 return 0
             fi
+            if [[ "$3" == repos/owner/hl/issues/14/comments ]]; then
+                jq -r "$5" "$test_dir/routed"
+                return 0
+            fi
             [[ "$3" == --slurp && "$4" == repos/owner/hl/commits/sync-head/statuses ]] || return 1
             cat "$test_dir/statuses.json"
             ;;
         'api repos/owner/hl/pulls/'*)
             [[ "$3" == --jq ]] || return 1
             jq -r "$4" "$test_dir/${2##*/}.json"
+            ;;
+        'api repos/owner/hl/issues/14')
+            jq -n --arg type "${CLOSED_BY:-Bot}" '{closed_by: {type: $type}}' | jq -r "$4"
             ;;
         'api repos/owner/hl/git/commits/'*)
             local sha=${2##*/} commit reported
@@ -64,12 +71,31 @@ gh() {
                     {mode: $entry[0], type: $entry[1], sha: $entry[2], path: .[1]})
                 )} | if $duplicate then .tree += [.tree[0]] else . end'
             ;;
+        'api graphql')
+            [[ "$4" == 'search=repo:owner/hl is:pr is:merged author:newcomer' && -z "${FAIL_SEARCH:-}" ]] || return 1
+            jq -n --argjson count "${MERGED:-0}" '{data: {search: {issueCount: $count}}}' | jq -r "$8"
+            ;;
+        'api --method')
+            [[ "$3 $4 $6 $8 ${10}" == "GET repos/owner/hl/pulls state=open base=develop head=${DUPLICATE_HEAD:-}" ]] || return 0
+            jq -n --argjson number 40 '[{number: $number}]' | jq -r "${12}"
+            ;;
+        'api repos/owner/hl/compare/develop...'*)
+            jq -n --argjson behind "${BEHIND:-2}" '{behind_by: $behind}' | jq -r "$4"
+            ;;
         'api --silent')
             [[ "$3" == --method && "$6" == -f ]] || return 1
+            if [[ "$5" == */14 || "$5" == */14/comments ]]; then
+                route_step "$5" "$7"
+                return
+            fi
             case "$4 $5 $7" in
                 'PATCH repos/owner/hl/pulls/'*' state=closed')
                     printf 'close %s\n' "${5##*/}"
                     [[ "${5##*/}" != "${FAIL_CLOSE:-}" ]]
+                    ;;
+                'PATCH repos/owner/hl/pulls/'*' state=open')
+                    printf 'open %s\n' "${5##*/}"
+                    [[ "$(grep -c open "$test_dir/actual")" -gt "${FAIL_OPEN:-0}" ]]
                     ;;
                 'PATCH repos/owner/hl/pulls/'*' base=develop')
                     printf 'edit %s\n' "${5##*/}"
@@ -96,12 +122,30 @@ gh() {
 }
 export -f gh
 
+# Pull request 14 keeps what the script changes, and fails at the step of FAIL_STEP, by its position.
+# shellcheck disable=SC2329
+route_step() {
+    local field=${2%%=*} value=${2#*=}
+    echo step >> "$test_dir/steps"
+    [[ "$(grep -c step "$test_dir/steps")" != "${FAIL_STEP:-}" ]] || return 1
+    if [[ "$field" == body ]]; then
+        jq --arg body "$value" '. + [{id: 1, user: {type: "Bot"}, body: $body}]' "$test_dir/routed" > "$test_dir/changed"
+        mv "$test_dir/changed" "$test_dir/routed"
+        return 0
+    fi
+    [[ "$field $value" != 'state open' ]] || echo opened >> "$test_dir/opened"
+    jq --arg field "$field" --arg value "$value" '
+        if $field == "base" then .base.ref = $value else .state = $value end' "$test_dir/14.json" > "$test_dir/changed"
+    mv "$test_dir/changed" "$test_dir/14.json"
+}
+export -f route_step
+
 write_pull_request() {
     local number=$1 head=$2 head_repo=$3 base=$4 state=$5
     jq -n --argjson number "$number" --arg head "$head" --arg head_repo "$head_repo" \
         --arg base "$base" --arg state "$state" '
         {number: $number, state: $state,
-         head: {ref: $head, repo: {full_name: $head_repo}},
+         head: {ref: $head, repo: {full_name: $head_repo}, label: (($head_repo | split("/")[0]) + ":" + $head), sha: "abc"},
          base: {ref: $base, repo: {full_name: "owner/hl"}}}' > "$test_dir/$number.json"
 }
 
@@ -130,23 +174,74 @@ close 2
 comment 2
 close 3
 comment 3
-edit 4
 comment 4
-edit 5
+edit 4
 comment 5
-edit 9
+edit 5
 comment 9
-edit 11
+edit 9
 comment 11
-edit 12
+edit 11
 comment 12
+edit 12
 EOF
 
 status=0
 FAIL_EDIT=4 bash "$script" owner/hl 4 > "$test_dir/actual" || status=$?
 [[ "$status" == 1 ]]
 diff -u - "$test_dir/actual" <<'EOF'
+comment 4
 edit 4
+EOF
+
+# A branch that is up to date gets no other new checks for its target.
+# shellcheck disable=SC2329
+sleep() { :; }
+export -f sleep
+BEHIND=0 FAIL_OPEN=2 bash "$script" owner/hl 4 > "$test_dir/actual"
+diff -u - "$test_dir/actual" <<'EOF'
+comment 4
+edit 4
+close 4
+open 4
+open 4
+open 4
+EOF
+status=0
+BEHIND=0 FAIL_OPEN=9 bash "$script" owner/hl 4 > "$test_dir/actual" || status=$?
+[[ "$status" == 1 && "$(grep -c open "$test_dir/actual")" == 4 && "$(tail -n 1 "$test_dir/actual")" == 'comment 4' ]]
+
+# Another attempt of the job goes on wherever the first one has stopped: at the comment, the move or the closing.
+start_routing() {
+    write_pull_request 14 topic fork/hl master open
+    echo '[]' > "$test_dir/routed"
+    rm -f "$test_dir/steps" "$test_dir/opened"
+}
+export BEHIND=0
+for step in 1 2 3; do
+    start_routing
+    ! FAIL_STEP=$step bash "$script" owner/hl 14 || exit 1
+    GITHUB_RUN_ATTEMPT=2 bash "$script" owner/hl 14
+    [[ "$(jq -r '[.state, .base.ref] | join(" ")' "$test_dir/14.json")" == 'open develop' ]]
+    [[ "$(jq length "$test_dir/routed") $(grep -c opened "$test_dir/opened")" == '1 1' ]]
+done
+# The same when it was left closed, even if develop has moved on since, unless a person has closed it.
+for closer in Bot User; do
+    start_routing
+    bash "$script" owner/hl 14
+    jq '.state = "closed"' "$test_dir/14.json" > "$test_dir/changed"
+    mv "$test_dir/changed" "$test_dir/14.json"
+    BEHIND=1 CLOSED_BY=$closer GITHUB_RUN_ATTEMPT=2 bash "$script" owner/hl 14
+    [[ "$(jq -r .state "$test_dir/14.json")" == "$([[ "$closer" == Bot ]] && echo open || echo closed)" ]]
+done
+unset BEHIND
+unset -f sleep
+
+# The same branch is open for develop already.
+DUPLICATE_HEAD=fork:stable bash "$script" owner/hl 4 > "$test_dir/actual"
+diff -u - "$test_dir/actual" <<'EOF'
+comment 4
+close 4
 EOF
 
 status=0
@@ -206,7 +301,7 @@ export GH_TOKEN=fake GITHUB_API_URL=https://example.invalid
 
 screen() {
     jq --arg body "$1" --arg association "${2:-FIRST_TIME_CONTRIBUTOR}" '
-        .body = $body | .author_association = $association | .user = {id: 42, type: "User"}
+        .body = $body | .author_association = $association | .user = {id: 42, type: "User", login: "newcomer"}
     ' "$test_dir/6.json" > "$test_dir/13.json"
     bash "$script" owner/hl 13 screen
 }
@@ -219,6 +314,7 @@ jq '.pull_request = {}' "$test_dir/issue-21.json" > "$test_dir/issue-24.json"
     screen $'Summary\r\nCloses: #21\r\n'
     screen 'Issue: #21' FIRST_TIMER
     screen 'Issue: none' CONTRIBUTOR
+    screen 'Issue: #21' NONE
     jq '.state = "closed" | .author_association = "FIRST_TIMER"' "$test_dir/13.json" > "$test_dir/withdrawn"
     mv "$test_dir/withdrawn" "$test_dir/13.json"
     bash "$script" owner/hl 13 screen
@@ -239,7 +335,14 @@ screen 'Issue: #999' > "$test_dir/actual" || status=$?
 
 rm -f "$test_dir/notice"
 status=0
-FAIL_CLOSE=13 screen 'Issue: none' FIRST_TIMER > "$test_dir/actual" || status=$?
+status=0
+FAIL_SEARCH=true screen 'Issue: #21' > "$test_dir/actual" || status=$?
+[[ "$status" == 1 ]]
+MERGED=1 screen 'Issue: none' > "$test_dir/actual"
+[[ "$(cat "$test_dir/actual")" == 'The repository has merged a pull request of this author before.' ]]
+
+status=0
+FAIL_CLOSE=13 screen 'Issue: none' NONE > "$test_dir/actual" || status=$?
 [[ "$status" == 1 ]]
 screen 'Issue: none' FIRST_TIMER >> "$test_dir/actual"
 diff -u - "$test_dir/actual" <<'EOF'

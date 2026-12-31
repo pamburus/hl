@@ -13,8 +13,8 @@ and takes the next step for the first of them:
    program. Pull requests do not have to bump the version themselves, and their versions never conflict. One that brings
    an allowed next version keeps it. To develop, that can also be the first pre-release of the next minor or major
    version. One to master never gets any.
-2. Push the head to the branch queue/<target>, or for a fork queue/fork/<target>, which starts the checks that have no
-   result yet. The results count for the pull request, because they belong to the commit.
+2. Start another attempt of the run of the expensive checks. The first one, which each push starts, leaves them out. For
+   a fork, the approval of a maintainer is another attempt already.
 3. Add the label that starts the review of CodeRabbit, once every other required check has passed.
 4. Set the status that lets auto-merge merge the pull request.
 
@@ -34,9 +34,10 @@ A pull request also leaves when another one has the same branch or the same comm
 the change to the target of the other one.
 
 For a fork, the checks start only once a maintainer has approved the workflows of exactly that commit, which GitHub asks
-for with each push. This needs the setting of the repository that all external contributors need an approval. Somebody
-with write access also has to approve the pull request of a fork in a review of that commit. One that changes files
-under .github/ leaves the queue at once: a maintainer brings such changes over into a branch of the repository.
+for with each push. This needs the setting of the repository that all external contributors need an approval. Another
+attempt needs none, so the queue never starts one before. One that changes files under .github/ leaves the queue at
+once: a maintainer brings such changes over into a branch of the repository. While something is left to do for a
+maintainer, one comment lists it, and those behind it can go on.
 
 GitHub stores a review with the newest commit, even if the reviewer has an older one on the screen. So the queue also
 asks which commit was reviewed: the app adds a review of its own to each new commit of a fork, with a conversation
@@ -100,12 +101,21 @@ type Key = tuple[str, int]
 
 # A ruleset has to require the status by this name.
 STATUS = "PR / Queue"
-# The branches whose pushes start the expensive checks, as queue/<target>. All pull requests to a target share one, so
-# that each finds the caches of the last. Those from forks share queue/fork/<target>, because GitHub keeps the caches of
-# one branch from the others.
-BRANCHES = "queue"
+# The workflow whose run for a pull request starts the expensive checks in its second attempt.
+FULL = ".github/workflows/ci-full.yml"
+# The titles that the runs of these workflows must have, with the number of the pull request and the target. A run of
+# any other workflow can have one of this form, and then it must be right too.
+TITLES = {
+    FULL: "Checks for #{} into {}",
+    ".github/workflows/ci-pr-policy.yml": "Policy for #{} into {}",
+}
+ACTIONS = 15368
+NAMED = re.compile(r".+ for #([0-9]+) into (\S+)")
+RUN_URL = re.compile(r"/actions/runs/([0-9]+)/")
 # A result of the gate counts only for the acceptance that it was made with.
-GATE: Key = ("Performance / Gate", 15368)
+GATE: Key = ("Performance / Gate", ACTIONS)
+# The conclusion of a run that waits for the approval of a maintainer.
+HELD = "action_required"
 ACCEPTANCE_LABEL = "perf-regression-accepted"
 REVIEW_LABEL = "queue: review"
 SKIP_LABEL = "queue: skip review"
@@ -126,11 +136,13 @@ CHECKING = "Waiting for the checks"
 REVIEWING = "Waiting for the review"
 DELAYED = "Still waiting for the review, see the comment"
 ACCEPTED = "Checked and reviewed"
+# A pull request of a fork, before the first of these steps.
+AWAITING = "Waiting for a maintainer, see the comment"
 LEFT = "Left the queue, see the comment"
 # Begins the comment about it.
 LEFT_COMMENT = "This pull request left the merge queue"
 # A check that runs with each pull request, and so for a fork only after a maintainer has approved its workflows.
-APPROVED: Key = ("PR / Policy", 15368)
+APPROVED: Key = ("PR / Policy", ACTIONS)
 APP = "missionis"
 # The files that need a careful look in a pull request of a fork, by their kind. The first match wins. Any other file
 # that is not ordinary needs a look as well.
@@ -183,8 +195,10 @@ WARNINGS = 10
 LISTED_FILES = 20
 PLAIN_PATH = re.compile(r"[\w./+-]{1,200}", re.ASCII)
 FORK_ADVICE = "Bring the branch up to date, with a new version if the change needs one, or ask the author to."
+NEW_RUN_ADVICE = "Push a new commit, or close the pull request and open it again."
+WAITING_MARK = "<!-- merge-queue: waits for a maintainer -->"
 BACK = "Enable auto-merge again, which puts this pull request back into the queue."
-FOREIGN_WORKFLOWS_ADVICE = "Review the changes, and bring them over into a branch of this repository."
+FOREIGN_ADVICE = "Review the changes, and bring them over into a branch of this repository."
 UPDATED_NOTE = "Other checks are still running. This list is updated when they finish."
 UPDATE_ADVICE = "Merge the target branch into the branch of this pull request, solve the problem there, and push."
 
@@ -196,6 +210,8 @@ START_LIMIT = timedelta(minutes=10)
 CANCELLED_LIMIT = timedelta(minutes=15)
 # How long auto-merge may take to merge an accepted pull request.
 MERGE_LIMIT = timedelta(minutes=30)
+# GitHub starts no other attempt of a run that is 30 days old.
+RUN_LIMIT = timedelta(days=30) - timedelta(hours=1)
 # How long CodeRabbit may take to answer, and how long to wait before asking it again.
 REVIEW_RETRY = timedelta(minutes=15)
 # How long CodeRabbit may refuse a review before a person is told.
@@ -257,7 +273,7 @@ query($owner: String!, $name: String!, $number: Int!, $endCursor: String) {
     pullRequest(number: $number) {
       id
       latestOpinionatedReviews(first: 100, writersOnly: true) {
-        nodes { state author { __typename } commit { oid } }
+        nodes { state author { __typename } }
       }
       reviews(states: PENDING, first: 1) { nodes { id } }
       reviewThreads(first: 100, after: $endCursor) {
@@ -361,6 +377,18 @@ class Status:
 
 
 @dataclass(frozen=True)
+class Run:
+    """The latest run of the expensive checks for the target of a pull request, whose first attempt leaves them out."""
+
+    number: int
+    attempt: int
+    ended: bool
+    good: bool = False
+    """Whether its last attempt has succeeded."""
+    created: datetime = NEVER
+
+
+@dataclass(frozen=True)
 class PullRequest:
     """What the queue knows about a pull request."""
 
@@ -371,6 +399,8 @@ class PullRequest:
     repository: str = ""
     """The id of the repository that has the branch."""
     fork: bool = False
+    deleted: bool = False
+    """Whether the repository with the branch is gone, so that nobody can push to it any more."""
     unreviewed: bool = False
     """Whether it needs no review: CodeRabbit does not review those of its author, or a maintainer has decided so."""
     forward: bool = False
@@ -392,17 +422,24 @@ class PullRequest:
     """When the queue asked for a review of the head, in order."""
     notified: bool = False
     """Whether a person knows that the review is late."""
-    approved: bool = False
-    """Whether somebody with write access has approved this head in a review, and nobody objects."""
+    run: Run | None = None
+    moved: bool = False
+    """Whether checks that depend on the target have run, but not for this pull request and its target."""
+    held: bool = False
+    """Whether workflows wait until a maintainer approves them."""
+    objected: bool = False
+    """Whether somebody with write access has requested changes."""
     asked: bool = False
     """Whether the conversations about this head of a fork are there."""
+    confirmed: bool = False
+    """Whether somebody with write access has resolved these conversations."""
     acceptable: bool = False
     """Whether the queue takes the changes of a fork at all."""
 
     @property
     def step(self) -> str:
         """The step that the head has reached, or an empty string when it has just entered the queue."""
-        if self.status is None or (self.enabled and self.status.since < self.enabled):
+        if self.status is None or (self.enabled and self.status.since < self.enabled) or self.status.step == AWAITING:
             return ""
         return self.status.step
 
@@ -430,6 +467,8 @@ class Kind(Enum):
     NOTIFY = auto()
     """Tell a person that the review is late, and go on as with HOLD."""
     UPDATE = auto()
+    APPROVE = auto()
+    """Approve the workflows of a fork, for a commit that a maintainer has confirmed."""
     START_CHECKS = auto()
     START_REVIEW = auto()
     ACCEPT = auto()
@@ -452,6 +491,8 @@ class Step:
     """Whether other checks still run, so that the list can grow."""
     final: bool = False
     """Whether the pull request cannot come back into the queue as it is."""
+    missing: tuple[str, ...] = ()
+    """What a maintainer still has to do, which a comment lists while the pull request keeps its place."""
 
     @override
     def __str__(self) -> str:
@@ -548,12 +589,73 @@ def labels_of(timeline: Iterable[dict[str, Any]], label: str) -> list[dict[str, 
     return [event for event in timeline if (event.get("label") or {}).get("name") == label]
 
 
-def approves(reviews: Iterable[dict[str, Any]], head: str) -> bool:
-    """Tell whether a person has approved a head, and no other one objects. A review of a bot does not count."""
-    found = [review for review in reviews if (review["author"] or {}).get("__typename") == "User"]
-    if any(review["state"] == "CHANGES_REQUESTED" for review in found):
+def workflow(run: dict[str, Any]) -> str:
+    """Return the path of the workflow of a run."""
+    return str(run["path"]).split("@")[0]
+
+
+def is_from(run: dict[str, Any], pr: PullRequest) -> bool:
+    """Tell whether a run is for the branch of a pull request."""
+    return ((run["head_repository"] or {}).get("node_id"), run["head_branch"]) == (pr.repository, pr.branch)
+
+
+def belongs(run: dict[str, Any], pr: PullRequest) -> bool:
+    """Tell whether a run for the head of a pull request is one of its own.
+
+    Anyone can open another pull request with the same commit, and a branch can have one to each of several targets. The
+    checks run on the merge with the target, so the title of a run tells which of them it is for. While a run waits for
+    an approval, GitHub does not tell its title yet, and for a fork never its pull request.
+    """
+    numbers = {found["number"] for found in run.get("pull_requests") or ()}
+    if not is_from(run, pr) or (numbers and pr.number not in numbers):
         return False
-    return any(review["state"] == "APPROVED" and (review["commit"] or {}).get("oid") == head for review in found)
+    if run["conclusion"] == HELD:
+        return True
+    if title := TITLES.get(workflow(run)):
+        return bool(run["display_title"] == title.format(pr.number, pr.target))
+    named = NAMED.fullmatch(run["display_title"])
+    return named is None or named.groups() == (str(pr.number), pr.target)
+
+
+def own_runs(runs: Iterable[dict[str, Any]], pr: PullRequest) -> dict[str, dict[str, Any]]:
+    """Return the latest run of each workflow for a pull request, from the runs for its head in order."""
+    return {workflow(run): run for run in runs if belongs(run, pr)}
+
+
+def full_run(own: dict[str, dict[str, Any]]) -> Run | None:
+    """Return the run of the expensive checks among those of a pull request."""
+    if (run := own.get(FULL)) is None:
+        return None
+    ended, good = run["status"] == "completed", run["conclusion"] == "success"
+    return Run(run["id"], run["run_attempt"], ended, good, datetime.fromisoformat(run["created_at"]))
+
+
+def own_checks(
+    checks: Iterable[dict[str, Any]], runs: Iterable[dict[str, Any]], pr: PullRequest
+) -> list[dict[str, Any]]:
+    """Return the checks of a commit that count for a pull request.
+
+    GitHub shows them all on each pull request with the commit. One of GitHub Actions counts only when it comes from a
+    run that is known to belong to this one, and of the expensive checks only the latest run counts, as for GitHub. What
+    other apps report is about the commit.
+    """
+    runs = list(runs)
+    full = own_runs(runs, pr).get(FULL)
+    own = {run["id"] for run in runs if belongs(run, pr) and (workflow(run) != FULL or run == full)}
+
+    def counts(check: dict[str, Any]) -> bool:
+        found = RUN_URL.search(check.get("html_url") or "")
+        return check["app"]["id"] != ACTIONS or (found is not None and int(found[1]) in own)
+
+    return [check for check in checks if counts(check)]
+
+
+def objects(reviews: Iterable[dict[str, Any]]) -> bool:
+    """Tell whether a person requests changes. A review of a bot does not count."""
+    return any(
+        review["state"] == "CHANGES_REQUESTED" and (review["author"] or {}).get("__typename") == "User"
+        for review in reviews
+    )
 
 
 def is_own(entry: dict[str, Any], mark: str) -> bool:
@@ -625,7 +727,7 @@ def commit_question(pr: PullRequest, files: str) -> str:
     """Return the text of the conversation that confirms which commit was reviewed."""
     return (
         f"👀 **Is commit {pr.head[:8]} fine to merge?** Look at [exactly its changes]({files}/{pr.head}). "
-        "Resolve this conversation only if you have reviewed them and agree, then approve the pull request."
+        "Resolve this conversation only if you have reviewed them and agree. This also lets the checks run."
     )
 
 
@@ -673,15 +775,20 @@ def next_step(pr: PullRequest, repository: Repository, required: frozenset[Key],
     """Decide on the next step for the pull request at the front of the queue."""
     if pr.step == LEFT:
         return Step(Kind.LEAVE, "only the log of an earlier run names the problem, because that run was interrupted")
+    if pr.deleted:
+        # GitHub does not tell which runs are its own, and it could not be updated either.
+        return Step(Kind.LEAVE, "its fork was deleted", actions=(FOREIGN_ADVICE,), final=True)
     if pr.fork and not pr.acceptable:
         reason = "it comes from a fork and changes files under `.github/`, or its changes cannot be determined"
-        return Step(Kind.LEAVE, reason, actions=(FOREIGN_WORKFLOWS_ADVICE,), final=True)
+        return Step(Kind.LEAVE, reason, actions=(FOREIGN_ADVICE,), final=True)
     branch = branch_step(pr, repository)
-    if pr.open_threads and not (branch and branch.kind is Kind.PARK):
+    # A fork waits for a maintainer, whatever is missing.
+    if pr.open_threads and not pr.fork and not (branch and branch.kind is Kind.PARK):
         return Step(Kind.LEAVE, "it has unresolved review threads", actions=("Resolve the review threads.",))
     return (
         branch
         or approval_step(pr, now)
+        or target_step(pr, now)
         or failure_step(pr, required - {REVIEW}, now)
         or checks_step(pr, required - {REVIEW}, now)
         or review_step(pr, now)
@@ -690,24 +797,57 @@ def next_step(pr: PullRequest, repository: Repository, required: frozenset[Key],
 
 
 def approval_step(pr: PullRequest, now: datetime) -> Step | None:
-    """Return the step for a fork whose head a maintainer has not approved, or None when nothing is missing."""
+    """Return the step for a head that a maintainer has not approved, or None when nothing is missing."""
     if not pr.fork:
-        return None
-    # Auto-merge alone does not show that somebody has looked at this commit, because it can stay enabled after a push.
+        # Such as those of some bots.
+        advice = "Approve the workflows, in the box with the checks."
+        return Step(Kind.LEAVE, "its workflows wait for an approval", actions=(advice,)) if pr.held else None
+    if not pr.asked:
+        return Step(Kind.PARK, "the conversations about this commit are missing, which the next run adds")
+    if missing := unconfirmed(pr):
+        return Step(Kind.PARK, "a maintainer has to look at this commit", missing=missing)
+    if pr.held:
+        return Step(Kind.APPROVE, "a maintainer has confirmed this commit")
     check = pr.checks.get(APPROVED)
     if check and check.conclusion == "CANCELLED" and now - check.ended > CANCELLED_LIMIT:
         return cancelled_step(pr, [APPROVED])
-    if check is None or check.conclusion in UNFINISHED:
-        return Step(Kind.PARK, "a maintainer has to approve the workflows of this commit, or they still run")
-    if not pr.asked:
-        return Step(Kind.PARK, "the conversations about this commit are missing, which the next run adds")
-    if pr.approved:
+    return None if check and check.conclusion not in UNFINISHED else unstarted_step(pr, now)
+
+
+def unstarted_step(pr: PullRequest, now: datetime) -> Step:
+    """Return the step for a fork whose commit is confirmed, while the check that each push starts has no result."""
+    if APPROVED not in pr.checks and not pr.step:
+        # Nothing waits for an approval, but its status starts the clock.
+        return Step(Kind.APPROVE, "a maintainer has confirmed this commit")
+    if APPROVED not in pr.checks and pr.waited(now, STEP_LIMIT):
+        # Such as when GitHub has given up the runs that waited, after 30 days.
+        return Step(Kind.LEAVE, "its workflows have not started", actions=(NEW_RUN_ADVICE,))
+    return Step(Kind.PARK, "its workflows still run, or have not started")
+
+
+def unconfirmed(pr: PullRequest) -> tuple[str, ...]:
+    """Return what a maintainer still has to do before anything of a fork may run."""
+    steps = {
+        "Look at the changes, and resolve the conversations of the queue. This starts the checks as well.": (
+            not pr.confirmed
+        ),
+        "Resolve the other review threads.": pr.open_threads,
+        "Settle the review that requests changes.": pr.objected,
+    }
+    return tuple(step for step, needed in steps.items() if needed)
+
+
+def target_step(pr: PullRequest, now: datetime) -> Step | None:
+    """Return the step for a pull request whose checks have run for another target, or None when they have not."""
+    if not pr.moved:
         return None
-    return Step(
-        Kind.LEAVE,
-        f"nobody with write access has approved its last commit, {pr.head[:8]}, in a review",
-        actions=("Review the changes of this commit, and approve the pull request.",),
-    )
+    # GitHub can take a moment to list a new run, so its status starts the clock.
+    if pr.step != CHECKING:
+        return Step(Kind.START_CHECKS, "its run for this target is not there yet")
+    if not pr.waited(now, START_LIMIT):
+        return Step(Kind.PARK, "its run for this target is not there yet")
+    reason = "its checks have not run for this pull request and target, only for the same branch"
+    return Step(Kind.LEAVE, reason, actions=(NEW_RUN_ADVICE,))
 
 
 def cancelled_step(pr: PullRequest, keys: Iterable[Key]) -> Step:
@@ -731,6 +871,8 @@ def failure_step(pr: PullRequest, required: frozenset[Key], now: datetime) -> St
     failed = [key for key, check in known.items() if check.conclusion not in PASSED | UNFINISHED]
     if failed:
         actions = ["Push a fix.", "Rerun the failed jobs, if the failure has nothing to do with the change."]
+        if failed == [APPROVED]:
+            actions = ["Do what its log says, such as adding a line `Issue: none` to the description."]
         if GATE in failed:
             actions.append(
                 f"If the slowdown is intended, add the label `{ACCEPTANCE_LABEL}`. It starts the gate again."
@@ -782,7 +924,7 @@ def checks_step(pr: PullRequest, required: frozenset[Key], now: datetime) -> Ste
     if not (waiting := unfinished(pr, required)):
         return None
     if not pr.step or pr.status is None:
-        return Step(Kind.START_CHECKS, "it is up to date")
+        return start_step(pr, required, now)
     # Later, the checks have passed on this head once. One that runs again, as some do for every label, does not stop
     # the review, and has to pass only before the merge. It has a time limit of its own.
     checking = pr.step == CHECKING
@@ -795,12 +937,35 @@ def checks_step(pr: PullRequest, required: frozenset[Key], now: datetime) -> Ste
             links(pr, waiting),
             ("Find out why they hang, then rerun them.",),
         )
+    # The first attempt can still have run when the queue looked before, so that it could not start the next one.
+    if pr.run and pr.run.attempt == 1 and needs_attempt(pr, required):
+        return start_step(pr, required, now)
     if not checking:
         return None
     known = [pr.checks[key] for key in required & pr.checks.keys()]
-    if pr.waited(now, START_LIMIT) and not any_started(known, pr.status.since):
-        return Step(Kind.PARK, f"these checks do not start, maybe because they need an approval: {names(waiting)}")
-    return Step(Kind.WAIT, f"waiting for {names(waiting)}")
+    idle = pr.waited(now, START_LIMIT) and not any_started(known, pr.status.since)
+    reason = "these checks do not start, maybe because they need an approval:" if idle else "waiting for"
+    return Step(Kind.PARK if idle else Kind.WAIT, f"{reason} {names(waiting)}")
+
+
+def needs_attempt(pr: PullRequest, required: frozenset[Key]) -> bool:
+    """Tell whether another attempt of the run of the expensive checks can bring what is missing.
+
+    GitHub refuses one while the last attempt runs. What other apps report comes by itself, and a cancelled check of a
+    run that has succeeded is from elsewhere, apart from the gate, whose result a label can take back.
+    """
+    if pr.run is None or not pr.run.ended:
+        return False
+    missing = any(key not in pr.checks for key in required if key[1] == ACTIONS)
+    cancelled = {key for key in required & pr.checks.keys() if pr.checks[key].conclusion == "CANCELLED"}
+    return missing or GATE in cancelled or (bool(cancelled) and not pr.run.good)
+
+
+def start_step(pr: PullRequest, required: frozenset[Key], now: datetime) -> Step:
+    """Return the step that starts the checks, if GitHub still allows it."""
+    if pr.run and now - pr.run.created > RUN_LIMIT and needs_attempt(pr, required):
+        return Step(Kind.LEAVE, "its last run is too old to start the checks", actions=(NEW_RUN_ADVICE,))
+    return Step(Kind.START_CHECKS, "it is up to date")
 
 
 def review_step(pr: PullRequest, now: datetime) -> Step | None:
@@ -848,7 +1013,7 @@ def accept_step(pr: PullRequest, required: frozenset[Key], now: datetime) -> Ste
     """Return the step for a pull request that has been through everything, apart from checks that run again."""
     waiting = unfinished(pr, required)
     if any(key not in pr.checks for key in waiting):
-        return Step(Kind.START_CHECKS, f"these checks are missing: {names(waiting)}")
+        return start_step(pr, required, now)
     if waiting:
         return Step(Kind.WAIT, f"waiting for {names(waiting)}, which run again")
     if pr.step != ACCEPTED or pr.status is None:
@@ -919,6 +1084,7 @@ def parse(node: dict[str, Any]) -> PullRequest:
         head=node["headRefOid"],
         repository=(node["headRepository"] or {}).get("id", f"deleted, of #{node['number']}"),
         fork=node["isCrossRepository"],
+        deleted=node["headRepository"] is None,
         unreviewed=author.get("__typename") == "Bot" and author["login"] in UNREVIEWED,
         draft=node["isDraft"],
         enabled=datetime.fromisoformat(request["enabledAt"]) if request else None,
@@ -1029,11 +1195,6 @@ def only_versioned(base: str, head: str) -> set[str]:
     return {"Cargo.toml", "Cargo.lock"} - changed_files(expected, f"{head}^{{tree}}").keys()
 
 
-def queue_ref(pr: PullRequest) -> str:
-    """Return the branch of the queue whose pushes start the checks of a pull request."""
-    return f"refs/heads/{BRANCHES}/{'fork/' if pr.fork else ''}{pr.target}"
-
-
 def remote_head(ref: str) -> str:
     """Return the commit of a branch on GitHub, or an empty string when it does not exist."""
     return checked_git("ls-remote", "origin", ref).split("\t")[0]
@@ -1112,9 +1273,9 @@ class GitHub:
         """Return each page of a list from the REST API of the repository."""
         return list(json.loads(gh("api", "--paginate", "--slurp", f"repos/{self.repo}/{path}")))
 
-    def write(self, path: str, *args: str) -> None:
+    def write(self, path: str, *args: str, env: dict[str, str] | None = None) -> None:
         """Write to the REST API of the repository."""
-        gh("api", "--silent", f"repos/{self.repo}/{path}", *args)
+        gh("api", "--silent", f"repos/{self.repo}/{path}", *args, env=env)
 
     def query(self, query: str, *variables: str) -> list[dict[str, Any]]:
         """Return the repository from each page of a GraphQL query."""
@@ -1152,7 +1313,9 @@ class GitHub:
     def checked(self, pr: PullRequest, now: datetime) -> tuple[PullRequest, list[dict[str, Any]]]:
         """Return a pull request with its checks, and its timeline, which is empty when nothing depends on it."""
         statuses = self.statuses(pr)
-        checks = latest([*self.check_runs(pr.head), *self.checks_from(statuses)])
+        runs = self.runs(pr)
+        own = own_runs(runs, pr)
+        checks = latest([*own_checks(self.check_runs(pr.head), runs, pr), *self.checks_from(statuses)])
         needed = GATE in checks or SKIP_LABEL in pr.labels
         timeline = self.timeline(pr) if needed else []
         times = [datetime.fromisoformat(event["createdAt"]) for event in labels_of(timeline, ACCEPTANCE_LABEL)]
@@ -1163,6 +1326,12 @@ class GitHub:
             due = not pr.fork and now - max(times) <= START_LIMIT
             conclusion = "" if due or not checks[GATE].conclusion else "CANCELLED"
             checks[GATE] = replace(checks[GATE], conclusion=conclusion, started=max(times), ended=max(times))
+        pr = replace(
+            pr,
+            run=full_run(own),
+            moved=any(workflow(run) in TITLES.keys() - own.keys() and is_from(run, pr) for run in runs),
+            held=any(run["conclusion"] == HELD for run in own.values()),
+        )
         return replace(with_history(pr, statuses), checks=checks), timeline
 
     def details(self, pr: PullRequest, now: datetime) -> PullRequest:
@@ -1175,16 +1344,29 @@ class GitHub:
             open_threads=any(not thread["isResolved"] for thread in threads),
             unreviewed=pr.unreviewed or (SKIP_LABEL in pr.labels and self.skipped(timeline)),
         )
+        return replace(self.judged(pr, found), acceptable=acceptable(self.changes(pr))) if pr.fork else pr
+
+    def still_confirmed(self, pr: PullRequest) -> bool:
+        """Tell whether a maintainer has not taken back the confirmation of a fork since the queue has looked."""
         if not pr.fork:
-            return pr
+            return True
+        now = self.judged(pr, self.reviews(pr))
+        if now.asked and not unconfirmed(now):
+            return True
+        print(f"#{pr.number}: its commit is not confirmed any more, so the next run looks at it again")
+        return False
+
+    def judged(self, pr: PullRequest, found: dict[str, Any]) -> PullRequest:
+        """Return a pull request of a fork with what maintainers have decided about it."""
+        threads = found["reviewThreads"]["nodes"]
         current = [thread for same, thread in asked_in(threads, pr) if same]
         return replace(
             pr,
-            # GitHub gives the last approval or objection of each person who may write to the repository.
-            approved=approves(found["latestOpinionatedReviews"]["nodes"], pr.head),
+            open_threads=any(not thread["isResolved"] for thread in threads if thread not in current),
+            # GitHub gives the last opinion of each person who may write to the repository.
+            objected=objects(found["latestOpinionatedReviews"]["nodes"]),
             asked=bool(current),
-            acceptable=acceptable(self.changes(pr)),
-            open_threads=pr.open_threads or any(not self.settled(thread) for thread in current),
+            confirmed=bool(current) and all(self.settled(thread) for thread in current),
         )
 
     def reviews(self, pr: PullRequest) -> dict[str, Any]:
@@ -1217,6 +1399,9 @@ class GitHub:
 
     def ask_about(self, pr: PullRequest) -> None:
         """Bring the conversations about the head of a fork and its sensitive files up to date."""
+        if not pr.queued:
+            # GitHub disables auto-merge when the author pushes, and then nothing goes on by itself.
+            self.remind(pr, ())
         paths = self.changes(pr)
         if not paths:
             return
@@ -1445,7 +1630,7 @@ class GitHub:
 
     def accept(self, pr: PullRequest) -> None:
         """Let auto-merge merge a pull request, unless somebody has just changed it."""
-        if self.unchanged(pr):
+        if self.unchanged(pr) and self.still_confirmed(pr):
             self.set_status(pr, "success", ACCEPTED)
 
     def add_label(self, pr: PullRequest, label: str) -> None:
@@ -1459,46 +1644,92 @@ class GitHub:
                 self.write(f"issues/{pr.number}/labels/{quote(label, safe='')}", "--method", "DELETE")
 
     def start_checks(self, pr: PullRequest) -> None:
-        """Start the checks, unless all of them have a result or run already."""
-        required = self.required(pr.target) - {REVIEW}
+        """Start the checks, unless all have a result or run already."""
         if not self.unchanged(pr):
             return
-        known = [pr.checks[key].conclusion for key in required & pr.checks.keys()]
-        if len(known) < len(required) or "CANCELLED" in known:
-            # What is missing can still come from the checks that run, because some start only after others. These also
-            # need the branch, so a cancelled one does not start again before they end.
-            self.start_branch(pr, again="" not in known)
-        # The status comes last, so that a run that is interrupted before it starts the checks again.
-        self.set_status(pr, "pending", CHECKING)
+        # Another attempt needs no approval, so the queue must never start one for a commit that nobody has approved.
+        # `approval_step` makes sure of it, and this looks once more right before.
+        runs = own_runs(self.runs(pr), pr)
+        if any(run["conclusion"] == HELD for run in runs.values()):
+            print(f"#{pr.number}: a maintainer has to approve its workflows first")
+            return
+        # The status comes first, because the time limits count from it, also when GitHub refuses the attempt. While it
+        # stays the same, it is not set again, so that they end.
+        if pr.step != CHECKING:
+            self.set_status(pr, "pending", CHECKING)
+        run = full_run(runs)
+        if run and needs_attempt(replace(pr, run=run), self.required(pr.target) - {REVIEW}):
+            self.write(f"actions/runs/{run.number}/rerun", "--method", "POST", env=lander())
 
-    @staticmethod
-    def start_branch(pr: PullRequest, *, again: bool) -> None:
-        """Push the head to the branch of the queue, which starts the checks. The results count for the commit.
+    def approve(self, pr: PullRequest) -> None:
+        """Approve the workflows that wait for the branch and the head of a fork, and for no other commit.
 
-        If the branch has the head already, the checks were started before. Then this starts them only if told so.
+        If the branch has another pull request with this commit, its workflows can be among them.
         """
-        ref = queue_ref(pr)
-        # Git has no branch next to others below its name, such as those from when each pull request had its own.
-        for line in checked_git("ls-remote", "origin", f"{ref}/*").splitlines():
-            checked_git("push", "--quiet", "origin", f":{line.split('\t')[1]}")
-        if remote_head(ref) == pr.head:
-            if not again:
-                return
-            # GitHub reports no push when the branch has the commit already.
-            checked_git("push", "--quiet", "origin", f":{ref}")
-        checked_git("push", "--quiet", "--force", "origin", f"{pr.head}:{ref}")
+        if not self.unchanged(pr) or not self.still_confirmed(pr):
+            return
+        for run in own_runs(self.runs(pr), pr).values():
+            # The runs are those of the head, which this makes sure of once more.
+            if run["conclusion"] == HELD and run["head_sha"] == pr.head:
+                self.write(f"actions/runs/{run['id']}/approve", "--method", "POST", env=lander())
+        # GitHub holds back runs at any time, such as after a label, and then the pull request keeps its step.
+        if not pr.step:
+            self.set_status(pr, "pending", CHECKING)
+
+    def runs(self, pr: PullRequest) -> list[dict[str, Any]]:
+        """Return the runs of all pull requests with the head of this one, the latest last."""
+        pages = self.pages(f"actions/runs?head_sha={pr.head}&event=pull_request&per_page=100")
+        return sorted((run for page in pages for run in page["workflow_runs"]), key=lambda run: int(run["run_number"]))
+
+    def remind(self, pr: PullRequest, missing: tuple[str, ...]) -> None:
+        """Tell in one comment what a maintainer still has to do, and remove it when nothing is left."""
+        found = self.marked(pr, WAITING_MARK)
+        if not missing:
+            for comment in found:
+                self.write(f"issues/comments/{comment['id']}", "--method", "DELETE")
+            return
+        steps = "\n".join(f"* {step}" for step in missing)
+        text = (
+            f"> [!NOTE]\n> **This pull request is in the merge queue and waits for a maintainer**\n\n"
+            f"**Still to do for commit {pr.head[:8]}:**\n\n{steps}\n\n"
+            f"@{self.person(pr)} It goes on by itself afterwards, as long as auto-merge stays enabled. GitHub "
+            f"disables it when the author pushes a commit.\n\n{WAITING_MARK}"
+        )
+        awaiting = pr.status is not None and pr.status.step == AWAITING
+        if (awaiting and found and found[-1]["body"] == text) or not self.unchanged(pr):
+            return
+        # The status comes first, so that nothing merges when the comment fails. The next run adds it.
+        if not awaiting:
+            self.set_status(pr, "pending", AWAITING)
+        if found:
+            self.replace_comment(found[-1], text)
+        else:
+            self.write(f"issues/{pr.number}/comments", "-f", f"body={text}")
+
+    def marked(self, pr: PullRequest, mark: str, since: datetime | None = None) -> list[dict[str, Any]]:
+        """Return the comments of the queue that have a mark."""
+        return [comment for comment in self.comments(pr, since) if mark in comment["body"]]
+
+    def replace_comment(self, comment: dict[str, Any], text: str) -> None:
+        """Give a comment another text."""
+        if comment["body"] != text:
+            self.write(f"issues/comments/{comment['id']}", "--method", "PATCH", "-f", f"body={text}")
+
+    def person(self, pr: PullRequest) -> str:
+        """Return who has to know about a pull request: the one who enabled auto-merge, or the owner."""
+        return self.repo.split("/")[0] if pr.enabled_by_bot or not pr.enabled_by else pr.enabled_by
 
     def refresh(self, pr: PullRequest, now: datetime) -> None:
         """Bring the list of failed checks up to date in the comment about a pull request that has left the queue."""
         since = pr.status.since if pr.status else None
-        found = [comment for comment in self.comments(pr, since) if LEFT_COMMENT in comment["body"]]
+        found = self.marked(pr, LEFT_COMMENT, since)
         if not found or UPDATED_NOTE not in found[-1]["body"]:
             return
         checked, _ = self.checked(pr, now)
         step = failure_step(checked, self.required(pr.target) - {REVIEW}, now)
         # A check that has passed in the meantime was started again, which the comment does not tell about.
-        if step and step.checks and (text := step.comment(BACK)) != found[-1]["body"]:
-            self.write(f"issues/comments/{found[-1]['id']}", "--method", "PATCH", "-f", f"body={text}")
+        if step and step.checks:
+            self.replace_comment(found[-1], step.comment(BACK))
 
     def start_review(self, pr: PullRequest) -> None:
         """Start the review, unless it already runs."""
@@ -1567,9 +1798,8 @@ class GitHub:
 
     def notify(self, pr: PullRequest, reason: str) -> None:
         """Tell the person who enabled auto-merge that the review is late, once while it is in the queue."""
-        person = self.repo.split("/")[0] if pr.enabled_by_bot or not pr.enabled_by else pr.enabled_by
         text = (
-            f"@{person} The merge queue is still waiting for the review of this pull request: {reason}.\n\n"
+            f"@{self.person(pr)} The merge queue is still waiting for the review of this pull request: {reason}.\n\n"
             f"The pull request keeps its place. {SKIP_ADVICE}.\n\n{DELAYED_MARK}"
         )
         self.comment(pr, text, DELAYED_MARK)
@@ -1581,26 +1811,30 @@ class GitHub:
 
     def take(self, pr: PullRequest, step: Step) -> bool:
         """Take a step for a pull request, and return whether it is still in the queue."""
+        if pr.fork:
+            self.remind(pr, step.missing)
+        # Those that never take it out.
+        actions = {
+            Kind.APPROVE: self.approve,
+            Kind.START_CHECKS: self.start_checks,
+            Kind.START_REVIEW: self.start_review,
+            Kind.ACCEPT: self.accept,
+        }
+        if action := actions.get(step.kind):
+            action(pr)
+            return True
         match step.kind:
             case Kind.UPDATE:
                 try:
                     self.update(pr)
                 except ContentError as error:
                     return self.leave(pr, Step(Kind.LEAVE, str(error), actions=(UPDATE_ADVICE,)))
-            case Kind.START_CHECKS:
-                self.start_checks(pr)
-            case Kind.START_REVIEW:
-                self.start_review(pr)
-            case Kind.ACCEPT:
-                self.accept(pr)
             case Kind.LEAVE:
                 return self.leave(pr, step)
             case Kind.DROP:
                 return self.drop(pr, step)
             case Kind.NOTIFY:
                 self.notify(pr, step.reason)
-            case Kind.WAIT | Kind.PARK | Kind.HOLD:
-                pass
         return True
 
 
