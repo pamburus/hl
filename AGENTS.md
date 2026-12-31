@@ -32,7 +32,7 @@ CodeRabbit reviews pull requests to `master`, `stable`, `develop` and `release/*
 
 - Unless it is `false`, CodeRabbit reviews each push. If it has paused its reviews, resume them by posting `@coderabbitai resume` as a standalone pull request comment.
 - If it is `false`, only adding the label `queue: review` starts a review:
-  - In a pull request to `stable`, `develop` or `release/*`, the merge queue adds the label after auto-merge has been enabled and all other required checks have passed. Do not add it yourself. When the checks that run without the queue have passed, tell the requester that the pull request is ready for auto-merge, and wait as described below. Findings of CodeRabbit come only then, and take the pull request out of the queue. When they are settled, auto-merge has to be enabled again.
+  - In a pull request to `stable`, `develop` or `release/*`, the merge queue adds the label after auto-merge has been enabled and all other required checks have passed. Do not add it yourself. When the checks that run without the queue have passed, tell the requester that the pull request is ready for auto-merge, and wait as described below. Findings of CodeRabbit come only then, and take the pull request out of the queue. When they are settled, auto-merge has to be enabled again. A pull request from a fork waits in the queue instead until they are settled.
   - A pull request to `master` has no queue. Add the label yourself as [Labels](docs/guidelines/automation-policy.md#labels) describes, and wait for the review before you report that the pull request is ready.
 
 #### Waiting for the pull request
