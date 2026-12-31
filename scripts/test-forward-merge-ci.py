@@ -20,9 +20,9 @@ import yaml
 from lib.git import isolated_env
 
 ROOT = Path(__file__).resolve().parent.parent
-# Whether one workflow calls the expensive checks. The release lines get it first, and master with the next release.
+# Whether one workflow calls the extended checks. The release lines get it first, and master with the next release.
 # Then this and what checks the older form can go.
-CALLED = (ROOT / ".github/workflows/ci-full.yml").exists()
+CALLED = (ROOT / ".github/workflows/ci-extended.yml").exists()
 BRANCH = "merge/stable-into-develop"
 REF = f"refs/heads/{BRANCH}"
 CONFLICT_PREFIX = "merge/conflict-stable-into-develop"
@@ -271,32 +271,35 @@ def check_forward_credentials(publisher: dict[str, Any], pair: dict[str, Any], w
     )
 
 
-def full_title(title: str) -> str:
-    """Return the expression for the title of the runs of the expensive checks, which other events do not have."""
+def extended_title(title: str) -> str:
+    """Return the expression for the title of the runs of the extended checks, which other events do not have."""
     values = "github.event.pull_request.number, github.base_ref"
     return f"${{{{ github.event_name == 'pull_request' && format('{title}', {values}) || '' }}}}"
 
 
-def check_full_run(workflows: Path) -> None:
-    """Check what the merge queue relies on in the workflow that calls the expensive checks."""
-    full = yaml.load((workflows / "ci-full.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+def check_extended_run(workflows: Path) -> None:
+    """Check what the merge queue relies on in the workflow that calls the extended checks."""
+    extended = yaml.load((workflows / "ci-extended.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
     queue = runpy.run_path(str(ROOT / "scripts/merge-queue.py"))
-    title = queue["TITLES"][queue["FULL"]].format("{0}", "{1}")
+    title = queue["TITLES"][queue["EXTENDED"]].format("{0}", "{1}")
     require(
-        (full["name"], full["run-name"]) == ("CI", full_title(title)),
+        (extended["name"], extended["run-name"]) == ("CI", extended_title(title)),
         "the title of a run for a PR must name the PR and the target that the queue looks for",
     )
     require(
-        full["on"]["pull_request"] == {"branches": ["master", "develop", "stable", "release/*"]},
+        extended["on"]["pull_request"] == {"branches": ["master", "develop", "stable", "release/*"]},
         "only a push to a PR may start a run, because a later run would hide the results of the one before",
     )
     due = (
         "github.event_name == 'push' || (github.event_name == 'pull_request' && "
         "(github.base_ref == 'master' || github.run_attempt > 1))"
     )
-    for name, job in full["jobs"].items():
+    for name, job in extended["jobs"].items():
+        condition = " ".join(job["if"].split())
         require(
-            " ".join(job["if"].split()) in {due, f"github.event_name == 'schedule' || {due}"},
+            # A job can have a further condition, such as a result of the one before it, but no alternative to this one.
+            condition in {due, f"github.event_name == 'schedule' || {due}"}
+            or (condition.startswith(f"({due}) && ") and "||" not in condition.removeprefix(f"({due})")),
             f"{name} must run on pushes, for PRs to master, which has no queue, and in the later attempts of others",
         )
         called = job.get("uses", "").removeprefix("./.github/workflows/")
@@ -312,7 +315,7 @@ def check_release_ci_dispatch() -> None:
     """Keep the heavy CI workflows release-only and route reports from the performance workflow."""
     workflows = ROOT / ".github/workflows"
     if CALLED:
-        check_full_run(workflows)
+        check_extended_run(workflows)
     reporter = yaml.load((workflows / "perf-gate-report.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
     performance = yaml.load((workflows / "ci-perf-gate.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
     gate = performance["jobs"]["perf-gate"]
@@ -334,7 +337,7 @@ def check_release_ci_dispatch() -> None:
     )
     require(
         reporter["jobs"]["find-report"]["if"] == "github.event.workflow_run.event == 'pull_request' && "
-        """contains(fromJSON('[".github/workflows/ci-full.yml",".github/workflows/ci-perf-gate.yml"]'), """
+        """contains(fromJSON('[".github/workflows/ci-extended.yml",".github/workflows/ci-perf-gate.yml"]'), """
         "github.event.workflow_run.path)",
         "only runs for a PR of the performance workflow, or of the one that calls it, can publish reports",
     )
@@ -355,7 +358,11 @@ def check_direct_dispatch(workflows: Path) -> None:
         yaml.load((workflows / name).read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
         for name in ("ci-perf-gate.yml", "ci-coverage.yml")
     )
-    for workflow, release_ci in (("ci-perf-gate.yml", performance), ("ci-coverage.yml", coverage)):
+    direct = {"ci-perf-gate.yml": performance, "ci-coverage.yml": coverage}
+    # Only `develop` has this one.
+    if (stress := workflows / "ci-stress-test.yml").exists():
+        direct[stress.name] = yaml.load(stress.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    for workflow, release_ci in direct.items():
         require(release_ci["name"] == "CI", f"{workflow} must appear under CI")
         require(
             release_ci["on"]["pull_request"]["branches"] == ["master", "develop", "stable", "release/*"],

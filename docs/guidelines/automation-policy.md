@@ -30,9 +30,9 @@ Keep the Actions policies that allow the trigger for these workflows and block i
 
 [`merge-queue.py`](../../scripts/merge-queue.py) takes the pull requests to `stable`, `develop` and `release/*` that have auto-merge enabled through their checks and the review, one at a time for each branch. To put a pull request into the queue, enable auto-merge. When it leaves, a comment says why and what to do. The pull requests to `master` have no queue.
 
-The queue updates the branch of a pull request and sets its version. Then it starts the expensive checks, which run on the pull request itself. Each push starts their workflow [`ci-full.yml`](../../.github/workflows/ci-full.yml), but its first attempt leaves them out, so they are missing and the pull request cannot merge. The queue starts the next attempt when the pull request has its turn. To start them earlier, use **Re-run all jobs** on the page of that run.
+The queue updates the branch of a pull request and sets its version. Then it starts the extended checks, which run on the pull request itself. Each push starts their workflow [`ci-extended.yml`](../../.github/workflows/ci-extended.yml), but its first attempt leaves them out, so they are missing and the pull request cannot merge. The queue starts the next attempt when the pull request has its turn. To start them earlier, use **Re-run all jobs** on the page of that run.
 
-The queue counts a result of GitHub Actions only when it comes from a run of the pull request itself. GitHub shows the runs of all pull requests with the same commit, so the title of a run names its pull request and the target, such as `Checks for #N into stable`. The runs of the expensive checks and of `PR / Policy` must have such a title. One of another workflow that has none counts for each pull request from the branch, so give each workflow with a required check one.
+The queue counts a result of GitHub Actions only when it comes from a run of the pull request itself. GitHub shows the runs of all pull requests with the same commit, so the title of a run names its pull request and the target, such as `Extended checks for #N into stable`. The runs of the extended checks and of `PR / Policy` must have such a title. One of another workflow that has none counts for each pull request from the branch, so give each workflow with a required check one.
 
 GitHub repeats the original event in each attempt. So when a pull request has moved to another target branch since, its checks compare it with the old one, and it leaves the queue. A new commit starts them for the new target, or closing the pull request and opening it again.
 
@@ -56,7 +56,7 @@ For a pull request from a fork, do these things in any order. When auto-merge is
 - Look at the changes, above all at scripts, build scripts and dependencies, and resolve the conversations of the queue. This confirms the commit for this target branch, and the queue approves the workflows that wait for this branch and commit of the fork then. GitHub does not tell which pull request they are for, so those of another one from the same branch with the same commit can be among them. A separate approval of the workflows or of the pull request is not needed.
 - Enable auto-merge. GitHub disables it when somebody without write access pushes a commit.
 
-An approval starts the expensive checks at once, because GitHub makes another attempt of the run for it. They have only a read token and no secrets.
+An approval starts the extended checks at once, because GitHub makes another attempt of the run for it. They have only a read token and no secrets.
 
 The queue does not take a pull request from a fork that changes anything under `.github/`: it leaves with a comment. Review such changes, then bring them over into a branch of this repository.
 
