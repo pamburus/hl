@@ -1,0 +1,186 @@
+name: Tests
+
+# The tests that take long. ci-extended.yml calls them. The fast ones are in ci-basic.yml.
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: "-Dwarnings"
+
+defaults:
+  run:
+    shell: bash -euo pipefail {0}
+
+jobs:
+  test:
+    name: Rust / ${{ matrix.platform }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        include:
+          - platform: macOS
+            os: macos-26
+          - platform: Windows
+            os: windows-2025
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
+
+      - name: Setup Windows runner
+        if: runner.os == 'Windows'
+        uses: ./.github/actions/setup-windows
+
+      - name: Detect changed inputs
+        id: inputs
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: ./.github/actions/ci-inputs
+
+      - name: Install uv
+        if: >-
+          steps.inputs.outputs.changed-rust != 'false' ||
+          (runner.os == 'Windows' && steps.inputs.outputs.changed-forward != 'false')
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+
+      - name: Verify Windows worktree locking
+        if: runner.os == 'Windows' && steps.inputs.outputs.changed-forward != 'false'
+        timeout-minutes: 1
+        run: uv run --script scripts/test-forward-merge-check.py --lock-only
+
+      - name: Test the workspace
+        if: ${{ steps.inputs.outputs.changed-rust != 'false' }}
+        uses: ./.github/actions/test-rust
+
+  forward-merge-tests:
+    name: Python / Forward merge
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+    env:
+      CARGO_TERM_COLOR: never
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
+          persist-credentials: false
+
+      - name: Detect changed inputs
+        id: inputs
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: ./.github/actions/ci-inputs
+
+      - name: Install uv
+        if: &run_forward ${{ steps.inputs.outputs.changed-forward != 'false' }}
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: scripts/test-forward-merge-ci.py
+          cache-python: true
+
+      - name: Setup just
+        if: *run_forward
+        uses: ./.github/actions/setup-tool
+        with:
+          tool: just
+
+      - name: Cache cargo set-version
+        if: *run_forward
+        id: cargo-edit-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/cargo-set-version
+          # The versions file holds the version of cargo-edit, which the key needs before the tool is set up.
+          key: cargo-set-version-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/tool-versions.json') }}
+
+      - name: Setup cargo-edit
+        if: ${{ steps.inputs.outputs.changed-forward != 'false' && steps.cargo-edit-cache.outputs.cache-hit != 'true' }}
+        uses: ./.github/actions/setup-tool
+        with:
+          tool: cargo-edit
+
+      - name: Cache the generated Git repository and Cargo dependencies
+        if: *run_forward
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/forward-merge-fixture
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          # The fixture's committed file URLs include the absolute runner path.
+          key: >-
+            forward-merge-fixture-${{ runner.os }}-${{ runner.arch }}-${{ runner.temp }}-${{
+            hashFiles('scripts/test-forward-merge.py', 'scripts/test-forward-merge*.toml',
+            'scripts/lib/cmd.py', 'scripts/lib/git.py', 'rust-toolchain.toml') }}
+
+      - name: Check forward merges
+        if: *run_forward
+        timeout-minutes: 5
+        run: |
+          uv run --script scripts/test-forward-merge-ci.py
+          uv run --script scripts/test-forward-merge-check.py
+        env:
+          FORWARD_MERGE_FIXTURE: ${{ runner.temp }}/forward-merge-fixture
+
+  test-nix:
+    name: Nix
+    runs-on: ubuntu-26.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
+
+      - name: Detect changed inputs
+        id: inputs
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: ./.github/actions/ci-inputs
+
+      - name: Install Nix
+        if: &run_nix ${{ steps.inputs.outputs.changed-nix != 'false' }}
+        uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+
+      - name: Cache Nix store
+        if: *run_nix
+        uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
+        # Only reads the cache. `Cache / Nix` in ci-basic.yml fills it.
+        with:
+          name: hl
+
+      - name: Setup Rust cache
+        if: *run_nix
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Run nix flake check
+        if: *run_nix
+        run: nix flake check --print-build-logs --all-systems --no-update-lock-file
+
+      - name: Check Nix formatting
+        if: *run_nix
+        run: |
+          nix fmt --no-update-lock-file
+          if ! git diff --exit-code; then
+            echo "Nix files are not formatted correctly"
+            exit 1
+          fi
+
+      - name: Run nix build
+        if: *run_nix
+        run: nix build --print-build-logs --no-update-lock-file

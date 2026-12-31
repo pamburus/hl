@@ -9,6 +9,7 @@ import argparse
 import contextlib
 import io
 import os
+import re
 import runpy
 import signal
 import subprocess
@@ -145,26 +146,49 @@ def check_symlinks(repo: Path, base: str) -> None:
 
 def check_rehearsal() -> None:
     """Rehearse the release unless its inputs are unchanged, and report each required check exactly once."""
-    build, rehearsal = (
+    build, preparation, extended = (
         yaml.load((GITHUB / "workflows" / name).read_text(encoding="utf-8"), Loader=yaml.BaseLoader)["jobs"]
-        for name in ("build.yml", "ci-release.yml")
+        for name in ("build.yml", "ci-release.yml", "ci-extended.yml")
     )
-    prepare, rehearse, unchanged = (rehearsal[name] for name in ("prepare", "rehearse", "unchanged"))
+    prepare, unchanged = (preparation[name] for name in ("prepare", "unchanged"))
+    call, rehearse = (extended[name] for name in ("prepare-release", "rehearse"))
     changed = "steps.inputs.outputs.changed-release"
     steps = {step["name"]: step.get("if") for step in prepare["steps"]}
     expected: tuple[tuple[object, object], ...] = (
         (prepare["outputs"]["changed"], f"${{{{ {changed} }}}}"),
         (steps["Prepare release"], f"{changed} != 'false'"),
         (steps["Pass the prepared files to the release matrix"], f"{changed} != 'false'"),
-        (rehearse["if"], "needs.prepare.outputs.changed != 'false'"),
+        (rehearse["needs"], "prepare-release"),
+        (rehearse["if"].split(" && ")[-1], "needs.prepare-release.outputs.patch != ''"),
+        (rehearse["uses"], "./.github/workflows/build.yml"),
+        (rehearse["name"], call["name"]),
         (unchanged["if"], "needs.prepare.outputs.changed == 'false'"),
         (build["build"]["name"], "Compile for ${{ matrix.name }}"),
-        (unchanged["name"], f"${{{{ format('{rehearse['name']} / Compile for {{0}}', matrix.name) }}}}"),
+        (unchanged["name"], "${{ format('Compile for {0}', matrix.name) }}"),
         (unchanged["strategy"]["matrix"]["name"], build["build"]["strategy"]["matrix"]["name"]),
     )
     for actual, value in expected:
         if actual != value:
             message = f"The release rehearsal must have {value!r}, got {actual!r}"
+            raise AssertionError(message)
+
+
+def check_permissions_of_calls() -> None:
+    """Give each call of the extended checks exactly the permissions that the jobs of its workflow need."""
+    workflows = GITHUB / "workflows"
+    extended = yaml.load((workflows / "ci-extended.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    if extended["permissions"]:
+        message = "ci-extended.yml must give no permissions by default"
+        raise AssertionError(message)
+    for name, call in extended["jobs"].items():
+        called = yaml.load((workflows / Path(call["uses"]).name).read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+        needed: dict[str, str] = {}
+        for job in called["jobs"].values():
+            for scope, access in job.get("permissions", called.get("permissions", {})).items():
+                if needed.get(scope) != "write":
+                    needed[scope] = access
+        if call["permissions"] != needed:
+            message = f"ci-extended.yml: {name} must have the permissions {needed}, got {call['permissions']}"
             raise AssertionError(message)
 
 
@@ -181,6 +205,7 @@ def check_workflow_outputs(root: Path) -> None:
         raise AssertionError(message)
 
     check_rehearsal()
+    check_permissions_of_calls()
     basic = yaml.load((GITHUB / "workflows/ci-basic.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
     other = basic["jobs"]["other"]
     if other.get("name") != "Test / Other" or other.get("if") != "${{ !cancelled() }}" or "needs" in other:
@@ -210,11 +235,8 @@ def check_workflow_outputs(root: Path) -> None:
         message = "The README help step must check the assets for drift"
         raise AssertionError(message)
 
-    evaluate = "steps.verdict.outputs.reuse != 'true' && steps.inputs.outputs.changed-performance != 'false'"
-    run_performance = (
-        "steps.verdict.outputs.reuse != 'true' && github.event_name == 'pull_request' "
-        "&& steps.inputs.outputs.changed-performance != 'false'"
-    )
+    evaluate = "steps.inputs.outputs.changed-performance != 'false'"
+    run_performance = f"github.event_name == 'pull_request' && {evaluate}"
     run_help = "steps.inputs.outputs.changed-readme-help != 'false'"
     after_checkout = "!cancelled() && steps.checkout.outcome == 'success'"
     after_uv = "!cancelled() && steps.uv.outcome == 'success'"
@@ -238,7 +260,8 @@ def check_workflow_outputs(root: Path) -> None:
             f"{after_uv} && (steps.inputs.outputs.changed-setup-test != 'false' || {run_help})",
         ),
         ("ci-basic.yml", "other", "Check generated help assets", check_help),
-        ("ci-basic.yml", "test", "Run tests", "steps.inputs.outputs.changed-rust != 'false'"),
+        ("ci-basic.yml", "test", "Test the workspace", "steps.inputs.outputs.changed-rust != 'false'"),
+        ("ci-tests.yml", "test", "Test the workspace", "steps.inputs.outputs.changed-rust != 'false'"),
         (
             "ci-perf-gate.yml",
             "perf-gate",
@@ -247,6 +270,18 @@ def check_workflow_outputs(root: Path) -> None:
         ),
         ("ci-perf-gate.yml", "perf-gate", "Install valgrind", run_performance),
         ("ci-perf-gate.yml", "perf-gate", "Compare instruction counts with the base", run_performance),
+        (
+            "ci-perf-gate.yml",
+            "perf-gate",
+            "Report instruction counts",
+            "!cancelled() && github.event_name == 'pull_request' && hashFiles('perf-gate.md') != ''",
+        ),
+        (
+            "ci-perf-gate.yml",
+            "perf-gate",
+            "Upload instruction count report",
+            "!cancelled() && hashFiles('perf-gate-report/pr') != ''",
+        ),
         (
             "ci-coverage.yml",
             "coverage-platform",
@@ -718,83 +753,103 @@ def check_base_build_lock(script: dict[str, Any], root: Path, base: str, *, in_c
         raise AssertionError(msg)
 
 
-def check_performance_routing(workflow: dict[str, Any]) -> None:
-    """Protect the routing and step conditions for reusing a performance verdict."""
-    job = workflow["jobs"]["perf-gate"]
-    trigger = workflow["on"]["pull_request"]
-    gate = " ".join(job["env"]["EVALUATE"].split())
-    expected_gate = (
-        "${{ github.event_name == 'push' || "
-        'contains(fromJSON(\'["opened","reopened","synchronize"]\'), github.event.action) || '
-        "(github.event.action == 'edited' && github.event.changes.base.ref.from != '') || "
-        "((github.event.action == 'labeled' || github.event.action == 'unlabeled') && "
-        "github.event.pull_request.state == 'open' && github.event.label.name == 'perf-regression-accepted') }}"
-    )
-    if (
-        trigger["branches"] != ["master", "develop", "stable", "release/*"]
-        or "branches-ignore" in trigger
-        or set(trigger["types"]) != {"opened", "reopened", "synchronize", "edited", "labeled", "unlabeled"}
-        or "if" in job
-        or "strategy" in job
-        or gate != expected_gate
-        or job["name"] != "Performance / Gate"
-        or "github.event_name == 'pull_request'" not in job["concurrency"]["group"]
-        or "github.event.pull_request.base.sha" not in job["concurrency"]["group"]
-    ):
-        msg = "The performance gate must keep its name and preserve the verdict for unrelated release PR updates"
-        raise AssertionError(msg)
-    special_conditions = {
-        "verdict": "env.EVALUATE == 'false'",
-        "Report instruction counts": (
-            "!cancelled() && github.event_name == 'pull_request' && hashFiles('perf-gate.md') != ''"
+def check_acceptance_change(run_name: str, gate: str, root: Path, *, run_shell: bool) -> None:
+    """Run the gate again when its acceptance changes, and never take a failed request for a gate that has not run."""
+    path = GITHUB / "workflows/perf-gate-acceptance.yml"
+    workflow = yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    (job,) = workflow["jobs"].values()
+    (step,) = job["steps"]
+    title = run_name.partition("format('")[2].partition("'")[0]
+    for place, value in (("0", "github.event.pull_request.number"), ("1", "github.base_ref")):
+        title = title.replace(f"{{{place}}}", f"${{{{ {value} }}}}")
+    expected: tuple[tuple[object, object], ...] = (
+        (set(workflow["on"]["pull_request"]["types"]), {"labeled", "unlabeled"}),
+        (
+            job["if"],
+            "github.event.label.name == 'perf-regression-accepted' && github.event.pull_request.state == 'open'",
         ),
-        "Upload instruction count report": "!cancelled() && hashFiles('perf-gate-report/pr') != ''",
-    }
-    scope = "PR {0} / base {1}"
-    scope_args = "github.event.pull_request.number, github.event.pull_request.base.sha"
-    verdict_key = "${{ format('{0} / accepted {1}', env.VERDICT_SCOPE, env.ACCEPTED) }}"
-    reuse = next(step for step in job["steps"] if step.get("id") == "verdict")
-    if job["env"]["VERDICT_SCOPE"] != f"${{{{ format('{scope}', {scope_args}) }}}}" or (
-        reuse["env"]["VERDICT_KEY"] != verdict_key
-    ):
-        msg = "Performance verdict lookup must use the same scope and acceptance as the markers"
-        raise AssertionError(msg)
-
-    fresh_verdict = "!cancelled() && github.event_name == 'pull_request' && steps.verdict.outputs.reuse != 'true'"
-    acceptance = (
-        "(steps.compare.outputs.mode == 'report-only' || (steps.compare.outputs.mode == '' && env.ACCEPTED == 'true'))"
+        (step["env"]["TITLE"], title),
+        (step["run"].count(f'select(.name == "{gate}")'), 1),
     )
-    markers = {
-        f"${{{{ format('{scope} / accepted {accepted}', {scope_args}) }}}}": f"{fresh_verdict} && {condition}"
-        for accepted, condition in (("true", acceptance), ("false", f"!{acceptance}"))
-    }
-    special_conditions.update(markers)
-    for step in job["steps"]:
-        condition = " ".join(step.get("if", "").split()).removeprefix("${{ ").removesuffix(" }}")
-        if step["name"] in markers and step.get("run") != "true":
-            msg = f"{step['name']} must record a successful verdict marker"
+    for actual, wanted in expected:
+        if actual != wanted:
+            msg = f"A change of the acceptance must have {wanted!r}, got {actual!r}"
             raise AssertionError(msg)
-        expected_condition = special_conditions.pop(step.get("id", step["name"]), None)
-        if expected_condition is not None:
-            if condition != expected_condition:
-                msg = f"{step['name']} must use the condition {expected_condition}"
-                raise AssertionError(msg)
-            continue
-        guards = condition.split(" && ")
-        if "steps.verdict.outputs.reuse != 'true'" not in guards or "||" in condition:
-            msg = f"Reusing a performance verdict must skip {step['name']}"
+    if not run_shell:
+        return
+
+    # Each answer is for one request: the status of the run, the job of the gate, or what became of the rerun.
+    stubs = """
+function sleep { :; }
+function gh {
+    local answer
+    answer="$(head -n 1 "$TEST_ANSWERS")"
+    sed 1d "$TEST_ANSWERS" > "$TEST_ANSWERS.rest"
+    mv "$TEST_ANSWERS.rest" "$TEST_ANSWERS"
+    echo "$*" >> "$TEST_REQUESTS"
+    if [[ "$answer" == failed ]]; then
+        echo '{"message":"Server Error"}'
+        return 1
+    fi
+    printf '%s' "$answer"
+}
+"""
+    done, started, waiting = "7 completed", "Started the gate again.", "The gate has not run on this commit yet."
+    for answers, status, message, reruns in (
+        ((done, "8", ""), 0, started, ["8"]),
+        (("7 in_progress", done, "8", ""), 0, started, ["8"]),
+        (("7 queued", "failed", "failed", done, "failed", "8", ""), 0, started, ["8"]),
+        (("",), 0, waiting, []),
+        # The first attempt leaves the gate out.
+        ((done, ""), 0, waiting, []),
+        (("7 in_progress", "failed", "failed", "failed"), 1, "", []),
+        ((done, "failed", "failed", "failed"), 1, "", []),
+        # Another attempt has started just before.
+        ((done, "8", "failed", "in_progress", done, "9", ""), 0, started, ["8", "9"]),
+        ((done, "8", "failed", "failed", "failed", "failed"), 1, "", ["8"]),
+        ((done, "8", "failed", "completed"), 1, "The gate could not be started again.", ["8"]),
+    ):
+        replies, requests = root / "acceptance-answers", root / "acceptance-requests"
+        replies.write_text("".join(f"{answer}\n" for answer in answers), encoding="utf-8")
+        requests.write_text("", encoding="utf-8")
+        env = isolated_env() | {
+            "TEST_ANSWERS": str(replies),
+            "TEST_REQUESTS": str(requests),
+            "FORK": "false",
+            "GITHUB_REPOSITORY": "o/r",
+            "HEAD": "head",
+            "TITLE": "title",
+        }
+        result = subprocess.run(
+            ["bash", "-c", stubs + step["run"]], cwd=root, env=env, check=False, capture_output=True, text=True
+        )
+        made = requests.read_text(encoding="utf-8")
+        sent = re.findall(r"--method POST repos/o/r/actions/jobs/(\w+)/rerun$", made, re.MULTILINE)
+        if (result.returncode, message in result.stdout, sent, replies.read_text(encoding="utf-8")) != (
+            status,
+            True,
+            reruns,
+            "",
+        ):
+            msg = f"Expected {(status, message, reruns)} for {answers}, got {result} and reruns of {sent}"
             raise AssertionError(msg)
-    if special_conditions:
-        msg = f"Missing performance gate steps: {', '.join(special_conditions)}"
-        raise AssertionError(msg)
+        if status and waiting in result.stdout:
+            msg = f"A failed request must not look like a gate that has not run, for {answers}"
+            raise AssertionError(msg)
 
 
 def check_performance_acceptance(repo: Path, base: str, head: str, *, run_shell: bool) -> None:
     """Check workflow wiring and optionally execute it with a simulated regression."""
     path = GITHUB / "workflows/ci-perf-gate.yml"
     workflow = yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
-    check_performance_routing(workflow)
     job = workflow["jobs"]["perf-gate"]
+    extended = yaml.load((GITHUB / "workflows/ci-extended.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    # The rulesets and the merge queue know the gate by this name.
+    gate = f"{extended['jobs']['performance']['name']} / {job['name']}"
+    if gate != "Performance / Gate":
+        msg = "The performance gate must keep its name"
+        raise AssertionError(msg)
+    check_acceptance_change(extended["run-name"], gate, repo.parent, run_shell=run_shell)
     compare = next(step for step in job["steps"] if step.get("id") == "compare")
     if compare["env"]["BASE"] != "${{ steps.base.outputs.sha }}":
         msg = "The performance comparison must use the base SHA selected by the workflow"
@@ -1031,6 +1086,7 @@ def main(*, performance_shell: bool) -> None:
             ("tools/extensionless-symlink", {"shell", "spelling", "uv"}),
             ("scripts/ci-inputs.py", GROUPS),
             (".github/workflows/build.yml", GROUPS),
+            (".github/workflows/ci-extended.yml", GROUPS),
             (".github/workflows/ci-release.yml", GROUPS),
             (".github/workflows/release.yml", GROUPS - {"release"}),
             (".github/workflows/update.yml", GROUPS - {"release"}),

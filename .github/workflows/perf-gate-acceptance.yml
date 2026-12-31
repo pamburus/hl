@@ -1,0 +1,77 @@
+name: Performance / Acceptance
+
+# The label that accepts a performance regression decides on the result of the gate, so its change runs the gate again.
+# The job reports only about itself, so no label can replace the result of the gate.
+on:
+  pull_request:
+    types: [labeled, unlabeled]
+    branches: [master, develop, stable, release/*]
+
+permissions: {}
+
+jobs:
+  acceptance:
+    name: Performance / Acceptance
+    if: github.event.label.name == 'perf-regression-accepted' && github.event.pull_request.state == 'open'
+    runs-on: ubuntu-26.04
+    # Longer than the extended checks, because GitHub does not run a job again before its run has ended.
+    timeout-minutes: 90
+    concurrency:
+      # The gate reads the label when it runs, so only the latest change has to start it.
+      group: >-
+        perf-gate-acceptance-${{ github.event.label.name == 'perf-regression-accepted'
+        && github.event.pull_request.number || github.run_id }}
+      cancel-in-progress: true
+    permissions:
+      actions: write
+    steps:
+      - name: Run the gate again if its acceptance has changed
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          # The run-name of ci-extended.yml. Another pull request can have the same commit.
+          TITLE: "Extended checks for #${{ github.event.pull_request.number }} into ${{ github.base_ref }}"
+          FORK: ${{ github.event.pull_request.head.repo.full_name != github.repository }}
+        run: |
+          set -euo pipefail
+          if [[ "$FORK" == true ]]; then
+            echo "::notice::The token of a pull request from a fork cannot do this. Run the job \`Performance / Gate\` again by hand."
+            exit 0
+          fi
+          # Tries again when a request fails, so that a failure is never taken for an empty answer.
+          ask() {
+            local answer
+            for _ in 1 2 3; do
+              if answer="$(gh api "$@")"; then
+                printf '%s' "$answer"
+                return
+              fi
+              sleep 20
+            done
+            return 1
+          }
+          actions="repos/$GITHUB_REPOSITORY/actions"
+          while :; do
+            run="$(ask "$actions/workflows/ci-extended.yml/runs?event=pull_request&head_sha=$HEAD&per_page=100" \
+              --jq '[.workflow_runs[] | select(.display_title == env.TITLE)][0] // empty | "\(.id) \(.status)"')"
+            [[ -n "$run" ]] || break
+            id="${run% *}"
+            if [[ "${run#* }" == completed ]]; then
+              job="$(ask --paginate "$actions/runs/$id/jobs?per_page=100" \
+                --jq '.jobs[] | select(.name == "Performance / Gate") | .id')"
+              [[ -n "$job" ]] || break
+              if gh api --silent --method POST "$actions/jobs/$job/rerun"; then
+                echo "Started the gate again."
+                exit 0
+              fi
+              # GitHub refuses it when another attempt has just started. Then wait for that one too.
+              status="$(ask "$actions/runs/$id" --jq .status)"
+              if [[ "$status" == completed ]]; then
+                echo "::error::The gate could not be started again. Run the job \`Performance / Gate\` again by hand."
+                exit 1
+              fi
+            fi
+            sleep 20
+          done
+          echo "The gate has not run on this commit yet. It reads the label when it does."

@@ -11,20 +11,14 @@
 #
 name: Code scanning
 
+# ci-extended.yml calls it.
 on:
-  push:
-    branches: ["master", "develop", "stable", "release/*"]
-  # Pull requests to master are retargeted to develop. Checking them from the start gives them the checks that
-  # develop requires, because a base change alone does not trigger new runs.
-  pull_request:
-    branches: ["master", "develop", "stable", "release/*"]
-  schedule:
-    - cron: "32 4 * * 4"
+  workflow_call:
 
 jobs:
   analyze:
     if: ${{ !cancelled() }}
-    name: CodeQL / ${{ matrix.name }}
+    name: ${{ matrix.name }}
     # Runner size impacts CodeQL analysis time. To learn more, please see:
     #   - https://gh.io/recommended-hardware-resources-for-running-codeql
     #   - https://gh.io/supported-runners-and-hardware-resources

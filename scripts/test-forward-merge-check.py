@@ -347,7 +347,7 @@ def test_missing_justfile(root: Path) -> None:
 
 def test_workflow() -> None:
     """Check that one hosted job drives the same rehearsal."""
-    text = (ROOT / ".github/workflows/ci-basic.yml").read_text(encoding="utf-8")
+    text = (ROOT / ".github/workflows/ci-forward-merge.yml").read_text(encoding="utf-8")
     workflow = yaml.load(text, Loader=yaml.BaseLoader)
     jobs = [
         job
@@ -357,10 +357,8 @@ def test_workflow() -> None:
     (job,) = jobs
     require("strategy" not in job, "The hosted job must run the entire chain in one runner.")
     require(
-        job["if"]
-        == 'github.event_name == \'pull_request\' && (contains(fromJSON(\'["master", "develop", "stable"]\'), '
-        "github.base_ref) || startsWith(github.base_ref, 'release/'))",
-        "The hosted job must report its check on pull requests to every release line, which the rulesets require.",
+        job["if"] == "github.event_name == 'pull_request'",
+        "The hosted job must report its check on every pull request, which the rulesets require.",
     )
     names = [other.get("name") for other in workflow["jobs"].values()]
     require(names.count(job["name"]) == 1, "Only one job may report the required check, also when it is skipped.")
