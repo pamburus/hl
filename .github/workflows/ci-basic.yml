@@ -1,4 +1,7 @@
 name: CI
+# The merge queue counts the results only for the pull request and the target in the title.
+run-name: >-
+  ${{ github.event_name == 'pull_request' && format('Basic checks for #{0} into {1}', github.event.pull_request.number, github.base_ref) || '' }}
 
 on:
   push:
@@ -17,37 +20,21 @@ defaults:
     shell: bash -euo pipefail {0}
 
 jobs:
+  # Use an expression as the name, so that a skipped job does not report the required check.
   test:
     # Keep the release checks on release lines and on PRs to master that are retargeted to develop.
-    if: &release_checks >-
+    if: >-
       !cancelled() && (github.event_name == 'push' ||
       contains(fromJSON('["master", "develop", "stable"]'), github.base_ref) ||
       startsWith(github.base_ref, 'release/'))
-    name: Test / Rust / ${{ matrix.platform }}
-    runs-on: ${{ matrix.os }}
-    env:
-      # The build fails when the `#:schema` lines or the theme versions of the TOML files are outdated, and names them,
-      # instead of updating them. The check for uncommitted changes covers everything else that a build could write.
-      HL_DEFAULTS: check
-    strategy:
-      matrix:
-        include:
-          - platform: Linux
-            os: ubuntu-26.04
-          - platform: macOS
-            os: macos-26
-          - platform: Windows
-            os: windows-2025
+    name: ${{ 'Test / Rust / Linux' }}
+    runs-on: ubuntu-26.04
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
-
-      - name: Setup Windows runner
-        if: runner.os == 'Windows'
-        uses: ./.github/actions/setup-windows
 
       - name: Detect changed inputs
         id: inputs
@@ -56,354 +43,19 @@ jobs:
         timeout-minutes: 5
         uses: ./.github/actions/ci-inputs
 
-      - name: Setup Rust cache
-        if: &run_rust ${{ steps.inputs.outputs.changed-rust != 'false' }}
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-
-      - name: Setup taplo
-        if: *run_rust
-        uses: ./.github/actions/setup-tool
-        with:
-          tool: taplo
-
-      - name: Setup tombi
-        if: *run_rust
-        uses: ./.github/actions/setup-tool
-        with:
-          tool: tombi
-
       - name: Install uv
-        if: >-
-          steps.inputs.outputs.changed-rust != 'false' ||
-          (runner.os == 'Windows' && steps.inputs.outputs.changed-forward != 'false')
+        if: ${{ steps.inputs.outputs.changed-rust != 'false' }}
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: false
 
-      - name: Verify Windows worktree locking
-        if: runner.os == 'Windows' && steps.inputs.outputs.changed-forward != 'false'
-        timeout-minutes: 1
-        run: uv run --script scripts/test-forward-merge-check.py --lock-only
+      - name: Test the workspace
+        if: ${{ steps.inputs.outputs.changed-rust != 'false' }}
+        uses: ./.github/actions/test-rust
 
-      - name: Install just
-        if: *run_rust
-        uses: ./.github/actions/setup-tool
-        with:
-          tool: just
-
-      # The same recipe as `just ci`, which checks the files against the schemas of the checkout without downloads.
-      - name: Validate TOML configs and themes with taplo and tombi
-        if: *run_rust
-        run: just check-schema test-check-toml
-
-      - name: Install latest nightly
-        if: *run_rust
-        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
-        with: &nightly_rustfmt
-          toolchain: nightly
-          components: rustfmt
-
-      - name: Check formatting
-        if: *run_rust
-        run: cargo +nightly fmt --check --verbose --all
-
-      - name: Run cargo check
-        if: *run_rust
-        run: cargo check --locked --workspace
-
-      - name: Run Clippy
-        if: *run_rust
-        run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
-
-      - name: Build
-        if: *run_rust
-        run: cargo build --locked --workspace --verbose --benches
-
-      - name: Check for uncommitted changes after build
-        if: *run_rust
-        run: |
-          # Check for modified files
-          if ! git diff --exit-code; then
-            echo "::error::Build produced uncommitted changes to tracked files"
-            echo "The following files were modified during build:"
-            git diff --name-only
-            echo ""
-            echo "Diff:"
-            git diff
-            echo ""
-            exit 1
-          fi
-
-          # Check for untracked files (excluding target/ and other build artifacts)
-          UNTRACKED=$(git ls-files --others --exclude-standard | grep -v '^target/' | grep -v '\.build/' || true)
-          if [ -n "$UNTRACKED" ]; then
-            echo "::error::Build produced untracked files"
-            echo "The following untracked files were created during build:"
-            echo "$UNTRACKED"
-            echo ""
-            exit 1
-          fi
-
-          echo "✓ No uncommitted changes produced by build"
-
-      - name: Run tests
-        if: *run_rust
-        run: cargo test --locked --workspace --verbose
-
-      - name: Run executable
-        if: *run_rust
-        run: cargo run --locked
-
-  # Use expression names for conditional singleton jobs so a skip does not report the required check name.
-  forward-merge-tests:
-    if: *release_checks
-    name: ${{ 'Test / Python / Forward merge' }}
-    runs-on: ubuntu-26.04
-    permissions:
-      contents: read
-    env:
-      CARGO_TERM_COLOR: never
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
-          persist-credentials: false
-
-      - name: Detect changed inputs
-        id: inputs
-        if: github.event_name == 'pull_request'
-        continue-on-error: true
-        timeout-minutes: 5
-        uses: ./.github/actions/ci-inputs
-
-      - name: Install uv
-        if: &run_forward ${{ steps.inputs.outputs.changed-forward != 'false' }}
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          enable-cache: true
-          cache-dependency-glob: scripts/test-forward-merge-ci.py
-          cache-python: true
-
-      - name: Setup just
-        if: *run_forward
-        uses: ./.github/actions/setup-tool
-        with:
-          tool: just
-
-      - name: Cache cargo set-version
-        if: *run_forward
-        id: cargo-edit-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cargo/bin/cargo-set-version
-          # The versions file holds the version of cargo-edit, which the key needs before the tool is set up.
-          key: cargo-set-version-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/tool-versions.json') }}
-
-      - name: Setup cargo-edit
-        if: ${{ steps.inputs.outputs.changed-forward != 'false' && steps.cargo-edit-cache.outputs.cache-hit != 'true' }}
-        uses: ./.github/actions/setup-tool
-        with:
-          tool: cargo-edit
-
-      - name: Cache the generated Git repository and Cargo dependencies
-        if: *run_forward
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ${{ runner.temp }}/forward-merge-fixture
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-          # The fixture's committed file URLs include the absolute runner path.
-          key: >-
-            forward-merge-fixture-${{ runner.os }}-${{ runner.arch }}-${{ runner.temp }}-${{
-            hashFiles('scripts/test-forward-merge.py', 'scripts/test-forward-merge*.toml',
-            'scripts/lib/cmd.py', 'scripts/lib/git.py', 'rust-toolchain.toml') }}
-
-      - name: Check forward merges
-        if: *run_forward
-        timeout-minutes: 5
-        run: |
-          uv run --script scripts/test-forward-merge-ci.py
-          uv run --script scripts/test-forward-merge-check.py
-        env:
-          FORWARD_MERGE_FIXTURE: ${{ runner.temp }}/forward-merge-fixture
-
-  forward-merge-rehearsal:
-    name: Forward merge / Compatibility
-    # The rulesets require this check on every release line. It runs on each of them and skips only its steps, because a
-    # skipped job counts as passed without showing that there was nothing to rehearse.
-    if: >-
-      github.event_name == 'pull_request' && (contains(fromJSON('["master", "develop", "stable"]'), github.base_ref) ||
-      startsWith(github.base_ref, 'release/'))
-    runs-on: ubuntu-26.04
-    timeout-minutes: 45
-    steps:
-      - name: Report that there is nothing to rehearse
-        if: github.base_ref != 'stable' && !startsWith(github.base_ref, 'release/')
-        run: echo "No forward merge from this branch has to be rehearsed."
-
-      - name: Checkout repository
-        if: &rehearse github.base_ref == 'stable' || startsWith(github.base_ref, 'release/')
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Install uv
-        if: *rehearse
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-
-      - name: Setup Rust cache
-        if: *rehearse
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-
-      - name: Setup taplo
-        if: *rehearse
-        uses: ./.github/actions/setup-tool
-        with:
-          tool: taplo
-
-      - name: Setup cargo-binstall
-        if: *rehearse
-        uses: ./.github/actions/setup-tool
-        with:
-          tool: cargo-binstall
-
-      - name: Setup just
-        if: *rehearse
-        uses: ./.github/actions/setup-tool
-        with:
-          tool: just
-
-      - name: Setup cargo-edit
-        if: *rehearse
-        uses: ./.github/actions/setup-tool
-        with:
-          tool: cargo-edit
-
-      - name: Install latest nightly
-        if: *rehearse
-        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
-        with: *nightly_rustfmt
-
-      - name: Rehearse forward merges
-        if: *rehearse
-        run: uv run --script scripts/check-forward-merge.py "$PR_BASE" --revision "$PR_HEAD" --hosted
-        env:
-          # Use the cached target directory from every destination worktree.
-          CARGO_TARGET_DIR: ${{ github.workspace }}/target
-          PR_BASE: ${{ github.base_ref }}
-          PR_HEAD: ${{ github.event.pull_request.head.sha }}
-
-  # Checks that the workspace builds with the minimum Rust version declared in Cargo.toml. The other jobs use the
-  # toolchain from rust-toolchain.toml, which is newer.
-  msrv:
-    if: *release_checks
-    name: MSRV / ${{ matrix.platform }}
-    runs-on: ${{ matrix.os }}
-    strategy:
-      matrix:
-        include:
-          - platform: Linux
-            os: ubuntu-26.04
-          - platform: macOS
-            os: macos-26
-          - platform: Windows
-            os: windows-2025
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
-
-      - name: Setup Windows runner
-        if: runner.os == 'Windows'
-        uses: ./.github/actions/setup-windows
-
-      - name: Detect changed inputs
-        id: inputs
-        if: github.event_name == 'pull_request'
-        continue-on-error: true
-        timeout-minutes: 5
-        uses: ./.github/actions/ci-inputs
-
-      - name: Read minimum Rust version
-        if: &run_msrv ${{ steps.inputs.outputs.changed-msrv != 'false' }}
-        id: msrv
-        run: echo "version=$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)" >> "$GITHUB_OUTPUT"
-
-      - name: Install minimum Rust version
-        if: *run_msrv
-        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
-        with:
-          toolchain: ${{ steps.msrv.outputs.version }}
-
-      - name: Setup Rust cache
-        if: *run_msrv
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-
-      - name: Run cargo check
-        if: *run_msrv
-        run: cargo +${{ steps.msrv.outputs.version }} check --locked --workspace --all-targets --all-features
-
-  test-nix:
-    if: *release_checks
-    name: ${{ 'Test / Nix' }}
-    runs-on: ubuntu-26.04
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
-
-      - name: Detect changed inputs
-        id: inputs
-        if: github.event_name == 'pull_request'
-        continue-on-error: true
-        timeout-minutes: 5
-        uses: ./.github/actions/ci-inputs
-
-      - name: Install Nix
-        if: &run_nix ${{ steps.inputs.outputs.changed-nix != 'false' }}
-        uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
-
-      - name: Cache Nix store
-        if: *run_nix
-        uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
-        # Only reads the cache. The job below fills it.
-        with:
-          name: hl
-
-      - name: Setup Rust cache
-        if: *run_nix
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-
-      - name: Run nix flake check
-        if: *run_nix
-        run: nix flake check --print-build-logs --all-systems --no-update-lock-file
-
-      - name: Check Nix formatting
-        if: *run_nix
-        run: |
-          nix fmt --no-update-lock-file
-          if ! git diff --exit-code; then
-            echo "Nix files are not formatted correctly"
-            exit 1
-          fi
-
-      - name: Run nix build
-        if: *run_nix
-        run: nix build --print-build-logs --no-update-lock-file
-
-  # Fills the cache after a push to a release line, once the tests have passed.
+  # Fills the cache after a push to a release line.
   cache-nix:
     if: github.event_name == 'push'
-    needs: test-nix
     name: Cache / Nix
     runs-on: ubuntu-26.04
     environment:

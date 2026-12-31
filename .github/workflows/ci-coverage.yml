@@ -1,11 +1,8 @@
-name: CI
+name: Coverage
 
+# ci-extended.yml calls it.
 on:
-  push:
-    branches: [master, develop, stable, release/*]
-  # Include PRs to master that will be retargeted to develop.
-  pull_request:
-    branches: [master, develop, stable, release/*]
+  workflow_call:
 
 permissions:
   contents: read
@@ -23,7 +20,7 @@ jobs:
   # reports, see the coverage job.
   coverage-platform:
     if: ${{ !cancelled() }}
-    name: Coverage / ${{ matrix.platform }}
+    name: ${{ matrix.platform }}
     runs-on: ${{ matrix.os }}
     # Bounds a hanging test, which would otherwise hold the required coverage check for hours.
     timeout-minutes: 30
@@ -112,7 +109,7 @@ jobs:
   # them would leave out the code that only they compile. The job runs and fails then, instead of being skipped, because
   # it is a required check, and a skipped required check counts as passed.
   coverage:
-    name: Coverage
+    name: Summary
     permissions:
       contents: read
       id-token: write # Codecov OIDC upload
