@@ -1,18 +1,27 @@
 name: Release Rehearsal
 
+# ci-extended.yml calls it.
 on:
-  pull_request:
-    branches: [master, develop, stable, release/**]
+  workflow_call:
+    outputs:
+      release:
+        description: "Tag of the rehearsed release"
+        value: ${{ jobs.prepare.outputs.release }}
+      patch:
+        description: "Base64-encoded patch from release preparation, empty when there is nothing to rehearse"
+        value: ${{ jobs.prepare.outputs.patch }}
 
 permissions:
   contents: read
 
 jobs:
   prepare:
-    name: Prepare release
+    name: Prepare
+    # A pushed commit has been rehearsed in its pull request.
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-26.04
     outputs:
-      # Empty when the changes could not be determined, and then the rehearsal runs.
+      # Empty when the changes could not be determined, and then ci-extended.yml rehearses the release.
       changed: ${{ steps.inputs.outputs.changed-release }}
       release: v${{ steps.prepare.outputs.version }}
       patch: ${{ steps.patch.outputs.patch }}
@@ -48,22 +57,10 @@ jobs:
           patch=$(git diff --binary HEAD | base64 -w 0)
           echo "patch=${patch:?}" >> "${GITHUB_OUTPUT}"
 
-  rehearse:
-    name: Rehearse
-    needs: prepare
-    if: needs.prepare.outputs.changed != 'false'
-    permissions:
-      contents: read
-    uses: ./.github/workflows/build.yml
-    with:
-      release: ${{ needs.prepare.outputs.release }}
-      rehearsal: true
-      prepared-patch: ${{ needs.prepare.outputs.patch }}
-
   # The rehearsal reports a required check for each target. Without changes that can affect a release, these jobs report
   # them instead, and need no macOS or Windows runner.
   unchanged:
-    name: ${{ format('Rehearse / Compile for {0}', matrix.name) }}
+    name: ${{ format('Compile for {0}', matrix.name) }}
     needs: prepare
     if: needs.prepare.outputs.changed == 'false'
     runs-on: ubuntu-26.04

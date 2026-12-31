@@ -1,0 +1,68 @@
+name: MSRV
+
+# ci-extended.yml calls it.
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: "-Dwarnings"
+
+defaults:
+  run:
+    shell: bash -euo pipefail {0}
+
+jobs:
+  # Checks that the workspace builds with the minimum Rust version declared in Cargo.toml. The other jobs use the
+  # toolchain from rust-toolchain.toml, which is newer.
+  msrv:
+    name: ${{ matrix.platform }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        include:
+          - platform: Linux
+            os: ubuntu-26.04
+          - platform: macOS
+            os: macos-26
+          - platform: Windows
+            os: windows-2025
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
+
+      - name: Setup Windows runner
+        if: runner.os == 'Windows'
+        uses: ./.github/actions/setup-windows
+
+      - name: Detect changed inputs
+        id: inputs
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: ./.github/actions/ci-inputs
+
+      - name: Read minimum Rust version
+        if: &run_msrv ${{ steps.inputs.outputs.changed-msrv != 'false' }}
+        id: msrv
+        run: echo "version=$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)" >> "$GITHUB_OUTPUT"
+
+      - name: Install minimum Rust version
+        if: *run_msrv
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: ${{ steps.msrv.outputs.version }}
+
+      - name: Setup Rust cache
+        if: *run_msrv
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Run cargo check
+        if: *run_msrv
+        run: cargo +${{ steps.msrv.outputs.version }} check --locked --workspace --all-targets --all-features

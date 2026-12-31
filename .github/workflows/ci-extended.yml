@@ -1,0 +1,96 @@
+name: CI
+# The merge queue counts the results only for the pull request and the target in the title.
+run-name: >-
+  ${{ github.event_name == 'pull_request' && format('Extended checks for #{0} into {1}', github.event.pull_request.number, github.base_ref) || '' }}
+
+# The checks that take long. The others are in ci-basic.yml.
+on:
+  push:
+    branches: [master, develop, stable, release/*]
+  # Only a push starts a run, because GitHub counts only the latest run for a commit.
+  pull_request:
+    branches: [master, develop, stable, release/*]
+  schedule:
+    # Only for code scanning.
+    - cron: "32 4 * * 4"
+
+permissions: {}
+
+jobs:
+  # The first attempt for a pull request leaves all jobs out, and the merge queue starts another one when the pull
+  # request has its turn. Each job calls a workflow, because GitHub reports nothing for the jobs in one that is left out,
+  # so the checks are missing. A job of this file that is left out would count as passed.
+  test:
+    name: Test
+    if: &due >-
+      github.event_name == 'push' ||
+      (github.event_name == 'pull_request' && (github.base_ref == 'master' || github.run_attempt > 1))
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci-tests.yml
+
+  msrv:
+    name: MSRV
+    if: *due
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci-msrv.yml
+
+  forward-merge:
+    name: Forward merge
+    if: *due
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci-forward-merge.yml
+
+  coverage:
+    name: Coverage
+    if: *due
+    permissions:
+      contents: read
+      id-token: write # Codecov OIDC upload
+    uses: ./.github/workflows/ci-coverage.yml
+
+  codeql:
+    name: CodeQL
+    if: >-
+      github.event_name == 'schedule' || github.event_name == 'push' ||
+      (github.event_name == 'pull_request' && (github.base_ref == 'master' || github.run_attempt > 1))
+    permissions:
+      actions: read
+      contents: read
+      packages: read
+      security-events: write # Upload of the results
+      statuses: read
+    uses: ./.github/workflows/code-scanning.yml
+
+  performance:
+    name: Performance
+    if: *due
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: ./.github/workflows/ci-perf-gate.yml
+
+  prepare-release:
+    name: Rehearse
+    if: *due
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci-release.yml
+
+  # Called from here and not from ci-release.yml, because each call adds a part to the names of the checks.
+  rehearse:
+    name: Rehearse
+    needs: prepare-release
+    if: >-
+      (github.event_name == 'push' ||
+      (github.event_name == 'pull_request' && (github.base_ref == 'master' || github.run_attempt > 1))) &&
+      needs.prepare-release.outputs.patch != ''
+    permissions:
+      contents: read
+    uses: ./.github/workflows/build.yml
+    with:
+      release: ${{ needs.prepare-release.outputs.release }}
+      rehearsal: true
+      prepared-patch: ${{ needs.prepare-release.outputs.patch }}

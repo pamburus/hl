@@ -1,0 +1,92 @@
+name: Test the Rust workspace
+description: Check, build and test the workspace and its TOML files on the platform of the runner, which needs uv
+
+runs:
+  using: composite
+  steps:
+    # The build fails when the `#:schema` lines or the theme versions of the TOML files are outdated, and names them,
+    # instead of updating them. The check for uncommitted changes covers everything else that a build could write.
+    - name: Check the defaults instead of updating them
+      shell: bash
+      run: echo "HL_DEFAULTS=check" >> "$GITHUB_ENV"
+
+    - name: Setup Rust cache
+      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+    - name: Setup taplo
+      uses: ./.github/actions/setup-tool
+      with:
+        tool: taplo
+
+    - name: Setup tombi
+      uses: ./.github/actions/setup-tool
+      with:
+        tool: tombi
+
+    - name: Install just
+      uses: ./.github/actions/setup-tool
+      with:
+        tool: just
+
+    # The same recipe as `just ci`, which checks the files against the schemas of the checkout without downloads.
+    - name: Validate TOML configs and themes with taplo and tombi
+      shell: bash
+      run: just check-schema test-check-toml
+
+    - name: Install latest nightly
+      uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+      with:
+        toolchain: nightly
+        components: rustfmt
+
+    - name: Check formatting
+      shell: bash
+      run: cargo +nightly fmt --check --verbose --all
+
+    - name: Run cargo check
+      shell: bash
+      run: cargo check --locked --workspace
+
+    - name: Run Clippy
+      shell: bash
+      run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+
+    - name: Build
+      shell: bash
+      run: cargo build --locked --workspace --verbose --benches
+
+    - name: Check for uncommitted changes after build
+      shell: bash
+      run: |
+        set -euo pipefail
+        # Check for modified files
+        if ! git diff --exit-code; then
+          echo "::error::Build produced uncommitted changes to tracked files"
+          echo "The following files were modified during build:"
+          git diff --name-only
+          echo ""
+          echo "Diff:"
+          git diff
+          echo ""
+          exit 1
+        fi
+
+        # Check for untracked files (excluding target/ and other build artifacts)
+        UNTRACKED=$(git ls-files --others --exclude-standard | grep -v '^target/' | grep -v '\.build/' || true)
+        if [ -n "$UNTRACKED" ]; then
+          echo "::error::Build produced untracked files"
+          echo "The following untracked files were created during build:"
+          echo "$UNTRACKED"
+          echo ""
+          exit 1
+        fi
+
+        echo "✓ No uncommitted changes produced by build"
+
+    - name: Run tests
+      shell: bash
+      run: cargo test --locked --workspace --verbose
+
+    - name: Run executable
+      shell: bash
+      run: cargo run --locked
