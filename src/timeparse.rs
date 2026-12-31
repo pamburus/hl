@@ -1,5 +1,8 @@
 // third-party imports
-use chrono::{DateTime, Datelike, Duration, NaiveDateTime, Offset, Utc};
+use chrono::{
+    DateTime, Datelike, Duration, NaiveDateTime, Offset, Utc,
+    format::{Parsed, StrftimeItems},
+};
 use chrono_english::{Dialect, parse_date_string};
 use humantime::parse_duration;
 
@@ -161,6 +164,7 @@ fn use_custom_format(s: &str, format: &DateTimeFormat, now: &DateTime<Tz>, tz: &
     let mut has_minute = false;
     let mut has_second = false;
     let mut has_offset = false;
+    let mut has_timestamp = false;
 
     for item in format {
         match *item {
@@ -256,6 +260,7 @@ fn use_custom_format(s: &str, format: &DateTimeFormat, now: &DateTime<Tz>, tz: &
             }
             Item::UnixTimestamp(flags) => {
                 add_format_item(&mut buf, b"s", flags)?;
+                has_timestamp = true;
             }
             Item::TimeZoneOffset((flags, precision)) => {
                 let format: &[u8] = match precision {
@@ -268,6 +273,9 @@ fn use_custom_format(s: &str, format: &DateTimeFormat, now: &DateTime<Tz>, tz: &
             }
             Item::TimeZoneName(_) => {}
         }
+    }
+    if has_timestamp {
+        return unix_timestamp(s, std::str::from_utf8(&buf).ok()?, tz);
     }
     let mut extra = Vec::new();
     if !has_year {
@@ -314,6 +322,23 @@ fn use_custom_format(s: &str, format: &DateTimeFormat, now: &DateTime<Tz>, tz: &
     let result = smart_adjust(&result, &now, has_year, has_month, has_day).unwrap_or(result);
     let shift = initial_offset.local_minus_utc() - result.offset().fix().local_minus_utc();
     Some(result + Duration::try_seconds(shift as i64)?)
+}
+
+/// Parses `s` by a chrono format that contains `%s`.
+///
+/// A Unix timestamp is a whole instant, so nothing is taken from the current time.
+/// Calendar fields next to it are read with the offset that `tz` has at that instant,
+/// unless the format has an offset of its own, and must agree with it.
+fn unix_timestamp(s: &str, format: &str, tz: &Tz) -> Option<DateTime<Tz>> {
+    let mut parsed = Parsed::new();
+    chrono::format::parse(&mut parsed, s, StrftimeItems::new(format)).ok()?;
+    if parsed.offset().is_none() {
+        let instant = DateTime::from_timestamp(parsed.timestamp()?, 0)?.with_timezone(tz);
+        parsed
+            .set_offset(instant.offset().fix().local_minus_utc().into())
+            .ok()?;
+    }
+    Some(parsed.to_datetime().ok()?.with_timezone(tz))
 }
 
 fn smart_adjust(
