@@ -207,6 +207,7 @@ INPUTS = {
         "scripts/record-released-schemas.py",
         "scripts/set-readme-badges.py",
         ".github/workflows/build.yml",
+        ".github/workflows/ci-extended.yml",
         ".github/workflows/ci-release.yml",
     ),
     "rust": (

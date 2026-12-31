@@ -1,0 +1,84 @@
+name: Forward merge
+
+# ci-extended.yml calls it.
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: "-Dwarnings"
+
+defaults:
+  run:
+    shell: bash -euo pipefail {0}
+
+jobs:
+  forward-merge-rehearsal:
+    name: Compatibility
+    # The rulesets require this check on every release line. It runs on each of them and skips only its steps, because a
+    # skipped job counts as passed without showing that there was nothing to rehearse.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - name: Report that there is nothing to rehearse
+        if: github.base_ref != 'stable' && !startsWith(github.base_ref, 'release/')
+        run: echo "No forward merge from this branch has to be rehearsed."
+
+      - name: Checkout repository
+        if: &rehearse github.base_ref == 'stable' || startsWith(github.base_ref, 'release/')
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install uv
+        if: *rehearse
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      - name: Setup Rust cache
+        if: *rehearse
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Setup taplo
+        if: *rehearse
+        uses: ./.github/actions/setup-tool
+        with:
+          tool: taplo
+
+      - name: Setup cargo-binstall
+        if: *rehearse
+        uses: ./.github/actions/setup-tool
+        with:
+          tool: cargo-binstall
+
+      - name: Setup just
+        if: *rehearse
+        uses: ./.github/actions/setup-tool
+        with:
+          tool: just
+
+      - name: Setup cargo-edit
+        if: *rehearse
+        uses: ./.github/actions/setup-tool
+        with:
+          tool: cargo-edit
+
+      - name: Install latest nightly
+        if: *rehearse
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: nightly
+          components: rustfmt
+
+      - name: Rehearse forward merges
+        if: *rehearse
+        run: uv run --script scripts/check-forward-merge.py "$PR_BASE" --revision "$PR_HEAD" --hosted
+        env:
+          # Use the cached target directory from every destination worktree.
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target
+          PR_BASE: ${{ github.base_ref }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
