@@ -28,11 +28,11 @@ defaults:
 
 jobs:
   find-report:
-    # Only the performance workflow produces reports among the workflows named CI.
+    # Among the workflows named CI, only the performance workflow and the one that calls it produce reports.
     if: >-
-      (github.event.workflow_run.event == 'pull_request' ||
-      startsWith(github.event.workflow_run.head_branch, 'queue/')) &&
-      github.event.workflow_run.path == '.github/workflows/ci-perf-gate.yml'
+      github.event.workflow_run.event == 'pull_request' &&
+      contains(fromJSON('[".github/workflows/ci-full.yml",".github/workflows/ci-perf-gate.yml"]'),
+      github.event.workflow_run.path)
     runs-on: ubuntu-latest
     outputs:
       artifact: ${{ steps.artifact.outputs.id }}
@@ -59,8 +59,7 @@ jobs:
       actions: read
       pull-requests: write
     concurrency:
-      # Serialize all comment changes without displacing pending reports. The runs of one pull request can come from its
-      # own branch and from one of the merge queue, so the branch does not tell which of them belong together.
+      # Serialize all comment changes without displacing pending reports.
       group: ${{ github.workflow }}
       queue: max
     runs-on: ubuntu-latest
@@ -84,13 +83,7 @@ jobs:
         run: |
           # Fork runs can omit pull_requests. Exclude PRs created after the run, and keep closed
           # matches in the search so a later closure cannot resolve an ambiguous association.
-          if [[ "$HEAD_REPO" == "$REPO" && "$HEAD_BRANCH" == queue/* ]]; then
-            # Look among all open pull requests to the target, because GitHub does not find those of forks by their commit.
-            target=${HEAD_BRANCH#queue/}
-            pr=$(gh api --paginate --method GET "repos/$REPO/pulls" -f state=open -f base="${target#fork/}" |
-              jq -rs --arg sha "$HEAD_SHA" '[.[][] | select(.head.sha == $sha) | .number] |
-                if length == 1 then .[0] else empty end')
-          elif [[ -n "$RUN_PRS" ]]; then
+          if [[ -n "$RUN_PRS" ]]; then
             pr=$RUN_PRS
           else
             pr=$(gh api --paginate --method GET "repos/$REPO/pulls" -f state=all -f head="$HEAD_OWNER:$HEAD_BRANCH" |
@@ -157,11 +150,6 @@ jobs:
           head=$(jq -r .head.sha <<< "$pull")
           head_repo=$(jq -r .head.repo.full_name <<< "$pull")
           head_branch=$(jq -r .head.ref <<< "$pull")
-          # The merge queue checks the commit on a branch of its own, so there only the commit has to match.
-          if [[ "$HEAD_REPO" == "$REPO" && "$HEAD_BRANCH" == queue/* ]]; then
-            head_repo=$HEAD_REPO
-            head_branch=$HEAD_BRANCH
-          fi
           if [[ "$head" != "$HEAD_SHA" || "$head_repo" != "$HEAD_REPO" || "$head_branch" != "$HEAD_BRANCH" ]]; then
             echo "The head of pull request $pr no longer matches the run, so the report is not posted."
             exit 0

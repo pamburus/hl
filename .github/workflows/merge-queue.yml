@@ -35,12 +35,10 @@ jobs:
     name: Advance
     if: >-
       (github.event_name != 'workflow_run' ||
-      (github.event.action == 'completed' && (github.event.workflow_run.event == 'pull_request' ||
-      startsWith(github.event.workflow_run.head_branch, 'queue/')) &&
+      (github.event.action == 'completed' && github.event.workflow_run.event == 'pull_request' &&
       (github.event.workflow_run.name != 'Issue Resolution Signal' ||
       github.event.workflow_run.display_title == 'Auto-merge enabled')) ||
-      (github.event.action == 'requested' && github.event.workflow_run.event == 'push' &&
-      !startsWith(github.event.workflow_run.head_branch, 'queue/'))) &&
+      (github.event.action == 'requested' && github.event.workflow_run.event == 'push')) &&
       (github.event_name != 'check_run' ||
       contains(fromJSON('["codecov", "coderabbitai"]'), github.event.check_run.app.slug))
     runs-on: ubuntu-26.04
@@ -73,7 +71,7 @@ jobs:
           permission-pull-requests: write
           permission-statuses: write
 
-      # Only the app that lands the pull requests may change their auto-merge.
+      # Only the app that lands the pull requests may change their auto-merge and start their checks.
       - name: Generate Auto-Merge GitHub App Token
         id: generate-automerge-token
         timeout-minutes: 2
@@ -82,6 +80,7 @@ jobs:
         with:
           client-id: ${{ secrets.AUTOMERGE_APP_CLIENT_ID }}
           private-key: ${{ secrets.AUTOMERGE_APP_PRIVATE_KEY }}
+          permission-actions: write
           permission-contents: write
           permission-pull-requests: write
 

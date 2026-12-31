@@ -45,15 +45,15 @@ class AutomationEnvironmentTest(TestCase):
     """Check which jobs count as using the environment, and which of them pass."""
 
     def test_routing_trigger(self) -> None:
-        """Screen every base on opening, then route master when screening passed or was skipped."""
+        """Screen every base on opening, then route master when screening passed or was skipped, as after reopening."""
         path = SCRIPT.parents[2] / ".github/workflows/retarget-opened-pr.yml"
         routing = yaml.load(path.read_bytes(), Loader=yaml.BaseLoader)
-        expect(routing["on"]["pull_request_target"], {"types": ["opened"]})
+        expect(routing["on"]["pull_request_target"], {"types": ["opened", "reopened"]})
         screen = routing["jobs"]["screen"]
         expect(
             " ".join(screen["if"].split()),
-            "github.event.pull_request.user.type == 'User' && "
-            """contains(fromJSON('["FIRST_TIMER","FIRST_TIME_CONTRIBUTOR"]'), """
+            "github.event.action == 'opened' && github.event.pull_request.user.type == 'User' && "
+            """!contains(fromJSON('["OWNER","MEMBER","COLLABORATOR","CONTRIBUTOR"]'), """
             "github.event.pull_request.author_association)",
         )
         expect(
