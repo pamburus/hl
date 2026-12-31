@@ -31,7 +31,7 @@ jobs:
     # Among the workflows named CI, only the performance workflow and the one that calls it produce reports.
     if: >-
       github.event.workflow_run.event == 'pull_request' &&
-      contains(fromJSON('[".github/workflows/ci-full.yml",".github/workflows/ci-perf-gate.yml"]'),
+      contains(fromJSON('[".github/workflows/ci-extended.yml",".github/workflows/ci-perf-gate.yml"]'),
       github.event.workflow_run.path)
     runs-on: ubuntu-latest
     outputs:
