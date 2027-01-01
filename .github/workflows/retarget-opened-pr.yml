@@ -24,6 +24,7 @@ jobs:
       github.event.action == 'opened' && github.event.pull_request.user.type == 'User' &&
       !contains(fromJSON('["OWNER","MEMBER","COLLABORATOR","CONTRIBUTOR"]'), github.event.pull_request.author_association)
     runs-on: ubuntu-26.04
+    timeout-minutes: 10
     permissions:
       contents: read
       issues: read
@@ -50,6 +51,7 @@ jobs:
     name: Retarget to Develop
     concurrency: retarget-pr-${{ github.event.pull_request.number }}
     runs-on: ubuntu-26.04
+    timeout-minutes: 10
     environment:
       name: automation
       deployment: false
