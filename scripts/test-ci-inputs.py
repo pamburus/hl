@@ -220,6 +220,17 @@ def check_names_of_jobs() -> None:
                 raise AssertionError(message)
 
 
+def check_time_limits() -> None:
+    """Give each job a time limit, because GitHub stops one that hangs only after six hours."""
+    for path in sorted((GITHUB / "workflows").glob("*.yml")):
+        workflow = yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+        for name, job in workflow["jobs"].items():
+            # The jobs of a called workflow have limits of their own.
+            if "uses" not in job and "timeout-minutes" not in job:
+                message = f"{path.name}: {name} needs a limit, `timeout-minutes`"
+                raise AssertionError(message)
+
+
 def check_permissions_of_calls() -> None:
     """Give each call of the extended checks exactly the permissions that the jobs of its workflow need."""
     workflows = GITHUB / "workflows"
@@ -268,6 +279,7 @@ def check_workflow_outputs(root: Path) -> None:
 
     check_rehearsal()
     check_names_of_jobs()
+    check_time_limits()
     check_permissions_of_calls()
     basic = yaml.load((GITHUB / "workflows/ci-basic.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
     check_other_job(basic["jobs"]["other"])

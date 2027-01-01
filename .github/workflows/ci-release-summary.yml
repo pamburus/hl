@@ -26,6 +26,7 @@ jobs:
     # A pushed commit has been rehearsed in its pull request.
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-26.04
+    timeout-minutes: 10
     steps:
       # The builds are left out only when nothing that can affect the release has changed.
       - name: Check the results
