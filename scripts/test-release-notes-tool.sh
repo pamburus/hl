@@ -13,6 +13,10 @@ case "${0##*/}" in
             exit 1
         fi
         ;;
+    bat)
+        printf '%s\n' "bat $*"
+        cat
+        ;;
     git-cliff)
         printf '%s\n' "$CLIFF_TIP" "$@"
         if [ "${3-}" = --offline ]; then

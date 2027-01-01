@@ -7,21 +7,11 @@ set unstable
 
 # NixOS helpers
 
-nix-files := "flake.nix nix/*.nix"
-nix-docker-image := "hl-nixos-helper"
-nix-docker-base := """
-    docker run --rm \
-        -t \
-        --platform=linux/$(uname -m) \
-        --security-opt seccomp=unconfined \
-        -v "$(pwd)":/etc/nixos \
-        -w /etc/nixos \
-        """
-nix-docker := nix-docker-base + nix-docker-image + " "
+nix-files := ["flake.nix", "nix/*.nix"]
 nix-result := ".build/nix"
 
 # Previous version tag
-previous-tag := shell("git -c versionsort.suffix=- tag -l \"v*.*.*\" --merged HEAD --sort=-version:refname | head -1")
+previous-tag := shell("git -c versionsort.suffix=- for-each-ref --count=1 --merged=HEAD --sort=-version:refname '--format=%(refname:short)' 'refs/tags/v*.*.*'")
 
 # Repository state, needed for build metadata in the resulting version
 repository-state := shell('git rev-parse HEAD') / if shell('git status --porcelain') == '' { 'clean' } else { 'dirty' }
@@ -135,7 +125,7 @@ fmt-rust: (setup "build-nightly")
     cargo +nightly fmt --all
 
 [doc('Format Nix files')]
-fmt-nix: (run-nixfmt nix-files)
+fmt-nix: (run-nix "nixfmt" nix-files)
 
 [doc('Format TOML files')]
 fmt-toml: (run-tool "tombi" ["format"])
@@ -154,9 +144,7 @@ fmt-check-rust: (setup "build-nightly")
 
 [doc('Check Nix formatting')]
 fmt-check-nix:
-    @if command -v nix > /dev/null; then \
-        nix fmt --check; \
-    fi
+    @{{ if which("nix") { "nix fmt --check" } }}
 
 [doc('Clean build artifacts')]
 clean:
@@ -270,7 +258,7 @@ bench *args: (setup "build")
 [doc('Compare benchmarks of the working tree with where it forked from {{base}}, in alternating pairs, without reference benchmarks, the pipeline benchmarks unless a criterion filter or `--all` selects others, taking options as `cargo bench` does, example: `just bench-compare origin/develop timestamp`')]
 [positional-arguments]
 bench-compare base="origin/develop" *args: (setup "build")
-    @base="$1"; shift; scripts/bench-compare.py --base "$base" "$@"
+    @scripts/bench-compare.py --base "$@"
 
 [doc('Run stress tests on a release build, `profile` is `quick` or `full`, example: `just stress-test full --case long-line`')]
 stress-test profile="quick" *args: build-release
@@ -298,11 +286,8 @@ test-check-toml: (setup "schema")
 # the result identical everywhere rather than depending on what happens to be installed locally. The
 # Rust toolchain comes from the same place because the fallback container has none; a machine with
 # `nix` installed uses it directly, one without falls back to Docker.
-# Keep Docker's Cargo artifacts off the bind mount, where rustc can intermittently fail to read them.
-capnp-nix-docker := nix-docker-base + "-e CARGO_TARGET_DIR=/tmp/cargo-capnp " + nix-docker-image + " "
-
 [doc("Regenerate the Cap'n Proto bindings with the pinned compiler")]
-regenerate-capnp: (nix-run-local-or-docker capnp-nix-docker "nix" ["shell", "--inputs-from", "path:.", "nixpkgs#capnproto", "nixpkgs#cargo", "nixpkgs#rustc", "nixpkgs#gcc", "--command", "contrib/bin/regenerate-capnp.sh"])
+regenerate-capnp: (run-nix "nix" ["shell", "--inputs-from", "path:.", "nixpkgs#capnproto", "nixpkgs#cargo", "nixpkgs#rustc", "nixpkgs#gcc", "--command", "contrib/bin/regenerate-capnp.sh"])
 
 [doc('Regenerate the golden file of the sort index, from which the build script derives the index version')]
 [env("HL_GENERATE_GOLDEN_FILE", "1")]
@@ -319,33 +304,28 @@ install: (setup "build") install-man-pages
 
 [doc('Install binary and man pages and copy with versioned name')]
 install-versioned: install
-    @cp ~/.cargo/bin/hl ~/.cargo/bin/$(~/.cargo/bin/hl --version | tr ' ' '-')
+    @scripts/install-versioned.py
 
 [doc('Install man pages')]
-[script]
-install-man-pages:
-    mkdir -p ~/share/man/man1
-    cargo run --release --locked -- --config - --man-page >~/share/man/man1/hl.1.tmp
-    mv -f ~/share/man/man1/hl.1.tmp ~/share/man/man1/hl.1
-    echo $(tput setaf 3)NOTE:$(tput sgr0) ensure $(tput setaf 2)~/share/man$(tput sgr0) is added to $(tput setaf 2)MANPATH$(tput sgr0) environment variable
+install-man-pages: (setup "build")
+    @scripts/install-man-pages.py
 
 [doc('Build and publish new release')]
 release type="patch": (setup "cargo-edit")
-    gh workflow run -R pamburus/hl release.yml --ref $(git branch --show-current) --field release-type={{ type }}
+    gh workflow run -R pamburus/hl release.yml --ref {{ quote(shell('git symbolic-ref --short HEAD')) }} --field release-type={{ type }}
 
 [doc('Show current version')]
-version:
-    @cargo read-manifest | jq -r .version
+version: check-uv
+    @scripts/version.py
 
 [doc('Bump version')]
 bump type="alpha": (setup "cargo-edit")
     cargo set-version --package hl --bump {{ type }}
 
 [doc('List changes since the previous release, or in a range, example: `just changes v0.36.3 v0.36.4`')]
-[script]
+[positional-arguments]
 changes since="auto" until="HEAD": (setup ["git-cliff", "bat"])
-    set -euo pipefail
-    scripts/cliff-changes.py "{{ since }}" "{{ until }}" | bat -l md --paging=never
+    @scripts/cliff-changes.py --bat "$@"
 
 [doc('Show previous release tag')]
 previous-tag:
@@ -361,24 +341,17 @@ nix-dev: (need "nix" "https://nixos.org/download")
     nix develop
 
 [doc('Run all Nix flake checks')]
-nix-check: (run-nix ["flake", "check", "--all-systems", "--print-build-logs"])
+nix-check: (run-nix "nix" ["flake", "check", "--all-systems", "--print-build-logs"])
 
 [doc('Update all Nix flake inputs')]
-nix-update: (run-nix ["flake", "update"])
+nix-update: (run-nix "nix" ["flake", "update"])
 
 [doc('Build all defined Nix package variants')]
-nix-build: (run-nix ["build", ".#default", "--out-link", (nix-result / "default")]) (run-nix ["build", ".#bin", "--out-link", (nix-result / "bin")])
+nix-build: (run-nix "nix" ["build", ".#default", "--out-link", (nix-result / "default")]) (run-nix "nix" ["build", ".#bin", "--out-link", (nix-result / "bin")])
 
-[doc('Show the dependency tree of the Nix derivation')]
-nix-deps:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    if command -v nix-tree > /dev/null; then
-        nix-tree ./result
-    else
-        echo "Error: nix-tree is not installed. Run 'nix develop' to enter a shell where it is available"
-        exit 69
-    fi
+[doc('Show the dependency tree of the Nix derivation, in the shell of `nix develop`, which has nix-tree')]
+nix-deps: (need "nix-tree" "https://github.com/utdemir/nix-tree, or run `nix develop`")
+    nix-tree ./result
 
 [doc('Show `hl --help`')]
 usage *args: build
@@ -398,76 +371,14 @@ check-readme-help: (setup "build")
     uv run --script scripts/readme-help.py --check
 
 [doc('Convert all Mermaid (.mmd) files to SVG')]
-mmd2svg:
-    #!/usr/bin/env bash
-    set -euo pipefail
+mmd2svg: (need "docker" "https://www.docker.com/get-started") check-uv
+    @scripts/mmd2svg.py
 
-    # Check if Docker is available
-    if ! command -v docker > /dev/null; then
-        echo "Error: Docker is not installed"
-        echo "Please install Docker from: https://www.docker.com/get-started"
-        exit 69
-    fi
-
-    # Check if Docker daemon is running
-    if ! docker info > /dev/null 2>&1; then
-        echo "Error: Docker is not running"
-        echo "Please start Docker Desktop or your Docker daemon"
-        exit 69
-    fi
-
-    # Find and convert all .mmd files
-    find . -name "*.mmd" -type f | while read -r mmd_file; do
-        svg_file="${mmd_file%.mmd}.svg"
-
-        # Get absolute paths
-        abs_mmd_file=$(pwd)/"$mmd_file"
-        abs_svg_file=$(pwd)/"$svg_file"
-        mmd_dir=$(dirname "$abs_mmd_file")
-        mmd_name=$(basename "$mmd_file")
-        svg_name=$(basename "$svg_file")
-
-        echo "Converting: $mmd_file → $svg_file"
-
-        # Run mermaid-cli in Docker
-        docker run --rm -u $(id -u):$(id -g) \
-            -v "$mmd_dir":/data \
-            minlag/mermaid-cli:latest \
-            -i "/data/$mmd_name" \
-            -o "/data/$svg_name" \
-            -b transparent
-    done
-
-    echo "✓ All Mermaid files converted to SVG"
-
-# Helper function to run a command locally or in Docker if not installed
+# Helper recipe to run a command of Nix, in Docker if it is not installed
+[positional-arguments]
 [private]
-nix-run-local-or-docker docker cmd *args:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    if command -v {{ cmd }} >/dev/null 2>&1; then
-        {{ cmd }} {{ args }}
-    elif ! command -v docker >/dev/null 2>&1; then
-        echo "Error: neither {{ cmd }} nor Docker is installed"
-        echo "Please install Nix from https://nixos.org/download or Docker from https://www.docker.com/get-started"
-        exit 69
-    else
-        just build-nix-docker-image
-        {{ docker }} {{ cmd }} {{ args }}
-    fi
-
-# Helper function to run nix commands locally or in Docker
-[private]
-run-nix *args: (nix-run-local-or-docker nix-docker "nix" args)
-
-# Helper function to run nixfmt commands locally or in Docker
-[private]
-run-nixfmt *args: (nix-run-local-or-docker nix-docker "nixfmt" args)
-
-# Helper function to build NixOS docker image
-[private]
-build-nix-docker-image:
-    docker build -t {{ nix-docker-image }} build/docker/nix
+run-nix command *args: check-uv
+    @scripts/nix-run.py "$@"
 
 # Helper recipe to ensure required tools are available for a given task
 [private]

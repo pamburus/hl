@@ -28,8 +28,13 @@ checks whether it can run the tool. The cases are:
   EX_UNAVAILABLE, so that the recipe does not run the other version;
 * without uv but with cargo, the recipes install cargo-binstall with cargo, and then uv with cargo-binstall;
 * each recipe of the module `tooling` installs uv first too;
-* the bash recipes that need a tool the recipes do not install, such as Docker, tell how to install it and exit with
-  EX_UNAVAILABLE without it. They do not run on Windows yet, so this case is skipped there.
+* the recipes that need a tool the recipes do not install, such as Docker, tell how to install it and exit with
+  EX_UNAVAILABLE without it. This case is skipped on Windows, where not all of them run yet;
+* a command of Nix runs with its patterns of files expanded, or in Docker if it is not installed;
+* the Mermaid files of the repository are converted in Docker, up to the first that fails;
+* after Ctrl-C, a script waits for the command that it runs and stops. This case is skipped on Windows;
+* the recipe release starts the workflow on the current branch, and nothing on a detached HEAD;
+* the man page is installed only when it was made, and the installed hl is copied to a name with its version.
 
 With `--worktree`, it checks instead that setup in a linked worktree keeps the store in the main worktree, and that a
 checkout without git inside a repository keeps its own, which needs a new git repository. CI runs it for every pull
@@ -56,6 +61,8 @@ WINDOWS = sys.platform == "win32"
 # A system and machine that a recipe may give setup, and another one that a fake just prints.
 GIVEN, ASKED = "given/machine", "asked/machine"
 EX_UNAVAILABLE = 69
+# The status of a fake that fails, which the scripts pass on, and the one after Ctrl-C.
+FAILURE, INTERRUPTED = 3, 130
 TOMBI = f"tombi=={tool_version('tombi')}"
 MARKDOWNLINT = f"markdownlint-cli2@{tool_version('markdownlint-cli2')}"
 # The first line of the help of the pinned markdownlint-cli2.
@@ -68,7 +75,9 @@ BINSTALL_VERSION = tool_version("cargo-binstall")
 BINSTALL_TOOLCHAIN = tool_versions()["cargo-binstall"]["rust-toolchain"]
 
 # A fake command, a Python script that the Python running this test runs. It records its name and its arguments in the
-# file of $CALLS, prints $OUTPUT_<name>, if it is set, and exits with $FAKE_STATUS. A probe, a call that ends with
+# file of $CALLS, prints $OUTPUT_<name>, if it is set, and exits with $FAKE_STATUS, or with 0 when $FAILING names
+# another subcommand. With $INTERRUPTS, it sends SIGINT to the script that runs it, as Ctrl-C does, and records after
+# a while that it has ended, and whether that script had ended before it. A probe, a call that ends with
 # `--version` or `--help`, is not recorded, and fails if the name is in $BROKEN. Otherwise `--version` prints the name
 # and $PRINTED, if it is set, or $PRINTED_<directory> for a fake in that directory, and exits with $VERSION_STATUS, and
 # `--help` prints $HELP and exits with 2, as markdownlint-cli2 does. Fake cargo installs cargo-binstall, uv and just as
@@ -76,7 +85,7 @@ BINSTALL_TOOLCHAIN = tool_versions()["cargo-binstall"]["rust-toolchain"]
 # `cargo <name> --version` with cargo-<name> on PATH, if there is one, as cargo does. Fake `gh repo clone` makes a
 # directory with .git, also when it fails, as git does when it is stopped during the checkout.
 FAKE = """
-import os, shutil, subprocess, sys
+import os, shutil, signal, subprocess, sys, time
 from pathlib import Path
 
 me, args = Path(sys.argv[0]), sys.argv[1:]
@@ -127,7 +136,13 @@ if destination is not None:
     shutil.copy2(me, destination)
     if (launcher := me.with_suffix(".cmd")).is_file():
         shutil.copy2(launcher, destination.with_suffix(".cmd"))
-sys.exit(int(os.environ.get("FAKE_STATUS", "0")))
+if "INTERRUPTS" in os.environ:
+    os.kill(parent := os.getppid(), signal.SIGINT)
+    time.sleep(1)
+    with open(os.environ["CALLS"], "a", encoding="utf-8") as calls:
+        calls.write(f"{me.name} ended{'' if os.getppid() == parent else ' after the script'}\\n")
+passes = "FAILING" in os.environ and os.environ["FAILING"] not in args[:1]
+sys.exit(0 if passes else int(os.environ.get("FAKE_STATUS", "0")))
 """
 
 
@@ -141,6 +156,7 @@ class Fakes:
         self.calls = tmp / "calls"
         self.binstall_cache = tmp / "bootstrap"
         self.shell_dir: Path | None = None
+        self.cwd = ROOT
 
     def add(self, name: str) -> None:
         """Add a fake command that runs under the Python running this test."""
@@ -182,6 +198,7 @@ exec "$FAKE_PYTHON" "$0" "$@"
         self.calls.unlink(missing_ok=True)
         shutil.rmtree(self.binstall_cache, ignore_errors=True)
         self.shell_dir = None
+        self.cwd = ROOT
 
     def recorded(self) -> list[str]:
         """Return the calls of the fakes, other than `--version`."""
@@ -211,7 +228,7 @@ exec "$FAKE_PYTHON" "$0" "$@"
         return subprocess.run(
             [str(arg) for arg in args],
             check=False,
-            cwd=ROOT,
+            cwd=self.cwd,
             env=variables,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
@@ -652,14 +669,15 @@ def check_main_worktree(fakes: Fakes, tmp: Path) -> bool:
 
 
 def check_unavailable(fakes: Fakes, just: str) -> bool:
-    """Check the bash recipes that need a tool the recipes do not install, with only bash, git and sh on PATH."""
+    """Check the recipes that need a tool the recipes do not install, with only git, sh and uv on PATH."""
     ok = True
-    for recipe in ("mmd2svg", "nix-deps", "nix-check", "nix-dev", "renovate-dry-run"):
+    for recipe in ("mmd2svg", "nix-deps", "nix-check", "nix-dev", "regenerate-capnp", "renovate-dry-run"):
         fakes.reset()
-        for tool in ("bash", "git", "sh"):
+        for tool in ("git", "sh", "uv"):
             fakes.link(tool)
-        # A dummy token keeps renovate-dry-run from asking gh for one, which these cases do not have.
-        proc = fakes.run(just, recipe, RENOVATE_TOKEN="unused")  # noqa: S106
+        # A dummy token keeps renovate-dry-run from asking gh for one, which these cases do not have. The scripts run
+        # with the Python of this test, which is not on PATH for uv to find.
+        proc = fakes.run(just, recipe, RENOVATE_TOKEN="unused", UV_PYTHON=sys.executable)  # noqa: S106
         ok &= check(
             proc,
             fakes,
@@ -667,6 +685,178 @@ def check_unavailable(fakes: Fakes, just: str) -> bool:
             ok=proc.returncode == EX_UNAVAILABLE and "install" in proc.stdout and not fakes.recorded(),
         )
     return ok
+
+
+def check_nix_run(fakes: Fakes, tmp: Path) -> bool:
+    """Check that a command of Nix runs itself when it is installed, and else in Docker, with patterns expanded."""
+    script = ROOT / "scripts" / "nix-run.py"
+    repo = (tmp / "nix-run").resolve()
+    (repo / "nix").mkdir(parents=True)
+    for name in ("flake.nix", "nix/b.nix", "nix/a.nix"):
+        (repo / name).touch()
+    files = "flake.nix nix/a.nix nix/b.nix"
+    args = ("nixfmt", "flake.nix", "nix/*.nix")
+    fakes.reset()
+    fakes.cwd = repo
+    fakes.add("nixfmt")
+    fakes.add("docker")
+    proc = fakes.run(sys.executable, script, *args, FAKE_STATUS=str(FAILURE))
+    ok = check(
+        proc,
+        fakes,
+        "a command of Nix that is installed runs with its patterns expanded and passes on its status",
+        ok=proc.returncode == FAILURE and fakes.recorded() == [f"nixfmt {files}"],
+    )
+    fakes.reset()
+    fakes.cwd = repo
+    fakes.add("docker")
+    proc = fakes.run(sys.executable, script, *args)
+    calls = fakes.recorded()
+    ok &= check(
+        proc,
+        fakes,
+        "a command of Nix that is not installed runs in Docker, in an image that is built first",
+        ok=proc.returncode == 0
+        and calls[:1] == ["docker build -t hl-nixos-helper build/docker/nix"]
+        and [call.split()[1] for call in calls] == ["build", "run"]
+        and calls[1].startswith("docker run --rm -t --platform=linux/")
+        and calls[1].endswith(f" -v {repo}:/etc/nixos -w /etc/nixos hl-nixos-helper nixfmt {files}"),
+    )
+    fakes.calls.unlink()
+    proc = fakes.run(sys.executable, script, *args, FAKE_STATUS=str(FAILURE))
+    return ok & check(
+        proc,
+        fakes,
+        "a command of Nix does not run in Docker when its image cannot be built",
+        ok=proc.returncode == FAILURE and len(fakes.recorded()) == 1,
+    )
+
+
+def check_interrupt(fakes: Fakes) -> bool:
+    """Check that after Ctrl-C, a script waits for the command to end and does not go on, even if it has passed."""
+    ok = True
+    for command, call in (("nixfmt", "nixfmt"), ("docker", "docker build -t hl-nixos-helper build/docker/nix")):
+        fakes.reset()
+        fakes.add(command)
+        proc = fakes.run(sys.executable, ROOT / "scripts" / "nix-run.py", "nixfmt", INTERRUPTS="1")
+        ok &= check(
+            proc,
+            fakes,
+            f"after Ctrl-C, a script waits for {command} to end and stops",
+            ok=proc.returncode == INTERRUPTED and fakes.recorded() == [call, f"{command} ended"],
+        )
+    return ok
+
+
+def check_release(fakes: Fakes, just: str, tmp: Path) -> bool:
+    """Check that the recipe release starts the workflow on the current branch, and not at all without one."""
+    fakes.reset()
+    for tool in ("git", "sh"):
+        fakes.link(tool)
+    fakes.add("gh")
+    repo = tmp / "release"
+    repo.mkdir()
+    run_git(repo, "init", "--quiet", "--initial-branch=topic")
+    command = (just, "--no-deps", "--set", "repository-state", "none", "release")
+    proc = fakes.run(*command, GIT_DIR=str(repo / ".git"))
+    ok = check(
+        proc,
+        fakes,
+        "the recipe release starts the workflow on the current branch",
+        ok=proc.returncode == 0
+        and fakes.recorded() == ["gh workflow run -R pamburus/hl release.yml --ref topic --field release-type=patch"],
+    )
+    fakes.calls.unlink()
+    (repo / ".git" / "HEAD").write_text("1" * 40 + "\n", encoding="utf-8")
+    proc = fakes.run(*command, GIT_DIR=str(repo / ".git"))
+    return ok & check(
+        proc,
+        fakes,
+        "the recipe release starts nothing on a detached HEAD",
+        ok=proc.returncode != 0 and not fakes.recorded(),
+    )
+
+
+def check_mmd2svg(fakes: Fakes, tmp: Path) -> bool:
+    """Check that each Mermaid file is converted to an SVG file next to it, and that Docker has to run."""
+    repo = tmp / "mmd2svg"
+    shutil.copytree(ROOT / "scripts" / "lib", repo / "scripts" / "lib")
+    script = repo / "scripts" / "mmd2svg.py"
+    shutil.copy2(ROOT / "scripts" / "mmd2svg.py", script)
+    (repo / "diagram").mkdir()
+    for name in ("a", "b"):
+        (repo / "diagram" / f"{name}.mmd").touch()
+    run_git(repo, "init", "--quiet")
+    fakes.reset()
+    fakes.link("git")
+    fakes.add("docker")
+    # Python uses such an encoding for a redirected output on Windows, which has neither arrows nor check marks.
+    proc = fakes.run(sys.executable, script, PYTHONIOENCODING="cp1252")
+    calls = fakes.recorded()
+    ok = check(
+        proc,
+        fakes,
+        "the Mermaid files are converted to SVG files next to them",
+        ok=proc.returncode == 0
+        and calls[:1] == ["docker info"]
+        and [call.rpartition(" -i ")[2] for call in calls[1:]]
+        == [f"/data/{name}.mmd -o /data/{name}.svg -b transparent" for name in ("a", "b")]
+        and all(f" -v {repo / 'diagram'}:/data " in call for call in calls[1:]),
+    )
+    fakes.calls.unlink()
+    proc = fakes.run(sys.executable, script, FAKE_STATUS=str(FAILURE), FAILING="run")
+    ok &= check(
+        proc,
+        fakes,
+        "the first conversion that fails ends the script with its status",
+        ok=proc.returncode == FAILURE and [call.split()[1] for call in fakes.recorded()] == ["info", "run"],
+    )
+    fakes.calls.unlink()
+    proc = fakes.run(sys.executable, script, FAKE_STATUS="1")
+    return ok & check(
+        proc,
+        fakes,
+        "the Mermaid files are not converted when Docker does not run",
+        ok=proc.returncode == EX_UNAVAILABLE
+        and "Docker is not running" in proc.stdout
+        and fakes.recorded() == ["docker info"],
+    )
+
+
+def check_install(fakes: Fakes, tmp: Path) -> bool:
+    """Check the scripts that install the man page and the copy of hl with its version, in a home of their own."""
+    home = tmp / "home"
+    env = {"HOME": str(home), "USERPROFILE": str(home)}
+    man = home / "share" / "man" / "man1"
+    script = ROOT / "scripts" / "install-man-pages.py"
+    fakes.reset()
+    fakes.add("cargo")
+    fakes.run(sys.executable, script, OUTPUT_cargo="page", **env)
+    proc = fakes.run(sys.executable, script, OUTPUT_cargo="broken", FAKE_STATUS=str(FAILURE), **env)
+    ok = check(
+        proc,
+        fakes,
+        "a failure to make the man page is passed on and leaves the installed page as it was",
+        ok=proc.returncode == FAILURE
+        and [path.name for path in man.iterdir()] == ["hl.1"]
+        and (man / "hl.1").read_text(encoding="utf-8") == "page",
+    )
+    script = ROOT / "scripts" / "install-versioned.py"
+    bin_dir = home / ".cargo" / "bin"
+    bin_dir.mkdir(parents=True)
+    proc = fakes.run(sys.executable, script, **env)
+    ok &= check(proc, fakes, "without an installed hl, there is no copy of it", ok=proc.returncode == 1)
+    fakes.add("hl")
+    for path in fakes.dir.glob("hl*"):
+        shutil.copy(path, bin_dir)
+    fakes.cwd = fakes.dir
+    proc = fakes.run(sys.executable, script, PRINTED="1.2.3", **env)
+    return ok & check(
+        proc,
+        fakes,
+        "the installed hl is copied to a name with its version, not one in the current directory",
+        ok=proc.returncode == 0 and any(path.name.startswith("hl-1.2.3") for path in bin_dir.iterdir()),
+    )
 
 
 def check(proc: subprocess.CompletedProcess[str], fakes: Fakes, message: str, *, ok: bool) -> bool:
@@ -757,6 +947,18 @@ def check_uv_bootstrap(fakes: Fakes, just: str) -> bool:
     )
 
 
+def check_scripts(fakes: Fakes, just: str, tmp: Path) -> bool:
+    """Check the scripts of the other recipes, and the recipes that do not all run on Windows yet elsewhere."""
+    ok = check_nix_run(fakes, tmp)
+    ok &= check_mmd2svg(fakes, tmp)
+    ok &= check_install(fakes, tmp)
+    if not WINDOWS:
+        ok &= check_unavailable(fakes, just)
+        ok &= check_interrupt(fakes)
+        ok &= check_release(fakes, just, tmp)
+    return ok
+
+
 def main() -> int:
     """Run the cases, and fail if any of them fails."""
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
@@ -838,9 +1040,7 @@ def main() -> int:
         )
         ok &= check_uv_bootstrap(fakes, just)
         ok &= check_tooling(fakes, just)
-
-        if not WINDOWS:
-            ok &= check_unavailable(fakes, just)
+        ok &= check_scripts(fakes, just, Path(work))
     return 0 if ok else 1
 
 

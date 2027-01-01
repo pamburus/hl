@@ -15,17 +15,17 @@ which GitHub must have to look up authors from that point. For an unpushed HEAD,
 GitHub author metadata, using the resolved hash for the range and pull request numbering. For another commit that
 GitHub does not have, the script stops with an error.
 
-Requires git, git-cliff, gh with a login, and cargo.
+Requires git, git-cliff, gh with a login, and cargo, and with `--bat` also bat, which shows the notes with colors.
 """
 
 import argparse
-import json
 import os
 import subprocess
 import sys
 import tomllib
 
 from lib.cmd import UTF8, output, warn
+from lib.package import hl_version
 
 REPO = "pamburus/hl"
 
@@ -39,18 +39,25 @@ def latest_tag(*args: str) -> str:
 def version_at(end: str, head: str) -> str:
     """Return the version of hl at a commit, taken from the working tree when the commit is HEAD."""
     if end == head:
-        metadata = json.loads(output("cargo", "metadata", "--no-deps", "--format-version=1"))
-        versions = [package["version"] for package in metadata["packages"] if package["name"] == "hl"]
+        version = hl_version()
     else:
         manifest = tomllib.loads(output("git", "show", f"{end}:Cargo.toml"))
         version = manifest.get("package", {}).get("version")
         if version == {"workspace": True}:
             version = manifest.get("workspace", {}).get("package", {}).get("version")
-        versions = [version]
-    if not versions or not versions[0]:
+    if not version:
         warn(f"error: cannot find the version of hl at {end}")
         sys.exit(1)
-    return str(versions[0])
+    return str(version)
+
+
+def render(args: list[str], env: dict[str, str], *, bat: bool) -> int:
+    """Run git-cliff, showing its output with bat if asked, and return the status of the first of them that fails."""
+    if not bat:
+        return subprocess.run(args, env=env, check=False).returncode
+    notes = subprocess.run(args, env=env, check=False, stdout=subprocess.PIPE)
+    shown = subprocess.run(["bat", "--language=md", "--paging=never"], check=False, input=notes.stdout)
+    return notes.returncode or shown.returncode
 
 
 def main() -> int:
@@ -58,6 +65,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("since", nargs="?", default="auto", help="the start of the range (default: auto)")
     parser.add_argument("until", nargs="?", default="HEAD", help="the end of the range (default: HEAD)")
+    parser.add_argument("--bat", action="store_true", help="show the notes with bat")
     opts = parser.parse_args()
 
     end = output("git", "rev-parse", "--verify", f"{opts.until}^{{commit}}").strip()
@@ -92,7 +100,7 @@ def main() -> int:
         cliff_args.append("--offline")
 
     env = os.environ | {"GITHUB_REPO": REPO, "GITHUB_TOKEN": output("gh", "auth", "token").strip(), "CLIFF_TIP": end}
-    return subprocess.run(cliff_args, env=env, check=False).returncode
+    return render(cliff_args, env, bat=opts.bat)
 
 
 if __name__ == "__main__":

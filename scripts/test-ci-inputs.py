@@ -1137,6 +1137,7 @@ def main(*, performance_shell: bool) -> None:
             ("build/ci/test-coverage.py", {"coverage", "forward", "python", "python-scan", "spelling", "uv"}),
             ("build/ci/coverage.py", {"coverage", "forward", "python", "python-scan", "spelling", "uv"}),
             ("build/ci/tooling.just", {"forward", "setup-test", "spelling", "uv"}),
+            ("scripts/nix-run.py", {"python", "python-scan", "setup-test", "spelling", "uv"}),
             ("justfile", {"coverage", "forward", "readme-help", "rust", "setup-test", "spelling", "uv"}),
             (
                 "contrib/bin/setup.py",
