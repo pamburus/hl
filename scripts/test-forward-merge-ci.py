@@ -60,7 +60,8 @@ def run(
 def check_review_triggers() -> None:
     """Preserve each CI workflow's dispatch scope."""
     workflows = ROOT / ".github/workflows"
-    policy = yaml.load((workflows / "ci-pr-policy.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    queue = runpy.run_path(str(ROOT / "scripts/merge-queue.py"))
+    policy = yaml.load((ROOT / queue["POLICY"]).read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
     ci = yaml.load((workflows / "ci-basic.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
     require("pull_request_review" not in policy["on"], "reviews must not rerun PR policy")
     require("pull_request_review" not in ci["on"], "reviews must not rerun the forward-merge tests")
@@ -69,14 +70,7 @@ def check_review_triggers() -> None:
         set(policy["on"]["pull_request"]["types"]) >= lifecycle,
         "PR policy must run on PR edits and ready-for-review events as well as commits",
     )
-    titles = runpy.run_path(str(ROOT / "scripts/merge-queue.py"))["TITLES"]
-    require(
-        policy["run-name"]
-        == titles[".github/workflows/ci-pr-policy.yml"].format(
-            "${{ github.event.pull_request.number }}", "${{ github.base_ref }}"
-        ),
-        "the title of a policy run must name the PR and the target that the queue looks for",
-    )
+    check_titles(workflows)
     require(ci["on"]["pull_request"] == {}, "basic CI must run on PRs to all branches with the default events")
     other = ci["jobs"]["other"]
     require(
@@ -271,21 +265,42 @@ def check_forward_credentials(publisher: dict[str, Any], pair: dict[str, Any], w
     )
 
 
-def extended_title(title: str) -> str:
-    """Return the expression for the title of the runs of the extended checks, which other events do not have."""
-    values = "github.event.pull_request.number, github.base_ref"
-    return f"${{{{ github.event_name == 'pull_request' && format('{title}', {values}) || '' }}}}"
+def check_titles(workflows: Path) -> None:
+    """Check that the merge queue can tell which PR and target a run is for, in each workflow that has checks for it."""
+    queue = runpy.run_path(str(ROOT / "scripts/merge-queue.py"))
+    policy = ROOT / queue["POLICY"]
+    for path in sorted(workflows.glob("*.yml")):
+        workflow = yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+        # The checks that the rulesets require are in the workflows named CI, which also wake the queue by this name.
+        if workflow["name"] != "CI" or "pull_request" not in workflow["on"]:
+            continue
+        # On master, the others get their title with the next release.
+        if not CALLED and path != policy:
+            continue
+        title, number, target = workflow.get("run-name", ""), "{0}", "{1}"
+        if "push" in workflow["on"]:
+            # Other events have no pull request, so their runs keep the default title.
+            start = "${{ github.event_name == 'pull_request' && format('"
+            values = "', github.event.pull_request.number, github.base_ref) || '' }}"
+            require(
+                title.startswith(start) and title.endswith(values),
+                f"the runs of {path.name} must have a title of their own for PRs, and only for them: {title}",
+            )
+            title = title.removeprefix(start).removesuffix(values)
+        else:
+            number, target = "${{ github.event.pull_request.number }}", "${{ github.base_ref }}"
+        found = queue["TITLE"].fullmatch(title.replace(number, "70707").replace(target, "some/line"))
+        require(
+            found is not None and found.groups() == ("70707", "some/line"),
+            f"the title of a run of {path.name} must name the PR and the target that the queue looks for: {title}",
+        )
 
 
 def check_extended_run(workflows: Path) -> None:
     """Check what the merge queue relies on in the workflow that calls the extended checks."""
-    extended = yaml.load((workflows / "ci-extended.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
     queue = runpy.run_path(str(ROOT / "scripts/merge-queue.py"))
-    title = queue["TITLES"][queue["EXTENDED"]].format("{0}", "{1}")
-    require(
-        (extended["name"], extended["run-name"]) == ("CI", extended_title(title)),
-        "the title of a run for a PR must name the PR and the target that the queue looks for",
-    )
+    extended = yaml.load((ROOT / queue["EXTENDED"]).read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    require(extended["name"] == "CI", "the workflow of the extended checks must wake the queue by its name")
     require(
         extended["on"]["pull_request"] == {"branches": ["master", "develop", "stable", "release/*"]},
         "only a push to a PR may start a run, because a later run would hide the results of the one before",
