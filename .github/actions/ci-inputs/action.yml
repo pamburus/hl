@@ -95,6 +95,9 @@ outputs:
   changed-spelling:
     description: Whether inputs in the spelling group changed
     value: ${{ steps.detect.outcome == 'success' && steps.detect.outputs.changed-spelling || '' }}
+  changed-stress:
+    description: Whether inputs in the stress group changed
+    value: ${{ steps.detect.outcome == 'success' && steps.detect.outputs.changed-stress || '' }}
   changed-uv:
     description: Whether inputs in the uv group changed
     value: ${{ steps.detect.outcome == 'success' && steps.detect.outputs.changed-uv || '' }}

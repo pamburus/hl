@@ -222,6 +222,7 @@ INPUTS = {
     "rust-scan": RUST_SCAN,
     "shell": SHELL,
     "spelling": ("*",),
+    "stress": (*RUST, "scripts/stress-test.*", "scripts/lib/cmd.py", "scripts/lib/size.py"),
     **CHECK_TESTS,
     "uv": (*AUDIT, *PYTHON_LINT, *SHELL, *YAML, *(pattern for paths in CHECK_TESTS.values() for pattern in paths)),
     "yaml": YAML,

@@ -84,11 +84,12 @@ GROUPS = {
     "setup-test",
     "shell",
     "spelling",
+    "stress",
     "uv",
     "versions-test",
     "yaml",
 }
-RUST = {"coverage", "msrv", "nix", "performance", "readme-help", "release", "rust", "rust-scan", "spelling"}
+RUST = {"coverage", "msrv", "nix", "performance", "readme-help", "release", "rust", "rust-scan", "spelling", "stress"}
 
 
 def stage_symlink(repo: Path, name: str, target: str) -> None:
@@ -265,6 +266,12 @@ def check_workflow_outputs(root: Path) -> None:
         ("ci-basic.yml", "other", "Check generated help assets", check_help),
         ("ci-basic.yml", "test", "Test the workspace", "steps.inputs.outputs.changed-rust != 'false'"),
         ("ci-tests.yml", "test", "Test the workspace", "steps.inputs.outputs.changed-rust != 'false'"),
+        (
+            "ci-tests.yml",
+            "stress-test",
+            "Run stress tests",
+            "hashFiles('scripts/stress-test.py') != '' && steps.inputs.outputs.changed-stress != 'false'",
+        ),
         (
             "ci-perf-gate.yml",
             "perf-gate",
@@ -1032,7 +1039,7 @@ def main(*, performance_shell: bool) -> None:
                     "nix",
                     "release",
                     "rust-scan",
-                    "stress",  # only `develop` has this group
+                    "stress",
                     "versions-test",
                 },
             ),
@@ -1088,6 +1095,9 @@ def main(*, performance_shell: bool) -> None:
             ("tools/shebang-control-space", {"shell", "spelling", "uv"}),
             ("tools/extensionless-symlink", {"shell", "spelling", "uv"}),
             ("scripts/ci-inputs.py", GROUPS),
+            ("scripts/stress-test.py", {"python", "python-scan", "spelling", "stress", "uv"}),
+            ("scripts/stress-test.toml", {"release", "rust", "spelling", "stress"}),
+            (".github/workflows/ci-perf-gate.yml", GROUPS - {"release"}),
             (".github/workflows/build.yml", GROUPS),
             (".github/workflows/ci-extended.yml", GROUPS),
             (".github/workflows/ci-release.yml", GROUPS),
