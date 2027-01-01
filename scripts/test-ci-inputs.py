@@ -1056,6 +1056,7 @@ def main(*, performance_shell: bool) -> None:
             (".coderabbit.yaml", {"queue-test", "spelling", "uv", "yaml"}),
             ("scripts/check-file-owners.py", {"forward", "python", "python-scan", "spelling", "uv"}),
             ("scripts/merge-queue.py", {"python", "python-scan", "queue-test", "spelling", "uv"}),
+            ("scripts/test-merge-queue-git.py", {"python", "python-scan", "queue-test", "spelling", "uv"}),
             ("scripts/test-merge-queue.py", {"python", "python-scan", "queue-test", "spelling", "uv"}),
             (
                 "scripts/forward-merge.py",
