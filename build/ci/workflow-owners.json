@@ -31,6 +31,7 @@
     ".github/workflows/forward-merge-pair.yml",
     ".github/workflows/forward-merge-restart.yml",
     ".github/workflows/forward-merge.yml",
+    ".github/workflows/hourly.yml",
     ".github/workflows/issue-resolution-signal.yml",
     ".github/workflows/label-new-issues.yml",
     ".github/workflows/label-resolved-issues.yml",
