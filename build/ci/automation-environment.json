@@ -8,5 +8,6 @@
   "security-update.yml": ["publish"],
   "sync-master-automation.yml": ["sync"],
   "update.yml": ["publish"],
-  "write-back-capnp.yml": ["commit"]
+  "write-back-capnp.yml": ["commit"],
+  "write-back-rust-version.yml": ["commit"]
 }
