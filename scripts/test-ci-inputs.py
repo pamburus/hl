@@ -33,7 +33,11 @@ def check(repo: Path, base: str, head: str, expected: set[str] | None) -> None:
     output = repo / "output"
     output.write_text("", encoding="utf-8")
     env = isolated_env() | {"GITHUB_OUTPUT": str(output), "PR_BASE": base, "PR_HEAD": head}
-    subprocess.run([sys.executable, SCRIPT], cwd=repo, env=env, check=True)
+    result = subprocess.run([sys.executable, SCRIPT], cwd=repo, env=env, check=True, stdout=subprocess.PIPE, text=True)
+    warning = "::warning::Could not determine pull request changes.\n" if expected is None else ""
+    if result.stdout != warning:
+        message = f"Expected the detector to print {warning!r}, got {result.stdout!r}"
+        raise AssertionError(message)
     expected_outputs = (
         set()
         if expected is None
@@ -44,6 +48,18 @@ def check(repo: Path, base: str, head: str, expected: set[str] | None) -> None:
     if len(lines) != len(expected_outputs) or actual != expected_outputs:
         message = f"Expected {sorted(expected_outputs)}, got {sorted(lines)}"
         raise AssertionError(message)
+
+
+@contextlib.contextmanager
+def quiet() -> Iterator[None]:
+    """Show what Python code prints only if it fails."""
+    printed = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(printed), contextlib.redirect_stderr(printed):
+            yield
+    except BaseException:
+        print(printed.getvalue(), end="", file=sys.stderr)
+        raise
 
 
 def commit(repo: Path, message: str, *args: str) -> str:
@@ -196,6 +212,18 @@ def check_permissions_of_calls() -> None:
             raise AssertionError(message)
 
 
+def check_other_job(job: dict[str, Any]) -> None:
+    """Keep the job of the fast checks independent of other jobs and free of Rust builds."""
+    if job.get("name") != "Test / Other" or job.get("if") != "${{ !cancelled() }}" or "needs" in job:
+        message = "Test / Other must keep its required check name and run independently on pushes and pull requests"
+        raise AssertionError(message)
+    builds = re.compile(r"rust-cache|test-rust|readme-help|cargo (build|run|test|check|clippy)")
+    for step in job["steps"]:
+        if builds.search(f"{step.get('uses', '')} {step.get('run', '')}"):
+            message = f"Test / Other must not build Rust code, which Test / Rust / Linux does: {step['name']}"
+            raise AssertionError(message)
+
+
 def check_workflow_outputs(root: Path) -> None:
     """Protect the detector output bindings and the build gates."""
     action = yaml.load((GITHUB / "actions/ci-inputs/action.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
@@ -211,19 +239,15 @@ def check_workflow_outputs(root: Path) -> None:
     check_rehearsal()
     check_permissions_of_calls()
     basic = yaml.load((GITHUB / "workflows/ci-basic.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
-    other = basic["jobs"]["other"]
-    if other.get("name") != "Test / Other" or other.get("if") != "${{ !cancelled() }}" or "needs" in other:
-        message = "Test / Other must keep its required check name and run independently on pushes and pull requests"
-        raise AssertionError(message)
-
-    other_steps = {step["name"]: step for step in other["steps"]}
+    check_other_job(basic["jobs"]["other"])
+    other_steps, test_steps = (
+        {step["name"]: step for step in basic["jobs"][job]["steps"]} for job in ("other", "test")
+    )
     for name, step_id in (
         ("Checkout repository", "checkout"),
         ("Detect changed inputs", "inputs"),
         ("Install uv", "uv"),
         ("Install just", "just"),
-        ("Setup Rust cache", "help-cache"),
-        ("Install cargo-binstall", "help-binstall"),
     ):
         if other_steps[name].get("id") != step_id:
             message = f"Test / Other: {name} must expose the ID {step_id} used by step conditions"
@@ -234,7 +258,7 @@ def check_workflow_outputs(root: Path) -> None:
         message = "The Ubuntu CI input selection step must run the performance shell test"
         raise AssertionError(message)
 
-    help_check = other_steps["Check generated help assets"]
+    help_check = test_steps["Check generated help assets"]
     if help_check["run"].strip() != "just check-readme-help":
         message = "The README help step must check the assets for drift"
         raise AssertionError(message)
@@ -244,26 +268,25 @@ def check_workflow_outputs(root: Path) -> None:
     run_help = "steps.inputs.outputs.changed-readme-help != 'false'"
     after_checkout = "!cancelled() && steps.checkout.outcome == 'success'"
     after_uv = "!cancelled() && steps.uv.outcome == 'success'"
-    check_help = (
-        "!cancelled() && steps.just.outcome == 'success' && steps.help-cache.outcome == 'success' && "
-        f"steps.help-binstall.outcome == 'success' && {run_help}"
-    )
+    only_help = f"{run_help} && steps.inputs.outputs.changed-rust == 'false'"
     for file, job, step, condition in (
-        ("ci-basic.yml", "other", "Setup Rust cache", f"{after_checkout} && {run_help}"),
-        ("ci-basic.yml", "other", "Install cargo-binstall", f"{after_checkout} && {run_help}"),
+        ("ci-basic.yml", "test", "Install uv", f"steps.inputs.outputs.changed-rust != 'false' || {run_help}"),
+        ("ci-basic.yml", "test", "Setup Rust cache", only_help),
+        ("ci-basic.yml", "test", "Install just", only_help),
+        ("ci-basic.yml", "test", "Setup termframe", run_help),
         (
             "ci-basic.yml",
             "other",
             "Install uv",
-            f"{after_checkout} && (steps.inputs.outputs.changed-uv != 'false' || {run_help})",
+            f"{after_checkout} && steps.inputs.outputs.changed-uv != 'false'",
         ),
         (
             "ci-basic.yml",
             "other",
             "Install just",
-            f"{after_uv} && (steps.inputs.outputs.changed-setup-test != 'false' || {run_help})",
+            f"{after_uv} && steps.inputs.outputs.changed-setup-test != 'false'",
         ),
-        ("ci-basic.yml", "other", "Check generated help assets", check_help),
+        ("ci-basic.yml", "test", "Check generated help assets", run_help),
         ("ci-basic.yml", "test", "Test the workspace", "steps.inputs.outputs.changed-rust != 'false'"),
         ("ci-tests.yml", "test", "Test the workspace", "steps.inputs.outputs.changed-rust != 'false'"),
         (
@@ -314,7 +337,8 @@ def check_workflow_outputs(root: Path) -> None:
 
     # The performance script imports the Unix worktree locking helper.
     if sys.platform != "win32":
-        check_performance_report(root)
+        with quiet():
+            check_performance_report(root)
 
 
 def check_performance_report(root: Path) -> None:
