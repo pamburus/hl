@@ -4,9 +4,9 @@ These rules apply to the scripts of the repository, the just recipes, the GitHub
 
 ## Scripts
 
-A new script of the repository MUST be a [uv script](../../scripts/README.md#python-scripts), with the Python version and the dependencies it requires pinned in its inline metadata, not a shell script, so that it runs the same on every platform. A new just recipe runs such scripts or plain commands, not a bash script.
+A new script that contributors run, directly or through a just recipe, MUST be a [uv script](../../scripts/README.md#python-scripts), with the Python version and the dependencies it requires pinned in its inline metadata, not a shell script, so that it runs the same on every platform.
 
-The exception is a script that runs where uv is not available, such as [`contrib/bin/regenerate-capnp.sh`](../../contrib/bin/regenerate-capnp.sh), which runs inside `nix shell` with only the tools it needs.
+Code that runs only in hosted workflows, and its tests, MAY be a uv script or a bash script. The same holds for a script that runs where uv is not available, such as [`contrib/bin/regenerate-capnp.sh`](../../contrib/bin/regenerate-capnp.sh), which runs inside `nix shell` with only the tools it needs.
 
 A Python script SHOULD pass changes of the environment to the subprocess that needs them, such as with `env=os.environ | {"NAME": value}`. It changes `os.environ` only when a change is meant for everything that the script runs from then on.
 
@@ -17,6 +17,43 @@ Executable Python entry points MUST use lowercase kebab-case file names, such as
 Importable Python library modules and packages MUST use short, lowercase names made of letters and, where meaningful, digits. Do not use underscores or hyphens in these names. Python's reserved file names, such as `__init__.py`, keep their standard spelling.
 
 Group related library modules into packages by responsibility. Keep module names short within their package, as in `scripts/lib/merge/pin.py`, so related helpers can be added alongside them.
+
+## Just Recipes
+
+The main [`justfile`](../../justfile) holds what contributors run on their own machines, and is designed for their convenience. It is slim, so that `just --list` shows a contributor only what they may need. Some recipes do not follow these rules yet, see [#2067](https://github.com/pamburus/hl/issues/2067). A new or changed recipe does.
+
+- A recipe SHOULD be one plain command. What needs more than one line goes into a uv script that the recipe runs.
+- Besides just itself, a recipe may require only `cargo` with rustup, `uv`, `git` and `gh`. It installs or runs any other tool by itself, see [Pinned Tools in the Recipes](#pinned-tools-in-the-recipes). Recipes for tasks that need Nix or Docker, such as `nix-check` and `regenerate-capnp`, may require these too.
+- A recipe MUST NOT use bash, neither itself nor in a script that it runs. Recipes of the [module `tooling`](#the-tooling-module) may.
+
+Whether a task gets a recipe, and where, depends on who runs it:
+
+- A routine task of contributors gets a public recipe with a `[doc(...)]` attribute in the main `justfile`.
+- A rare task gets a `[private]` recipe, which the guide for that task names, or a recipe in a module.
+- A test or check of code that runs only in hosted workflows gets a recipe in the module `tooling`, and none in the main `justfile`.
+- A single test gets no recipe in the main `justfile`. It belongs to a suite that has one.
+
+`just ci` is what contributors run before each commit, so it MUST be fast. It checks the code of hl and what contributors run to work on it. It MUST work without Nix and Docker. It MUST NOT run what only tests or checks code of hosted workflows, nor tests that take long.
+
+### The tooling module
+
+The module `tooling`, in [`build/ci/tooling.just`](../../build/ci/tooling.just), has the tests and checks of code that runs only in hosted workflows, such as the merge queue and the release. Run them when you change such code or its tests:
+
+```bash
+# List the recipes
+just --list tooling
+
+# Run all of them, except the slow ones
+just tooling::test
+
+# Run one of them
+just tooling::test-merge-queue
+```
+
+- The recipe `test` leaves out `test-merge-queue-git` and `test-merge-queue-courses`, which take about a minute. Run them too when you change the merge queue.
+- Some of these tests run steps of workflows with bash and jq, as the runners do. They may fail with the bash 3.2 of macOS, see [#2676](https://github.com/pamburus/hl/issues/2676), so put a newer one first on `PATH` there.
+- The workflows run the same tests, each when its [inputs](#pull-request-check-inputs) change. Add a new test both to the module, including its recipe `test` unless it is slow, and to a workflow.
+- A module does not see the recipes and variables of the main `justfile`. Exported variables do reach its recipes.
 
 ## Machine-Readable Interfaces
 
@@ -165,4 +202,4 @@ when a current pull request still closes it, and skips merged pull requests when
 The new triggers take effect when their workflows reach `master`.
 
 [`test-sync-issue-statuses.py`](../../scripts/test-sync-issue-statuses.py) tests reconciliation with recorded pull request
-activity and a stubbed checkpoint lookup. Run it with `just test-label-resolved-issues`.
+activity and a stubbed checkpoint lookup. Run it with `just tooling::test-sync-issue-statuses`.

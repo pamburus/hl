@@ -1,5 +1,6 @@
-# Ensure justfile always uses LF line endings
+# Ensure justfile and the files of its modules always use LF line endings
 justfile text eol=lf
+*.just text eol=lf
 
 # Keep LF line endings in YAML files, which yamllint requires
 *.yml text eol=lf
