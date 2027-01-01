@@ -45,7 +45,7 @@ def dependencies(path: Path) -> tuple[str, ...] | None:
         return None
     content = "".join(line[2:] for line in blocks[0]["content"].splitlines(keepends=True))
     found = tuple(sorted(tomllib.loads(content).get("dependencies", [])))
-    return None if found and not ONE_LINE.search(text) else found
+    return None if found and not ONE_LINE.search(blocks[0]["content"]) else found
 
 
 def ruff_command() -> tuple[str, ...]:
