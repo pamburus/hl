@@ -90,3 +90,17 @@ jobs:
       release: ${{ needs.prepare-release.outputs.release }}
       rehearsal: true
       prepared-patch: ${{ needs.prepare-release.outputs.patch }}
+
+  rehearsal-summary:
+    name: Rehearse
+    needs: [prepare-release, rehearse]
+    if: >-
+      (github.event_name == 'push' ||
+      (github.event_name == 'pull_request' && (github.base_ref == 'master' || github.run_attempt > 1))) &&
+      !cancelled()
+    permissions: {}
+    uses: ./.github/workflows/ci-release-summary.yml
+    with:
+      changed: ${{ needs.prepare-release.outputs.changed }}
+      prepared: ${{ needs.prepare-release.result }}
+      rehearsed: ${{ needs.rehearse.result }}

@@ -114,7 +114,6 @@
         "!.github/workflows/ci-perf-gate.yml",
         "!.github/workflows/ci-release-summary.yml",
         "!.github/workflows/ci-release.yml",
-        "!.github/workflows/ci-stress-test.yml",
         "!.github/workflows/ci-tests.yml",
         "!.github/workflows/code-scanning.yml",
         "!.github/workflows/perf-gate-acceptance.yml",
@@ -139,7 +138,6 @@
         "!.github/workflows/ci-perf-gate.yml",
         "!.github/workflows/ci-release-summary.yml",
         "!.github/workflows/ci-release.yml",
-        "!.github/workflows/ci-stress-test.yml",
         "!.github/workflows/ci-tests.yml",
         "!.github/workflows/code-scanning.yml",
         "!.github/workflows/perf-gate-acceptance.yml",
@@ -393,7 +391,6 @@
         "custom.jsonata"
       ],
       "matchFileNames": [
-        "!.github/workflows/ci-stress-test.yml",
         "!scripts/stress-test.py"
       ],
       "matchUpdateTypes": [
@@ -429,15 +426,12 @@
       "groupSingleUpdates": true
     },
     {
-      "description": "Runner images flow forward to develop, except for the workflow that only it has",
+      "description": "Runner images flow forward to develop",
       "matchBaseBranches": [
         "develop"
       ],
       "matchDatasources": [
         "github-runners"
-      ],
-      "matchFileNames": [
-        "!.github/workflows/ci-stress-test.yml"
       ],
       "enabled": false
     },

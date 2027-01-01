@@ -20,14 +20,8 @@ defaults:
     shell: bash -euo pipefail {0}
 
 jobs:
-  # Use an expression as the name, so that a skipped job does not report the required check.
   test:
-    # Keep the release checks on release lines and on PRs to master that are retargeted to develop.
-    if: >-
-      !cancelled() && (github.event_name == 'push' ||
-      contains(fromJSON('["master", "develop", "stable"]'), github.base_ref) ||
-      startsWith(github.base_ref, 'release/'))
-    name: ${{ 'Test / Rust / Linux' }}
+    name: Test / Rust / Linux
     runs-on: ubuntu-26.04
 
     steps:
@@ -54,8 +48,7 @@ jobs:
         uses: ./.github/actions/test-rust
 
       # The help previews and the log screenshots come from hl, which the tests above have built. If they did not run,
-      # the check sets up what it takes from them. Like the tests, it leaves pull requests into feature branches out:
-      # those changes are checked on their way into a release line.
+      # the check sets up what it takes from them.
       - name: Setup Rust cache
         if: &only_readme_help ${{ steps.inputs.outputs.changed-readme-help != 'false' && steps.inputs.outputs.changed-rust == 'false' }}
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3

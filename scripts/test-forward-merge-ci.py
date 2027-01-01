@@ -196,7 +196,7 @@ def check_workflow_owners(workflows: Path) -> None:
     kept = {f"!{file}" for file in owners["develop"]}
     routes = {
         "Compatible action and tool updates flow forward to develop, except for the files that only it has",
-        "Runner images flow forward to develop, except for the workflow that only it has",
+        "Runner images flow forward to develop",
     }
     rules = [rule for rule in renovate["packageRules"] if rule["description"] in routes]
     require(
@@ -204,7 +204,7 @@ def check_workflow_owners(workflows: Path) -> None:
         "renovate.json must have each rule that leaves updates to the other branches once",
     )
     for rule in rules:
-        listed = {name for name in rule["matchFileNames"] if name.startswith(f"!{root}")}
+        listed = {name for name in rule.get("matchFileNames", []) if name.startswith(f"!{root}")}
         require(
             listed == kept and rule["enabled"] is False and rule.get("matchBaseBranches") == ["develop"],
             f"the rule {rule['description']!r} of renovate.json must keep only the workflows of develop there",
@@ -313,7 +313,7 @@ def check_extended_run(workflows: Path) -> None:
         condition = " ".join(job["if"].split())
         require(
             # A job can have a further condition, such as a result of the one before it, but no alternative to this one.
-            condition in {due, f"github.event_name == 'schedule' || {due}"}
+            condition == due
             or (condition.startswith(f"({due}) && ") and "||" not in condition.removeprefix(f"({due})")),
             f"{name} must run on pushes, for PRs to master, which has no queue, and in the later attempts of others",
         )
@@ -374,9 +374,6 @@ def check_direct_dispatch(workflows: Path) -> None:
         for name in ("ci-perf-gate.yml", "ci-coverage.yml")
     )
     direct = {"ci-perf-gate.yml": performance, "ci-coverage.yml": coverage}
-    # Only `develop` has this one.
-    if (stress := workflows / "ci-stress-test.yml").exists():
-        direct[stress.name] = yaml.load(stress.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
     for workflow, release_ci in direct.items():
         require(release_ci["name"] == "CI", f"{workflow} must appear under CI")
         require(
@@ -2438,12 +2435,17 @@ def check_ownership(repo: Repo, step: str) -> None:
     repo.push("refs/heads/stable")
     require("does not have this check yet" in repo.bash(step), "a stable without the check must not fail the PRs")
 
-    owned, built, tested = (f".github/workflows/{name}.yml" for name in ("update", "ci-basic", "ci-stress-test"))
+    owned, built, newer = (f".github/workflows/{name}.yml" for name in ("update", "ci-basic", "newer"))
+    # No workflow belongs to develop now.
+    owners = repo.path / "build/ci/workflow-owners.json"
+    owners.write_text(
+        json.dumps(json.loads(owners.read_text(encoding="utf-8")) | {"develop": [newer]}), encoding="utf-8"
+    )
     action = "jobs:\n  a:\n    steps:\n      - uses: actions/checkout@{} # v{}\n"
     old, new = action.format("1" * 40, "7.0.0"), action.format("2" * 40, "7.0.1")
     more = old + "# more\n"
     shutil.copy2(ROOT / "scripts/check-file-owners.py", repo.path / "scripts")
-    for path in (owned, built, tested, "README.md", "scripts/check-pr-issues.py"):
+    for path in (owned, built, newer, "README.md", "scripts/check-pr-issues.py"):
         file = repo.path / path
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_text(old, encoding="utf-8")
@@ -2457,7 +2459,7 @@ def check_ownership(repo: Repo, step: str) -> None:
         return commit_files(repo, base, files, mode)
 
     edited, updated = change({owned: more}), change({owned: new})
-    build, stress = change({built: more}), change({tested: more})
+    build, later = change({built: more}), change({newer: more})
     permissive = change(
         {
             owned: more,
@@ -2475,8 +2477,8 @@ def check_ownership(repo: Repo, step: str) -> None:
         (permissive, "develop", "feature", False, "master"),
         (build, "develop", "feature", False, "stable"),
         (build, "stable", "feature", False, ""),
-        (stress, "stable", "feature", False, "develop"),
-        (stress, "develop", "feature", False, ""),
+        (later, "stable", "feature", False, "develop"),
+        (later, "develop", "feature", False, ""),
         (change({owned: None}), "develop", "feature", False, "master"),
         (change({owned: None, "moved.yml": old}), "develop", "feature", False, "master"),
         # Files of the exceptions until the next release, and those that the list does not name.
