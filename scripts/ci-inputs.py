@@ -81,6 +81,8 @@ CHECK_TESTS = {
     ),
     "lint-files-test": (
         "scripts/test-lint-files.py",
+        "scripts/lint-python.py",
+        "scripts/lib/versions.py",
         "scripts/readme-help.py",
         "scripts/lib/cmd.py",
         "scripts/lib/git.py",

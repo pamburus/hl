@@ -44,7 +44,7 @@ jobs:
         uses: ./.github/actions/ci-inputs
 
       - name: Install uv
-        if: ${{ steps.inputs.outputs.changed-rust != 'false' }}
+        if: ${{ steps.inputs.outputs.changed-rust != 'false' || steps.inputs.outputs.changed-readme-help != 'false' }}
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: false
@@ -52,6 +52,45 @@ jobs:
       - name: Test the workspace
         if: ${{ steps.inputs.outputs.changed-rust != 'false' }}
         uses: ./.github/actions/test-rust
+
+      # The help previews and the log screenshots come from hl, which the tests above have built. If they did not run,
+      # the check sets up what it takes from them. Like the tests, it leaves pull requests into feature branches out:
+      # those changes are checked on their way into a release line.
+      - name: Setup Rust cache
+        if: &only_readme_help ${{ steps.inputs.outputs.changed-readme-help != 'false' && steps.inputs.outputs.changed-rust == 'false' }}
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # This run builds only hl, and the tests use the same key.
+          save-if: false
+
+      - name: Install just
+        if: *only_readme_help
+        uses: ./.github/actions/setup-tool
+        with:
+          tool: just
+
+      - name: Cache termframe
+        id: termframe
+        if: &run_readme_help ${{ steps.inputs.outputs.changed-readme-help != 'false' }}
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .tools/linux/x86_64/share/termframe
+          key: termframe-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/tool-versions.json') }}
+
+      - name: Install cargo-binstall
+        if: ${{ steps.inputs.outputs.changed-readme-help != 'false' && steps.termframe.outputs.cache-hit != 'true' }}
+        uses: ./.github/actions/setup-tool
+        with:
+          tool: cargo-binstall
+
+      - name: Setup termframe
+        if: *run_readme_help
+        timeout-minutes: 5
+        run: just setup screenshots
+
+      - name: Check generated help assets
+        if: *run_readme_help
+        run: just check-readme-help
 
   # Fills the cache after a push to a release line.
   cache-nix:
@@ -100,20 +139,29 @@ jobs:
         timeout-minutes: 5
         uses: ./.github/actions/ci-inputs
 
+      # The key of the cache has only the dependencies, so that other changes of the scripts do not empty it.
+      - name: Read the dependencies of the scripts
+        id: dependencies
+        if: &run_uv ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.inputs.outputs.changed-uv != 'false' }}
+        run: |
+          hash=$(git grep -hE '^# dependencies = ' -- '*.py' | LC_ALL=C sort -u | sha256sum | cut -d ' ' -f 1)
+          echo "hash=$hash" >> "$GITHUB_OUTPUT"
+
       - name: Install uv
         id: uv
-        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && (steps.inputs.outputs.changed-uv != 'false' || steps.inputs.outputs.changed-readme-help != 'false') }}
+        if: *run_uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          # The tools are pinned in the scripts that run them, or in .github/tool-versions.json.
           enable-cache: true
-          cache-dependency-glob: |
-            .github/tool-versions.json
-            scripts/check-pr-issues.py
-            scripts/lint-python.py
-            scripts/lint-shell.py
-            scripts/lint-yaml.py
-            scripts/test-merge-queue.py
+          cache-dependency-glob: ''
+          cache-suffix: scripts-${{ steps.dependencies.outputs.hash }}
+
+      # All of them, whatever this run checks, since the first run with a key saves the cache for the later ones.
+      - name: Install the dependencies of the scripts
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' }}
+        timeout-minutes: 5
+        run: |
+          git grep -lzE '^# dependencies = \[.+\]' -- '*.py' | xargs -0 -n 1 uv sync --quiet --script
 
       # The action bundles the version of markdownlint-cli2 in .github/tool-versions.json, as scripts/check-tool-versions.py checks.
       - name: markdownlint-cli2-action
@@ -180,7 +228,7 @@ jobs:
 
       - name: Install just
         id: just
-        if: ${{ !cancelled() && steps.uv.outcome == 'success' && (steps.inputs.outputs.changed-setup-test != 'false' || steps.inputs.outputs.changed-readme-help != 'false') }}
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' && steps.inputs.outputs.changed-setup-test != 'false' }}
         uses: ./.github/actions/setup-tool
         with:
           tool: just
@@ -280,21 +328,3 @@ jobs:
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.inputs.outputs.changed-retarget-test != 'false' }}
         timeout-minutes: 2
         run: bash build/ci/test-retarget-prs.sh
-
-      - name: Setup Rust cache
-        id: help-cache
-        if: &setup_readme_help ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.inputs.outputs.changed-readme-help != 'false' }}
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-
-      - name: Install cargo-binstall
-        id: help-binstall
-        if: *setup_readme_help
-        uses: ./.github/actions/setup-tool
-        with:
-          tool: cargo-binstall
-
-      - name: Check generated help assets
-        if: >-
-          !cancelled() && steps.just.outcome == 'success' && steps.help-cache.outcome == 'success' &&
-          steps.help-binstall.outcome == 'success' && steps.inputs.outputs.changed-readme-help != 'false'
-        run: just check-readme-help
