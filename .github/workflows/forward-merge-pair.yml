@@ -51,6 +51,7 @@ jobs:
   merge:
     name: Prepare
     runs-on: ubuntu-26.04
+    timeout-minutes: 10
     outputs:
       result: ${{ steps.merge.outputs.result }}
       lines: ${{ steps.check.outputs.lines }}
@@ -158,6 +159,7 @@ jobs:
     # A merge that failed still leaves manual work on the reserved branch to protect.
     if: ${{ !cancelled() }}
     runs-on: ubuntu-26.04
+    timeout-minutes: 10
     environment:
       name: automation
       deployment: false
