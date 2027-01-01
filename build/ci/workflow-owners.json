@@ -144,6 +144,7 @@
     "README.md",
     "build/ci/coverage.py",
     "build/ci/test-coverage.py",
+    "build/ci/tooling.just",
     "build/readme-help-theme.toml",
     "build/readme-help-window.toml",
     "build/readme-help.toml",

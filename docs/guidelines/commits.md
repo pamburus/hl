@@ -2,7 +2,7 @@
 
 ## Validation
 
-Before every commit, run `just ci`. The checks it runs are the recipes that its recipe in the [justfile](../../justfile) depends on, and `just --list` describes each of them. It leaves out `just test-forward-merge`, which takes minutes and which CI runs for every pull request to a release line, so run it also before a commit that changes the forward merges, such as [`scripts/forward-merge.py`](../../scripts/forward-merge.py), its tests or its workflow. It also leaves out `just test-setup-worktree`, which makes a new git repository, so run it also before a commit that changes how [`contrib/bin/setup.py`](../../contrib/bin/setup.py) finds or fills the store of the pinned tools, or that test.
+Before every commit, run `just ci`. The checks it runs are the recipes that its recipe in the [justfile](../../justfile) depends on, and `just --list` describes each of them. It leaves out `just test-forward-merge`, which takes minutes and which CI runs for every pull request to a release line, so run it also before a commit that changes the forward merges, such as [`scripts/forward-merge.py`](../../scripts/forward-merge.py), its tests or its workflow. It also leaves out the tests of code that runs only in hosted workflows, so run `just tooling::test` also before a commit that changes such code, as [Development Tools](tooling.md) describes. It also leaves out `just test-setup-worktree`, which makes a new git repository, so run it also before a commit that changes how [`contrib/bin/setup.py`](../../contrib/bin/setup.py) finds or fills the store of the pinned tools, or that test.
 
 All reported issues MUST be resolved before committing.
 
