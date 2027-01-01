@@ -366,7 +366,7 @@ def check_changes(repo: Repo) -> bool:
     """Check the range and heading passed by just changes, with stand-ins for GitHub, Cargo and git-cliff."""
     tools = repo.path / "bin"
     tools.mkdir()
-    for name in ("gh", "cargo", "git-cliff"):
+    for name in ("gh", "cargo", "git-cliff", "bat"):
         tool = tools / name
         shutil.copyfile(ROOT / "scripts" / "test-release-notes-tool.sh", tool)
         tool.chmod(0o755)
@@ -394,6 +394,13 @@ def check_changes(repo: Repo) -> bool:
                 file=sys.stderr,
             )
             failed = True
+
+    end, version = historical[0]
+    proc = repo.run(sys.executable, script, "--bat", "v0.0.1", end, env=env)
+    shown = ["bat --language=md --paging=never", end, f"--tag=v{version}", f"v0.0.1..{end}"]
+    if proc.returncode != 0 or proc.stdout.splitlines() != shown:
+        print(f"notes shown with bat: unexpected output or failure\n{proc.stdout}{proc.stderr}", file=sys.stderr)
+        failed = True
 
     proc = repo.run(sys.executable, script, "v0.0.1", env=env | {"MOVE_HEAD_TO": historical[0][0]})
     if (

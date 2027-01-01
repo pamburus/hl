@@ -12,3 +12,6 @@ RUN nix profile add \
 
 # Make sure the profile is on PATH for non-login shells
 ENV PATH=/root/.nix-profile/bin:$PATH
+
+# Keep Cargo artifacts off the bind mount, where rustc can intermittently fail to read them
+ENV CARGO_TARGET_DIR=/tmp/cargo-capnp

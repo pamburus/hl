@@ -138,6 +138,9 @@ CHECK_TESTS = {
         "scripts/lib/*",
         "contrib/bin/setup.py",
         "contrib/bin/screenshot.py",
+        "scripts/install-*.py",
+        "scripts/mmd2svg.py",
+        "scripts/nix-run.py",
         "justfile",
         # No recipe of the justfile runs when just cannot read a module. This test runs one.
         "build/ci/tooling.just",
