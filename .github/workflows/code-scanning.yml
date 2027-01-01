@@ -78,7 +78,7 @@ jobs:
         timeout-minutes: 5
         uses: ./.github/actions/ci-inputs
 
-      # Keep each required CodeQL check successful on an attested PR. Push and scheduled scans always run.
+      # Keep each required CodeQL check successful on an attested PR. Scans of pushes always run.
       - name: Check for a verified automatic forward merge
         id: forward-merge
         if: >-

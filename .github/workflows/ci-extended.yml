@@ -3,16 +3,14 @@ name: CI
 run-name: >-
   ${{ github.event_name == 'pull_request' && format('Extended checks for #{0} into {1}', github.event.pull_request.number, github.base_ref) || '' }}
 
-# The checks that take long. The others are in ci-basic.yml.
+# The checks that take long. The others are in ci-basic.yml. Without a schedule, because GitHub disables a workflow with
+# one, with all its triggers, when the repository has had no activity for 60 days. Each push scans all code anyway.
 on:
   push:
     branches: [master, develop, stable, release/*]
   # Only a push starts a run, because GitHub counts only the latest run for a commit.
   pull_request:
     branches: [master, develop, stable, release/*]
-  schedule:
-    # Only for code scanning.
-    - cron: "32 4 * * 4"
 
 permissions: {}
 
@@ -53,9 +51,7 @@ jobs:
 
   codeql:
     name: CodeQL
-    if: >-
-      github.event_name == 'schedule' || github.event_name == 'push' ||
-      (github.event_name == 'pull_request' && (github.base_ref == 'master' || github.run_attempt > 1))
+    if: *due
     permissions:
       actions: read
       contents: read
