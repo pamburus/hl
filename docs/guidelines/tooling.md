@@ -184,6 +184,8 @@ A push to a pull request to `stable`, `develop` or `release/*` starts only the b
 - Do not give `ci-extended.yml` a schedule. GitHub disables a workflow with one, with all its triggers, when the repository has had no activity for 60 days.
 - The name of a called check has the name of the call in front, such as `Coverage / Summary`.
 
+Give each job a `timeout-minutes`, because GitHub stops one that hangs only after six hours. Use 30 minutes for a job that builds or tests, and 10 for any other, unless it needs a limit of its own.
+
 The [CI input detector](../../scripts/ci-inputs.py) compares the merge commit tested by GitHub Actions with its base parent. Update its input groups when a check gains an input, such as a fixture, config file or build tool. Changes to shared workflow files, actions and tool versions run all groups. The release rehearsal is the exception: its group names the workflows that it uses, so add a new one there. Pushes also run all groups, as do pull requests when the detector cannot verify the diff.
 
 Gate the work inside required jobs so GitHub still reports the same check names. The release rehearsal reports its outcome as `Rehearse / Summary`, which also passes when its builds are left out because no change can affect the release. Require this check, and not the one of each target, which is missing then. Coverage uses Codecov's empty upload when a pull request leaves coverage inputs unchanged, so Codecov can report its own required statuses. Fork pull requests use the normal coverage report upload because the empty-upload command requires a token. The PR policy workflow runs on its existing events.

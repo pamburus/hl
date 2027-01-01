@@ -23,6 +23,7 @@ jobs:
   test:
     name: Test / Rust / Linux
     runs-on: ubuntu-26.04
+    timeout-minutes: 30
 
     steps:
       - name: Checkout repository
@@ -90,6 +91,7 @@ jobs:
     if: github.event_name == 'push'
     name: Cache / Nix
     runs-on: ubuntu-26.04
+    timeout-minutes: 30
     environment:
       name: cachix
       deployment: false
@@ -116,6 +118,7 @@ jobs:
     if: ${{ !cancelled() }}
     name: Test / Other
     runs-on: ubuntu-26.04
+    timeout-minutes: 30
 
     steps:
       - name: Checkout repository
