@@ -175,8 +175,27 @@ no-skip-ignored:
 platform:
     @echo {{ HL_TOOLS_PLATFORM }}
 
-[doc('Run the standard local CI checks')]
-ci: check test test-coverage lint audit fmt-check check-schema test-check-toml check-tool-versions test-release-notes test-bench-compare test-lint-files test-setup-nightly test-setup-run test-wait-pr
+# The tools are installed first and one after another, so that the recipes that run at the same time find them. Then
+# `check` runs alone, because the build script updates the TOML files that other recipes read. The recipes after it must
+# not change the checkout. Those that build with cargo wait for each other by the lock of the target directory. The ones
+# that take longest come first, so that none of them is left for the end on a machine with few processors.
+[doc('Run the standard local CI checks, most of them at the same time')]
+ci: (setup ["audit", "build-nightly", "clippy", "git-cliff", "markdownlint-cli2", "schema"]) check (run-recipes [
+    "test-release-notes",
+    "lint",
+    "test",
+    "test-check-toml",
+    "test-setup-run",
+    "audit",
+    "test-lint-files",
+    "test-coverage",
+    "fmt-check",
+    "check-schema",
+    "check-tool-versions",
+    "test-bench-compare",
+    "test-setup-nightly",
+    "test-wait-pr",
+])
     @echo "✅ All local CI checks passed"
 
 [doc('Dry-run Renovate against GitHub using the local config')]
@@ -461,6 +480,12 @@ run-tool tool *args: check-uv
 [private]
 need tool url:
     @{{ if !which(tool) { "echo 'Error: " + tool + " is not installed. Please install it from " + url + "' && exit 69" } }}
+
+# Helper recipe to run recipes at the same time, and show the output of those that fail
+[positional-arguments]
+[private]
+run-recipes *recipes: check-uv
+    @scripts/run-recipes.py {{ quote(just_executable()) }} "$@"
 
 # Helper recipe to install uv, which runs the scripts of the repository, with cargo-binstall if it is missing
 [private]
