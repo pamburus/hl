@@ -126,9 +126,7 @@
     ".github/workflows/regenerate-capnp.yml",
     ".github/workflows/release.yml"
   ],
-  "develop": [
-    ".github/workflows/ci-stress-test.yml"
-  ],
+  "develop": [],
   "until-next-release": [
     ".coderabbit.yaml",
     ".gitattributes",
