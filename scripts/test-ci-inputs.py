@@ -162,13 +162,13 @@ def check_symlinks(repo: Path, base: str) -> None:
 
 
 def check_rehearsal() -> None:
-    """Rehearse the release unless its inputs are unchanged, and report each required check exactly once."""
-    build, preparation, extended = (
+    """Rehearse the release unless its inputs are unchanged, and report the outcome as one check."""
+    preparation, outcome, extended = (
         yaml.load((GITHUB / "workflows" / name).read_text(encoding="utf-8"), Loader=yaml.BaseLoader)["jobs"]
-        for name in ("build.yml", "ci-release.yml", "ci-extended.yml")
+        for name in ("ci-release.yml", "ci-release-summary.yml", "ci-extended.yml")
     )
-    prepare, unchanged = (preparation[name] for name in ("prepare", "unchanged"))
-    call, rehearse = (extended[name] for name in ("prepare-release", "rehearse"))
+    prepare, summary = preparation["prepare"], outcome["summary"]
+    call, rehearse, report = (extended[name] for name in ("prepare-release", "rehearse", "rehearsal-summary"))
     changed = "steps.inputs.outputs.changed-release"
     steps = {step["name"]: step.get("if") for step in prepare["steps"]}
     expected: tuple[tuple[object, object], ...] = (
@@ -179,15 +179,45 @@ def check_rehearsal() -> None:
         (rehearse["if"].split(" && ")[-1], "needs.prepare-release.outputs.patch != ''"),
         (rehearse["uses"], "./.github/workflows/build.yml"),
         (rehearse["name"], call["name"]),
-        (unchanged["if"], "needs.prepare.outputs.changed == 'false'"),
-        (build["build"]["name"], "Compile for ${{ matrix.name }}"),
-        (unchanged["name"], "${{ format('Compile for {0}', matrix.name) }}"),
-        (unchanged["strategy"]["matrix"]["name"], build["build"]["strategy"]["matrix"]["name"]),
+        (report["needs"], ["prepare-release", "rehearse"]),
+        (report["if"].split(" && ")[-1], "!cancelled()"),
+        (report["uses"], "./.github/workflows/ci-release-summary.yml"),
+        (report["name"], call["name"]),
+        (
+            report["with"],
+            {
+                "changed": "${{ needs.prepare-release.outputs.changed }}",
+                "prepared": "${{ needs.prepare-release.result }}",
+                "rehearsed": "${{ needs.rehearse.result }}",
+            },
+        ),
+        (summary["name"], "Summary"),
+        (summary["if"], prepare["if"]),
+        (
+            summary["steps"][0]["if"],
+            (
+                "inputs.prepared != 'success' || "
+                "(inputs.rehearsed != 'success' && (inputs.rehearsed != 'skipped' || inputs.changed != 'false'))"
+            ),
+        ),
+        (summary["steps"][0]["run"].splitlines()[-1], "exit 1"),
+        (["continue-on-error" in part for part in (report, summary, summary["steps"][0])], [False] * 3),
     )
     for actual, value in expected:
         if actual != value:
             message = f"The release rehearsal must have {value!r}, got {actual!r}"
             raise AssertionError(message)
+
+
+def check_names_of_jobs() -> None:
+    """Refuse an expression in the name of a job that can be skipped, because GitHub shows the expression then."""
+    for path in sorted((GITHUB / "workflows").glob("*.yml")):
+        workflow = yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+        for name, job in workflow["jobs"].items():
+            # A job is skipped too when one that it needs has failed or was skipped.
+            if "${{" in job.get("name", "") and {"if", "needs"} & job.keys():
+                message = f"{path.name}: {name} can be skipped, so its name must have no expression: {job['name']}"
+                raise AssertionError(message)
 
 
 def check_permissions_of_calls() -> None:
@@ -237,6 +267,7 @@ def check_workflow_outputs(root: Path) -> None:
         raise AssertionError(message)
 
     check_rehearsal()
+    check_names_of_jobs()
     check_permissions_of_calls()
     basic = yaml.load((GITHUB / "workflows/ci-basic.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
     check_other_job(basic["jobs"]["other"])
@@ -1124,6 +1155,7 @@ def main(*, performance_shell: bool) -> None:
             (".github/workflows/ci-perf-gate.yml", GROUPS - {"release"}),
             (".github/workflows/build.yml", GROUPS),
             (".github/workflows/ci-extended.yml", GROUPS),
+            (".github/workflows/ci-release-summary.yml", GROUPS),
             (".github/workflows/ci-release.yml", GROUPS),
             (".github/workflows/release.yml", GROUPS - {"release"}),
             (".github/workflows/update.yml", GROUPS - {"release"}),
