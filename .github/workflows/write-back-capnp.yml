@@ -32,6 +32,7 @@ jobs:
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-26.04
+    timeout-minutes: 10
     permissions:
       actions: read
     outputs:
@@ -55,6 +56,7 @@ jobs:
     needs: find-bindings
     if: needs.find-bindings.outputs.artifact-id != ''
     runs-on: ubuntu-26.04
+    timeout-minutes: 10
     environment:
       name: automation
       deployment: false
