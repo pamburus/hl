@@ -26,6 +26,7 @@ checks whether it can run the tool. The cases are:
 * when cargo still runs another version of a pinned subcommand after setup installs the pinned one, setup exits with
   EX_UNAVAILABLE, so that the recipe does not run the other version;
 * without uv but with cargo, the recipes install cargo-binstall with cargo, and then uv with cargo-binstall;
+* each recipe of the module `tooling` installs uv first too;
 * the bash recipes that need a tool the recipes do not install, such as Docker, tell how to install it and exit with
   EX_UNAVAILABLE without it. They do not run on Windows yet, so this case is skipped there.
 
@@ -35,6 +36,7 @@ request, and `just ci` leaves it out.
 """
 
 import argparse
+import json
 import os
 import shutil
 import subprocess
@@ -482,8 +484,8 @@ def check_platform(fakes: Fakes, tmp: Path) -> bool:
     """Check which system and machine setup keeps the tools of, in a copy of the setup script without git.
 
     A recipe gives them in HL_TOOLS_PLATFORM. Setup run on its own asks `just platform`, after it installs a fake just
-    with fake cargo, which prints another system and machine. The real just answers too, with a copy of the justfile in
-    a directory without git, and without git on PATH, as in a checkout without git.
+    with fake cargo, which prints another system and machine. The real just answers too, with a copy of the justfile and
+    its module in a directory without git, and without git on PATH, as in a checkout without git.
     """
 
     def stores(repo: Path, platform: str, message: str, expected: list[str], **env: str) -> bool:
@@ -494,7 +496,9 @@ def check_platform(fakes: Fakes, tmp: Path) -> bool:
         if repo.name == "real":
             fakes.link("sh")
             fakes.link("just")
-            shutil.copy2(ROOT / "justfile", repo)
+            for path in (Path("justfile"), Path("build") / "ci" / "tooling.just"):
+                (repo / path).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(ROOT / path, repo / path)
         tools = repo / ".tools" / Path(*platform.split("/"))
         version = tool_version("git-cliff")
         search = os.pathsep.join((str(tools / "bin"), str(fakes.dir)))
@@ -655,6 +659,28 @@ def check(proc: subprocess.CompletedProcess[str], fakes: Fakes, message: str, *,
     return ok
 
 
+def check_tooling(fakes: Fakes, just: str) -> bool:
+    """Check that each recipe of the module `tooling` installs uv first, as even its shell scripts run uv scripts."""
+    proc = subprocess.run(
+        [just, "--dump", "--dump-format", "json"], check=False, cwd=ROOT, stdout=subprocess.PIPE, **UTF8
+    )
+    recipes = json.loads(proc.stdout)["modules"]["tooling"]["recipes"] if proc.returncode == 0 else {}
+    # The recipe `test` has no commands of its own, and runs the other ones.
+    missing = {
+        name
+        for name, recipe in recipes.items()
+        if recipe["body"]
+        and name != "check-uv"
+        and "check-uv" not in [dep["recipe"].split("::")[-1] for dep in recipe["dependencies"]]
+    }
+    return check(
+        proc,
+        fakes,
+        f"each recipe of the module tooling installs uv if it is missing: {sorted(missing) or 'all do'}",
+        ok="check-uv" in recipes and not missing,
+    )
+
+
 def check_uv_bootstrap(fakes: Fakes, just: str) -> bool:
     """Exercise fresh provisioning and cached reuse before uv is available."""
     fakes.reset()
@@ -789,6 +815,7 @@ def main() -> int:
             and Path(first) == ROOT / ".tools" / Path(*given.stdout.strip().split("/")) / "bin",
         )
         ok &= check_uv_bootstrap(fakes, just)
+        ok &= check_tooling(fakes, just)
 
         if not WINDOWS:
             ok &= check_unavailable(fakes, just)

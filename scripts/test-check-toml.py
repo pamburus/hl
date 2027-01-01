@@ -38,6 +38,7 @@ def checkout(path: Path) -> None:
     """Copy the schema recipe and its inputs, with the schemas of the repository and a file for each of them."""
     for name in (
         ".taplo.toml",
+        "build/ci/tooling.just",
         "justfile",
         "tombi.toml",
         "scripts/check-toml.py",
