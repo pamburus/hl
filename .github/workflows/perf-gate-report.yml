@@ -34,6 +34,7 @@ jobs:
       contains(fromJSON('[".github/workflows/ci-extended.yml",".github/workflows/ci-perf-gate.yml"]'),
       github.event.workflow_run.path)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       artifact: ${{ steps.artifact.outputs.id }}
     steps:
@@ -63,6 +64,7 @@ jobs:
       group: ${{ github.workflow }}
       queue: max
     runs-on: ubuntu-latest
+    timeout-minutes: 10
 
     steps:
       - name: Post the report
