@@ -184,3 +184,48 @@ jobs:
       - name: Run nix build
         if: *run_nix
         run: nix build --print-build-logs --no-update-lock-file
+
+  # Only `develop` has the script, because `hl` passes the test only there, until a release brings both to `stable`.
+  stress-test:
+    name: Stress
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
+
+      - name: Detect changed inputs
+        id: inputs
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: ./.github/actions/ci-inputs
+
+      - name: Install latest toolchain
+        if: &run_stress ${{ hashFiles('scripts/stress-test.py') != '' && steps.inputs.outputs.changed-stress != 'false' }}
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: stable
+
+      - name: Setup Rust cache
+        if: *run_stress
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Build
+        if: *run_stress
+        run: cargo build --locked --release
+
+      - name: Install uv
+        if: *run_stress
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          # The scripts have no dependencies, so there is nothing to cache.
+          enable-cache: false
+
+      # Only the quick profile runs here, it is meant to take under a minute.
+      - name: Run stress tests
+        if: *run_stress
+        timeout-minutes: 2
+        run: scripts/stress-test.py --hl target/release/hl --profile quick
