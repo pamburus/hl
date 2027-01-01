@@ -267,6 +267,12 @@ def check_workflow_outputs(root: Path) -> None:
         ("ci-basic.yml", "test", "Test the workspace", "steps.inputs.outputs.changed-rust != 'false'"),
         ("ci-tests.yml", "test", "Test the workspace", "steps.inputs.outputs.changed-rust != 'false'"),
         (
+            "ci-tests.yml",
+            "stress-test",
+            "Run stress tests",
+            "hashFiles('scripts/stress-test.py') != '' && steps.inputs.outputs.changed-stress != 'false'",
+        ),
+        (
             "ci-perf-gate.yml",
             "perf-gate",
             "Build",
@@ -1033,7 +1039,7 @@ def main(*, performance_shell: bool) -> None:
                     "nix",
                     "release",
                     "rust-scan",
-                    "stress",  # only `develop` has this group
+                    "stress",
                     "versions-test",
                 },
             ),
