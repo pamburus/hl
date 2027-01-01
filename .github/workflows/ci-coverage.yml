@@ -19,7 +19,6 @@ jobs:
   # Each platform compiles code that the others leave out, so coverage is measured on each of them, and Codecov merges the
   # reports, see the coverage job.
   coverage-platform:
-    if: ${{ !cancelled() }}
     name: ${{ matrix.platform }}
     runs-on: ${{ matrix.os }}
     # Bounds a hanging test, which would otherwise hold the required coverage check for hours.

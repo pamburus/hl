@@ -1,0 +1,40 @@
+name: Release Rehearsal / Summary
+
+# One check for the whole rehearsal, which the rulesets require, so that they need not name each target. ci-extended.yml
+# calls it. As a job there, it would count as passed when the extended checks are left out.
+on:
+  workflow_call:
+    inputs:
+      changed:
+        description: "`false` when no file that can affect the release has changed"
+        type: string
+        required: true
+      prepared:
+        description: "Result of the release preparation"
+        type: string
+        required: true
+      rehearsed:
+        description: "Result of the builds"
+        type: string
+        required: true
+
+permissions: {}
+
+jobs:
+  summary:
+    name: Summary
+    # A pushed commit has been rehearsed in its pull request.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-26.04
+    steps:
+      # The builds are left out only when nothing that can affect the release has changed.
+      - name: Check the results
+        if: >-
+          inputs.prepared != 'success' ||
+          (inputs.rehearsed != 'success' && (inputs.rehearsed != 'skipped' || inputs.changed != 'false'))
+        run: |
+          echo "::error::The release preparation ended with ${PREPARED:-no result}, and the builds with ${REHEARSED:-no result}."
+          exit 1
+        env:
+          PREPARED: ${{ inputs.prepared }}
+          REHEARSED: ${{ inputs.rehearsed }}
