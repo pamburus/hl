@@ -96,7 +96,6 @@ CHECK_TESTS = {
         "scripts/lib/cargo.py",
         "scripts/lib/cmd.py",
     ),
-    "nightly-test": ("build/ci/test-setup-nightly.sh", "contrib/bin/setup.py"),
     "queue-test": (
         "scripts/*merge-queue*.py",
         "scripts/lib/*",

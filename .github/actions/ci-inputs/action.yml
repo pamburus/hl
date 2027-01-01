@@ -47,9 +47,6 @@ outputs:
   changed-msrv:
     description: Whether inputs in the msrv group changed
     value: ${{ steps.detect.outcome == 'success' && steps.detect.outputs.changed-msrv || '' }}
-  changed-nightly-test:
-    description: Whether inputs in the nightly-test group changed
-    value: ${{ steps.detect.outcome == 'success' && steps.detect.outputs.changed-nightly-test || '' }}
   changed-nix:
     description: Whether inputs in the nix group changed
     value: ${{ steps.detect.outcome == 'success' && steps.detect.outputs.changed-nix || '' }}

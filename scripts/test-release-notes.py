@@ -47,11 +47,43 @@ import tempfile
 from pathlib import Path
 
 from lib.cmd import UTF8, executable
+from lib.fakes import add_command
 from lib.git import isolated_env, run_git
 from lib.versions import tool_version
 
 ROOT = Path(__file__).resolve().parent.parent
 PREPROCESSOR = "scripts/cliff-merged-pr.py"
+# The stand-ins for the commands that cliff-changes.py calls after resolving the range.
+TOOLS = {
+    "cargo": """
+print('{"packages":[{"name":"hl","version":"0.0.5"}]}')
+""",
+    "gh": """
+import os, subprocess, sys
+
+if sys.argv[1] == "auth":
+    print("test-token")
+elif sys.argv[1] == "api" and os.environ["MOVE_HEAD_TO"]:
+    subprocess.run(["git", "switch", "--quiet", "--detach", os.environ["MOVE_HEAD_TO"]], check=True)
+    print("No commit found for SHA")
+    sys.exit(1)
+""",
+    "bat": """
+import sys
+
+print("bat", *sys.argv[1:], flush=True)
+sys.stdout.write(sys.stdin.read())
+""",
+    "git-cliff": """
+import os, subprocess, sys
+
+args = sys.argv[1:]
+print(os.environ["CLIFF_TIP"], *args, sep="\\n", flush=True)
+if args[2:3] == ["--offline"]:
+    sys.exit(subprocess.run([os.environ["REAL_GIT_CLIFF"], *args], check=False).returncode)
+sys.exit(int(os.environ.get("CLIFF_STATUS", "0")))
+""",
+}
 EXPECTED = """
 
 ## Added
@@ -366,10 +398,8 @@ def check_changes(repo: Repo) -> bool:
     """Check the range and heading passed by just changes, with stand-ins for GitHub, Cargo and git-cliff."""
     tools = repo.path / "bin"
     tools.mkdir()
-    for name in ("gh", "cargo", "git-cliff", "bat"):
-        tool = tools / name
-        shutil.copyfile(ROOT / "scripts" / "test-release-notes-tool.sh", tool)
-        tool.chmod(0o755)
+    for name, source in TOOLS.items():
+        add_command(tools, name, source)
     env = {
         "PATH": f"{tools}{os.pathsep}{os.environ.get('PATH', os.defpath)}",
         "MOVE_HEAD_TO": "",
@@ -400,6 +430,11 @@ def check_changes(repo: Repo) -> bool:
     shown = ["bat --language=md --paging=never", end, f"--tag=v{version}", f"v0.0.1..{end}"]
     if proc.returncode != 0 or proc.stdout.splitlines() != shown:
         print(f"notes shown with bat: unexpected output or failure\n{proc.stdout}{proc.stderr}", file=sys.stderr)
+        failed = True
+    status = 3
+    proc = repo.run(sys.executable, script, "--bat", "v0.0.1", end, env=env | {"CLIFF_STATUS": str(status)})
+    if proc.returncode != status:
+        print(f"notes shown with bat: a failure of git-cliff ends with {proc.returncode}", file=sys.stderr)
         failed = True
 
     proc = repo.run(sys.executable, script, "v0.0.1", env=env | {"MOVE_HEAD_TO": historical[0][0]})
