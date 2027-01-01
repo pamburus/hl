@@ -105,6 +105,8 @@
     "scripts/test-forward-merge.py",
     "scripts/test-forward-merge.toml",
     "scripts/test-label-resolved-issues.py",
+    "scripts/test-merge-queue-courses.py",
+    "scripts/test-merge-queue-git.py",
     "scripts/test-merge-queue.py",
     "scripts/test-sync-issue-statuses.py"
   ],
@@ -116,6 +118,7 @@
     ".github/workflows/ci-forward-merge.yml",
     ".github/workflows/ci-msrv.yml",
     ".github/workflows/ci-perf-gate.yml",
+    ".github/workflows/ci-release-summary.yml",
     ".github/workflows/ci-release.yml",
     ".github/workflows/ci-tests.yml",
     ".github/workflows/code-scanning.yml",
