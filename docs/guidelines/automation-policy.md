@@ -32,7 +32,7 @@ Keep the Actions policies that allow the trigger for these workflows and block i
 
 The queue updates the branch of a pull request and sets its version. Then it starts the extended checks, which run on the pull request itself. Each push starts their workflow [`ci-extended.yml`](../../.github/workflows/ci-extended.yml), but its first attempt leaves them out, so they are missing and the pull request cannot merge. The queue starts the next attempt when the pull request has its turn. To start them earlier, use **Re-run all jobs** on the page of that run.
 
-The queue counts a result of GitHub Actions only when it comes from a run of the pull request itself. GitHub shows the runs of all pull requests with the same commit, so the title of a run names its pull request and the target, such as `Extended checks for #N into stable`. The runs of the extended checks and of `PR / Policy` must have such a title. One of another workflow that has none counts for each pull request from the branch, so give each workflow with a required check one.
+The queue counts a result of GitHub Actions only when it comes from a run of the pull request itself. GitHub shows the runs of all pull requests with the same commit, so the title of a run names its pull request and the target, such as `Extended checks for #N into stable`. A run without such a title does not count, so each workflow with a required check MUST have one.
 
 GitHub repeats the original event in each attempt. So when a pull request has moved to another target branch since, its checks compare it with the old one, and it leaves the queue. A new commit starts them for the new target, or closing the pull request and opening it again.
 
