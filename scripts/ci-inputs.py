@@ -139,6 +139,8 @@ CHECK_TESTS = {
         "contrib/bin/setup.py",
         "contrib/bin/screenshot.py",
         "justfile",
+        # No recipe of the justfile runs when just cannot read a module. This test runs one.
+        "build/ci/tooling.just",
         "Makefile",
     ),
     "versions-test": ("scripts/check-tool-versions.py", "scripts/lib/versions.py"),
