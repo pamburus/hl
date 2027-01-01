@@ -35,6 +35,7 @@ jobs:
   refresh:
     name: Lock File
     runs-on: ubuntu-26.04
+    timeout-minutes: 10
     if: github.ref_name == 'master'
     permissions:
       contents: read
@@ -119,6 +120,7 @@ jobs:
     name: Publish
     needs: refresh
     runs-on: ubuntu-26.04
+    timeout-minutes: 10
     environment:
       name: automation
       deployment: false
