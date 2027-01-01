@@ -4,6 +4,9 @@ name: Release Rehearsal
 on:
   workflow_call:
     outputs:
+      changed:
+        description: "Whether the changes can affect a release, empty when that could not be determined"
+        value: ${{ jobs.prepare.outputs.changed }}
       release:
         description: "Tag of the rehearsed release"
         value: ${{ jobs.prepare.outputs.release }}
@@ -56,28 +59,3 @@ jobs:
           set -euo pipefail
           patch=$(git diff --binary HEAD | base64 -w 0)
           echo "patch=${patch:?}" >> "${GITHUB_OUTPUT}"
-
-  # The rehearsal reports a required check for each target. Without changes that can affect a release, these jobs report
-  # them instead, and need no macOS or Windows runner.
-  unchanged:
-    name: ${{ format('Compile for {0}', matrix.name) }}
-    needs: prepare
-    if: needs.prepare.outputs.changed == 'false'
-    runs-on: ubuntu-26.04
-    permissions: {}
-    strategy:
-      matrix:
-        # The same names as in build.yml, as scripts/test-ci-inputs.py checks.
-        name:
-          - linux-x86-gnu
-          - linux-x86-musl
-          - linux-arm-gnu
-          - linux-arm-musl
-          - macos-x86
-          - macos-arm
-          - macos-universal
-          - windows-x86
-          - windows-arm
-    steps:
-      - name: Report that nothing affects the release
-        run: echo "No file that can affect the release has changed."
