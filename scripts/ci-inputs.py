@@ -98,7 +98,7 @@ CHECK_TESTS = {
     ),
     "nightly-test": ("build/ci/test-setup-nightly.sh", "contrib/bin/setup.py"),
     "queue-test": (
-        "scripts/*merge-queue.py",
+        "scripts/*merge-queue*.py",
         "scripts/lib/*",
         "build/ci/forward-merge-pairs.json",
         ".coderabbit.yaml",
