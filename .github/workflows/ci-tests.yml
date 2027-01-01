@@ -138,10 +138,9 @@ jobs:
         env:
           FORWARD_MERGE_FIXTURE: ${{ runner.temp }}/forward-merge-fixture
 
-      # The fast tests of the queue run in ci-basic.yml. `master` owns the files, and brings them after this step.
-      # Then the condition on the files can go.
+      # The fast tests of the queue run in ci-basic.yml.
       - name: Test the merge queue with Git and with whole courses
-        if: ${{ !cancelled() && steps.inputs.outputs.changed-queue-test != 'false' && hashFiles('scripts/test-merge-queue-*.py') != '' }}
+        if: ${{ !cancelled() && steps.inputs.outputs.changed-queue-test != 'false' }}
         timeout-minutes: 5
         run: |
           uv run --script scripts/test-merge-queue-git.py
