@@ -178,6 +178,9 @@ def check_permissions_of_calls() -> None:
     """Give each call of the extended checks exactly the permissions that the jobs of its workflow need."""
     workflows = GITHUB / "workflows"
     extended = yaml.load((workflows / "ci-extended.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    if "schedule" in extended["on"]:
+        message = "GitHub disables a workflow with a schedule in a quiet repository, with all its other triggers"
+        raise AssertionError(message)
     if extended["permissions"]:
         message = "ci-extended.yml must give no permissions by default"
         raise AssertionError(message)
