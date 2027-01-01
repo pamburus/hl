@@ -5,7 +5,7 @@
 # ///
 """Check issue declarations and follow-up items in Markdown PR descriptions.
 
-Run with `just test-check-pr-issues` so the test uses the validator's dependency metadata.
+Run with `just tooling::test-check-pr-issues` so the test uses the validator's dependency metadata.
 """
 
 import json
