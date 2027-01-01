@@ -29,6 +29,7 @@ jobs:
   build:
     name: Compile for ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
 
     env:
       CARGO: cargo
