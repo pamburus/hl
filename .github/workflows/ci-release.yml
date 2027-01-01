@@ -23,6 +23,7 @@ jobs:
     # A pushed commit has been rehearsed in its pull request.
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-26.04
+    timeout-minutes: 10
     outputs:
       # Empty when the changes could not be determined, and then ci-extended.yml rehearses the release.
       changed: ${{ steps.inputs.outputs.changed-release }}
