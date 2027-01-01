@@ -41,6 +41,11 @@ screenshot-sample := env("SCREENSHOT_SAMPLE", "cafe.log")
 # The tracked files that are meant to be changed locally, which skip-ignored makes git skip
 ignored-tracked-files := ".vscode/settings.json"
 
+# Modules
+
+[doc('Tests and checks of code that runs only in hosted workflows, see `just --list tooling`')]
+mod tooling 'build/ci/tooling.just'
+
 # Recipes
 
 # Default recipe, executed on `just` without arguments
@@ -171,7 +176,7 @@ platform:
     @echo {{ HL_TOOLS_PLATFORM }}
 
 [doc('Run the standard local CI checks')]
-ci: check test test-coverage lint audit fmt-check check-schema test-check-toml check-tool-versions check-automation-environment test-release-notes test-label-resolved-issues test-check-pr-issues test-merge-queue test-cargo-audit-fix test-ci-inputs test-bench-compare test-lint-files test-retarget-prs test-setup-nightly test-setup-run test-wait-pr test-install-cross test-release-assets
+ci: check test test-coverage lint audit fmt-check check-schema test-check-toml check-tool-versions test-release-notes test-bench-compare test-lint-files test-setup-nightly test-setup-run test-wait-pr
     @echo "✅ All local CI checks passed"
 
 [doc('Dry-run Renovate against GitHub using the local config')]
@@ -180,12 +185,6 @@ ci: check test test-coverage lint audit fmt-check check-schema test-check-toml c
 [env("RENOVATE_X_IGNORE_RE2", "true")]
 renovate-dry-run: (need "renovate" "https://docs.renovatebot.com/getting-started/running/#cli")
     renovate --platform=github --onboarding=false --require-config=ignored --dry-run=full pamburus/hl
-
-[doc('Check the stable Cargo security updater and the checks of the lockfile')]
-test-cargo-audit-fix:
-    @scripts/test-cargo-audit-fix.py
-    @scripts/test-check-new-vulnerabilities.py
-    @scripts/test-check-lockfile-update.py
 
 [doc('Check the release notes that git-cliff makes for each way a change can land')]
 test-release-notes: (setup "git-cliff")
@@ -213,42 +212,13 @@ test-forward-merge: (setup "cargo-edit")
     @scripts/test-forward-merge-ci.py
     @uv run --script scripts/test-forward-merge-check.py
 
-[doc('Check which issues scripts/label-resolved-issues.py takes the resolved label from')]
-test-label-resolved-issues: check-uv
-    @scripts/test-label-resolved-issues.py
-    @scripts/test-sync-issue-statuses.py
-
-[doc('Check which declarations and follow-up items count toward issue references')]
-test-check-pr-issues: check-uv
-    @uv run --with-requirements scripts/check-pr-issues.py --script scripts/test-check-pr-issues.py
-
-[doc('Check which steps the merge queue takes for pull requests')]
-test-merge-queue: check-uv
-    @scripts/test-merge-queue.py
-
-[doc('Test pull request CI input selection')]
-test-ci-inputs: check-uv
-    @scripts/test-ci-inputs.py
-
 [doc('Test the classification and reports of the benchmark comparison')]
 test-bench-compare: check-uv
     @scripts/test-bench-compare.py
 
-[doc('Test verified Cross installation and source fallback')]
-test-install-cross: check-uv
-    @scripts/test-install-cross.py
-
-[doc('Test draft release asset verification and Nix hash generation')]
-test-release-assets: check-uv
-    @scripts/test-release-assets.py
-
 [doc('Check that the linters check only the files of the repository, also from a git hook')]
 test-lint-files: check-uv
     @scripts/test-lint-files.py
-
-[doc('Check which pull requests the retargeting job closes or moves')]
-test-retarget-prs:
-    @bash build/ci/test-retarget-prs.sh
 
 [doc('Check that formatting setup requires the plain nightly toolchain')]
 test-setup-nightly: check-uv
@@ -294,11 +264,6 @@ perf-gate base="origin/develop" *args:
 [doc('Check that the actions that bundle a tool bundle the version of it that the recipes use')]
 check-tool-versions: check-uv
     @scripts/check-tool-versions.py
-
-[doc('Check that only the listed jobs use the automation environment, and test that check')]
-check-automation-environment: check-uv
-    @build/ci/check-automation-environment.py .github/workflows
-    @build/ci/test-check-automation-environment.py
 
 [doc('Validate files against their schemas')]
 check-schema: (run-tool "tombi" ["lint", "--offline"]) (setup "schema")

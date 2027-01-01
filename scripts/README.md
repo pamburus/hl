@@ -355,8 +355,8 @@ Requires uv, git-cliff, and git 2.34 or later with ssh-keygen, to sign a test me
 
 [`label-resolved-issues.py`](label-resolved-issues.py) keeps the `resolved` label on the open issues that commits on release lines close, as described in [Issue references](../docs/guidelines/commits.md#issue-references). Its docstring explains how it reads reverts and backports.
 
-[`test-label-resolved-issues.py`](test-label-resolved-issues.py) builds a release line with squashed backports, each of which records original commits that close the same issue, some of them released or reverted, and runs the script there in a dry run, with a stub of `gh`. It checks which issues lose the label, also when each is reopened. It is part of `just ci` (`just test-label-resolved-issues`), and the repository checks workflow runs it.
+[`test-label-resolved-issues.py`](test-label-resolved-issues.py) builds a release line with squashed backports, each of which records original commits that close the same issue, some of them released or reverted, and runs the script there in a dry run, with a stub of `gh`. It checks which issues lose the label, also when each is reopened. `just ci` leaves it out, as it does all [tests of the hosted workflows](../docs/guidelines/tooling.md#the-tooling-module), and the repository checks workflow runs it.
 
 ```bash
-just test-label-resolved-issues
+just tooling::test-label-resolved-issues
 ```
