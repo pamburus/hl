@@ -13,6 +13,7 @@ checks whether it can run the tool. The cases are:
   passed on, also one that is not 0;
 * a runner that fails its probe, such as `npx` with a Node.js that is too old, is skipped for the next one;
 * markdownlint-cli2 is probed with `--help`, since it takes `--version` for a glob of files to lint;
+* setup of markdownlint-cli2 downloads it for later runs, which its probe does;
 * without a runner that works, setup tells how to install the tool and exits with EX_UNAVAILABLE;
 * setup installs a pinned tool that the recipes run by name into the store once, and links it into the tools directory,
   which the justfile puts first on PATH, so that another version on PATH does not matter;
@@ -245,6 +246,26 @@ def check_bat(fakes: Fakes) -> bool:
         fakes,
         "setup installs bat with cargo-binstall without asking, not with a package manager",
         ok=proc.returncode == 0 and fakes.recorded() == ["cargo-binstall bat --locked --no-confirm"],
+    )
+
+
+def check_markdownlint(fakes: Fakes) -> bool:
+    """Check that the setup of markdownlint-cli2 downloads it, which its probe does, or tells how to install it."""
+    fakes.reset()
+    fakes.add("npx")
+    proc = setup(fakes, "markdownlint-cli2", HELP=MARKDOWNLINT_HELP)
+    ok = check(
+        proc,
+        fakes,
+        "setup of markdownlint-cli2 only probes it, which downloads it",
+        ok=proc.returncode == 0 and not fakes.recorded(),
+    )
+    proc = setup(fakes, "markdownlint-cli2", BROKEN="npx")
+    return ok & check(
+        proc,
+        fakes,
+        "setup of markdownlint-cli2 exits with EX_UNAVAILABLE without a runner that works",
+        ok=proc.returncode == EX_UNAVAILABLE and "Please install markdownlint-cli2" in proc.stdout,
     )
 
 
@@ -793,6 +814,7 @@ def main() -> int:
         ok &= check_screenshot(fakes, Path(work))
         ok &= check_platform(fakes, Path(work))
         ok &= check_bat(fakes)
+        ok &= check_markdownlint(fakes)
         ok &= check_binstall_bootstrap(fakes)
         ok &= check_prerequisite(fakes, "jq")
         ok &= check_prerequisite(fakes, "gh")

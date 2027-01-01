@@ -419,6 +419,11 @@ def setup_bat() -> None:
         binstall("bat", "--locked")
 
 
+def setup_markdownlint() -> None:
+    """Download markdownlint-cli2 into the cache of npm, which npx may break when it does so twice at the same time."""
+    find_runner("markdownlint-cli2")
+
+
 SETUPS: dict[str, Callable[[], None]] = {
     "audit": setup_cargo_audit,
     "bat": setup_bat,
@@ -428,6 +433,7 @@ SETUPS: dict[str, Callable[[], None]] = {
     "clippy": setup_clippy,
     "coverage": setup_coverage_tools,
     "git-cliff": setup_git_cliff,
+    "markdownlint-cli2": setup_markdownlint,
     "outdated": setup_cargo_outdated,
     "schema": setup_taplo,
     "screenshots": setup_termframe,
@@ -468,11 +474,11 @@ def runners(tool: str) -> tuple[tuple[tuple[str, ...], ...], Probe, str] | None:
 TOOLS = ("markdownlint-cli2", "tombi")
 
 
-def run_tool(tool: str, args: list[str]) -> NoReturn:
-    """Run a tool with the first of its runners that works, and exit with its status.
+def find_runner(tool: str) -> tuple[str, ...]:
+    """Return the first of the runners of a tool that works, or tell how to install the tool and exit.
 
     Each runner is probed first, so that a runner that cannot run the tool, such as a Node.js that is too old, is told
-    apart from a failure of the tool, and the next one is tried.
+    apart from a failure of the tool, and the next one is tried. The probe downloads the tool if it is not cached yet.
     """
     found_runners = runners(tool)
     if found_runners is None:
@@ -482,8 +488,13 @@ def run_tool(tool: str, args: list[str]) -> NoReturn:
     for command in commands:
         proc = launch((*command, *probe), quiet=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         if works(proc):
-            sys.exit(launch((*command, *args)).returncode)
+            return command
     please_install(tool, see)
+
+
+def run_tool(tool: str, args: list[str]) -> NoReturn:
+    """Run a tool with the first of its runners that works, and exit with its status."""
+    sys.exit(launch((*find_runner(tool), *args)).returncode)
 
 
 def usage() -> NoReturn:

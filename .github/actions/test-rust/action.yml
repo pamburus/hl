@@ -43,10 +43,8 @@ runs:
       shell: bash
       run: cargo +nightly fmt --check --verbose --all
 
-    - name: Run cargo check
-      shell: bash
-      run: cargo check --locked --workspace
-
+    # There is no `cargo check` before Clippy, which checks more targets. It checks them with the dev-dependencies, whose
+    # features can hide an error in the program alone. The builds of the release rehearsal have none, so they find it.
     - name: Run Clippy
       shell: bash
       run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
@@ -87,6 +85,8 @@ runs:
       shell: bash
       run: cargo test --locked --workspace --verbose
 
+    # The program that the steps above have built, since `cargo run` builds the package without the rest of the workspace,
+    # and compiles some dependencies again for it.
     - name: Run executable
       shell: bash
-      run: cargo run --locked
+      run: target/debug/hl
