@@ -137,26 +137,21 @@ class ReconciliationTest(TestCase):
 
     def test_skipped_signals_do_not_advance_checkpoint(self) -> None:
         """Require success of the only job before using a signal-triggered run as a checkpoint."""
-        candidates = f"92\t{UNTIL}\n91\t{SINCE}\n"
-        responses = [UNTIL, BEFORE, candidates, "", "102"]
+        candidates = f"92\t{UNTIL}\n91\t{SINCE}\n90\t{BEFORE}\n"
+        responses = [UNTIL, candidates, "", "102"]
         with patch.dict(reconciliation_window.__globals__, {"output": Mock(side_effect=responses)}):
             expect(reconciliation_window("o/r", "93"), (SINCE, UNTIL))
 
     def test_failed_first_run_preserves_bootstrap_window(self) -> None:
-        """Begin an hour before the first attempt, even after the first attempt failed."""
+        """Begin an hour before the first attempt, even after the first attempt failed, or when none did its work."""
         next_attempt = "2026-12-13T13:00:00Z"
-        responses = [next_attempt, "", f"{next_attempt}\n{UNTIL}\n", "", ""]
-        with patch.dict(reconciliation_window.__globals__, {"output": Mock(side_effect=responses)}):
-            expect(reconciliation_window("o/r", "93"), (SINCE, next_attempt))
-
-    def test_signal_can_checkpoint_before_first_successful_schedule(self) -> None:
-        """An older successful signal remains eligible after failed scheduled attempts."""
-        next_attempt = "2026-12-13T13:00:00Z"
-        responses = [next_attempt, "", f"{next_attempt}\n{UNTIL}\n", f"{SINCE}\n", f"91\t{SINCE}\n", "102"]
-        api = Mock(side_effect=responses)
-        with patch.dict(reconciliation_window.__globals__, {"output": api}):
-            expect(reconciliation_window("o/r", "93"), (SINCE, next_attempt))
-        expect("created=>=2026-12-13T10:00:00Z" in api.call_args_list[4].args, expected=True)
+        for candidates in ([""], [f"91\t{UNTIL}\n", ""]):
+            responses = [next_attempt, *candidates, f"{next_attempt}\n{UNTIL}\n"]
+            with (
+                self.subTest(candidates=candidates),
+                patch.dict(reconciliation_window.__globals__, {"output": Mock(side_effect=responses)}),
+            ):
+                expect(reconciliation_window("o/r", "93"), (SINCE, next_attempt))
 
 
 if __name__ == "__main__":

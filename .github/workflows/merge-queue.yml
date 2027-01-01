@@ -6,21 +6,27 @@ name: Merge / Queue
 # only delays the queue.
 #
 # While a pull request is left in a queue, a job waits for a timer and then starts the next run. The timer is the wait
-# timer of the environment "merge-queue-timer", which needs no runner. So nothing runs while the queues are empty.
+# timer of the environment "merge-queue-timer", which needs no runner. While the queues are empty, the workflow only looks
+# once an hour.
 #
-# If a run of the timer is cancelled or fails, the next event starts the queue again. A run started by hand only shows the
-# next step, unless told otherwise.
+# If a run of the timer is cancelled or fails, the next event starts the queue again, within an hour. A run started by
+# hand only shows the next step, unless told otherwise.
 "on":
   # The end of the checks of a pull request, and the start of those of a push, after which the next pull request has its
   # turn. A push does not start the workflow itself, because the run would come from the release line, and the environment
   # admits only the branches that it lists. The signal tells that auto-merge was enabled. On a pull request from a fork,
   # GitHub holds back each run until a maintainer approves it, the signal too, and sends no event before.
   workflow_run:
-    workflows: [CI, Code scanning, Issue Resolution Signal, Release Rehearsal]
+    workflows: [CI, Code scanning, Hourly, Issue Resolution Signal, Release Rehearsal]
     types: [requested, completed]
   # The checks of other apps. Those of GitHub Actions do not start this event.
   check_run:
     types: [completed]
+  # GitHub sends no event for some changes, such as auto-merge on a pull request from a fork while all queues are empty.
+  # The comment /queue on a pull request starts the queue then. Without it, the workflow Hourly does, whose end it listens
+  # to.
+  issue_comment:
+    types: [created]
   workflow_dispatch:
     inputs:
       dry-run:
@@ -38,9 +44,13 @@ jobs:
       (github.event.action == 'completed' && github.event.workflow_run.event == 'pull_request' &&
       (github.event.workflow_run.name != 'Issue Resolution Signal' ||
       github.event.workflow_run.display_title == 'Auto-merge enabled')) ||
+      (github.event.action == 'completed' && github.event.workflow_run.event == 'schedule') ||
       (github.event.action == 'requested' && github.event.workflow_run.event == 'push')) &&
       (github.event_name != 'check_run' ||
-      contains(fromJSON('["codecov", "coderabbitai"]'), github.event.check_run.app.slug))
+      contains(fromJSON('["codecov", "coderabbitai"]'), github.event.check_run.app.slug)) &&
+      (github.event_name != 'issue_comment' ||
+      (github.event.issue.pull_request && startsWith(github.event.comment.body, '/queue') &&
+      contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association)))
     runs-on: ubuntu-26.04
     # The steps have limits of their own, which end before this one. A step that hangs then fails the job, while this limit
     # would cancel it, and no timer follows a cancelled job.

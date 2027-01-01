@@ -501,28 +501,10 @@ def reconciliation_window(repo: str, run: str) -> tuple[str, str]:
     base = f"repos/{repo}/actions"
     runs = f"{base}/workflows/label-resolved-issues.yml/runs"
     until = output("gh", "api", f"{base}/runs/{run}", "--jq", ".created_at").strip()
-    scheduled = output(
-        "gh",
-        "api",
-        "--method",
-        "GET",
-        runs,
-        "-f",
-        "event=schedule",
-        "-f",
-        "status=success",
-        "-F",
-        "per_page=1",
-        "--jq",
-        ".workflow_runs[0].created_at // empty",
-    ).strip()
-    # Until there is a successful schedule, anchor the bootstrap lookback on the earliest attempt, even if it failed.
-    # The workflow used neither of these triggers before reconciliation was introduced.
-    since = scheduled or bootstrap_since(runs, until)
+    # The newest first. The first one whose job has succeeded is the checkpoint.
     candidates = output(
         "gh",
         "api",
-        "--paginate",
         "--method",
         "GET",
         runs,
@@ -530,8 +512,6 @@ def reconciliation_window(repo: str, run: str) -> tuple[str, str]:
         "event=workflow_run",
         "-f",
         "status=success",
-        "-f",
-        f"created=>={since}",
         "-F",
         "per_page=100",
         "--jq",
@@ -549,30 +529,27 @@ def reconciliation_window(repo: str, run: str) -> tuple[str, str]:
         )
         if completed.strip():
             return created, until
-    return since, until
+    # Until a run has succeeded, anchor the bootstrap lookback on the earliest attempt, even if it failed.
+    return bootstrap_since(runs, until), until
 
 
 def bootstrap_since(runs: str, until: str) -> str:
     """Keep the first reconciliation's lookback stable across failed attempts."""
-    dates = [until]
-    for event in ("schedule", "workflow_run"):
-        dates.extend(
-            output(
-                "gh",
-                "api",
-                "--paginate",
-                "--method",
-                "GET",
-                runs,
-                "-f",
-                f"event={event}",
-                "-F",
-                "per_page=100",
-                "--jq",
-                ".workflow_runs[].created_at",
-            ).splitlines()
-        )
-    return (datetime.fromisoformat(min(dates)) - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    created = output(
+        "gh",
+        "api",
+        "--paginate",
+        "--method",
+        "GET",
+        runs,
+        "-f",
+        "event=workflow_run",
+        "-F",
+        "per_page=100",
+        "--jq",
+        ".workflow_runs[].created_at",
+    ).splitlines()
+    return (datetime.fromisoformat(min([until, *created])) - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def main() -> int:

@@ -1,0 +1,20 @@
+---
+name: Hourly
+
+# Starts each workflow that has to look at something once an hour. They listen to the end of this one, and decide for
+# themselves what to do, so this one needs no permissions.
+#
+# The schedule is in a workflow of its own, because GitHub disables a workflow with a schedule when the repository has had
+# no activity for 60 days, and then none of its other triggers works either.
+"on":
+  schedule:
+    - cron: '17 * * * *'
+
+permissions: {}
+
+jobs:
+  tick:
+    name: Start the hourly workflows
+    runs-on: ubuntu-26.04
+    steps:
+      - run: 'true'
