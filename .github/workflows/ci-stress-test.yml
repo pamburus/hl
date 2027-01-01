@@ -1,5 +1,9 @@
 name: CI
+# The merge queue counts the results only for the pull request and the target in the title.
+run-name: >-
+  ${{ github.event_name == 'pull_request' && format('Stress test for #{0} into {1}', github.event.pull_request.number, github.base_ref) || '' }}
 
+# It is not one of the extended checks: `stable`, which owns ci-extended.yml, does not have it.
 on:
   push:
     branches: [develop, stable, release/*]
