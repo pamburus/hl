@@ -144,9 +144,10 @@ A push to a pull request to `stable`, `develop` or `release/*` starts only the b
 
 - Put a check that takes long into a workflow that `ci-extended.yml` calls. A job of `ci-extended.yml` itself would count as passed when it is skipped.
 - Give each call only the permissions that the jobs of its workflow need, and no secrets.
+- Do not give `ci-extended.yml` a schedule. GitHub disables a workflow with one, with all its triggers, when the repository has had no activity for 60 days.
 - The name of a called check has the name of the call in front, such as `Coverage / Summary`.
 
-The [CI input detector](../../scripts/ci-inputs.py) compares the merge commit tested by GitHub Actions with its base parent. Update its input groups when a check gains an input, such as a fixture, config file or build tool. Changes to shared workflow files, actions and tool versions run all groups. The release rehearsal is the exception: its group names the workflows that it uses, so add a new one there. Pushes and scheduled scans also run all groups, as do pull requests when the detector cannot verify the diff.
+The [CI input detector](../../scripts/ci-inputs.py) compares the merge commit tested by GitHub Actions with its base parent. Update its input groups when a check gains an input, such as a fixture, config file or build tool. Changes to shared workflow files, actions and tool versions run all groups. The release rehearsal is the exception: its group names the workflows that it uses, so add a new one there. Pushes also run all groups, as do pull requests when the detector cannot verify the diff.
 
 Gate the work inside required jobs so GitHub still reports the same check names. When the release rehearsal is skipped, small Linux jobs report its check names instead, so that it needs no macOS or Windows runners. Coverage uses Codecov's empty upload when a pull request leaves coverage inputs unchanged, so Codecov can report its own required statuses. Fork pull requests use the normal coverage report upload because the empty-upload command requires a token. The PR policy workflow runs on its existing events.
 
