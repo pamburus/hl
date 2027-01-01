@@ -84,7 +84,7 @@ jobs:
         uses: ./.github/actions/ci-inputs
 
       - name: Install uv
-        if: &run_forward ${{ steps.inputs.outputs.changed-forward != 'false' }}
+        if: ${{ steps.inputs.outputs.changed-forward != 'false' || steps.inputs.outputs.changed-queue-test != 'false' }}
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
@@ -92,7 +92,7 @@ jobs:
           cache-python: true
 
       - name: Setup just
-        if: *run_forward
+        if: &run_forward ${{ steps.inputs.outputs.changed-forward != 'false' }}
         uses: ./.github/actions/setup-tool
         with:
           tool: just
@@ -135,6 +135,15 @@ jobs:
           uv run --script scripts/test-forward-merge-check.py
         env:
           FORWARD_MERGE_FIXTURE: ${{ runner.temp }}/forward-merge-fixture
+
+      # The fast tests of the queue run in ci-basic.yml. `master` owns the files, and brings them after this step.
+      # Then the condition on the files can go.
+      - name: Test the merge queue with Git and with whole courses
+        if: ${{ !cancelled() && steps.inputs.outputs.changed-queue-test != 'false' && hashFiles('scripts/test-merge-queue-*.py') != '' }}
+        timeout-minutes: 5
+        run: |
+          uv run --script scripts/test-merge-queue-git.py
+          uv run --script scripts/test-merge-queue-courses.py
 
   test-nix:
     name: Nix

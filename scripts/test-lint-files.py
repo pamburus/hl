@@ -102,7 +102,8 @@ def dependencies() -> bool:
             ('# dependencies = ["b[x]==2",\n#   "a==1"]', None),
             ('# dependencies=["a==1"]', None),
         ):
-            script.write_text(f"{header}{block}\n# ///\n", encoding="utf-8")
+            # The comment after the block is no list.
+            script.write_text(f"{header}{block}\n# ///\n# dependencies = []\n", encoding="utf-8")
             if (found := read(script)) != expected:
                 print(f"❌ the Python linter reads {block!r} as {found}, not as {expected}", file=sys.stderr)
                 return False
