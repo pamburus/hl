@@ -40,8 +40,7 @@ NOW = datetime(2026, 12, 27, 12, tzinfo=UTC)
 LONG_AGO = queue["LONG_AGO"]
 # Both are from GitHub Actions, as the gate is.
 ACTIONS = queue["GATE"][1]
-POLICY = ".github/workflows/ci-pr-policy.yml"
-TITLES = {queue["EXTENDED"]: "Extended checks for #{} into {}", POLICY: "Policy for #{} into {}"}
+POLICY = queue["POLICY"]
 LINT, BUILD = ("Lint", ACTIONS), ("Build", ACTIONS)
 REQUIRED = frozenset({LINT, BUILD, REVIEW_CHECK})
 PASSED = {LINT: Check("SUCCESS"), BUILD: Check("SUCCESS")}
@@ -88,7 +87,7 @@ def run_of(pr: Any, number: int, **changes: Any) -> dict[str, Any]:  # noqa: ANN
         "head_sha": pr.head,
         "status": "completed",
         "conclusion": "skipped",
-        "display_title": TITLES.get(path, "a change").format(pr.number, pr.target),
+        "display_title": f"Checks for #{pr.number} into {pr.target}",
         "created_at": (NOW - timedelta(minutes=5)).isoformat(),
     }
     return run | changes
@@ -827,7 +826,7 @@ class ReadTest(TestCase):
                 expect(queue["latest"](runs)[REVIEW_CHECK].conclusion, expected)
 
     def test_runs_of_other_pull_requests(self) -> None:
-        """A result counts only from a run that is known to be for this pull request, and its target if that matters."""
+        """A result counts only from a run whose title names this pull request and its target."""
         pr = pull_request(repository="R1")
         good: dict[str, Any] = {"run_attempt": 2, "conclusion": "success"}
         policy, other = ({"path": path, "conclusion": "success"} for path in (POLICY, ".github/workflows/other.yml"))
@@ -850,22 +849,26 @@ class ReadTest(TestCase):
             # The checks of the one before do not count any more, for GitHub neither, such as after a reopening.
             ([own, run_of(pr, 4)], 4, False, False, False),
             ([run_of(sibling, 3, **good), run_of(pr, 4)], 4, False, False, False),
-            # The policy depends on the target as well, and a line without its new title gives no evidence.
+            # The same goes for the policy, and a line without its title gives no evidence.
             ([run_of(pr, 3, **policy)], None, False, False, True),
             ([run_of(pr, 3, **policy), run_of(pr, 4, **policy)], None, False, False, True),
             ([run_of(sibling, 3, **policy)], None, True, False, False),
             ([run_of(before, 3, **policy)], None, True, False, False),
             ([run_of(pr, 3, **policy, display_title="a change")], None, True, False, False),
             ([run_of(sibling, 3, **policy), run_of(pr, 4, **policy)], None, False, False, False),
-            # So do those of any other workflow, as soon as its title tells.
-            ([run_of(pr, 3, **other, display_title="Basics for #1 into stable")], None, False, False, True),
-            ([run_of(sibling, 3, **other, display_title="Basics for #2 into develop")], None, False, False, False),
-            ([run_of(before, 3, **other, display_title="Basics for #1 into develop")], None, False, False, False),
-            # The title of the pull request itself says nothing about its runs.
-            ([run_of(pr, 3, **other, display_title="fix: backport for #7 into stable")], None, False, False, True),
-            # Without it, or the word of GitHub, only the branch and the commit are known.
-            ([run_of(sibling, 3, **other)], None, False, False, True),
-            ([run_of(sibling, 3, **other, pull_requests=[{"number": 2}])], None, False, False, False),
+            # And for those of any other workflow.
+            ([run_of(pr, 3, **other)], None, False, False, True),
+            ([run_of(sibling, 3, **other), run_of(pr, 4, **other)], None, False, False, False),
+            # It can exist only on the other line, such as the stress test, so it does not tell that the target changed.
+            ([run_of(sibling, 3, **other)], None, False, False, False),
+            ([run_of(before, 2, **other), run_of(pr, 3, **good), run_of(pr, 4, **policy)], 3, False, False, True),
+            # The policy runs by itself when the target changes, but the extended checks do not.
+            ([run_of(before, 3, **good), run_of(pr, 4, **policy)], None, True, False, False),
+            # The title is the one of the pull request. A workflow without checks can have it, so it is no evidence.
+            ([run_of(pr, 3, **other, display_title="a change")], None, False, False, False),
+            ([run_of(pr, 3, **other, display_title="fix: backport for #1 into stable")], None, False, False, False),
+            # GitHub tells another number than the title, or several.
+            ([run_of(pr, 3, **other, pull_requests=[{"number": 2}])], None, False, False, False),
             ([run_of(pr, 3, **other, pull_requests=[{"number": 1}, {"number": 2}])], None, False, False, True),
             # Nothing is known about the run, or it is another one.
             ([], None, False, False, False),
