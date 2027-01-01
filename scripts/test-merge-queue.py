@@ -2037,6 +2037,39 @@ class WorkflowTest(TestCase):
                 code, result, _ = self.run_step("advance", "Check whether no timer is needed", gh, WAITING=waiting)
                 expect((code, result), (0, expected))
 
+    def test_hourly_start(self) -> None:
+        """Both workflows start at the end of the hourly one, and have no schedule that could disable them."""
+        workflows = SCRIPTS.parent / ".github/workflows"
+
+        def load(name: str) -> Any:  # noqa: ANN401 - a workflow
+            # This loader does not take the key `on` for a boolean.
+            return yaml.load((workflows / name).read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+
+        hourly = load("hourly.yml")
+        expect((list(hourly["on"]), hourly["permissions"]), (["schedule"], {}))
+        expect([entry["cron"].split()[1:] for entry in hourly["on"]["schedule"]], [["*"] * 4])
+        for name, job, condition in (
+            (
+                "merge-queue.yml",
+                "advance",
+                "(github.event.action == 'completed' && github.event.workflow_run.event == 'schedule') ||",
+            ),
+            (
+                "label-resolved-issues.yml",
+                "label",
+                (
+                    "(github.event.workflow_run.path == '.github/workflows/hourly.yml' && "
+                    "github.event.workflow_run.event == 'schedule') ||"
+                ),
+            ),
+        ):
+            with self.subTest(name=name):
+                workflow = load(name)
+                started = workflow["on"]["workflow_run"]
+                expect(hourly["name"] in started["workflows"] and "completed" in started["types"], expected=True)
+                expect("schedule" in workflow["on"], expected=False)
+                expect(condition in " ".join(workflow["jobs"][job]["if"].split()), expected=True)
+
     def test_step_that_hangs(self) -> None:
         """A step that hangs fails before the limit of the job cancels it, because no timer follows a cancelled job."""
         workflow = yaml.safe_load((SCRIPTS.parent / ".github/workflows/merge-queue.yml").read_text(encoding="utf-8"))
