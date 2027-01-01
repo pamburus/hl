@@ -312,6 +312,11 @@ jobs:
         timeout-minutes: 2
         run: scripts/test-wait-pr.py
 
+      - name: Test running recipes at the same time
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' && steps.inputs.outputs.changed-python != 'false' }}
+        timeout-minutes: 2
+        run: scripts/test-run-recipes.py
+
       # The policy uses the check and the list of stable, so a mistake in them must show here, before they land there.
       - name: Check which jobs use the automation environment, and test that check
         if: ${{ !cancelled() && steps.uv.outcome == 'success' && steps.inputs.outputs.changed-environment-test != 'false' }}
