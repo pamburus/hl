@@ -29,6 +29,13 @@ just fix
 
 [`test-setup-run.py`](test-setup-run.py) checks how [`contrib/bin/setup.py`](../contrib/bin/setup.py) runs a tool without installing it, how the just recipes install uv, and that the recipes that need Docker or Nix exit with status 69 without them, with fake commands in a temporary directory for PATH. It is part of `just ci` (`just test-setup-run`), and the repository checks workflow runs it. With `--worktree`, it checks instead that setup in a linked worktree of a new git repository stores the tools in the main worktree, with git isolated from the configuration and the variables of the caller. That case runs with `just test-setup-worktree`, which `just ci` leaves out, since it makes a new git repository, and the repository checks workflow runs it.
 
+[`run-recipes.py`](run-recipes.py) runs just recipes at the same time, at most one for each processor, and prints a line when each ends. All of them run to the end. The output of the failed ones follows last, each in one piece, and the output of the others is left out. The `ci` recipe runs most checks with it, so each of them must be able to run next to the others:
+
+- It must not change the checkout, whose files the others read.
+- A tool that [`contrib/bin/setup.py`](../contrib/bin/setup.py) installs for it, or runs with npx, must also be among those that the `ci` recipe sets up before, so that no two recipes install it at the same time. uv needs no such care, since it locks its cache.
+
+[`test-run-recipes.py`](test-run-recipes.py) checks it with a program that stands in for just. Run it with `scripts/test-run-recipes.py` after a change. The repository checks workflow runs it too.
+
 ## stress-test.py
 
 Runs a built `hl` on large inputs in each of its modes (`cat`, sorting a file, stdin or a gzip file, following stdin or a file). Each case runs at two sizes, the second 4 times the first, and checks three things:
