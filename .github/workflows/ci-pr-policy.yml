@@ -23,6 +23,7 @@ jobs:
   policy:
     name: PR / Policy
     runs-on: ubuntu-26.04
+    timeout-minutes: 10
 
     steps:
       - name: Checkout repository
