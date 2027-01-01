@@ -8,7 +8,8 @@
 It builds two repositories in a temporary directory: one that ignores a file it has in its worktree, and another that
 tracks a file of the same name. It lists the files of the first, as the linters do, with `GIT_INDEX_FILE` set to the
 index of the second, as a git hook can have it, and checks that the ignored file is left out. Then it lists the files of
-a repository with vendored spec-kit files, and checks that only the ones the repository maintains are in the list.
+a repository with vendored spec-kit files, and checks that only the ones the repository maintains are in the list. It
+also checks in which form the Python linter accepts the dependencies of a script.
 """
 
 import os
@@ -88,6 +89,26 @@ def markdownlint() -> bool:
         return True
 
 
+def dependencies() -> bool:
+    """Accept the dependencies of a script only in the form that the setup steps of CI read."""
+    read = runpy.run_path(str(ROOT / "scripts/lint-python.py"))["dependencies"]
+    header = '#!/usr/bin/env -S uv run --script\n# /// script\n# requires-python = ">=3.12"\n'
+    with tempfile.TemporaryDirectory() as work:
+        script = Path(work) / "script.py"
+        for block, expected in (
+            ("# dependencies = []", ()),
+            ('# dependencies = ["b[x]==2", "a==1"]', ("a==1", "b[x]==2")),
+            ('# dependencies = [\n#   "a==1",\n# ]', None),
+            ('# dependencies = ["b[x]==2",\n#   "a==1"]', None),
+            ('# dependencies=["a==1"]', None),
+        ):
+            script.write_text(f"{header}{block}\n# ///\n", encoding="utf-8")
+            if (found := read(script)) != expected:
+                print(f"❌ the Python linter reads {block!r} as {found}, not as {expected}", file=sys.stderr)
+                return False
+    return True
+
+
 def main() -> int:
     """List the files of a repository with the index of another one, and report whether the list is wrong."""
     files = vendored()
@@ -95,7 +116,7 @@ def main() -> int:
         checked = [str(f) for f in files]
         print(f"❌ of the spec-kit files, the linters check {checked}, not {VENDORED[0]}", file=sys.stderr)
         return 1
-    if not markdownlint():
+    if not markdownlint() or not dependencies():
         return 1
     print("✅ the linters and markdownlint check the vendored files that the repository maintains only")
     with tempfile.TemporaryDirectory() as work:

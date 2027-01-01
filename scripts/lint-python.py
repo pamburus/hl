@@ -24,6 +24,8 @@ from lib.versions import tool_version
 ROOT = Path(__file__).absolute().parent.parent
 CONFIG = ROOT / "pyproject.toml"
 SHEBANG = "#!/usr/bin/env -S uv run --script"
+# The dependencies of a script as the setup steps of CI read them.
+ONE_LINE = re.compile(r"(?m)^# dependencies = \[.*\]$")
 # The PEP 723 block, as its reference implementation matches it.
 BLOCK = re.compile(r"(?m)^# /// (?P<type>[a-zA-Z0-9-]+)$\s(?P<content>(^#(| .*)$\s)+)^# ///$")
 
@@ -34,7 +36,7 @@ def files() -> list[Path]:
 
 
 def dependencies(path: Path) -> tuple[str, ...] | None:
-    """Return the dependencies of a uv script, or None if it is not one."""
+    """Return the dependencies of a uv script, or None if it is not one or has them in a form that CI does not read."""
     text = (ROOT / path).read_text(encoding="utf-8")
     if not text.startswith(SHEBANG + "\n"):
         return None
@@ -42,7 +44,8 @@ def dependencies(path: Path) -> tuple[str, ...] | None:
     if len(blocks) != 1:
         return None
     content = "".join(line[2:] for line in blocks[0]["content"].splitlines(keepends=True))
-    return tuple(sorted(tomllib.loads(content).get("dependencies", [])))
+    found = tuple(sorted(tomllib.loads(content).get("dependencies", [])))
+    return None if found and not ONE_LINE.search(text) else found
 
 
 def ruff_command() -> tuple[str, ...]:
@@ -113,7 +116,8 @@ def main() -> None:
         else:
             groups[deps].append(path)
     for path in bad:
-        print(f"{path}: not a uv script, with the `{SHEBANG}` shebang and a PEP 723 block", file=sys.stderr)
+        need = f"the `{SHEBANG}` shebang and a PEP 723 block, with the dependencies on one line"
+        print(f"{path}: not a uv script, with {need}", file=sys.stderr)
 
     command = ruff_command()
     match args.action:

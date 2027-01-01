@@ -18,17 +18,21 @@ PREVIEW_COLUMNS = 112
 SCREENSHOT_SAMPLE = "cafe.log"
 
 
+def hl_env() -> dict[str, str]:
+    """Return the environment without the HL_* variables of the user."""
+    # Clap can display values of environment-backed arguments in the help. HL_DEFAULTS is for the build script.
+    return {key: value for key, value in git_env().items() if not key.startswith("HL_") or key == "HL_DEFAULTS"}
+
+
 def hl(*args: str, env: dict[str, str]) -> bytes:
     """Capture the output of hl without a terminal, the configuration file or the HL_* variables of the user."""
-    # Clap can display values of environment-backed arguments in the help. HL_DEFAULTS is for the build script.
-    base = {key: value for key, value in git_env().items() if not key.startswith("HL_") or key == "HL_DEFAULTS"}
     result = subprocess.run(
         ["cargo", "run", "--quiet", "--locked", "--bin", "hl", "--", "--config", "-", "-P", *args],
         input=b"",
         capture_output=True,
         check=False,
         cwd=ROOT,
-        env=base | env,
+        env=hl_env() | env,
     )
     sys.stderr.buffer.write(result.stderr)
     result.check_returncode()
@@ -42,8 +46,8 @@ def cli_help(color: str, columns: int) -> bytes:
 
 def sample_log() -> bytes:
     """Capture the sample log as hl shows it by default."""
-    # A directory that does not exist hides the custom themes of the user, as in contrib/bin/screenshot.py. Not set when
-    # the help builds hl, where it would also hide the settings of the compiler cache.
+    # A directory that does not exist hides the custom themes of the user, as in contrib/bin/screenshot.py. The
+    # build of hl does not get it, since it would also hide the settings of the compiler cache.
     return hl(
         "--color=always",
         "--ascii=never",
@@ -74,6 +78,8 @@ def termframe(config: str, title: str, mode: str, output: bytes, *args: str) -> 
 def render_assets() -> dict[Path, bytes]:
     """Render the help previews and the log screenshots, each pair from the same output, and a plain-text help."""
     subprocess.run([sys.executable, "contrib/bin/setup.py", "screenshots"], cwd=ROOT, env=git_env(), check=True)
+    # Build hl before its output is captured, so that the progress of a build shows.
+    subprocess.run(["cargo", "build", "--locked", "--bin", "hl"], cwd=ROOT, env=hl_env(), check=True)
     plain = cli_help("never", 100)
     colored = cli_help("always", PREVIEW_COLUMNS)
     log = sample_log()
