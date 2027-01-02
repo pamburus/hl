@@ -42,6 +42,20 @@ The workflow runs [`scripts/cargo-lock-refresh.py`](../../scripts/cargo-lock-ref
 
 The PR description lists the changes and the locked versions the refresh kept back, from the summary the script writes with `--summary`. Add a publisher to the policy only when its releases need no cooldown, such as crates maintained together with hl.
 
+## Minimum supported Rust version
+
+An update on `develop` can need a newer Rust than `rust-version` in `Cargo.toml` declares. When Renovate opens or updates a pull request into `develop` that changes a `Cargo.toml` or `Cargo.lock`, the [Rust Version](../../.github/workflows/rust-version.yml) workflow looks for the highest version that the locked dependencies declare. When it is higher than that of `develop`, [Rust Version / Write Back](../../.github/workflows/write-back-rust-version.yml) commits it to the branch of the update. The commit message names the packages that need it.
+
+* The version is never lowered, and never raised above the toolchain in `rust-toolchain.toml` of `develop`. An update that needs a newer toolchain is left alone, and its MSRV checks fail. Update the toolchain first, or close the update.
+* Some packages declare no Rust version, or a wrong one. The MSRV checks catch these, and a maintainer raises the version by hand.
+* When Renovate rebuilds the branch without the commit, the workflows make it again.
+
+A maintainer decides whether the update is worth a newer Rust. The [merge queue](automation-policy.md#the-merge-queue) describes how to accept it.
+
+Each pull request into `develop` that changes `rust-version` has the label `msrv`, also when the change was made by hand. [Rust Version / Label](../../.github/workflows/label-rust-version.yml) adds and removes it.
+
+On `stable` and `master`, nothing raises the version, and an update that needs a newer Rust fails its MSRV checks. The lockfile refresh prefers versions that fit the declared Rust version on each branch, so it does not raise it either.
+
 ## Vulnerability check
 
 The required **Test / Other** check of a pull request that changes `Cargo.lock` runs `cargo audit` on the lockfile with and without the pull request, and fails when the pull request adds a vulnerability. Vulnerabilities that the base already has do not fail it, so that a new advisory does not block unrelated pull requests. The daily RustSec workflow handles those on `stable`. Informational warnings, such as those about unmaintained or unsound crates, do not count, as they do not fail `just audit`.
@@ -50,7 +64,7 @@ A lockfile refresh that fails this check needs no action. The next runs rebuild 
 
 ## Auto-merge
 
-Renovate enables GitHub auto-merge with squash merging for eligible minor, patch, digest and pin updates to `stable` and `develop`. A maintainer reviews and merges the updates to `master`, because its workflows run with credentials, and because a merge into `master` stops a release that is being published. Every update in a batch must be eligible for the batch to auto-merge. Breaking updates, minor updates to 0.x dependencies, runner labels, Rust toolchains and clap fork revisions stay on the manual merge path. Renovate proposes clap fork revisions separately from the routine Cargo batch. GitHub enforces the target branch's required checks and review rules before merging.
+Renovate enables GitHub auto-merge with squash merging for eligible minor, patch, digest and pin updates to `stable` and `develop`. A maintainer reviews and merges the updates to `master`, because its workflows run with credentials, and because a merge into `master` stops a release that is being published. Every update in a batch must be eligible for the batch to auto-merge. Breaking updates, minor updates to 0.x dependencies, runner labels, Rust toolchains and clap fork revisions stay on the manual merge path. An update that changes `rust-version` also [waits for a maintainer](#minimum-supported-rust-version), even when auto-merge is enabled. Renovate proposes clap fork revisions separately from the routine Cargo batch. GitHub enforces the target branch's required checks and review rules before merging.
 
 The **Updates / Cargo** workflow enables auto-merge with squash merging on every lockfile refresh PR. GitHub merges only PRs that are up to date with their base and does not update them by itself, so a refresh PR that falls behind or conflicts waits for the next weekly or manual run, which rebuilds it. To keep a refresh PR from landing, turn its auto-merge off. That run turns it on again.
 
