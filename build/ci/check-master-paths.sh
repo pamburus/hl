@@ -16,8 +16,11 @@ if [[ "$mode" == --github ]]; then
     gh api "$endpoint/commits/$base" > "$scratch/base-commit.json"
     gh api "$endpoint/commits/$head" > "$scratch/head-commit.json"
     jq -e --arg sha "$base" '.sha == $sha' "$scratch/base-commit.json" >/dev/null
-    jq -e --arg sha "$head" --arg base "$base" \
-        '.sha == $sha and [.parents[].sha] == [$base]' "$scratch/head-commit.json" >/dev/null
+    jq -e --arg sha "$head" '.sha == $sha' "$scratch/head-commit.json" >/dev/null
+    if ! jq -e --arg base "$base" '[.parents[].sha] == [$base]' "$scratch/head-commit.json" >/dev/null; then
+        echo '::error::A pull request to master must be a single commit directly on the latest commit of master. Squash its commits and rebase it. "Update branch" adds a merge commit, so choose "Update with rebase" there.'
+        exit 1
+    fi
 
     for side in base head; do
         tree=$(jq -er '.tree.sha | select(test("^[0-9a-f]{40}$"))' "$scratch/$side-commit.json")
