@@ -45,6 +45,8 @@ pub enum FallbackPolicy {
     Conservative,
     /// Native notifications are used for any path where they can be set up,
     /// for file systems that are local but not recognized as such.
+    ///
+    /// A named pipe on Windows is still polled, as a watch of the directory of pipes may open the pipes in it.
     Optimistic,
     /// Every path is polled, as `tail -F` does with `---disable-inotify`,
     /// for systems where native notifications cannot be relied on at all.

@@ -54,6 +54,8 @@ impl Watch {
     ///
     /// The file is watched through the directories that hold the path and the file the path resolves to,
     /// so `path` may be missing. The open `file`, if given, may also be watched on its own.
+    ///
+    /// A `path` of a named pipe must not be given, as resolving it would open it, which its server takes as a client.
     pub fn new(path: &Path, file: Option<&File>, stop: &Arc<Stop>) -> io::Result<Self> {
         imp::Watch::new(&entries(path), file, stop.clone()).map(Self)
     }
@@ -93,10 +95,6 @@ fn entries(path: &Path) -> Vec<Entry> {
         }
     };
     add(path);
-    // A named pipe is not a link, and resolving it would open it, which its server takes as a client.
-    if fsio::is_pipe_path(path) {
-        return entries;
-    }
     if let Ok(target) = std::fs::canonicalize(path) {
         add(&target);
     }
