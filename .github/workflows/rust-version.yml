@@ -1,0 +1,60 @@
+---
+name: Rust Version
+
+# A dependency update can need a newer Rust than `rust-version` in Cargo.toml declares. This workflow finds the version
+# that the locked dependencies of an update for `develop` need. It has no credentials: it uploads the version, and
+# write-back-rust-version.yml commits it to the branch of the update.
+#
+# The commit starts this workflow again, which then finds that the declared version is high enough. Renovate may rebuild
+# its branch without the commit, and the version is then raised again.
+
+"on":
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+    branches: [develop]
+    paths: ["**/Cargo.toml", "**/Cargo.lock"]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash -euo pipefail {0}
+
+jobs:
+  require:
+    name: Dependencies
+    # Of the edits, only a new target can change the result.
+    if: >-
+      (github.event.action != 'edited' || github.event.changes.base.ref.from != '') &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.user.login == 'renovate[bot]' && startsWith(github.head_ref, 'renovate/')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      # The merge of the update into its target, as the MSRV checks build it.
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Find the version that the dependencies need
+        id: version
+        env:
+          # The toolchain of the runner is enough to read the metadata, so the one of the repository is not installed.
+          RUSTUP_TOOLCHAIN: stable
+          RESULT: ${{ runner.temp }}/rust-version
+        run: |
+          python3 scripts/rust-version.py require "$RESULT"
+          if [[ -d "$RESULT" ]]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Upload the version
+        if: steps.version.outputs.changed == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rust-version-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/rust-version/
+          if-no-files-found: error
+          retention-days: 1
