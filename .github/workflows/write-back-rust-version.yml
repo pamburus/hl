@@ -1,0 +1,116 @@
+---
+name: Rust Version / Write Back
+
+# Raises `rust-version` in Cargo.toml on the branch of a dependency update to the version that rust-version.yml found.
+# That workflow reads the updated dependencies without credentials, and this one commits the result from the automation
+# environment. A maintainer decides whether an update is worth a newer Rust: the merge queue takes it only when a person
+# has enabled auto-merge after the commit.
+#
+# It trusts nothing in the artifact and never checks out or runs the code of the branch. It changes only the version in
+# Cargo.toml, never to one above the toolchain of `develop`, and only while the pull request of the update is open with
+# the head that the version was found for.
+#
+# The `workflow_run` trigger runs from master.
+
+"on":
+  workflow_run:
+    workflows: [Rust Version]
+    types: [completed]
+    branches: ["renovate/**"]
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash -euo pipefail {0}
+
+jobs:
+  find-version:
+    name: Find a newer version
+    # A workflow file of a fork can have the same name and path, so the branch must be in this repository.
+    if: >-
+      github.event.workflow_run.path == '.github/workflows/rust-version.yml' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+    outputs:
+      artifact-id: ${{ steps.artifact.outputs.id }}
+    steps:
+      - name: Look for a version that the completed attempt uploaded
+        id: artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          NAME: rust-version-${{ github.event.workflow_run.run_attempt }}
+        run: |
+          id=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/artifacts?name=$NAME" --jq '.artifacts[].id')
+          if [[ -z "$id" ]]; then
+            echo "No version to commit: the declared one is high enough, the toolchain is too old, or the artifact has expired."
+          fi
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+
+  commit:
+    name: Raise the version
+    needs: find-version
+    if: needs.find-version.outputs.artifact-id != ''
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    environment:
+      name: automation
+      deployment: false
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    env:
+      BRANCH: ${{ github.event.workflow_run.head_branch }}
+      SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      - name: Checkout the default branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - name: Download the version
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.find-version.outputs.artifact-id }}
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/artifact
+
+      - name: Check the version and prepare the commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT: ${{ runner.temp }}/artifact
+          RESULT: ${{ runner.temp }}/result
+        run: |
+          read_file() {
+            gh api -H "Accept: application/vnd.github.raw" "repos/$GITHUB_REPOSITORY/contents/$1?ref=$2"
+          }
+          read_file Cargo.toml "$SOURCE_SHA" > "$RUNNER_TEMP/Cargo.toml"
+          read_file rust-toolchain.toml develop > "$RUNNER_TEMP/rust-toolchain.toml"
+          python3 scripts/rust-version.py raise "$ARTIFACT" "$RUNNER_TEMP/Cargo.toml" \
+            "$RUNNER_TEMP/rust-toolchain.toml" "$RESULT"
+
+      - name: Generate GitHub App token
+        id: generate-token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ secrets.APP_CLIENT_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+          permission-contents: write
+
+      - name: Commit the version if the update is still open and unchanged
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WRITE_TOKEN: ${{ steps.generate-token.outputs.token }}
+          RESULT: ${{ runner.temp }}/result
+        run: |
+          python3 scripts/commit-to-update.py --target develop \
+            --message "$(< "$RESULT/message")" "$BRANCH" "$SOURCE_SHA" "Cargo.toml=$RESULT/Cargo.toml"

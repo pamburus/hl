@@ -1,0 +1,54 @@
+---
+name: Rust Version / Label
+
+# Keeps the label `msrv` on the pull requests into `develop` that change `rust-version` in Cargo.toml, whoever made the
+# change. The label lasts while Renovate rewrites the descriptions of its pull requests. It only informs: the merge queue
+# looks at the manifest itself.
+#
+# The signal workflow supplies a wake-up only. This job runs code of the default branch, and reads the pull request and
+# its manifest from GitHub only as data.
+#
+# The `workflow_run` trigger runs from master.
+
+"on":
+  workflow_run:
+    workflows: [Issue Resolution Signal]
+    types: [completed]
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash -euo pipefail {0}
+
+jobs:
+  label:
+    name: Update the label
+    # The repository is missing when a fork has been deleted.
+    if: >-
+      github.event.workflow_run.path == '.github/workflows/issue-resolution-signal.yml' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.display_title != 'Auto-merge enabled' &&
+      github.event.workflow_run.head_repository.owner.login
+    # Each run reads the current state, so a newer run can replace one that waits, but must not overtake one that writes.
+    concurrency:
+      group: label-rust-version-${{ github.event.workflow_run.head_repository.id }}-${{ github.event.workflow_run.head_branch }}
+      cancel-in-progress: false
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Checkout the default branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - name: Update the label of the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD: ${{ github.event.workflow_run.head_repository.owner.login }}:${{ github.event.workflow_run.head_branch }}
+        run: python3 scripts/rust-version.py label "$GITHUB_REPOSITORY" "$HEAD"
