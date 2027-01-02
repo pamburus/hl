@@ -50,7 +50,9 @@ just tooling::test
 just tooling::test-merge-queue
 ```
 
-- The recipe `test` leaves out `test-merge-queue-git` and `test-merge-queue-courses`, which take about a minute. Run them too when you change the merge queue.
+- The recipe `test` leaves out the slow ones:
+  - `test-merge-queue-git` and `test-merge-queue-courses`, which take about a minute. Run them too when you change the merge queue.
+  - `test-forward-merge-ci`, which takes minutes. Run it too when you change the workflow of the forward merges. It includes the test of `scripts/forward-merge.py`.
 - Some of these tests run steps of workflows with bash and jq, as the runners do. They may fail with the bash 3.2 of macOS, see [#2676](https://github.com/pamburus/hl/issues/2676), so put a newer one first on `PATH` there.
 - The workflows run the same tests, each when its [inputs](#pull-request-check-inputs) change. Add a new test both to the module, including its recipe `test` unless it is slow, and to a workflow.
 - A module does not see the recipes and variables of the main `justfile`. Exported variables do reach its recipes.

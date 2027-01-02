@@ -45,6 +45,10 @@ test-ci-inputs: check-uv
 test-commit-to-update: check-uv
     @scripts/test-commit-to-update.py
 
+[doc('Test the forward merges and the steps of their workflow with Git and Bash (slow)')]
+test-forward-merge-ci: check-uv (setup "cargo-edit")
+    @scripts/test-forward-merge-ci.py
+
 [doc('Test verified Cross installation and source fallback')]
 test-install-cross: check-uv
     @scripts/test-install-cross.py
@@ -81,7 +85,12 @@ test-rust-version: check-uv
 test-sync-issue-statuses: check-uv
     @scripts/test-sync-issue-statuses.py
 
-# A module does not see the recipes of the main justfile, so this runs the one that installs uv if it is missing.
+# A module does not see the recipes of the main justfile, so these run the ones that install the tools, and uv if it is
+# missing.
+[private]
+setup *tools: check-uv
+    @{{ quote(just_executable()) }} --justfile {{ quote(justfile()) }} setup {{ tools }}
+
 [private]
 check-uv:
     @{{ quote(just_executable()) }} --justfile {{ quote(justfile()) }} check-uv

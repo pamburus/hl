@@ -227,9 +227,9 @@ check-forward-merge-step destination-justfile:
 cleanup-forward-merge-check: check-uv
     @uv run --script scripts/check-forward-merge.py --cleanup
 
-[doc('Check the forward merges of release lines that scripts/forward-merge.py makes')]
+[doc('Check the forward merges of release lines that scripts/forward-merge.py makes, and their rehearsal')]
 test-forward-merge: (setup "cargo-edit")
-    @scripts/test-forward-merge-ci.py
+    @scripts/test-forward-merge.py
     @uv run --script scripts/test-forward-merge-check.py
 
 [doc('Test the classification and reports of the benchmark comparison')]
