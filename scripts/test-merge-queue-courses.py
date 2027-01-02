@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.12"
-# dependencies = ["pyyaml==6.0.5", "types-pyyaml==6.0.12.20261223"]
+# dependencies = ["pyyaml==6.0.5", "types-pyyaml==6.0.12.20261226"]
 # ///
 """Play all ways of pull requests through the merge queue, in a model of GitHub, CodeRabbit and time."""
 

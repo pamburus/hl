@@ -217,11 +217,6 @@ jobs:
         timeout-minutes: 2
         run: scripts/test-lint-files.py
 
-      - name: Test nightly toolchain setup
-        if: ${{ !cancelled() && steps.uv.outcome == 'success' && steps.inputs.outputs.changed-nightly-test != 'false' }}
-        timeout-minutes: 2
-        run: bash build/ci/test-setup-nightly.sh
-
       - name: Install just
         id: just
         if: ${{ !cancelled() && steps.uv.outcome == 'success' && steps.inputs.outputs.changed-setup-test != 'false' }}

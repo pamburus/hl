@@ -67,7 +67,7 @@ runs:
 
     - name: Setup tombi
       if: inputs.tool == 'tombi'
-      uses: tombi-toml/setup-tombi@7354b83f5c3d7844eec6f38bfa48100a554fec52 # v1.12.6
+      uses: tombi-toml/setup-tombi@003e3857679049708d6209ad683704db2f8c5c36 # v1.12.7
       with:
         version: ${{ steps.version.outputs.version }}
       env:

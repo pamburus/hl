@@ -26,8 +26,10 @@ checks whether it can run the tool. The cases are:
 * setup installs bat with cargo-binstall, not with a package manager, and without asking;
 * when cargo still runs another version of a pinned subcommand after setup installs the pinned one, setup exits with
   EX_UNAVAILABLE, so that the recipe does not run the other version;
-* without uv but with cargo, the recipes install cargo-binstall with cargo, and then uv with cargo-binstall;
+* setup installs the plain nightly toolchain when it is missing, and passes on a failure of that;
+* without uv, the recipes install the pinned cargo-binstall with cargo, and then uv with it;
 * each recipe of the module `tooling` installs uv first too;
+* the fakes start with any path of Python. This case is skipped on Windows, where it needs another installation;
 * the recipes that need a tool the recipes do not install, such as Docker, tell how to install it and exit with
   EX_UNAVAILABLE without it. This case is skipped on Windows, where not all of them run yet;
 * a command of Nix runs with its patterns of files expanded, or in Docker if it is not installed;
@@ -50,8 +52,10 @@ import sys
 import tempfile
 from collections.abc import Mapping
 from pathlib import Path
+from unittest import mock
 
 from lib.cmd import UTF8
+from lib.fakes import add_command
 from lib.git import isolated_env, run_git
 from lib.versions import tool_version, tool_versions
 
@@ -82,8 +86,9 @@ BINSTALL_TOOLCHAIN = tool_versions()["cargo-binstall"]["rust-toolchain"]
 # and $PRINTED, if it is set, or $PRINTED_<directory> for a fake in that directory, and exits with $VERSION_STATUS, and
 # `--help` prints $HELP and exits with 2, as markdownlint-cli2 does. Fake cargo installs cargo-binstall, uv and just as
 # copies of itself, and, for `binstall --root <dir>`, $FAKE_BIN into the bin directory of <dir>. Fake cargo runs
-# `cargo <name> --version` with cargo-<name> on PATH, if there is one, as cargo does. Fake `gh repo clone` makes a
-# directory with .git, also when it fails, as git does when it is stopped during the checkout.
+# `cargo <name> --version` with cargo-<name> on PATH, if there is one, as cargo does. Fake rustup runs only the
+# toolchains in $TOOLCHAINS, if it is set. Fake `gh repo clone` makes a directory with .git, also when it fails, as git
+# does when it is stopped during the checkout.
 FAKE = """
 import os, shutil, signal, subprocess, sys, time
 from pathlib import Path
@@ -92,13 +97,15 @@ me, args = Path(sys.argv[0]), sys.argv[1:]
 if me.stem == "cargo-binstall" and args == ["-V"]:
     version = os.environ["BINSTALL_VERSION"] if me.parent.name == "bin" else os.environ["PATH_BINSTALL_VERSION"]
     sys.stdout.buffer.write((version + "\\r\\n").encode())
-    sys.exit(int(me.parent.name != "bin" and "cargo-binstall" in os.environ.get("BROKEN", "").split()))
+    sys.exit(0)
 if me.stem == "cargo" and len(args) == 2 and args[1] == "--version" and (sub := shutil.which(f"cargo-{args[0]}")):
     sys.exit(subprocess.run([sub, *args], check=False).returncode)
 if me.stem == "termframe" and args[:2] != ["--config", "-"]:
     sys.exit("termframe would load " + os.environ["TERMFRAME_CONFIG"])
 if me.stem == "termframe" and args[-1:] != ["--version"] and me.parent.name != "bin":
     sys.exit("the unpinned termframe was used to render")
+if me.stem == "rustup" and args[:1] == ["run"] and args[1] not in os.environ.get("TOOLCHAINS", args[1]).split():
+    sys.exit(1)
 if args and args[-1] in ("--version", "--help"):
     if me.name in os.environ.get("BROKEN", "").split():
         sys.exit(1)
@@ -119,10 +126,7 @@ if me.stem == "cargo" and args[:5] == [
 ]:
     destination = Path(args[6]) / "bin" / "cargo-binstall"
 elif me.stem == "cargo-binstall":
-    if me.parent.name != "bin" and (
-        os.environ["PATH_BINSTALL_VERSION"] != os.environ["BINSTALL_VERSION"]
-        or "cargo-binstall" in os.environ.get("BROKEN", "").split()
-    ):
+    if me.parent.name != "bin" and os.environ["PATH_BINSTALL_VERSION"] != os.environ["BINSTALL_VERSION"]:
         sys.exit(1)
     if args[:1] == ["--root"]:
         destination = Path(args[1]) / "bin" / os.environ["FAKE_BIN"]
@@ -160,17 +164,7 @@ class Fakes:
 
     def add(self, name: str) -> None:
         """Add a fake command that runs under the Python running this test."""
-        path = self.dir / name
-        # The shell quotes the interpreter path. Python reads the launcher as a string literal.
-        launcher = """#!/bin/sh
-''':'
-exec "$FAKE_PYTHON" "$0" "$@"
-':'''
-"""
-        path.write_text(launcher + FAKE, encoding="utf-8", newline="\n")
-        path.chmod(0o755)
-        if WINDOWS:
-            path.with_suffix(".cmd").write_text(f'@"{sys.executable}" "%~dpn0" %*\n', encoding="utf-8")
+        add_command(self.dir, name, FAKE)
 
     def link(self, name: str) -> None:
         """Make a real command available, keeping sh alongside its runtime on Windows."""
@@ -218,7 +212,6 @@ exec "$FAKE_PYTHON" "$0" "$@"
         variables |= {
             "PATH": str(self.dir),
             "CALLS": str(self.calls),
-            "FAKE_PYTHON": Path(sys.executable).as_posix(),
             "HL_BINSTALL_CACHE": str(self.binstall_cache),
             "BINSTALL_VERSION": BINSTALL_VERSION,
             "PATH_BINSTALL_VERSION": BINSTALL_VERSION,
@@ -232,6 +225,8 @@ exec "$FAKE_PYTHON" "$0" "$@"
             env=variables,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
+            # A fake that does not start can keep env running it again and again.
+            timeout=60,
             **UTF8,
         )
 
@@ -286,6 +281,15 @@ def check_markdownlint(fakes: Fakes) -> bool:
     )
 
 
+def binstall_build(root: str) -> list[str]:
+    """The calls that build the pinned cargo-binstall in a directory."""
+    install = f"cargo install cargo-binstall --version {BINSTALL_VERSION} --locked --root {root}"
+    return [
+        f"rustup toolchain install {BINSTALL_TOOLCHAIN} --profile minimal",
+        f"rustup run {BINSTALL_TOOLCHAIN} {install}",
+    ]
+
+
 def check_binstall_bootstrap(fakes: Fakes) -> bool:
     """Check that setup builds a missing cargo-binstall with cargo, even where a package manager is found."""
     fakes.reset()
@@ -293,18 +297,12 @@ def check_binstall_bootstrap(fakes: Fakes) -> bool:
         fakes.add(command)
     proc = setup(fakes, "bat", BROKEN="rustup")
     root = fakes.binstall_cache / BINSTALL_VERSION
-    install = f"rustup run {BINSTALL_TOOLCHAIN} cargo install"
     ok = check(
         proc,
         fakes,
         "setup builds a missing cargo-binstall with cargo, not with a package manager",
         ok=proc.returncode == 0
-        and fakes.recorded()
-        == [
-            f"rustup toolchain install {BINSTALL_TOOLCHAIN} --profile minimal",
-            f"{install} cargo-binstall --version {BINSTALL_VERSION} --locked --root {root}",
-            "cargo-binstall bat --locked --no-confirm",
-        ],
+        and fakes.recorded() == [*binstall_build(str(root)), "cargo-binstall bat --locked --no-confirm"],
     )
     fakes.add("cargo-binstall")
     fakes.calls.unlink()
@@ -893,57 +891,80 @@ def check_tooling(fakes: Fakes, just: str) -> bool:
 
 
 def check_uv_bootstrap(fakes: Fakes, just: str) -> bool:
-    """Exercise fresh provisioning and cached reuse before uv is available."""
+    """Check that the recipes install uv when it is missing, with the pinned installer, and only then."""
     fakes.reset()
-    for tool in ("sh", "git", "jq", "tr"):
+    for tool in ("sh", "git"):
         fakes.link(tool)
     for tool in ("cargo", "rustup"):
         fakes.add(tool)
     proc = fakes.run(just, "check-uv")
-    root = fakes.binstall_cache / BINSTALL_VERSION
-    install = f"rustup run {BINSTALL_TOOLCHAIN} cargo install"
+    # just joins paths with a slash on Windows too.
+    root = f"{fakes.binstall_cache}/{BINSTALL_VERSION}"
     ok = check(
         proc,
         fakes,
         "without uv but with cargo, the recipes install cargo-binstall and then uv with it",
         ok=proc.returncode == 0
-        and fakes.recorded()
-        == [
-            f"{install} cargo-binstall --version {BINSTALL_VERSION} --locked --root {root}",
-            "cargo-binstall uv --no-confirm",
-        ],
+        and fakes.recorded() == [*binstall_build(root), "cargo-binstall uv --no-confirm --force"],
+    )
+    # The fake cargo keeps no record of what it installed, as the real one when it is stopped just before it writes it.
+    fakes.calls.unlink()
+    proc = fakes.run(just, "check-uv")
+    ok &= check(
+        proc,
+        fakes,
+        "the recipes reuse a cargo-binstall that they built before",
+        ok=proc.returncode == 0 and fakes.recorded() == ["cargo-binstall uv --no-confirm --force"],
     )
     shutil.rmtree(fakes.binstall_cache)
     fakes.calls.unlink()
-    proc = fakes.run(just, "check-uv", BROKEN="rustup")
+    proc = fakes.run(just, "check-uv", FAKE_STATUS=str(FAILURE))
     ok &= check(
         proc,
         fakes,
-        "the uv bootstrap provisions a missing compiler before installing cargo-binstall",
-        ok=proc.returncode == 0
-        and fakes.recorded()
-        == [
-            f"rustup toolchain install {BINSTALL_TOOLCHAIN} --profile minimal",
-            f"{install} cargo-binstall --version {BINSTALL_VERSION} --locked --root {root}",
-            "cargo-binstall uv --no-confirm",
-        ],
-    )
-    fakes.add("cargo-binstall")
-    fakes.calls.unlink(missing_ok=True)
-    proc = fakes.run(just, "check-uv", PATH_BINSTALL_VERSION="0.0.1")
-    ok &= check(
-        proc,
-        fakes,
-        "the uv bootstrap reuses the cached installer when another version is on PATH",
-        ok=proc.returncode == 0 and fakes.recorded() == ["cargo-binstall uv --no-confirm"],
+        "the uv bootstrap stops at the first command that fails",
+        ok=proc.returncode == FAILURE and len(fakes.recorded()) == 1,
     )
     fakes.calls.unlink()
-    proc = fakes.run(just, "check-uv", BROKEN="cargo-binstall")
+    fakes.add("uv")
+    proc = fakes.run(just, "check-uv")
+    return ok & check(
+        proc, fakes, "with uv, the recipes install nothing", ok=proc.returncode == 0 and not fakes.recorded()
+    )
+
+
+def check_interpreter(fakes: Fakes, tmp: Path) -> bool:
+    """Check that a fake starts with a Python whose path has characters that a shebang does not take as they are."""
+    python = tmp / 'the "$HOME" of #1 \\ a=b' / "python"
+    python.parent.mkdir()
+    python.symlink_to(sys.executable)
+    fakes.reset()
+    with mock.patch.object(sys, "executable", str(python)):
+        fakes.add("rustup")
+    proc = fakes.run(fakes.dir / "rustup", "show")
+    return check(
+        proc,
+        fakes,
+        "a fake command starts with a Python whose path has characters that a shebang does not take",
+        ok=proc.returncode == 0 and fakes.recorded() == ["rustup show"],
+    )
+
+
+def check_nightly(fakes: Fakes) -> bool:
+    """Check that setup installs the plain nightly toolchain only when rustup cannot run it, as with a dated one."""
+    fakes.reset()
+    for tool in ("cargo", "rustup"):
+        fakes.add(tool)
+    proc = setup(fakes, "build-nightly", TOOLCHAINS="nightly")
+    ok = check(
+        proc, fakes, "setup does not install a nightly that is there", ok=proc.returncode == 0 and not fakes.recorded()
+    )
+    proc = setup(fakes, "build-nightly", TOOLCHAINS="stable nightly-2026-01-01", FAKE_STATUS=str(FAILURE))
     return ok & check(
         proc,
         fakes,
-        "the uv bootstrap rejects a PATH installer whose version probe fails",
-        ok=proc.returncode == 0 and fakes.recorded() == ["cargo-binstall uv --no-confirm"],
+        "setup installs the plain nightly when only a dated one is there, and passes on a failure of that",
+        ok=proc.returncode == FAILURE and fakes.recorded() == ["rustup toolchain install nightly"],
     )
 
 
@@ -967,7 +988,8 @@ def main() -> int:
         with tempfile.TemporaryDirectory() as work:
             return 0 if check_main_worktree(Fakes(Path(work)), Path(work)) else 1
     ok = True
-    with tempfile.TemporaryDirectory() as work:
+    # The fakes must start from a directory with a space in its path, which a home directory can bring.
+    with tempfile.TemporaryDirectory(prefix="with space ") as work:
         fakes = Fakes(Path(work))
 
         fakes.add("tombi")
@@ -1015,6 +1037,9 @@ def main() -> int:
         ok &= check_stored(fakes, Path(work))
         ok &= check_screenshot(fakes, Path(work))
         ok &= check_platform(fakes, Path(work))
+        if not WINDOWS:
+            ok &= check_interpreter(fakes, Path(work))
+        ok &= check_nightly(fakes)
         ok &= check_bat(fakes)
         ok &= check_markdownlint(fakes)
         ok &= check_binstall_bootstrap(fakes)
