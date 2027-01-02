@@ -492,6 +492,16 @@ done
 printf 'product\n' > Cargo.toml
 git commit -qam second
 expect_rejection multi-commit
+# The output is that of the check on GitHub.
+grep -q '^::error::.*single commit directly on the latest commit of master' "$test_dir/actual"
+
+# The button "Update branch" merges master into a pull request that is behind.
+git checkout -q --detach "$base^"
+printf 'new\n' > .github/renovate.json
+git commit -qam automation
+git merge -q --no-ff -m "Merge branch 'master'" "$base"
+expect_rejection 'merge of master'
+grep -q '^::error::.*Update with rebase' "$test_dir/actual"
 
 printf 'product\n' > Cargo.toml
 git commit -qam product
