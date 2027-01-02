@@ -313,27 +313,6 @@ jobs:
         env:
           LINES_SEEN: ${{ needs.merge.outputs.lines }}
 
-      # Not every push that moves a line starts a run, and a rerun of this job alone can replace the pending one.
-      - name: Generate Restart GitHub App Token
-        id: generate-restart-token
-        if: steps.lines.outputs.current == 'false'
-        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
-        with:
-          client-id: ${{ secrets.AUTOMERGE_APP_CLIENT_ID }}
-          private-key: ${{ secrets.AUTOMERGE_APP_PRIVATE_KEY }}
-          owner: ${{ github.repository_owner }}
-          repositories: ${{ github.event.repository.name }}
-          permission-actions: write
-
-      - name: Merge the moved lines in a new run
-        if: steps.lines.outputs.current == 'false'
-        run: |
-          gh workflow run forward-merge.yml --repo "${REPO:?}" --ref stable
-          echo "::notice::${SOURCE} or ${TARGET} has moved since the first job ran. A new run merges them again."
-        env:
-          GH_TOKEN: ${{ steps.generate-restart-token.outputs.token }}
-          REPO: ${{ github.repository }}
-
       # A merge that the check refuses goes to a person, as a conflict does.
       - name: Check the merge
         id: verify
@@ -394,12 +373,43 @@ jobs:
             -f context=forward-merge/automatic -f description="${TARGET}:${base}" \
             -f target_url="${GITHUB_SERVER_URL}/${REPO}/actions/runs/${GITHUB_RUN_ID}" >/dev/null
           if [[ "$head" != "$previous" ]]; then
-            git push --force-with-lease="refs/heads/${BRANCH}:${previous}" origin "${head}:refs/heads/${BRANCH}"
+            ref="refs/heads/${BRANCH}"
+            if ! git push --force-with-lease="${ref}:${previous}" origin "${head}:${ref}"; then
+              # The pull request of the last merge can merge just now, which deletes the branch.
+              remote="$(git ls-remote origin "$ref")"
+              if [[ "${remote%%[[:space:]]*}" == "$previous" ]]; then
+                exit 1
+              fi
+              echo "moved=true" >> "${GITHUB_OUTPUT}"
+              exit 0
+            fi
           fi
           echo "head=${head}" >> "${GITHUB_OUTPUT}"
         id: publish
         env:
           GH_TOKEN: ${{ steps.generate-token.outputs.token }}
+          REPO: ${{ github.repository }}
+
+      # Not every push that moves a line starts a run, and a rerun of this job alone can replace the pending one.
+      # The steps after these need a published merge.
+      - name: Generate Restart GitHub App Token
+        id: generate-restart-token
+        if: steps.lines.outputs.current == 'false' || steps.publish.outputs.moved == 'true'
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ secrets.AUTOMERGE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AUTOMERGE_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-actions: write
+
+      - name: Merge the moved lines in a new run
+        if: steps.lines.outputs.current == 'false' || steps.publish.outputs.moved == 'true'
+        run: |
+          gh workflow run forward-merge.yml --repo "${REPO:?}" --ref stable
+          echo "::notice::${SOURCE}, ${TARGET} or ${BRANCH} has moved in the meantime. A new run merges the lines again."
+        env:
+          GH_TOKEN: ${{ steps.generate-restart-token.outputs.token }}
           REPO: ${{ github.repository }}
 
       # The title and the description are those of the merge commit on the branch, which the script writes. A push above
