@@ -239,6 +239,7 @@ names = ["caller", "CALLER", "Caller"]
 - Level values are normalized to canonical level names if applicable
 - Caller information is parsed into components (name, file, line) when possible
 - String values remain as-is if type conversion is not applicable
+- Escape sequences in a quoted logger, caller name, caller file or caller line are decoded for display and filtering
 - Missing predefined fields are not present in the record; they are not represented as null, empty, or default values
 
 ### Caller Field Parsing
@@ -393,6 +394,11 @@ hide = ["exact field names to hide"]
 - Display order is: [source-location-separator] [caller-name] [caller-name-file-separator] [file] [:] [line]
 - Only non-empty components are included in output
 
+**Escape Sequences in Logger and Caller:**
+
+- The logger, the caller name, the caller file and the caller line are displayed decoded and without quotes. For example, `"C:\\a.rs"` is displayed as `C:\a.rs`.
+- If a value with escape sequences would contain control characters other than tabs after decoding, or an escape sequence in it cannot be decoded, the whole value is displayed as it is written in the input, without the quotes. For example, `"x\ny"` is displayed as `x\ny`. Control characters other than tabs that such a value contains literally are displayed as `\u` escape sequences. An escape sequence in a log therefore neither breaks the line nor sends control sequences to the terminal.
+
 **Field Recognition:** Configuration is via `config.toml` with the `fields.predefined` section. CLI flags for field recognition patterns are not available; all configuration is file-based.
 
 ## Testing Requirements
@@ -436,6 +442,7 @@ hide = ["exact field names to hide"]
 ### Edge Cases
 
 - Record with null predefined field value: handled gracefully
+- Record with an escape sequence in the logger, caller name, caller file or caller line: the value is displayed, also when the record has a lower-priority alias of the same field, and filters match its decoded text
 - Record with predefined field having unexpected type: conversion attempted or value preserved
 - Very long message field: no truncation
 - Very nested custom field alongside predefined fields: both preserved

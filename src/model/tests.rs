@@ -8,6 +8,14 @@ use serde_logfmt::logfmt;
 
 use crate::settings::{Field, FieldShowOption};
 
+fn decode(text: EncodedString) -> String {
+    text.chars().collect::<std::result::Result<_, _>>().unwrap()
+}
+
+fn decode_caller(caller: Caller<'_>) -> [Option<String>; 3] {
+    [caller.name, caller.file, caller.line].map(|text| text.map(decode))
+}
+
 #[test]
 fn test_raw_record_parser_empty_line() {
     let parser = RawRecordParser::new();
@@ -719,11 +727,16 @@ fn test_level(#[case] input: &[u8], #[case] expected: Option<Level>) {
 #[case(br#"logger="#, None)]
 #[case(br#"logger=x"#, Some("x"))]
 #[case(br#"logger="x""#, Some("x"))]
+#[case(br#"{"logger":"x\ty"}"#, Some("x\ty"))]
+#[case(br#"logger="x\"y""#, Some("x\"y"))]
+#[case(br#"{"logger":12}"#, Some("12"))]
+#[case(br#"{"logger":true}"#, Some("true"))]
+#[case(br#"{"logger":null}"#, None)]
 fn test_logger(#[case] input: &[u8], #[case] expected: Option<&str>) {
     let parser = Parser::new(ParserSettings::default());
     let record = RawRecord::parser().parse(input).next().unwrap().unwrap();
     let record = parser.parse(&record.record);
-    assert_eq!(record.logger, expected);
+    assert_eq!(record.logger.map(decode), expected.map(Into::into));
 }
 
 #[rstest]
@@ -733,11 +746,12 @@ fn test_logger(#[case] input: &[u8], #[case] expected: Option<&str>) {
 #[case(br#"caller="#, Caller::none())]
 #[case(br#"caller=x"#, Caller::with_name("x"))]
 #[case(br#"caller="x""#, Caller::with_name("x"))]
+#[case(br#"{"caller":"C:\\a.rs"}"#, Caller::with_name(r"C:\a.rs"))]
 fn test_caller(#[case] input: &[u8], #[case] expected: Caller) {
     let parser = Parser::new(ParserSettings::default());
     let record = RawRecord::parser().parse(input).next().unwrap().unwrap();
     let record = parser.parse(&record.record);
-    assert_eq!(record.caller, expected);
+    assert_eq!(decode_caller(record.caller), decode_caller(expected));
 }
 
 #[rstest]
@@ -768,8 +782,11 @@ fn test_caller(#[case] input: &[u8], #[case] expected: Caller) {
 #[case(br#"file="x" line=21 line=25"#, Caller::with_file_line("x", "25"))] // 25
 #[case(br#"file=x line=26 file=y"#, Caller::with_file_line("y", "26"))] // 26
 #[case(br#"{"file":123, "file": {}, "line":27}"#, Caller::with_file_line("", "27"))] // 27
-#[case(br#"{"caller":"a", "file": "b", "line":28}"#, Caller{name:"a", file:"b",line:"28"})] // 28
+#[case(br#"{"caller":"a", "file": "b", "line":28}"#, Caller { name: Some(EncodedString::raw("a")), ..Caller::with_file_line("b", "28") })] // 28
 #[case(br#"{"file": "b", "line":{}}"#, Caller::with_file_line("b", ""))] // 29
+#[case(br#"{"file":"C:\\a.rs","line":30}"#, Caller::with_file_line(r"C:\a.rs", "30"))] // 30
+#[case(br#"{"file":"f","line":"\u0033\u0031"}"#, Caller::with_file_line("f", "31"))] // 31
+#[case(br#"{"file":"f","line":true}"#, Caller::with_file_line("f", ""))] // 32
 fn test_caller_file_line(#[case] input: &[u8], #[case] expected: Caller) {
     let predefined = PredefinedFields {
         caller_file: Field {
@@ -787,7 +804,7 @@ fn test_caller_file_line(#[case] input: &[u8], #[case] expected: Caller) {
     let parser = Parser::new(ParserSettings::new(&predefined, [], None));
     let record = RawRecord::parser().parse(input).next().unwrap().unwrap();
     let record = parser.parse(&record.record);
-    assert_eq!(record.caller, expected);
+    assert_eq!(decode_caller(record.caller), decode_caller(expected));
 }
 
 #[rstest]
@@ -815,6 +832,8 @@ fn test_logfmt_string(#[case] input: &[u8], #[case] expected: RawValue) {
 #[case(r#"msg=Synced"#, "msg=Synced", true)] // 1
 #[case(r#"msg="Synced""#, "msg=Synced", true)] // 2
 #[case(r#"msg="Not synced""#, "msg=Not synced", true)] // 3
+#[case(r#"{"msg":5}"#, "msg=5", true)] // 4
+#[case(r#"{"msg":5}"#, "msg=6", false)] // 5
 fn test_logfmt_string_filter(#[case] input: &str, #[case] filter: &str, #[case] expected: bool) {
     let filter = FieldFilter::parse(filter).unwrap();
     let record = parse(input);
@@ -899,6 +918,9 @@ fn test_field_filter_negation_with_value() {
 #[case("logger=xx", "logger=x", false)]
 #[case("logger=xx", r#"{"logger":"xx"}"#, true)]
 #[case("logger=xx", r#"{"logger":"x"}"#, false)]
+#[case(r"logger=x\y", r#"{"logger":"x\\y"}"#, true)]
+#[case(r"logger=x\\y", r#"{"logger":"x\\y"}"#, false)]
+#[case(r"caller~=C:\a", r#"{"caller":"C:\\a.rs"}"#, true)]
 fn test_field_filterlogger(#[case] raw_filter: &str, #[case] input: &str, #[case] should_match: bool) {
     let filter = FieldFilter::parse(raw_filter).unwrap();
     let record = parse(input);
@@ -910,6 +932,52 @@ fn test_field_filterlogger(#[case] raw_filter: &str, #[case] input: &str, #[case
         if should_match { "match" } else { "not match" },
         input,
     );
+}
+
+#[rstest]
+#[case(r"file=C:\a.rs", true)]
+#[case(r"file=C:\\a.rs", false)]
+fn test_caller_file_filter_matches_decoded_text(#[case] filter: &str, #[case] expected: bool) {
+    let predefined = PredefinedFields {
+        caller_file: Field {
+            names: vec!["file".into()],
+            show: FieldShowOption::Always,
+        }
+        .into(),
+        ..Default::default()
+    };
+    let parser = Parser::new(ParserSettings::new(&predefined, [], None));
+    let input = br#"{"file":"C:\\a.rs"}"#;
+    let raw = RawRecord::parser().parse(input).next().unwrap().unwrap();
+    let record = parser.parse(&raw.record);
+    let filter = FieldFilter::parse(filter).unwrap();
+    assert!(record.caller.file.is_some());
+    assert_eq!(filter.apply(&record), expected);
+}
+
+#[rstest]
+#[case::logger(br#"{"logger":"a\\b","Logger":"x"}"#, r"a\b")]
+#[case::caller(br#"{"caller":"a\\b","Caller":"x"}"#, r"a\b")]
+#[case::caller_file(br#"{"file":"a\\b","File":"x"}"#, r"a\b")]
+#[case::caller_line(br#"{"line":"\u0035","Line":"7"}"#, "5")]
+fn test_preferred_alias_with_escape_sequence_is_used(#[case] input: &[u8], #[case] expected: &str) {
+    let field = |names: [&str; 2]| Field {
+        names: names.map(Into::into).into(),
+        show: FieldShowOption::Always,
+    };
+    let predefined = PredefinedFields {
+        logger: field(["logger", "Logger"]).into(),
+        caller: field(["caller", "Caller"]).into(),
+        caller_file: field(["file", "File"]).into(),
+        caller_line: field(["line", "Line"]).into(),
+        ..Default::default()
+    };
+    let parser = Parser::new(ParserSettings::new(&predefined, [], None));
+    let raw = RawRecord::parser().parse(input).next().unwrap().unwrap();
+    let record = parser.parse(&raw.record);
+    let caller = record.caller;
+    let texts = [record.logger, caller.name, caller.file, caller.line].map(|text| text.map(decode));
+    assert_eq!(texts.into_iter().flatten().collect::<Vec<_>>(), [expected]);
 }
 
 #[test]
