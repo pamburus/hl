@@ -108,7 +108,7 @@ mline = { path = "./crates/mline" }
 mockall = "0.15"
 more-asserts = "0.3"
 nonzero_ext = "0.3"
-notify = "~8.2"
+notify = "~9.0"
 num_cpus = "~1.17"
 once_cell = "~1.21"
 owo-colors = "~4.4"
