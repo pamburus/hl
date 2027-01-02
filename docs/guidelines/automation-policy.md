@@ -40,12 +40,15 @@ A pull request from a fork must bring the next version itself when its change ca
 
 The version can be the next pre-release of the target branch, such as `0.36.9-alpha.9` after `0.36.9-alpha.8` or `0.36.9-alpha.1` after `0.36.8`. In a pull request to `develop`, it can also be the first pre-release of the next minor or major version, such as `0.38.0-alpha.1` or `1.0.0-alpha.1`. With any other higher version, the pull request leaves the queue.
 
+An update of Renovate that changes `rust-version` in `Cargo.toml` leaves the queue, because a maintainer decides whether it is worth a newer Rust. To accept it, enable auto-merge. That counts for the commits made before it: after a later one that is no merge, enable it again. The date of the commit decides, not that of the push, so check what you accept when somebody else raises the version by hand at the same time.
+
 ### Labels
 
 - `queue: review` starts the review of CodeRabbit. Only the queue adds it, except in a pull request to `master`, which has no queue. There, when `.coderabbit.yaml` turns off the automatic reviews, add it once all other checks have passed. After another commit, remove it and add it again, unless CodeRabbit has already reviewed that commit. Do not merge before the last commit is reviewed: GitHub counts the check of CodeRabbit as passed when there was no review.
 - `queue: skip review` lets a pull request go on without a review. Only a label from somebody with write access counts.
 - `external: sensitive changes` marks a pull request from a fork that changes sensitive files. Only the queue adds and removes it.
 - `perf-regression-accepted` accepts a performance regression.
+- `msrv` marks a pull request into `develop` that changes `rust-version`. Automation adds and removes it, and it has no effect on the queue.
 
 ### Pull Requests from Forks
 

@@ -12,6 +12,9 @@ from urllib.request import Request, urlopen
 # The source of packages from crates.io in Cargo.lock and in `cargo metadata`.
 CRATES_IO = "registry+https://github.com/rust-lang/crates.io-index"
 
+# The minimum Rust version in a manifest, as .github/workflows/ci-msrv.yml reads it.
+RUST_VERSION = re.compile(r'^rust-version = "(.*)"$', re.MULTILINE)
+
 # Colors and other text attributes that cargo writes to a terminal.
 COLOR = re.compile(rb"\x1b\[[0-9;]*m")
 # A change of a package that `cargo update` reports, matched as by grep, whose spaces are those of the C locale.
