@@ -79,6 +79,11 @@ def requested(minutes: int = 1, first: int | None = None, **changes: Any) -> dic
     return fields | changes
 
 
+def own_comment(body: str, written: datetime = NOW) -> dict[str, Any]:
+    """Return a comment of the queue in the form of a response of GitHub."""
+    return {"id": 7, "body": body, "created_at": written.isoformat(), "user": {"login": "missionis[bot]"}}
+
+
 def run_of(pr: Any, number: int, **changes: Any) -> dict[str, Any]:  # noqa: ANN401 - the class is from the script
     """Return a run for a pull request in the form of a response of GitHub, by default of the extended checks."""
     path = changes.pop("path", queue["EXTENDED"])
@@ -116,6 +121,7 @@ def conversation(*pending: dict[str, Any], opinions: tuple[Any, ...] = (), threa
         "id": "PR1",
         "latestOpinionatedReviews": {"nodes": list(opinions)},
         "reviews": {"nodes": list(pending)},
+        "comments": {"nodes": []},
         "reviewThreads": {"nodes": list(threads)},
         "timelineItems": {"nodes": []},
     }
@@ -278,6 +284,10 @@ class FakeRepository:
         if pr.number == self.broken:
             raise queue["QueueError"]
         self.tidied.append(f"refresh {pr.number}")
+
+    def hide_old(self, pr: Any) -> None:  # noqa: ANN401 - the class is from the script
+        """Record that old comments are hidden."""
+        self.tidied.append(f"hide {pr.number}")
 
 
 class StepTest(TestCase):
@@ -1332,7 +1342,7 @@ class AdvanceTest(TestCase):
     def test_forks_are_looked_at_last(self) -> None:
         """All forks get their conversations, also outside a queue, but many of them do not hold up the queues."""
         prs = [pull_request(1, fork=True, target="master", enabled=None), pull_request(2, fork=True, draft=True)]
-        for broken, expected in ((0, ["ask 1", "ask 2"]), (1, ["ask 2"])):
+        for broken, expected in ((0, ["hide 3", "ask 1", "ask 2"]), (1, ["hide 3", "ask 2"])):
             repository = FakeRepository([*prs, pull_request(3)], broken=broken)
             with self.subTest(broken=broken), patch("builtins.print"):
                 result = queue["advance"](repository, ["stable"], dry_run=False, now=NOW)
@@ -1350,12 +1360,12 @@ class AdvanceTest(TestCase):
             queue["advance"](repository, ["stable"], dry_run=False, now=NOW)
         expect(steps, [[(2, "START_CHECKS")]])
 
-    def test_one_that_is_back_is_left_alone(self) -> None:
-        """The comment about a pull request that somebody has put back is not updated any more."""
+    def test_one_that_is_back(self) -> None:
+        """The comment about a pull request that somebody has put back is hidden, and not updated any more."""
         repository = FakeRepository([pull_request(1, status=status("LEFT"), enabled=NOW)])
         with patch("builtins.print"):
             queue["advance"](repository, ["stable"], dry_run=False, now=NOW)
-        expect(repository.tidied, [])
+        expect(repository.tidied, ["hide 1"])
 
     def test_failed_step(self) -> None:
         """A pull request whose step fails does not hold up the others."""
@@ -1646,7 +1656,7 @@ class WriteTest(TestCase):
         # Without the status, nothing says that it left.
         expect(self.calls("LEAVE", fail="statuses", labels=labels), [])
         # The next run writes the comment only when the one that set the status could not.
-        by_bot: dict[str, object] = {"body": comment.partition("body=")[2], "user": {"login": "missionis[bot]"}}
+        by_bot = own_comment(comment.partition("body=")[2])
         expect(self.calls("LEAVE", labels=labels, status=status("LEFT"), comments=[by_bot]), rest)
         late, *finished = self.calls("LEAVE", labels=labels, status=status("LEFT"))
         expect(("comments" in late, finished), (True, rest))
@@ -1657,17 +1667,26 @@ class WriteTest(TestCase):
         # A comment whose run then failed is not repeated.
         for step, expected in (("LEAVE", [left, *rest]), ("DROP", rest)):
             text = next(call for call in self.calls(step, labels=labels) if "body=" in call).partition("body=")[2]
-            found: list[dict[str, object]] = [{"body": text, "user": {"login": "missionis[bot]"}}]
+            found = [own_comment(text)]
             expect(self.calls(step, labels=labels, comments=found), expected)
             # Another reason needs another comment.
             found[0]["body"] = text.replace("It is red", "It is blue")
             expect(len(self.calls(step, labels=labels, comments=found)), len(expected) + 1)
 
+    def test_hidden_comment_is_no_new_one(self) -> None:
+        """One that leaves again gets another comment, although GitHub also lists the old one, because it was hidden."""
+        for before, changes in ((ENABLED, {}), (status("LEFT").since, {"status": status("LEFT")})):
+            with self.subTest(changes=changes):
+                text = queue["Step"](Kind.LEAVE, "it is red").comment(queue["BACK"])
+                old = own_comment(text, before - timedelta(minutes=1))
+                comments = [call for call in self.calls("LEAVE", comments=[old], **changes) if "body=" in call]
+                expect(len(comments), 1)
+
     def test_list_that_grows(self) -> None:
         """The comment about a pull request that has left gets the checks that fail later, and only that comment."""
         first = {LINT: Check("FAILURE"), BUILD: Check("")}
         text = queue["next_step"](pull_request(checks=first), FakeRepository(), REQUIRED, NOW).comment(queue["BACK"])
-        ours = {"id": 7, "body": text, "user": {"login": "missionis[bot]"}}
+        ours = own_comment(text)
         for comment, checks, expected in (
             (ours, first | {BUILD: Check("FAILURE")}, 1),
             (ours, first | {BUILD: Check("SUCCESS")}, 1),
@@ -1690,10 +1709,38 @@ class WriteTest(TestCase):
                 failed = checks.get(BUILD, PASSED[BUILD]).conclusion == "FAILURE"
                 expect(any("* Build" in str(call.args) for call in write.call_args_list), bool(expected) and failed)
 
+    def test_hiding_old_comments(self) -> None:
+        """Only the comments of the queue that say why a pull request had left are hidden, each once."""
+        ours = {
+            "id": "C1",
+            "body": queue["Step"](Kind.LEAVE, "it is red").comment(queue["BACK"]),
+            "createdAt": (ENABLED - timedelta(minutes=1)).isoformat(),
+            "isMinimized": False,
+            "author": {"__typename": "Bot", "login": "missionis"},
+        }
+        for name, comment, hidden in (
+            ("old", ours, 1),
+            ("hidden already", ours | {"isMinimized": True}, 0),
+            ("since it is back", ours | {"createdAt": ENABLED.isoformat()}, 0),
+            ("about something else", ours | {"body": queue["DELAYED_MARK"]}, 0),
+            ("quoted by a person", ours | {"author": {"__typename": "User", "login": "missionis"}}, 0),
+            ("of a deleted account", ours | {"author": None}, 0),
+        ):
+            github = GitHub("o/r", PAIRS)
+            # The one that counts is on the second page.
+            pages = [{"pullRequest": {"comments": {"nodes": nodes}}} for nodes in ([], [comment])]
+            with (
+                self.subTest(name),
+                patch.object(github, "query", return_value=pages),
+                patch.object(github, "mutate") as mutate,
+            ):
+                github.hide_old(pull_request())
+                expect([call.kwargs for call in mutate.call_args_list], [{"id": "C1"}] * hidden)
+
     def test_late_review(self) -> None:
         """The person who enabled auto-merge is told once, and the owner when it was a bot."""
         github = GitHub("o/r", PAIRS)
-        mark = {"body": queue["DELAYED_MARK"], "user": {"login": "missionis[bot]"}}
+        mark = own_comment(queue["DELAYED_MARK"])
         for enabler, comments, person in (
             ({"enabled_by": "someone"}, [mark | {"body": "Other"}], "@someone "),
             ({"enabled_by": "lander", "enabled_by_bot": True}, [mark | {"user": {"login": "someone"}}], "@o "),
@@ -1940,19 +1987,20 @@ class Simulation(GitHub):  # type: ignore[misc, valid-type]
         """Return the checks, statuses or comments of a pull request."""
         kind, name, what = path.partition("?")[0].split("/")
         if kind == "issues":
-            return [[{"body": body, "user": {"login": "missionis[bot]"}} for body in self.prs[int(name)].comments]]
+            return [[own_comment(body, self.now) for body in self.prs[int(name)].comments]]
         pr = next(pr for pr in self.prs.values() if pr.sha == name)
         return [{"check_runs": pr.runs}] if what == "check-runs" else [pr.statuses]
 
     @override
     def query(self, query: str, *fields: str) -> list[dict[str, Any]]:
-        """Return the pull requests, their review threads or those who added a label."""
+        """Return the pull requests, their comments or review threads, or those who added a label."""
         if query == queue["CURRENT"]:
             pr = self.prs[int(fields[-1].removeprefix("number="))]
             request = {"enabledAt": ENABLED.isoformat()} if pr.enabled else None
             found = {"state": "OPEN", "headRefOid": pr.sha, "baseRefName": "stable", "autoMergeRequest": request}
             return [{"pullRequest": found}]
-        if query == queue["REVIEWS"]:
+        if query in {queue["REVIEWS"], queue["COMMENTS"]}:
+            # Nobody puts a pull request back in a course, so no comment is old.
             return [{"pullRequest": conversation()}]
         if query == queue["LABELED"]:
             event = {"__typename": "LabeledEvent", "createdAt": self.now.isoformat(), "label": {"name": SKIP}}
