@@ -51,7 +51,22 @@ See [Validation](commits.md#validation) for what `just ci` runs.
 - Reviewers, including automated reviewers, must check behavior changes against the relevant specifications and verify that the pull request updates them wherever needed to describe the resulting behavior.
 - Maintainers will review your pull request and may suggest changes
 - Address review feedback by pushing additional commits to your branch
-- Once approved, a maintainer will merge your pull request
+- When your pull request is ready, a maintainer merges it, in most cases through the [merge queue](#the-merge-queue)
+
+## The Merge Queue
+
+Pull requests to `stable`, `develop` and `release/*` merge through a queue, one at a time for each branch:
+
+1. The basic checks run after each push. In a pull request from a fork, they wait until a maintainer approves them.
+2. A maintainer enables auto-merge, and the pull request waits for its turn. One that waits for a person does not hold up those behind it.
+3. The queue starts the slower checks and then the review of CodeRabbit. Until then, it is normal that some required checks are missing.
+4. When everything has passed, the pull request merges.
+
+When a pull request leaves the queue, a comment says why and what to do. After that, a maintainer has to enable auto-merge again. The same applies after a new commit in a pull request from a fork: GitHub turns auto-merge off then, and no comment says so.
+
+The queue cannot push to a fork. So when the comment asks for it, update your branch or its version yourself, see [Versioning of pull requests](branches-and-versioning.md#versioning-of-pull-requests). In a branch of this repository, the queue does both. Set the version there yourself only when the change needs a higher release.
+
+Maintainers can start the slower checks earlier and find the other details in the [automation policy](automation-policy.md#the-merge-queue).
 
 ## Updating dependencies on stable
 
