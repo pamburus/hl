@@ -225,6 +225,8 @@ class FakeRepository:
     """The number of a pull request whose steps fail."""
     changed: int = 0
     """The number of a pull request that changes just before its step."""
+    rust: bool = False
+    """Whether every pull request changes the minimum Rust version."""
     taken: list[tuple[int, str]] = field(default_factory=list)
     tidied: list[str] = field(default_factory=list)
     """What was brought up to date or cleaned at the end."""
@@ -240,6 +242,10 @@ class FakeRepository:
     def outdated(self, _pr: object) -> str | None:
         """Return why every pull request needs an update."""
         return self.reason
+
+    def changes_rust(self, _pr: object) -> bool:
+        """Tell whether every pull request changes the minimum Rust version."""
+        return self.rust
 
     def details(self, pr: Any, now: datetime) -> Any:  # noqa: ANN401 - the class is from the script
         """Return a pull request, which has its checks already."""
@@ -1362,6 +1368,31 @@ class AdvanceTest(TestCase):
         self.check([replace(left, enabled_by_bot=True, status=None)], [(1, "START_CHECKS")])
         self.check([left], [(1, "START_CHECKS")])
 
+    def test_newer_rust(self) -> None:
+        """An update that changes the minimum Rust version needs a person who enables auto-merge after the change."""
+        renovate, person = ({"__typename": kind, "login": "renovate"} for kind in ("Bot", "User"))
+        for author, enabler, seconds, rust, reason, expected in (
+            (renovate, renovate, -1, True, None, "LEAVE"),
+            (renovate, renovate, -1, False, None, "START_CHECKS"),
+            (renovate, person, -1, True, None, "START_CHECKS"),
+            # The person may not have seen a change of the same second.
+            (renovate, person, 0, True, None, "LEAVE"),
+            (renovate, person, 600, True, None, "LEAVE"),
+            (renovate, person, 600, False, None, "START_CHECKS"),
+            # Another author knows about the change, and a forward merge brings one that is accepted already.
+            (person, person, 600, True, None, "START_CHECKS"),
+            # The target may have got the same version since the branch was made.
+            (renovate, renovate, -1, True, "it is behind", "UPDATE"),
+        ):
+            case = {"author": author, "enabler": enabler, "seconds": seconds, "rust": rust, "reason": reason}
+            with self.subTest(**case):
+                node = Simulation.node(Simulated(1, Course())) | {"author": author}
+                node["autoMergeRequest"]["enabledBy"] = enabler
+                changed = ENABLED + timedelta(seconds=seconds)
+                node["commits"]["nodes"][0]["commit"]["committedDate"] = changed.isoformat()
+                repository = FakeRepository(rust=rust, reason=reason)
+                expect(queue["next_step"](queue["parse"](node), repository, REQUIRED, NOW).kind.name, expected)
+
     def test_dry_run(self) -> None:
         """A dry run changes nothing."""
         self.check([pull_request(1), pull_request(2, target="develop")], [], dry_run=True)
@@ -1974,6 +2005,11 @@ class Simulation(GitHub):  # type: ignore[misc, valid-type]
     def outdated(self, pr: Any) -> str | None:
         """Tell whether the target has moved."""
         return None if self.prs[pr.number].base == self.target else "it is behind"
+
+    @override
+    def changes_rust(self, pr: Any) -> bool:
+        """Tell that no pull request changes the minimum Rust version."""
+        return False
 
     @override
     def update(self, pr: Any) -> None:
