@@ -243,12 +243,14 @@ When deploying the attestation policy for the first time, check that the publish
 
 The version identifies a state of a release line, not a working branch.
 
-* Every pull request targeting a release line MUST bump the version according to the SemVer impact of its change, unless it cannot affect the built program (see below). The impact is measured against the last release tag on that line.
-* Pull requests targeting a feature branch MUST NOT change the version. Feature branches keep the version of the line they were branched from, and pick up its bumps by rebasing or merging as usual. The pull request that merges a feature branch into a release line follows the steps below like any other.
+* Every pull request that lands on a release line MUST bump the version according to the SemVer impact of its change, unless it cannot affect the built program (see below). The impact is measured against the last release tag on that line. Who sets the version depends on where the branch is:
+  * **From a fork, as external contributors do, the pull request MUST set it itself**, because the [merge queue](automation-policy.md#the-merge-queue) cannot push to a fork. Set it again when the target has moved on.
+  * From a branch of this repository, the merge queue adds the next pre-release of the target, so the pull request SHOULD leave the version alone. It MUST set the version itself only when the change requires a higher release than the target is heading for, such as the first breaking change on `develop` from 1.0 on. The release workflow already moves `develop` to the next minor version after each release from it, which covers new features.
+* Pull requests targeting a feature branch MUST NOT change the version. Feature branches keep the version of the line they were branched from, and pick up its bumps by rebasing or merging as usual. The pull request that merges a feature branch into a release line follows the rule above like any other.
 * `stable` and `release/*` branches MUST accept only patch-level changes: fixes and changes with no SemVer impact.
 * Pull requests that cannot affect the built program, such as changes to CI workflows, repository configuration under `.github/` and development guidelines, MUST NOT change the version.
 
-Every other pull request targeting a release line MUST set the version as follows, after rebasing onto the latest target branch:
+A pull request that has to set the version itself MUST do it as follows, after rebasing onto the latest target branch:
 
 1. Run `git fetch -t && just previous-tag` to get the last release tag on the line (e.g., `v0.36.4`). Run `just version` to get the current version (e.g., `0.36.5-alpha.3`).
 2. Determine the next release the line now requires, from the highest-impact change since that tag, including this pull request:
@@ -256,7 +258,7 @@ Every other pull request targeting a release line MUST set the version as follow
    * new feature → next minor (`major.(minor+1).0`)
    * fixes only → next patch (`major.minor.(patch+1)`)
 3. If the current version is already a pre-release of that release, or of a higher one, run `just bump` to increment its alpha (e.g., `0.37.0-alpha.1` → `0.37.0-alpha.2`). Otherwise run `cargo set-version -p hl <next release>-alpha.1` (e.g., `cargo set-version -p hl 0.37.0-alpha.1`).
-4. Changes with no SemVer impact that still affect the built program (refactoring, dependency updates without behavior changes, built-in help and other embedded text) MUST still run `just bump`, so every state of the line that can produce a different program has a unique version.
+4. Changes with no SemVer impact that still affect the built program (refactoring, dependency updates without behavior changes, built-in help and other embedded text) still need the next pre-release, which `just bump` sets, so every state of the line that can produce a different program has a unique version.
 
 Example: after `v0.36.4`, the first fix sets `0.36.5-alpha.1`, a later feature sets `0.37.0-alpha.1`, and a fix after that sets `0.37.0-alpha.2`.
 
