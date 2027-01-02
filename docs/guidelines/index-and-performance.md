@@ -19,7 +19,7 @@ These steps apply to branches with the golden index test in `tests/integration/i
   - Anything else, such as multi-line JSON, goes into a new `.log` file in `src/testing/assets/index/inputs`. The regression test of the parser should read the same file.
   - For an entry that needs other settings, add a setup to `tests/integration/index.rs` as well.
 - Check that the new lines of the golden file show the result you expect. A pull request that changes parsing but not the golden file is incomplete, even if all tests pass: users would keep indexes made by the old parser.
-- A change of the golden file changes the index version in the built program, so the pull request must bump the version even if it only adds inputs, see [Versioning of pull requests](branches-and-versioning.md#versioning-of-pull-requests).
+- A change of the golden file changes the index version in the built program, so it needs a new version even if it only adds inputs, see [Versioning of pull requests](branches-and-versioning.md#versioning-of-pull-requests).
 - In a manual forward merge, run `just generate` instead of taking either side of a conflict in the golden file, see [Fixes for released lines](branches-and-versioning.md#fixes-for-released-lines).
 
 ## Performance
