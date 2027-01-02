@@ -2,7 +2,7 @@
 name = "hl"
 version.workspace = true
 edition.workspace = true
-rust-version = "1.88.0"
+rust-version = "1.95.0"
 description = "JSON and logfmt log converter to human readable representation"
 repository.workspace = true
 license.workspace = true
