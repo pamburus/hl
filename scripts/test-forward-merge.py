@@ -82,13 +82,14 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from time import monotonic
 from typing import Any
 
 from lib.cmd import UTF8
+from lib.fakes import add_command
 from lib.git import fields, isolated_env, run_git
 
 HERE = Path(__file__).resolve().parent
@@ -125,6 +126,55 @@ PIN_SCRIPT = "scripts/pin-fixture.py"
 PIN_REPLACEMENT_JOB = ".github/workflows/replacement.yml"
 PIN_REPLACEMENT_MATRIX = ".github/workflows/matrix-replacement.yml"
 PIN_LOOKALIKE = "unrelated/Cargo.toml"
+# What a stand-in of a tool starts with.
+STAND_IN = """import os
+import shutil
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ARGS = sys.argv[1:]
+# The arguments as text, each of them between spaces.
+LINE = f" {' '.join(ARGS)} "
+# The real tool runs without the stand-in on PATH, where uv puts a directory of its own before it.
+SELF = Path(sys.argv[0])
+PATHS = os.environ["PATH"].split(os.pathsep)
+ENV = os.environ | {"PATH": os.pathsep.join(path for path in PATHS if Path(path) != SELF.parent)}
+TOOL = shutil.which(SELF.name, path=ENV["PATH"])
+
+
+def real(*args):
+    return subprocess.run([TOOL, *args], env=ENV, check=False).returncode
+
+
+def output(*args):
+    return subprocess.run([TOOL, *args], env=ENV, check=True, stdout=subprocess.PIPE, text=True).stdout.strip()
+
+
+def append(path, text):
+    with Path(path).open("a", encoding="utf-8", newline="") as file:
+        file.write(text)
+
+
+def fail(message, status):
+    print(message, file=sys.stderr)
+    sys.exit(status)
+
+
+def report_conflicts(*records):
+    print(*records, sep="\\0", end="\\0")
+    sys.exit(1)
+
+
+def interrupt():
+    os.kill(os.getppid(), signal.SIGINT)
+
+
+"""
+# Runs the tool, and ends the stand-in if it fails.
+RUN = "if status := real(*ARGS):\n    sys.exit(status)\n"
 
 
 class StopError(Exception):
@@ -330,6 +380,12 @@ def check_error(failures: list[str], case: str, message: str, proc: subprocess.C
         failures.append(f"{case}: the errors do not have {message!r}: {proc.stderr}")
 
 
+def check_interrupted(failures: list[str], case: str, proc: subprocess.CompletedProcess[str]) -> None:
+    """Record a failure if the script itself was not interrupted, which Python shows in the last line of its errors."""
+    check(failures, case, "the exit status", "failed" if proc.returncode else "succeeded", "failed")
+    check(failures, case, "the last error", "".join(proc.stderr.splitlines()[-1:]), "KeyboardInterrupt")
+
+
 def check_ways(
     failures: list[str], case: str, what: str, proc: subprocess.CompletedProcess[str], expected: tuple[str, ...] = WAYS
 ) -> None:
@@ -339,16 +395,15 @@ def check_ways(
 
 
 @contextmanager
-def stand_in(repo: Repo, tool: str, script: str) -> Iterator[dict[str, str]]:
-    """Put a shell script in place of a tool on PATH, and yield the variables that run with it.
+def stand_in(repo: Repo, tool: str, before: str = "", after: str = "") -> Iterator[dict[str, str]]:
+    """Put a Python script in place of a tool on PATH, and yield the variables that run with it.
 
-    The script runs the real tool as `real`, a function that takes the stand-in off PATH.
+    It runs the tool between the Python steps before it, which can exit instead, and those after it, which run if the
+    tool succeeds. The steps have the names that `STAND_IN` defines.
     """
     with tempfile.TemporaryDirectory() as tmp:
-        path = Path(tmp, tool)
-        path.write_text(f'#!/bin/sh\nreal() {{ PATH="${{PATH#*:}}" {tool} "$@"; }}\n{script}', **UTF8)
-        path.chmod(0o755)
-        yield {"PATH": f"{tmp}:{repo.env.get('PATH', '')}"}
+        add_command(Path(tmp), tool, STAND_IN + before + RUN + after)
+        yield {"PATH": f"{tmp}{os.pathsep}{repo.env.get('PATH', '')}"}
 
 
 @contextmanager
@@ -397,7 +452,7 @@ def check_merging(repo: Repo, failures: list[str], case: str, *, expected: bool)
 def failing_hook(repo: Repo, name: str) -> Iterator[None]:
     """Install a git hook that fails, and remove it at the end."""
     hook = repo.path / ".git" / "hooks" / name
-    hook.write_text("#!/bin/sh\nexit 1\n", **UTF8)
+    hook.write_text("#!/usr/bin/env -S uv run --script\nraise SystemExit(1)\n", **UTF8)
     hook.chmod(0o755)
     try:
         yield
@@ -423,8 +478,8 @@ def check_late_commit_failure(repo: Repo, failures: list[str], case: str) -> Non
     subprocess.run(
         ["git", "update-index", "-z", "--index-info"], cwd=repo.path, env=repo.env, input=entries, check=True, **UTF8
     )
-    script = 'real "$@" || exit\nif [ "$1" = commit ]; then exit 1; fi\n'
-    with stand_in(repo, "git", script) as env:
+    after = 'if ARGS[0] == "commit":\n    sys.exit(1)\n'
+    with stand_in(repo, "git", after=after) as env:
         proc = repo.merge("stable", "--into", "develop", "--continue", cwd="src", env=env)
     check(failures, case, "the exit status of a commit that fails once made", proc.returncode, 1)
     check_ways(failures, case, "the ways to go on after a commit that fails once made", proc, ())
@@ -478,7 +533,7 @@ def check_unshown_conflicts(repo: Repo, failures: list[str], case: str) -> None:
     A merge that git refuses to apply is not started, so its conflicts are not shown. One whose messages cannot be
     shown stays in progress for a person, and is aborted at the end.
     """
-    with stand_in(repo, "git", 'if [ "$1" = read-tree ]; then exit 1; fi\nreal "$@"\n') as env:
+    with stand_in(repo, "git", 'if ARGS[0] == "read-tree":\n    sys.exit(1)\n') as env:
         proc = repo.merge("stable", "--into", "develop", env=env)
     check(failures, case, "the exit status of a refused start", proc.returncode, 1)
     check_error(failures, case, "so the merge is not started", proc)
@@ -517,18 +572,18 @@ def check_refusals(repo: Repo, failures: list[str], case: str) -> None:
     check_error(failures, case, "the merge in progress has 2 sources, and the script merges one", proc)
     marker.write_text(heads, **UTF8)
     # A history with two merge bases, which git would pick one of.
-    script = """real "$@" || exit
-if [ "$1" = merge-base ] && [ "$2" = --all ]; then real rev-parse HEAD; fi
+    after = """if ARGS[:2] == ["merge-base", "--all"]:
+    real("rev-parse", "HEAD")
 """
-    with stand_in(repo, "git", script) as env:
+    with stand_in(repo, "git", after=after) as env:
         proc = repo.merge("stable", "--into", "develop", "--continue", cwd="src", env=env)
     check(failures, case, "the exit status with two merge bases", proc.returncode, 1)
     check_error(failures, case, "the merge needs one merge base, and there are ", proc)
     # The target moves on after the checks, right before the commit, which --continue refuses, and can go on after.
-    script = f"""case " $* " in *" update --workspace "*) git update-ref HEAD {later};; esac
-real "$@"
+    before = f"""if " update --workspace " in LINE:
+    subprocess.run(["git", "update-ref", "HEAD", "{later}"], check=True)
 """
-    with stand_in(repo, "cargo", script) as env:
+    with stand_in(repo, "cargo", before) as env:
         proc = repo.merge("stable", "--into", "develop", "--continue", cwd="src", env=env)
     check(failures, case, "the exit status after the target moved before the commit", proc.returncode, 1)
     check_error(failures, case, f"the target moved from {head[:12]} to {later[:12]} during the merge", proc)
@@ -622,12 +677,13 @@ def check_staged_change(repo: Repo, failures: list[str], case: str, path: str, e
     head = repo.git("rev-parse", "HEAD").strip()
     # Staged once, before the first `read-tree`, which applies the merge.
     done = repo.path / ".git" / "staged"
-    script = f"""if [ "$1" = read-tree ] && [ ! -e "{done}" ]; then
-    : > "{done}"; echo "# staged" >> {path}; real add {path}
-fi
-real "$@"
+    before = f"""done = Path({str(done)!r})
+if ARGS[0] == "read-tree" and not done.exists():
+    done.touch()
+    append({path!r}, "# staged\\n")
+    real("add", {path!r})
 """
-    with stand_in(repo, "git", script) as env:
+    with stand_in(repo, "git", before) as env:
         proc = repo.merge("backport-stable", "--into", "develop", env=env)
     done.unlink(missing_ok=True)
     check(failures, case, "the exit status", proc.returncode, 1)
@@ -669,19 +725,18 @@ def check_message_conflict(repo: Repo, failures: list[str]) -> None:
     head = repo.git("rev-parse", "HEAD").strip()
     source = "backport-stable'"
     repo.git("branch", source, "backport-stable")
-    script = """if [ "$1" = merge-tree ]; then
-    printf '%s\\0\\0' "$(real rev-parse HEAD^{tree})"
-    printf '1\\0\\n\\0CONFLICT (file location)\\0CONFLICT (file location): moved \\n\\n\\0'
-    quoted="'\\n'"
-    printf '1\\0%s\\0CONFLICT (file location)\\0' "$quoted"
-    printf 'CONFLICT (file location): moved %s\\n\\0' "$quoted"
-    printf '2\\0%s\\0%s\\0CONFLICT (rename/delete)\\0' "'a renamed" "'a"
-    printf "CONFLICT (rename/delete): 'a renamed to 'a renamed in %s.\\n\\0" "$6"
-    exit 1
-fi
-real "$@"
+    before = r"""if ARGS[0] == "merge-tree":
+    kind = "CONFLICT (file location)"
+    quoted = "'\\n'"
+    report_conflicts(
+        *(output("rev-parse", "HEAD^{tree}"), ""),
+        *("1", "\n", kind, kind + ": moved \n\n"),
+        *("1", quoted, kind, kind + ": moved " + quoted + "\n"),
+        *("2", "'a renamed", "'a", "CONFLICT (rename/delete)"),
+        "CONFLICT (rename/delete): 'a renamed to 'a renamed in " + ARGS[5] + ".\n",
+    )
 """
-    with stand_in(repo, "git", script) as env:
+    with stand_in(repo, "git", before) as env:
         proc = repo.merge(source, "--into", "develop", env=env)
     repo.git("branch", "-D", source)
     check(failures, case, "the exit status", proc.returncode, 3)
@@ -712,15 +767,14 @@ def check_reported_conflict(repo: Repo, failures: list[str], case: str, path: st
     head = repo.git("rev-parse", "HEAD").strip()
     lock = repo.git("rev-parse", "HEAD:Cargo.lock").strip()
     text = f"{kind}: reported"
-    script = f"""if [ "$1" = merge-tree ]; then
-    printf '%s\\0%s\\0\\0' "$(real rev-parse HEAD^{{tree}})" "100644 {lock} 2	Cargo.lock"
-    printf '1\\0Cargo.lock\\0CONFLICT (contents)\\0CONFLICT (content): Merge conflict in Cargo.lock\\n\\0'
-    printf '1\\0{path}\\0{kind}\\0{text}\\n\\0'
-    exit 1
-fi
-real "$@"
+    before = rf"""if ARGS[0] == "merge-tree":
+    report_conflicts(
+        *(output("rev-parse", "HEAD^{{tree}}"), "100644 {lock} 2\tCargo.lock", ""),
+        *("1", "Cargo.lock", "CONFLICT (contents)", "CONFLICT (content): Merge conflict in Cargo.lock\n"),
+        *("1", "{path}", "{kind}", "{text}\n"),
+    )
 """
-    with stand_in(repo, "git", script) as env:
+    with stand_in(repo, "git", before) as env:
         proc = repo.merge("backport-stable", "--into", "develop", env=env)
     check(failures, case, f"the exit status with {kind} on {path}", proc.returncode, 3)
     check_error(failures, case, f"in the index for a person:\n{text}\n", proc)
@@ -728,6 +782,21 @@ real "$@"
     check(failures, case, f"the conflicts shown with {kind} on {path}", shown, [text])
     check_merging(repo, failures, case, expected=False)
     repo.git("reset", "--quiet", "--hard", head)
+
+
+def run_restore(repo: Repo, command: str, tree: str, paths: Iterable[str], cwd: str) -> int:
+    """Run the command that the script prints to restore files with unprintable names to a tree.
+
+    Return its exit status, or 1 for any other text than the one expected. Nothing here reads the command as a shell
+    does, so try a new form of it in a shell before changing the text here.
+    """
+    specs = [f":(top,literal){path}".encode(**UTF8) for path in paths]
+    encoded = " ".join("'" + "".join(rf"\0{byte:03o}" for byte in spec) + "'" for spec in specs)
+    restore = f"git restore --staged --source={tree} --pathspec-from-file=- --pathspec-file-nul"
+    if command != rf"printf '%b\0' {encoded} | {restore}":
+        return 1
+    feed = b"".join(spec + b"\0" for spec in specs)
+    return subprocess.run(restore.split(), cwd=repo.path / cwd, env=repo.env, input=feed, check=False).returncode
 
 
 def check_late_staging(repo: Repo, failures: list[str]) -> None:
@@ -741,13 +810,13 @@ def check_late_staging(repo: Repo, failures: list[str]) -> None:
     repo.commit("docs: add notes (#13)")
     repo.git("switch", "--quiet", "-")
     # Also one whose name only ends as that of a manifest.
-    script = f"""case " $* " in *" update --workspace "*)
-    echo "# staged" >> .gitignore; : > notes-Cargo.toml; echo "# staged" >> "{ODD}"
-    git add .gitignore notes-Cargo.toml "{ODD}";;
-esac
-real "$@"
+    before = f"""if " update --workspace " in LINE:
+    append(".gitignore", "# staged\\n")
+    append("notes-Cargo.toml", "")
+    append({ODD!r}, "# staged\\n")
+    subprocess.run(["git", "add", ".gitignore", "notes-Cargo.toml", {ODD!r}], check=True)
 """
-    with stand_in(repo, "cargo", script) as env:
+    with stand_in(repo, "cargo", before) as env:
         proc = repo.merge(source, "--into", "develop", env=env)
     check(failures, case, "the exit status", proc.returncode, 1)
     files = f".gitignore\n  {ODD!r}\n  notes-Cargo.toml\n"
@@ -764,8 +833,8 @@ real "$@"
     else:
         repo.write("src/.gitignore", "target\n")
         repo.git("add", "src/.gitignore")
-        check(failures, case, "the restore exit status", repo.run("sh", "-c", found[1], cwd="src").returncode, 0)
-        paths = (".gitignore", "notes-Cargo.toml", ODD)
+        paths = (".gitignore", ODD, "notes-Cargo.toml")
+        check(failures, case, "the restore exit status", run_restore(repo, found[1], found[2], paths, cwd="src"), 0)
         staged = repo.git("diff", "--cached", "--name-only", found[2], "--", *paths)
         check(failures, case, "the files staged after the restore", staged, "")
         kept = ["kept" if repo.read(path).endswith("# staged\n") else "lost" for path in (".gitignore", ODD)]
@@ -785,16 +854,16 @@ real "$@"
     # --continue, which a person's own changes staged before it do not stop: at the first worktree after resolving
     # reads the target the merge was made from.
     resolving, done = repo.path / ".git" / "resolving", repo.path / ".git" / "staged"
-    script = f"""case " $* " in
-    *" rev-parse ORIG_HEAD "*) : > "{resolving}";;
-    *" worktree add "*) if [ -e "{resolving}" ] && [ ! -e "{done}" ]; then
-        : > "{done}"; echo "# staged" >> .gitignore; real add .gitignore
-    fi;;
-esac
-real "$@"
+    before = f"""resolving, done = Path({str(resolving)!r}), Path({str(done)!r})
+if " rev-parse ORIG_HEAD " in LINE:
+    resolving.touch()
+elif " worktree add " in LINE and resolving.exists() and not done.exists():
+    done.touch()
+    append(".gitignore", "# staged\\n")
+    real("add", ".gitignore")
 """
     for args in ((), ("--continue",)):
-        with stand_in(repo, "git", script) as env:
+        with stand_in(repo, "git", before) as env:
             proc = repo.merge("backport-stable", "--into", "develop", *args, env=env)
         resolving.unlink(missing_ok=True)
         done.unlink(missing_ok=True)
@@ -810,24 +879,23 @@ def check_interrupted_start(repo: Repo, failures: list[str]) -> None:
     """Check a start interrupted, as by Ctrl-C, right after the merge was applied, which steps back to the target."""
     case = "interrupted start"
     head = repo.git("rev-parse", "HEAD").strip()
-    script = """case "$1 $2 $3" in
-    "read-tree -m -u")
-        real "$@" || exit
-        : > "$FAULT_MARKER.applied"
-        exit;;
-    "diff-index --quiet --cached")
-        if [ -f "$FAULT_MARKER.applied" ]; then
-            kill -INT $PPID && : > "$FAULT_MARKER"
-            sleep 1
-        fi;;
-esac
-real "$@"
+    before = """marker = Path(os.environ["FAULT_MARKER"])
+applied = marker.with_suffix(".applied")
+if ARGS[:3] == ["read-tree", "-m", "-u"]:
+    status = real(*ARGS)
+    if status == 0:
+        applied.touch()
+    sys.exit(status)
+if ARGS[:3] == ["diff-index", "--quiet", "--cached"] and applied.exists():
+    interrupt()
+    marker.touch()
+    time.sleep(1)
 """
-    with tempfile.TemporaryDirectory() as tmp, stand_in(repo, "git", script) as env:
+    with tempfile.TemporaryDirectory() as tmp, stand_in(repo, "git", before) as env:
         sent = Path(tmp, "interrupt-sent")
         proc = repo.merge("backport-stable", "--into", "develop", env=env | {"FAULT_MARKER": str(sent)})
         check(failures, case, "the interrupt sent during diff-index", sent.exists(), expected=True)
-    check(failures, case, "the run", "stopped" if proc.returncode else "finished", "stopped")
+    check_interrupted(failures, case, proc)
     check_merging(repo, failures, case, expected=False)
     check(failures, case, "the changes", repo.git("status", "--porcelain"), "")
     repo.git("reset", "--quiet", "--hard", head)
@@ -837,12 +905,13 @@ def check_interrupted_resolve(repo: Repo, failures: list[str]) -> None:
     """Check a run interrupted right after cargo refreshed the lock file, which `git merge --abort` then undoes."""
     case = "interrupted resolve"
     head = repo.git("rev-parse", "HEAD").strip()
-    script = """real "$@" || exit
-case " $* " in *" update --workspace "*) kill -INT $PPID; sleep 1;; esac
+    after = """if " update --workspace " in LINE:
+    interrupt()
+    time.sleep(1)
 """
-    with stand_in(repo, "cargo", script) as env:
+    with stand_in(repo, "cargo", after=after) as env:
         proc = repo.merge("backport-stable", "--into", "develop", env=env)
-    check(failures, case, "the run", "stopped" if proc.returncode else "finished", "stopped")
+    check_interrupted(failures, case, proc)
     check_error(
         failures, case, "run again with the same arguments and --continue, or abort with `git merge --abort`", proc
     )
@@ -859,14 +928,13 @@ def check_stray_changes(repo: Repo, failures: list[str]) -> None:
     """
     case = "stray changes"
     head = repo.git("rev-parse", "HEAD").strip()
-    script = """case " $* " in *" set-version "*)
-    previous=
-    for arg in "$@"; do [ "$previous" = --manifest-path ] && root=$(dirname "$arg"); previous=$arg; done
-    [ -f "$root/.git" ] && printf '// stray\\n' >> "$root/src/main.rs" && : > "$FAULT_MARKER";;
-esac
-real "$@"
+    before = """if "set-version" in ARGS:
+    root = Path(ARGS[ARGS.index("--manifest-path") + 1]).parent
+    if (root / ".git").is_file():
+        append(root / "src/main.rs", "// stray\\n")
+        Path(os.environ["FAULT_MARKER"]).touch()
 """
-    with tempfile.TemporaryDirectory() as tmp, stand_in(repo, "cargo", script) as env:
+    with tempfile.TemporaryDirectory() as tmp, stand_in(repo, "cargo", before) as env:
         written = Path(tmp, "stray-line-written")
         repo.merged(case, "backport-stable", "--into", "develop", env=env | {"FAULT_MARKER": str(written)})
         check(failures, case, "the injected stray line written to a copy", written.exists(), expected=True)
@@ -880,12 +948,14 @@ def check_interrupted_commit(repo: Repo, failures: list[str]) -> None:
     case = "interrupted commit"
     head = repo.git("rev-parse", "HEAD").strip()
     # The commit of the merge, of all the commands of git, starts with `commit` and runs in the work tree.
-    script = """case "$1 $2" in "commit --quiet") kill -INT $PPID; sleep 1; exit 130;; esac
-real "$@"
+    before = """if ARGS[:2] == ["commit", "--quiet"]:
+    interrupt()
+    time.sleep(1)
+    sys.exit(130)
 """
-    with stand_in(repo, "git", script) as env:
+    with stand_in(repo, "git", before) as env:
         proc = repo.merge("backport-stable", "--into", "develop", env=env)
-    check(failures, case, "the run", "stopped" if proc.returncode else "finished", "stopped")
+    check_interrupted(failures, case, proc)
     check_error(
         failures, case, "run again with the same arguments and --continue, or abort with `git merge --abort`", proc
     )
@@ -898,10 +968,10 @@ def check_failed_undo(repo: Repo, failures: list[str]) -> None:
     """Check a start that fails after the merge was applied, and whose undoing fails too."""
     case = "failed undo"
     head = repo.git("rev-parse", "HEAD").strip()
-    script = """case "$1 $2" in "update-ref ORIG_HEAD"|"reset --quiet") exit 1;; esac
-real "$@"
+    before = """if ARGS[:2] in (["update-ref", "ORIG_HEAD"], ["reset", "--quiet"]):
+    sys.exit(1)
 """
-    with stand_in(repo, "git", script) as env:
+    with stand_in(repo, "git", before) as env:
         proc = repo.merge("backport-stable", "--into", "develop", env=env)
     check(failures, case, "the exit status", proc.returncode, 1)
     check_error(failures, case, "`git reset --merge` failed, so the work tree may have a part of the merge", proc)
@@ -912,10 +982,10 @@ def check_failed_index_check(repo: Repo, failures: list[str]) -> None:
     """Check a start whose check of the index fails, which says so with git's error, and steps back to the target."""
     case = "failed index check"
     head = repo.git("rev-parse", "HEAD").strip()
-    script = """if [ "$1 $2" = "diff-index --quiet" ]; then echo "fatal: broken index" >&2; exit 128; fi
-real "$@"
+    before = """if ARGS[:2] == ["diff-index", "--quiet"]:
+    fail("fatal: broken index", 128)
 """
-    with stand_in(repo, "git", script) as env:
+    with stand_in(repo, "git", before) as env:
         proc = repo.merge("backport-stable", "--into", "develop", env=env)
     check(failures, case, "the exit status", proc.returncode, 1)
     expected = "`git diff-index` failed while the merge was starting, so the merge is not started:\nfatal: broken index"
@@ -932,10 +1002,10 @@ def check_kept_worktrees(repo: Repo, failures: list[str]) -> None:
     """
     case = "kept worktrees"
     head = repo.git("rev-parse", "HEAD").strip()
-    script = """if [ "$1 $2" = "worktree remove" ]; then echo "fatal: failed to delete" >&2; exit 128; fi
-real "$@"
+    before = """if ARGS[:2] == ["worktree", "remove"]:
+    fail("fatal: failed to delete", 128)
 """
-    with stand_in(repo, "git", script) as env:
+    with stand_in(repo, "git", before) as env:
         proc = repo.merge("backport-stable", "--into", "develop", env=env)
     check_error(failures, case, "was not removed; `git worktree prune` forgets it, after `git worktree unlock", proc)
     repo.git("worktree", "prune")
@@ -948,10 +1018,11 @@ def check_unexpected_error(repo: Repo, failures: list[str]) -> None:
     case = "unexpected error"
     head = repo.git("rev-parse", "HEAD").strip()
     # Cargo reports something that is not JSON on the work tree, which the script reads after the merge starts.
-    script = """case " $* " in *" metadata "*"--manifest-path Cargo.toml "*) echo not JSON; exit 0;; esac
-real "$@"
+    before = """if ARGS[0] == "metadata" and " --manifest-path Cargo.toml " in LINE:
+    print("not JSON")
+    sys.exit()
 """
-    with stand_in(repo, "cargo", script) as env:
+    with stand_in(repo, "cargo", before) as env:
         proc = repo.merge("backport-stable", "--into", "develop", env=env)
     check(failures, case, "the exit status", proc.returncode, 1)
     check_error(failures, case, "JSONDecodeError", proc)
@@ -1151,10 +1222,10 @@ def merge_backport(repo: Repo, failures: list[str]) -> None:
     head = repo.git("rev-parse", "HEAD").strip()
 
     # The target moves on right after the merge base is found, as by a commit made elsewhere.
-    script = """real "$@" || exit
-if [ "$1" = merge-base ]; then real update-ref HEAD "$(real commit-tree "HEAD^{tree}" -p HEAD -m moved)"; fi
+    after = """if ARGS[0] == "merge-base":
+    real("update-ref", "HEAD", output("commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "moved"))
 """
-    with stand_in(repo, "git", script) as env:
+    with stand_in(repo, "git", after=after) as env:
         proc = repo.merge("backport-stable", "--into", "develop", env=env)
     check(failures, "moved target", "the exit status", proc.returncode, 1)
     check_error(failures, "moved target", f"the target moved from {head[:12]} to ", proc)
@@ -1331,10 +1402,10 @@ def merge_hook(repo: Repo, failures: list[str]) -> None:
     """Merge with a `git worktree add` that fails after it registers a worktree, which is removed."""
     case = "failing worktree"
     repo.git("switch", "--quiet", "--create", "merge-hook", "develop")
-    script = """real "$@" || exit
-case " $* " in *" worktree add "*) exit 1;; esac
+    after = """if " worktree add " in LINE:
+    sys.exit(1)
 """
-    with stand_in(repo, "git", script) as env:
+    with stand_in(repo, "git", after=after) as env:
         proc = repo.merge("stable", "--into", "develop", env=env)
     check(failures, case, "the exit status", proc.returncode, 1)
     worktrees = re.findall(r"^worktree ", repo.git("worktree", "list", "--porcelain"), re.MULTILINE)
@@ -1353,13 +1424,10 @@ def merge_release(repo: Repo, failures: list[str]) -> None:
     repo.git("switch", "--quiet", "--create", "merge-release-0.37", "release-0.37")
 
     # A registry that cannot be reached, which refuses no version, so the merge stops to be continued.
-    script = """case " $* " in *" --precise "*)
-    echo "error: failed to query the registry: network unreachable" >&2
-    exit 101;;
-esac
-real "$@"
+    before = """if "--precise" in ARGS:
+    fail("error: failed to query the registry: network unreachable", 101)
 """
-    with stand_in(repo, "cargo", script) as env:
+    with stand_in(repo, "cargo", before) as env:
         proc = repo.merge("stable", "--into", "release/0.37", env=env)
     check(failures, "unreachable registry", "the exit status", proc.returncode, 1)
     check_error(failures, "unreachable registry", "failed to query the registry: network unreachable", proc)
@@ -1367,13 +1435,10 @@ real "$@"
     repo.git("merge", "--abort")
 
     # The same before the lock file is replayed, which cargo's error tells apart from manifests that do not resolve.
-    script = """case " $* " in *" update --workspace "*)
-    echo "error: failed to query the registry: network unreachable" >&2
-    exit 101;;
-esac
-real "$@"
+    before = """if " update --workspace " in LINE:
+    fail("error: failed to query the registry: network unreachable", 101)
 """
-    with stand_in(repo, "cargo", script) as env:
+    with stand_in(repo, "cargo", before) as env:
         proc = repo.merge("stable", "--into", "release/0.37", env=env)
     check(failures, "unreachable registry", "the exit status before the replay", proc.returncode, 1)
     check_error(failures, "unreachable registry", ":\nerror: failed to query the registry: network unreachable", proc)
@@ -1381,11 +1446,11 @@ real "$@"
 
     # An update of fnv after which cargo lowers memchr too, as for a version that requires an older one of it, which the
     # newer version of the target wins over.
-    script = """real "$@" || exit
-case " $* " in *"#fnv@"*) real update --quiet --package memchr --precise 2.7.0;; esac
+    after = """if "#fnv@" in LINE:
+    sys.exit(real("update", "--quiet", "--package", "memchr", "--precise", "2.7.0"))
 """
     head = repo.git("rev-parse", "HEAD").strip()
-    with stand_in(repo, "cargo", script) as env:
+    with stand_in(repo, "cargo", after=after) as env:
         proc = repo.merge("stable", "--into", "release/0.37", env=env)
     check(failures, "lowering update", "the exit status", proc.returncode, 0)
     check(failures, "lowering update", "the version of fnv", repo.locked().get("fnv"), "1.0.6")
