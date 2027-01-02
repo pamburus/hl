@@ -566,8 +566,11 @@ fn test_nested_level_field_in_second_variant() {
             "|INF| test log={ level=warn x=1 }\n",
         ),
         (
+            // level=unmapped does not match any mapped value and the variant
+            // has no fallback, so it does not claim the level slot;
+            // log.level=warn (lower-priority variant) still applies.
             r#"{"message":"test","log":{"level":"warn","x":1},"level":"unmapped"}"#,
-            "test log={ level=warn x=1 } level=unmapped\n",
+            "|WRN| test log={ x=1 } level=unmapped\n",
         ),
         (
             r#"message=test log.level=warn log.x=1 level=info"#,

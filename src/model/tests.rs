@@ -6,7 +6,7 @@ use maplit::hashmap;
 use rstest::rstest;
 use serde_logfmt::logfmt;
 
-use crate::settings::{Field, FieldShowOption};
+use crate::settings::{Field, FieldShowOption, LevelField, RawLevelFieldVariant};
 
 #[test]
 fn test_raw_record_parser_empty_line() {
@@ -1134,5 +1134,291 @@ fn test_displaced_alias_keeps_custom_field_order(#[case] input: &str) {
     assert_eq!(
         record.fields().map(|(key, _)| *key).collect::<Vec<_>>(),
         ["@timestamp", "request"]
+    );
+}
+
+#[test]
+fn test_first_level_variant_wins_when_names_overlap() {
+    let predefined = PredefinedFields {
+        level: LevelField {
+            show: FieldShowOption::Auto,
+            variants: vec![
+                RawLevelFieldVariant {
+                    names: vec!["level".into()],
+                    values: vec![
+                        (Level::Error.into(), vec!["error".into()]),
+                        (Level::Info.into(), vec!["info".into()]),
+                    ]
+                    .into_iter()
+                    .collect(),
+                    level: None,
+                },
+                RawLevelFieldVariant {
+                    names: vec!["level".into()],
+                    values: HashMap::new(),
+                    level: Some(Level::Info.into()),
+                },
+            ],
+        },
+        ..Default::default()
+    };
+    let parser = Parser::new(ParserSettings::new(&predefined, [], None));
+
+    let raw = RawRecord::parser()
+        .parse(br#"{"level":"error"}"#)
+        .next()
+        .unwrap()
+        .unwrap();
+    let record = parser.parse(&raw.record);
+    assert_eq!(
+        record.level,
+        Some(Level::Error),
+        "the first variant should win; the second must not overwrite it"
+    );
+}
+
+#[test]
+fn test_fallback_only_variant_resolves_level() {
+    let predefined = PredefinedFields {
+        level: LevelField {
+            show: FieldShowOption::Auto,
+            variants: vec![
+                RawLevelFieldVariant {
+                    names: vec!["v".into()],
+                    values: vec![(Level::Info.into(), vec!["1".into()])]
+                        .into_iter()
+                        .collect(),
+                    level: None,
+                },
+                RawLevelFieldVariant {
+                    names: vec!["err".into()],
+                    values: HashMap::new(),
+                    level: Some(Level::Error.into()),
+                },
+            ],
+        },
+        ..Default::default()
+    };
+    let parser = Parser::new(ParserSettings::new(&predefined, [], None));
+
+    let raw = RawRecord::parser()
+        .parse(br#"{"err":"something went wrong"}"#)
+        .next()
+        .unwrap()
+        .unwrap();
+    let record = parser.parse(&raw.record);
+    assert_eq!(
+        record.level,
+        Some(Level::Error),
+        "a variant with only a fallback level should assign the level"
+    );
+}
+
+#[test]
+fn test_fallback_variant_does_not_override_earlier_variant_with_different_names() {
+    let predefined = PredefinedFields {
+        level: LevelField {
+            show: FieldShowOption::Auto,
+            variants: vec![
+                RawLevelFieldVariant {
+                    names: vec!["v".into()],
+                    values: vec![
+                        (Level::Warning.into(), vec!["0".into()]),
+                        (Level::Info.into(), vec!["1".into()]),
+                    ]
+                    .into_iter()
+                    .collect(),
+                    level: None,
+                },
+                RawLevelFieldVariant {
+                    names: vec!["err".into()],
+                    values: HashMap::new(),
+                    level: Some(Level::Error.into()),
+                },
+            ],
+        },
+        ..Default::default()
+    };
+    let parser = Parser::new(ParserSettings::new(&predefined, [], None));
+
+    let raw = RawRecord::parser()
+        .parse(br#"{"v":"1","err":"connection reset"}"#)
+        .next()
+        .unwrap()
+        .unwrap();
+    let record = parser.parse(&raw.record);
+    assert_eq!(
+        record.level,
+        Some(Level::Info),
+        "the first variant (v=1 -> info) has higher priority than the fallback"
+    );
+}
+
+#[test]
+fn test_unmatched_value_without_fallback_does_not_block_later_variant() {
+    // v=9 is unrecognised and v has no fallback, so the level slot stays
+    // unclaimed and err (with fallback Error) should supply the level.
+    let predefined = PredefinedFields {
+        level: LevelField {
+            show: FieldShowOption::Auto,
+            variants: vec![
+                RawLevelFieldVariant {
+                    names: vec!["v".into()],
+                    values: vec![
+                        (Level::Warning.into(), vec!["0".into()]),
+                        (Level::Info.into(), vec!["1".into()]),
+                    ]
+                    .into_iter()
+                    .collect(),
+                    level: None,
+                },
+                RawLevelFieldVariant {
+                    names: vec!["err".into()],
+                    values: HashMap::new(),
+                    level: Some(Level::Error.into()),
+                },
+            ],
+        },
+        ..Default::default()
+    };
+    let parser = Parser::new(ParserSettings::new(&predefined, [], None));
+
+    // v appears before err in the record
+    let raw = RawRecord::parser()
+        .parse(br#"{"v":"9","err":"connection reset"}"#)
+        .next()
+        .unwrap()
+        .unwrap();
+    let record = parser.parse(&raw.record);
+    assert_eq!(
+        record.level,
+        Some(Level::Error),
+        "unmatched v=9 (no fallback) must not block err from assigning Error"
+    );
+}
+
+#[test]
+fn test_unmatched_value_without_fallback_reversed_field_order() {
+    // Same config, but err appears before v in the record — err assigns
+    // Error first, v=9 is unrecognised and must not override it.
+    let predefined = PredefinedFields {
+        level: LevelField {
+            show: FieldShowOption::Auto,
+            variants: vec![
+                RawLevelFieldVariant {
+                    names: vec!["v".into()],
+                    values: vec![
+                        (Level::Warning.into(), vec!["0".into()]),
+                        (Level::Info.into(), vec!["1".into()]),
+                    ]
+                    .into_iter()
+                    .collect(),
+                    level: None,
+                },
+                RawLevelFieldVariant {
+                    names: vec!["err".into()],
+                    values: HashMap::new(),
+                    level: Some(Level::Error.into()),
+                },
+            ],
+        },
+        ..Default::default()
+    };
+    let parser = Parser::new(ParserSettings::new(&predefined, [], None));
+
+    let raw = RawRecord::parser()
+        .parse(br#"{"err":"connection reset","v":"9"}"#)
+        .next()
+        .unwrap()
+        .unwrap();
+    let record = parser.parse(&raw.record);
+    assert_eq!(
+        record.level,
+        Some(Level::Error),
+        "err assigns Error first; unmatched v=9 must not override it"
+    );
+}
+
+#[test]
+fn test_overlapping_dotted_path_preserves_earlier_level() {
+    // `level` is registered first with values; `level.code` must not
+    // overwrite it.
+    let predefined = PredefinedFields {
+        level: LevelField {
+            show: FieldShowOption::Auto,
+            variants: vec![
+                RawLevelFieldVariant {
+                    names: vec!["level".into()],
+                    values: vec![
+                        (Level::Error.into(), vec!["error".into()]),
+                        (Level::Info.into(), vec!["info".into()]),
+                    ]
+                    .into_iter()
+                    .collect(),
+                    level: None,
+                },
+                RawLevelFieldVariant {
+                    names: vec!["level.code".into()],
+                    values: HashMap::new(),
+                    level: Some(Level::Warning.into()),
+                },
+            ],
+        },
+        ..Default::default()
+    };
+    let parser = Parser::new(ParserSettings::new(&predefined, [], None));
+
+    let raw = RawRecord::parser()
+        .parse(br#"{"level":"error"}"#)
+        .next()
+        .unwrap()
+        .unwrap();
+    let record = parser.parse(&raw.record);
+    assert_eq!(
+        record.level,
+        Some(Level::Error),
+        "level.code must not overwrite an earlier level mapping"
+    );
+}
+
+#[test]
+fn test_overlapping_dotted_path_reversed_preserves_earlier_nested() {
+    // `level.code` is registered first with values; `level` must not
+    // overwrite the nested entry that routes to it.
+    let predefined = PredefinedFields {
+        level: LevelField {
+            show: FieldShowOption::Auto,
+            variants: vec![
+                RawLevelFieldVariant {
+                    names: vec!["level.code".into()],
+                    values: vec![
+                        (Level::Error.into(), vec!["error".into()]),
+                        (Level::Info.into(), vec!["info".into()]),
+                    ]
+                    .into_iter()
+                    .collect(),
+                    level: None,
+                },
+                RawLevelFieldVariant {
+                    names: vec!["level".into()],
+                    values: HashMap::new(),
+                    level: Some(Level::Warning.into()),
+                },
+            ],
+        },
+        ..Default::default()
+    };
+    let parser = Parser::new(ParserSettings::new(&predefined, [], None));
+
+    let raw = RawRecord::parser()
+        .parse(br#"{"level":{"code":"error"}}"#)
+        .next()
+        .unwrap()
+        .unwrap();
+    let record = parser.parse(&raw.record);
+    assert_eq!(
+        record.level,
+        Some(Level::Error),
+        "level must not overwrite a nested level.code mapping"
     );
 }

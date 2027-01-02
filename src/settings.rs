@@ -260,7 +260,7 @@ impl RawLevelFieldVariant {
             log::warn!("unknown level: {:?}", name);
         }
 
-        if valid && !values.is_empty() {
+        if valid && (!values.is_empty() || level.is_some()) {
             Some(LevelFieldVariant {
                 names: self.names.clone(),
                 values,
