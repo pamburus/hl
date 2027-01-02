@@ -20,8 +20,9 @@ and takes the next step for the first of them:
 
 A pull request leaves the queue when it has a conflict, a failed check or an open review thread, or when its checks take
 too long: a comment says why and what to do, the status fails, and auto-merge is disabled. The comment is updated while
-other checks still fail. A person can put it
-back by enabling auto-merge again, while a bot can do so only with a new commit. Failed checks count only once the
+other checks still fail. A person can put it back by enabling auto-merge again, while a bot can do so only with a new
+commit. The queue then hides the comment. An update of Renovate that changes the minimum Rust version also leaves,
+unless a person has enabled auto-merge since its last change and so has accepted it. Failed checks count only once the
 branch is up to date, because its target may have solved them. When the checks do not even start, the pull requests
 behind it can go on.
 
@@ -91,6 +92,7 @@ from pathlib import Path
 from typing import Any, Protocol, override
 from urllib.parse import quote
 
+from lib.cargo import RUST_VERSION
 from lib.cmd import UTF8, output, warn
 from lib.git import GitError, changed_files, checked_git, content, fields, is_ancestor
 from lib.merge import route
@@ -325,6 +327,24 @@ query($owner: String!, $name: String!, $number: Int!) {
 }
 """
 
+COMMENTS = """
+query($owner: String!, $name: String!, $number: Int!, $endCursor: String) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      comments(first: 100, after: $endCursor) {
+        pageInfo { hasNextPage endCursor }
+        nodes { id body createdAt isMinimized author { __typename login } }
+      }
+    }
+  }
+}
+"""
+HIDE = """
+mutation($id: ID!) {
+  minimizeComment(input: { subjectId: $id, classifier: RESOLVED }) { minimizedComment { isMinimized } }
+}
+"""
+
 LABELED = """
 query($owner: String!, $name: String!, $number: Int!, $endCursor: String) {
   repository(owner: $owner, name: $name) {
@@ -401,6 +421,8 @@ class PullRequest:
     """Whether the repository with the branch is gone, so that nobody can push to it any more."""
     unreviewed: bool = False
     """Whether it needs no review: CodeRabbit does not review those of its author, or a maintainer has decided so."""
+    renovate: bool = False
+    """Whether it is a dependency update of Renovate."""
     forward: bool = False
     """Whether it is a forward merge."""
     remade: bool = False
@@ -409,7 +431,11 @@ class PullRequest:
     enabled: datetime | None = None
     """When auto-merge was enabled, or None when it is not."""
     changed: datetime = LONG_AGO
-    """When its last commit was made that is no merge. The author can choose it, so it decides only on the order."""
+    """When its last commit was made that is no merge.
+
+    The author can choose it, so it decides only on the order, and for Renovate on what a person has accepted. There, it
+    can be earlier than the push only when somebody with write access has made the commit by hand.
+    """
     enabled_by: str = ""
     enabled_by_bot: bool = False
     labels: frozenset[str] = frozenset()
@@ -529,6 +555,9 @@ class Repository(Protocol):
     def details(self, pr: PullRequest, now: datetime) -> PullRequest:
         """Return a pull request with its checks and review threads."""
 
+    def changes_rust(self, pr: PullRequest) -> bool:
+        """Tell whether a pull request that is up to date changes the minimum Rust version of its target."""
+
     def route(self, branch: str) -> list[str]:
         """Return the lines that the forward merges of a branch reach, in order."""
 
@@ -540,6 +569,9 @@ class Repository(Protocol):
 
     def refresh(self, pr: PullRequest, now: datetime) -> None:
         """Bring the comment about a pull request that has left the queue up to date."""
+
+    def hide_old(self, pr: PullRequest) -> None:
+        """Hide the comments that say why a pull request had left the queue, now that it is back."""
 
 
 def latest(runs: Iterable[dict[str, Any]]) -> dict[Key, Check]:
@@ -781,6 +813,11 @@ def next_step(pr: PullRequest, repository: Repository, required: frozenset[Key],
     # A fork waits for a maintainer, whatever is missing.
     if pr.open_threads and not pr.fork and not (branch and branch.kind is Kind.PARK):
         return Step(Kind.LEAVE, "it has unresolved review threads", actions=("Resolve the review threads.",))
+    # Once the branch is up to date, a version that the target has got meanwhile is no change any more.
+    seen = not pr.enabled_by_bot and pr.enabled is not None and pr.enabled > pr.changed
+    if not branch and pr.renovate and not seen and repository.changes_rust(pr):
+        reason = "it changes the minimum Rust version, which a maintainer has to decide on"
+        return Step(Kind.LEAVE, reason, actions=("Check whether the update is worth a newer Rust.",))
     return (
         branch
         or approval_step(pr, now)
@@ -1082,6 +1119,7 @@ def parse(node: dict[str, Any]) -> PullRequest:
         fork=node["isCrossRepository"],
         deleted=node["headRepository"] is None,
         unreviewed=author.get("__typename") == "Bot" and author["login"] in UNREVIEWED,
+        renovate=author.get("__typename") == "Bot" and author["login"] == "renovate",
         draft=node["isDraft"],
         enabled=datetime.fromisoformat(request["enabledAt"]) if request else None,
         changed=commit_date(changes[-1]["committedDate"]) if changes else LONG_AGO,
@@ -1292,14 +1330,16 @@ class GitHub:
         return [run for page in self.pages(f"commits/{head}/check-runs?per_page=100") for run in page["check_runs"]]
 
     def comments(self, pr: PullRequest, since: datetime | None = None) -> list[dict[str, Any]]:
-        """Return the comments that the app of the queue has written on a pull request.
+        """Return the comments that the app of the queue has written on a pull request, optionally only since a time.
 
         Those of other apps do not count, because they can quote the author.
         """
         after = since.strftime("&since=%Y-%m-%dT%H:%M:%SZ") if since else ""
         pages = self.pages(f"issues/{pr.number}/comments?per_page=100{after}")
         found = (comment for page in pages for comment in page)
-        return [comment for comment in found if (comment["user"] or {}).get("login") == f"{APP}[bot]"]
+        own = [comment for comment in found if (comment["user"] or {}).get("login") == f"{APP}[bot]"]
+        # GitHub goes by the last update, and hiding an old comment is one.
+        return [comment for comment in own if not since or datetime.fromisoformat(comment["created_at"]) >= since]
 
     def timeline(self, pr: PullRequest) -> list[dict[str, Any]]:
         """Return when labels were added to a pull request or removed."""
@@ -1550,6 +1590,11 @@ class GitHub:
             self.source(pr, target)
         return reason
 
+    def changes_rust(self, pr: PullRequest) -> bool:
+        """Tell whether a pull request that is up to date changes the minimum Rust version of its target."""
+        before, after = (RUST_VERSION.findall(content(ref, "Cargo.toml")) for ref in (self.fetch(pr), pr.head))
+        return bool(before != after)
+
     def fetch(self, pr: PullRequest, *, again: bool = False) -> str:
         """Fetch the head and the target of a pull request with their history, and return the ref of the target.
 
@@ -1727,6 +1772,15 @@ class GitHub:
         if step and step.checks:
             self.replace_comment(found[-1], step.comment(BACK))
 
+    def hide_old(self, pr: PullRequest) -> None:
+        """Hide the comments that say why a pull request had left the queue, now that it is back."""
+        pages = self.query(COMMENTS, "-F", f"number={pr.number}")
+        for comment in (comment for page in pages for comment in page["pullRequest"]["comments"]["nodes"]):
+            # A newer one is about a pull request that could not be taken out completely, which the next run does.
+            old = pr.enabled is not None and datetime.fromisoformat(comment["createdAt"]) < pr.enabled
+            if old and not comment["isMinimized"] and is_own(comment, LEFT_COMMENT):
+                self.mutate(HIDE, id=comment["id"])
+
     def start_review(self, pr: PullRequest) -> None:
         """Start the review, unless it already runs."""
         review = pr.checks.get(REVIEW)
@@ -1895,17 +1949,19 @@ def advance(repository: Repository, branches: list[str], *, dry_run: bool, now: 
 
 
 def tidy(repository: Repository, prs: list[PullRequest], now: datetime) -> Result:
-    """Bring the comments about those that have left up to date, and ask about forks.
+    """Bring the comments about those that have left or are back up to date, and ask about forks.
 
     An error holds up nothing else. A comment needs another run then, because maybe no check is left to start one.
     """
     left = [pr for pr in prs if pr.step == LEFT and not pr.queued and not pr.waited(now, STEP_LIMIT)]
     tasks = [(f"#{pr.number}", functools.partial(repository.refresh, pr, now), FAILED) for pr in left]
+    back = [pr for pr in prs if pr.queued]
+    hiding = [(f"#{pr.number}", functools.partial(repository.hide_old, pr), FAILED) for pr in back]
     # The forks come after the queues, so that many of them do not hold these up. A failure is no reason for another run
     # soon, because it can come from the content of a fork.
     forks = [pr for pr in prs if pr.fork]
     asking = [(f"#{pr.number}", functools.partial(repository.ask_about, pr), Result(fine=False)) for pr in forks]
-    return perform([*tasks, *asking])
+    return perform([*tasks, *hiding, *asking])
 
 
 def perform(tasks: Iterable[tuple[str, Callable[[], None], Result]]) -> Result:
