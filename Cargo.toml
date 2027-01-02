@@ -78,7 +78,7 @@ digest-io = "0.1"
 dirs = "~7.0"
 dirs-sys = "0.5"
 encstr = { path = "./crates/encstr" }
-enum-map = "~2.7"
+enum-map = "~3.1"
 enumset = "~1.1"
 enumset-ext = { version = "0.1", features = ["clap", "serde"] }
 enumset-serde = "0.1"
