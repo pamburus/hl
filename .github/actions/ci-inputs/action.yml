@@ -95,6 +95,9 @@ outputs:
   changed-stress:
     description: Whether inputs in the stress group changed
     value: ${{ steps.detect.outcome == 'success' && steps.detect.outputs.changed-stress || '' }}
+  changed-updates-test:
+    description: Whether inputs in the updates-test group changed
+    value: ${{ steps.detect.outcome == 'success' && steps.detect.outputs.changed-updates-test || '' }}
   changed-uv:
     description: Whether inputs in the uv group changed
     value: ${{ steps.detect.outcome == 'success' && steps.detect.outputs.changed-uv || '' }}

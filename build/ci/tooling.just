@@ -7,7 +7,7 @@ set working-directory := '../..'
 
 [doc('Run all tests and checks of this module except the slow ones')]
 [parallel]
-test: check-automation-environment test-cargo-audit-fix test-cargo-lock-refresh test-check-automation-environment test-check-lockfile-update test-check-new-vulnerabilities test-check-pr-issues test-ci-inputs test-install-cross test-label-resolved-issues test-merge-queue test-release-assets test-retarget-prs test-sync-issue-statuses
+test: check-automation-environment test-cargo-audit-fix test-cargo-lock-refresh test-check-automation-environment test-check-lockfile-update test-check-new-vulnerabilities test-check-pr-issues test-ci-inputs test-commit-to-update test-install-cross test-label-resolved-issues test-merge-queue test-release-assets test-retarget-prs test-rust-version test-sync-issue-statuses
 
 [doc('Check that only the listed jobs use the automation environment')]
 check-automation-environment: check-uv
@@ -41,6 +41,10 @@ test-check-pr-issues: check-uv
 test-ci-inputs: check-uv
     @scripts/test-ci-inputs.py
 
+[doc('Test the commits of workflows to the branches of dependency updates')]
+test-commit-to-update: check-uv
+    @scripts/test-commit-to-update.py
+
 [doc('Test verified Cross installation and source fallback')]
 test-install-cross: check-uv
     @scripts/test-install-cross.py
@@ -68,6 +72,10 @@ test-release-assets: check-uv
 [doc('Test which pull requests the retargeting job closes or moves')]
 test-retarget-prs: check-uv
     @bash build/ci/test-retarget-prs.sh
+
+[doc('Test how updates raise the minimum Rust version')]
+test-rust-version: check-uv
+    @scripts/test-rust-version.py
 
 [doc('Test the reconciliation of issue statuses')]
 test-sync-issue-statuses: check-uv
