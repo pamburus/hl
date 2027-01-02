@@ -55,7 +55,7 @@
   "tombi": {
     "datasource": "pypi",
     "package": "tombi",
-    "version": "1.12.7"
+    "version": "1.12.8"
   },
   "typos": {
     "datasource": "pypi",
