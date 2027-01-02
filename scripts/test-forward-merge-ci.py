@@ -91,13 +91,15 @@ def check_review_triggers() -> None:
         "each result, also that of a job with nothing to merge, must be about the current lines",
     )
     again = [
-        step for step in pair["jobs"]["publish"]["steps"] if step.get("if") == "steps.lines.outputs.current == 'false'"
+        step
+        for step in pair["jobs"]["publish"]["steps"]
+        if step.get("if") == "steps.lines.outputs.current == 'false' || steps.publish.outputs.moved == 'true'"
     ]
     require(
         [step.get("id") for step in again] == ["generate-restart-token", None]
         and "gh workflow run forward-merge.yml" in again[1]["run"]
         and "--ref stable" in again[1]["run"],
-        "lines that have moved must be merged again in a new run",
+        "lines that have moved, or a branch that has moved during the push, must be merged again in a new run",
     )
     require(
         steps["verify"]["if"] == f"{current} && needs.merge.outputs.result == 'merged'",
@@ -1119,6 +1121,9 @@ def mock_attestation(args: list[str]) -> None:
                 'run("git", "--git-dir=remote.git", "rev-parse", REF, cwd=cwd) == os.environ["PREVIOUS"]',
             )
             Path("attested").touch()
+            # The branch moves between the last look at it and the push.
+            if "MOVE" in os.environ:
+                run("git", "--git-dir=remote.git", "update-ref", *os.environ["MOVE"].split(), cwd=cwd)
         case _:
             sys.exit(1)
 
@@ -1469,6 +1474,31 @@ def check_publish(repo: Repo, publish: str) -> None:
         "equivalent merges must reuse the previously published head",
     )
     require(repo.remote_head() == candidate, "equivalent merges must preserve the remote branch tip")
+    check_refused_push(repo, publish, candidate, env)
+
+
+def check_refused_push(repo: Repo, publish: str, published: str, env: dict[str, str]) -> None:
+    """Leave the merge to a new run when the branch has moved during the push, and fail for any other reason."""
+    repo.git("switch", "-q", BRANCH)
+    repo.git("commit", "-q", "--amend", "--allow-empty", "-m", "another merge", "--date", "2026-01-01T00:00:00Z")
+    (repo.path / "more").write_text("more\n", encoding="utf-8")
+    repo.git("add", "more")
+    repo.git("commit", "-q", "--amend", "--no-edit")
+    repo.git("switch", "-q", "--detach", "origin/stable")
+    other = repo.rev("origin/stable")
+    for name, move, now in (("merged and deleted", f"-d {REF}", ""), ("pushed by a person", f"{REF} {other}", other)):
+        repo.output.write_text("", encoding="utf-8")
+        repo.bash(publish, success=True, PREVIOUS=published, MOVE=move, **env)
+        require(repo.output.read_text(encoding="utf-8") == "moved=true\n", f"a new run must follow: {name}")
+        require(repo.git("ls-remote", "origin", REF).partition("\t")[0] == now, f"the branch must stay: {name}")
+        repo.git("--git-dir=remote.git", "update-ref", REF, published)
+    # The remote refuses the push for a reason of its own.
+    repo.git("--git-dir=remote.git", "config", "receive.denyNonFastForwards", "true")
+    repo.output.write_text("", encoding="utf-8")
+    repo.bash(publish, success=False, PREVIOUS=published, **env)
+    repo.git("--git-dir=remote.git", "config", "--unset", "receive.denyNonFastForwards")
+    require(repo.output.read_text(encoding="utf-8") == "", "a refused push to a branch that has not moved must fail")
+    require(repo.remote_head() == published, "a refused push must leave the branch alone")
 
 
 def merge_lines(repo: Repo) -> dict[str, str]:
