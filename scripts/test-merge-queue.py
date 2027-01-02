@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.12"
-# dependencies = ["pyyaml==6.0.5", "types-pyyaml==6.0.12.20261217"]
+# dependencies = ["pyyaml==6.0.5", "types-pyyaml==6.0.12.20261223"]
 # ///
 """Check which step the merge queue takes for a pull request, and which pull request gets its turn.
 
