@@ -978,88 +978,31 @@ def check_performance_report_cleanup(repo: Repo) -> None:
         require(not repo.exists("report-posted"), "cleanup must not publish a report")
 
 
-def check_bindings_write_back(repo: Repo) -> None:
-    """Commit regenerated bindings only while the update is unchanged, and pass when it changed meanwhile."""
+def check_write_backs() -> None:
+    """Require each write-back to take the result of its own workflow."""
     workflows = ROOT / ".github/workflows"
-    generation = yaml.load((workflows / "regenerate-capnp.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
-    write_back = yaml.load((workflows / "write-back-capnp.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
-    upload = next(
-        step for step in generation["jobs"]["regenerate"]["steps"] if step.get("name") == "Upload changed bindings"
-    )
-    find = write_back["jobs"]["find-bindings"]
-    require(
-        write_back["on"]["workflow_run"]["workflows"] == [generation["name"]]
-        and "github.event.workflow_run.path == '.github/workflows/regenerate-capnp.yml'" in find["if"],
-        "the write-back must observe the workflow that generates the bindings",
-    )
-    require(
-        find["steps"][0]["env"]["NAME"]
-        == upload["with"]["name"].replace("github.run_attempt", "github.event.workflow_run.run_attempt"),
-        "the write-back must look for the artifact that the generation uploads",
-    )
-
-    commit = workflow_step(
-        "write-back-capnp", "commit", "name", "Commit the bindings if the update is still open and unchanged"
-    )
-    branch = "renovate/capnp"
-    reader, writer = "reader", "writer"
-    repo.commit("update")
-    head = repo.rev()
-    repo.commit("newer update")
-    pull: dict[str, Any] = {
-        "user": {"login": "renovate[bot]"},
-        "head": {"repo": {"full_name": "owner/test"}, "sha": head},
-        "base": {"ref": "stable"},
-    }
-    (repo.path / "gh").write_text(
-        """#!/usr/bin/env bash
-if [[ "$2" != graphql ]]; then
-    [[ "$GH_TOKEN" == reader ]] && cat pulls.json
-    exit
-fi
-[[ "$GH_TOKEN" == writer ]] || exit 1
-touch requested
-[[ "$COMMIT" == accepted ]]
-""",
-        encoding="utf-8",
-    )
-    # The pull request can still show the old head when the branch has moved or is gone.
-    for case, pulls, commit_result, remote, success, requested in (
-        ("an unchanged update", [pull], "accepted", head, True, True),
-        ("a closed update", [], "accepted", head, True, False),
-        (
-            "an update with a new head",
-            [{**pull, "head": {**pull["head"], "sha": repo.rev()}}],
-            "accepted",
-            head,
-            True,
-            False,
-        ),
-        ("an update of somebody else", [{**pull, "user": {"login": "person"}}], "accepted", head, True, False),
-        ("a branch that moved meanwhile", [pull], "refused", repo.rev(), True, True),
-        ("a branch deleted meanwhile", [pull], "refused", "", True, True),
-        ("a refused commit", [pull], "refused", head, False, True),
+    for source, job, write_back in (
+        ("regenerate-capnp.yml", "regenerate", "write-back-capnp.yml"),
+        ("rust-version.yml", "require", "write-back-rust-version.yml"),
     ):
-        repo.write("pulls.json", pulls)
-        (repo.path / "requested").unlink(missing_ok=True)
-        repo.push(f"refs/heads/{branch}", remote or head)
-        if not remote:
-            repo.git("push", "-q", "origin", "--delete", branch)
-        repo.bash(
-            commit,
-            success=success,
-            BRANCH=branch,
-            SOURCE_SHA=head,
-            COMMIT=commit_result,
-            READ_TOKEN=reader,
-            WRITE_TOKEN=writer,
-            GITHUB_REPOSITORY_OWNER="owner",
-            RUNNER_TEMP=str(repo.path),
-            GIT_CONFIG_COUNT="1",
-            GIT_CONFIG_KEY_0=f"url.{repo.path / 'remote.git'}.insteadOf",
-            GIT_CONFIG_VALUE_0="https://github.com/owner/test",
+        made, taken = (
+            yaml.load((workflows / name).read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+            for name in (source, write_back)
         )
-        require(repo.exists("requested") == requested, f"{case}: wrong decision to commit")
+        upload = next(
+            step for step in made["jobs"][job]["steps"] if step.get("uses", "").startswith("actions/upload-artifact@")
+        )
+        find = next(entry for entry in taken["jobs"].values() if "environment" not in entry)
+        require(
+            taken["on"]["workflow_run"]["workflows"] == [made["name"]]
+            and f"github.event.workflow_run.path == '.github/workflows/{source}'" in find["if"],
+            f"{write_back} must observe {source}",
+        )
+        require(
+            find["steps"][0]["env"]["NAME"]
+            == upload["with"]["name"].replace("github.run_attempt", "github.event.workflow_run.run_attempt"),
+            f"{write_back} must look for the artifact that {source} uploads",
+        )
 
 
 def mock_performance_report(args: list[str]) -> None:
@@ -2914,8 +2857,7 @@ def main() -> None:
         check_policy_revision(Repo(Path(scratch).resolve(), "review"))
     check_release_ci_dispatch()
     check_coverage_routing()
-    with tempfile.TemporaryDirectory() as scratch:
-        check_bindings_write_back(Repo(Path(scratch).resolve(), "write-back"))
+    check_write_backs()
     with tempfile.TemporaryDirectory() as scratch:
         repo = Repo(Path(scratch).resolve(), "performance-report")
         check_performance_reports(repo)

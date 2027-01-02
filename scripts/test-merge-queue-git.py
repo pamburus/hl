@@ -196,6 +196,15 @@ class UpdateTest(TestCase):
                 expect(queue["branch_step"](updated, github), None)
         return [call.args[1].reason for call in leave.call_args_list]
 
+    def test_newer_rust(self) -> None:
+        """A pull request changes the minimum Rust version when it declares another one than its target."""
+        declared = "[package]\nrust-version = "
+        run_git(self.remote, "switch", "--quiet", "--create", "rust", "stable")
+        heads = [self.commit("Cargo.toml", f'{declared}"1.{minor}"\n') for minor in (88, 95)]
+        run_git(self.remote, "branch", "--force", "stable", heads[0])
+        github = GitHub("o/r", PAIRS)
+        expect([github.changes_rust(pull_request(head=head)) for head in heads], [False, True])
+
     def test_version_of_a_change(self) -> None:
         """A change of the program gets the next version of its target, unless it brings an allowed one."""
         for name, target, version, expected in (
