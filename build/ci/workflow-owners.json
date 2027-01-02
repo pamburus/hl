@@ -85,6 +85,7 @@
     "scripts/lib/__init__.py",
     "scripts/lib/cargo.py",
     "scripts/lib/cmd.py",
+    "scripts/lib/fakes.py",
     "scripts/lib/git.py",
     "scripts/lib/issues/__init__.py",
     "scripts/lib/issues/edits.py",
