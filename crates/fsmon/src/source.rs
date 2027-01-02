@@ -329,7 +329,14 @@ impl Ctx {
     }
 
     /// Tells whether changes to `path` may be waited for with native notifications, logging the decision.
+    ///
+    /// A named pipe is polled whatever the policy, as a watch of the directory of pipes may open each pipe that appears
+    /// in it to look it up, also one of another program, and its server takes that as a client.
     fn native(&self, path: &Path) -> bool {
+        if is_pipe_path(path) {
+            log::debug!("fsmon: polling {}: named pipes are not watched", path.display());
+            return false;
+        }
         match self.options.fallback_policy {
             FallbackPolicy::Optimistic => true,
             FallbackPolicy::Poll => {

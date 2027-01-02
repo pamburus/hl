@@ -224,7 +224,7 @@ pub fn interrupt_for_a_while<T>(thread: &JoinHandle<T>) {
 ///
 /// The messages of all tests are collected together, as a process has one logger, so a test looks only for those about
 /// its own paths.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 pub fn debug_log() -> Vec<String> {
     use std::sync::{Mutex, OnceLock};
 
