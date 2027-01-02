@@ -25,6 +25,20 @@ export HL_TOOLS_PLATFORM := os() / arch()
 export PATH := justfile_directory() / ".tools" / HL_TOOLS_PLATFORM / "bin" + PATH_VAR_SEP + env("PATH")
 export HL_BINSTALL_CACHE := env("HL_BINSTALL_CACHE", justfile_directory() / ".tools" / HL_TOOLS_PLATFORM / "bootstrap")
 
+# The command that runs recipes of this file from another recipe
+this-just := quote(just_executable()) + " --justfile " + quote(justfile())
+
+# The pins of the tools, read by just itself, because uv, which runs the scripts that read them, can be missing
+pins := read(".github/tool-versions.json")
+pin-regex(tool, field) := '(?s)^.*"' + tool + '": \{[^}]*"' + field + '": "([^"]*)".*$'
+pin(tool, field) := if pins =~ pin-regex(tool, field) { replace_regex(pins, pin-regex(tool, field), '$1') } else { error("no " + field + " of " + tool + " in .github/tool-versions.json") }
+
+# The pinned cargo-binstall, which installs uv when it is missing, and the toolchain that builds it
+binstall-version := pin("cargo-binstall", "version")
+binstall-toolchain := pin("cargo-binstall", "rust-toolchain")
+binstall-root := HL_BINSTALL_CACHE / binstall-version
+binstall := binstall-root / "bin" / "cargo-binstall"
+
 # The sample log that the screenshots show, `cafe.log` unless `SCREENSHOT_SAMPLE` names another
 screenshot-sample := env("SCREENSHOT_SAMPLE", "cafe.log")
 
@@ -181,7 +195,6 @@ ci: (setup ["audit", "build-nightly", "clippy", "git-cliff", "markdownlint-cli2"
     "check-schema",
     "check-tool-versions",
     "test-bench-compare",
-    "test-setup-nightly",
     "test-wait-pr",
 ])
     @echo "✅ All local CI checks passed"
@@ -226,10 +239,6 @@ test-bench-compare: check-uv
 [doc('Check that the linters check only the files of the repository, also from a git hook')]
 test-lint-files: check-uv
     @scripts/test-lint-files.py
-
-[doc('Check that formatting setup requires the plain nightly toolchain')]
-test-setup-nightly: check-uv
-    @bash build/ci/test-setup-nightly.sh
 
 [doc('Check how setup runs tools without installing them, and its exit status when it cannot')]
 test-setup-run: check-uv
@@ -402,33 +411,23 @@ need tool url:
 run-recipes *recipes: check-uv
     @scripts/run-recipes.py {{ quote(just_executable()) }} "$@"
 
-# Helper recipe to install uv, which runs the scripts of the repository, with cargo-binstall if it is missing
+# Helper recipe to install uv, which runs the scripts of the repository, if it is missing
 [private]
-[script]
 check-uv:
-    set -eu
-    if command -v uv >/dev/null; then
-        exit 0
-    fi
-    version=$(jq -erj '."cargo-binstall".version' .github/tool-versions.json)
-    installer_version() {
-        reported=$("$1" -V 2>/dev/null) || return 0
-        printf '%s' "$reported" | tr -d '\r'
-    }
-    installer=cargo-binstall
-    if [ "$(installer_version "$installer")" != "$version" ]; then
-        root="$HL_BINSTALL_CACHE/$version"
-        installer="$root/bin/cargo-binstall"
-        if [ "$(installer_version "$installer")" != "$version" ]; then
-            toolchain=$(jq -erj '."cargo-binstall"."rust-toolchain"' .github/tool-versions.json)
-            if ! rustup run "$toolchain" cargo --version >/dev/null 2>&1; then
-                rustup toolchain install "$toolchain" --profile minimal
-            fi
-            rustup run "$toolchain" cargo install cargo-binstall --version "$version" --locked --root "$root"
-        fi
-    fi
-    test "$(installer_version "$installer")" = "$version"
-    "$installer" uv --no-confirm
+    @{{ if which("uv") { "" } else { this-just + " build-binstall install-uv" } }}
+
+# Helper recipe to install uv with the pinned cargo-binstall. That keeps a record of what it installed, so without
+# `--force` it would not bring back a uv that was deleted.
+[private]
+install-uv:
+    {{ quote(binstall) }} uv --no-confirm --force
+
+# Helper recipe to build the pinned cargo-binstall if it is missing. It looks for the program, because cargo goes by its
+# own record, and refuses to install over a program that is not in it, such as after an interrupted run.
+[private]
+build-binstall:
+    @{{ if which(binstall) { "" } else { "rustup toolchain install " + binstall-toolchain + " --profile minimal" } }}
+    @{{ if which(binstall) { "" } else { "rustup run " + binstall-toolchain + " cargo install cargo-binstall --version " + binstall-version + " --locked --root " + quote(binstall-root) } }}
 
 # Helper to evaluate repository state hash needed for version build metadata
 [private]

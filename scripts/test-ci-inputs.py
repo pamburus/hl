@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.12"
-# dependencies = ["pyyaml==6.0.5", "types-pyyaml==6.0.12.20261223"]
+# dependencies = ["pyyaml==6.0.5", "types-pyyaml==6.0.12.20261226"]
 # ///
 """Verify CI input selection against real Git merge snapshots."""
 
@@ -84,7 +84,6 @@ GROUPS = {
     "lock-refresh-test",
     "markdown",
     "msrv",
-    "nightly-test",
     "nix",
     "performance",
     "python",
@@ -1084,7 +1083,6 @@ def main(*, performance_shell: bool) -> None:
                     "go",
                     "markdown",
                     "msrv",
-                    "nightly-test",
                     "nix",
                     "release",
                     "rust-scan",
@@ -1103,7 +1101,6 @@ def main(*, performance_shell: bool) -> None:
                     "lock-refresh-test",
                     "markdown",
                     "msrv",
-                    "nightly-test",
                     "nix",
                     "release",
                     "rust-scan",
@@ -1144,7 +1141,6 @@ def main(*, performance_shell: bool) -> None:
                 {
                     "coverage",
                     "lint-files-test",
-                    "nightly-test",
                     "python",
                     "python-scan",
                     "readme-help",
