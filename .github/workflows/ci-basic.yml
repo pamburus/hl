@@ -261,6 +261,13 @@ jobs:
           scripts/test-check-new-vulnerabilities.py
           scripts/test-check-lockfile-update.py
 
+      - name: Test the workflows that commit to dependency updates
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' && steps.inputs.outputs.changed-updates-test != 'false' }}
+        timeout-minutes: 2
+        run: |
+          scripts/test-commit-to-update.py
+          scripts/test-rust-version.py
+
       - name: Setup cargo-audit
         id: cargo-audit
         if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.uv.outcome == 'success' && steps.inputs.outputs.changed-audit != 'false' }}

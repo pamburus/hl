@@ -100,6 +100,7 @@ GROUPS = {
     "shell",
     "spelling",
     "stress",
+    "updates-test",
     "uv",
     "versions-test",
     "yaml",
@@ -257,7 +258,7 @@ def check_other_job(job: dict[str, Any]) -> None:
     if job.get("name") != "Test / Other" or job.get("if") != "${{ !cancelled() }}" or "needs" in job:
         message = "Test / Other must keep its required check name and run independently on pushes and pull requests"
         raise AssertionError(message)
-    builds = re.compile(r"rust-cache|test-rust|readme-help|cargo (build|run|test|check|clippy)")
+    builds = re.compile(r"rust-cache|test-rust(?![\w-])|readme-help|cargo (build|run|test|check|clippy)")
     for step in job["steps"]:
         if builds.search(f"{step.get('uses', '')} {step.get('run', '')}"):
             message = f"Test / Other must not build Rust code, which Test / Rust / Linux does: {step['name']}"
@@ -1066,6 +1067,8 @@ def main(*, performance_shell: bool) -> None:
             (".github/renovate.json", {"forward", "spelling"}),
             (".coderabbit.yaml", {"queue-test", "spelling", "uv", "yaml"}),
             ("scripts/check-file-owners.py", {"forward", "python", "python-scan", "spelling", "uv"}),
+            ("scripts/commit-to-update.py", {"python", "python-scan", "spelling", "updates-test", "uv"}),
+            ("scripts/test-rust-version.py", {"python", "python-scan", "spelling", "updates-test", "uv"}),
             ("scripts/merge-queue.py", {"python", "python-scan", "queue-test", "spelling", "uv"}),
             ("scripts/test-merge-queue-git.py", {"python", "python-scan", "queue-test", "spelling", "uv"}),
             ("scripts/test-merge-queue.py", {"python", "python-scan", "queue-test", "spelling", "uv"}),
@@ -1105,6 +1108,7 @@ def main(*, performance_shell: bool) -> None:
                     "release",
                     "rust-scan",
                     "stress",
+                    "updates-test",
                     "versions-test",
                 },
             ),
