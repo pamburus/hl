@@ -145,6 +145,12 @@ CHECK_TESTS = {
         "build/ci/tooling.just",
         "Makefile",
     ),
+    "updates-test": (
+        "scripts/*commit-to-update.py",
+        "scripts/*rust-version.py",
+        "scripts/lib/cargo.py",
+        "scripts/lib/cmd.py",
+    ),
     "versions-test": ("scripts/check-tool-versions.py", "scripts/lib/versions.py"),
 }
 INPUTS = {
